@@ -1,6 +1,6 @@
 # 099 — Session titles on Kiro's light tier
 
-Status: reviewing
+Status: done
 Branch: build-it/099-kiro-session-titles (base: main @ 636dc80)
 Worktree: /workspace/.git/build-it-worktrees/099-kiro-session-titles
 
@@ -404,6 +404,23 @@ exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust
   each bounded at 85 s.
 
 ## Outcome
+
+`orchestrator.title_model: kiro` titles sessions with Kiro on `agent.subagents.kiro.light`,
+through a one-shot `archie:latest` container (`kiro_titles.py`), with credits and cost in the
+log line. Catalogue models are unchanged.
+
+Verified:
+- The full suite gives 5903 passed and 1 deselected (the pre-existing hang), and `ruff check`
+  is clean.
+- Fixtures captured from real kiro-cli 3.1.0.
+- `kiro_titles.complete` run with real kiro-cli and the real `SCRIPT` (docker prefix
+  stripped) returned a clean title for about 0.03 credits.
+- An injection probe showed the title agent runs no tools.
+
+Not verified:
+- The `docker run` wrapper itself, and the stored-credential lookup on the host. This
+  session container has neither docker nor host-store access. M3 is the user's host smoke
+  test.
 
 PR: pending
 CI: pending
