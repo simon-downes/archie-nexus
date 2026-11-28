@@ -34,5 +34,5 @@ ignore = ["E501"]
 testpaths = ["tests", "plugins"]
 asyncio_mode = "auto"
 markers = [
-    "title_calls: allow archie_orchestrator.titles to call its (patched) model clients",
+    "title_calls: allow archie_orchestrator.titles to call its (patched) model clients and kiro_titles its (patched) docker run",
 ]

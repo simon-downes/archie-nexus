@@ -97,6 +97,8 @@ A title job reads the session log (root prompts and each turn's last uninterrupt
 
 Each call writes one orchestrator log line with the session ID, model, input and output tokens, cost in USD and `ok`, `keep` or the error; no conversation content is logged, and the calls are not counted in insights. The orchestrator calls the model itself (not through the agent's LLM clients) with the stored `bedrock` credential, or the `openai` key for `openai-*` models. Unlike the agent it never falls back to the default AWS chain, which on the host is the user's own profiles: without a stored `bedrock` credential, Bedrock title calls fail and sessions keep their ID.
 
+With `title_model: kiro`, a title call runs `kiro-cli chat --v3 --no-interactive --output-format stream-json` in a one-shot `docker run --rm -i --pull never archie:latest` container named `archie_title_<hex>` (not `archie-`, so it is never listed as a session), with no mounts. The container writes a tool-less `archie-title` Kiro agent pinned to `agent.subagents.kiro.light` and reads the request on stdin; the Kiro key (stored `kiro.api_key`, else the orchestrator's `KIRO_API_KEY`) and the agent reach it only through the docker CLI's environment (`orchestrator/src/archie_orchestrator/kiro_titles.py`). Kiro gets 60 s inside the container, and the host gives up and removes the container after 75 s. The log line's model is `kiro/<id>`, tokens are 0, and it adds `credits=`; the cost prices those credits at `kiro.credits.rate_usd` (the overage rate when nothing is included). Title credits are not in any session log, so Kiro sessions' period totals don't count them.
+
 ### Container mounts
 
 The complete configuration reference, including additional host bind mounts and wildcard

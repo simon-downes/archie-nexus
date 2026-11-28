@@ -236,7 +236,7 @@ exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust
   `key absent: True` for every stdout and stderr file. `sess_<uuid>` is replaced by
   `sess_fixture`. See "Stream shape" under Deviations.
 
-### [ ] M2 — `title_model: kiro` titles sessions through a one-shot container
+### [x] M2 — `title_model: kiro` titles sessions through a one-shot container
 
 - **Approach:**
   - Build `kiro_titles.py` per Design.
@@ -296,6 +296,23 @@ exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust
   - The full suite with
     `--deselect tests/test_kiro_harness.py::test_question_call_failed_by_kiro_clears_it`.
   - `scripts/dev ruff check .` and `scripts/dev ruff format --check <touched files>`.
+
+- **Outcome:** built `kiro_titles.py` (`complete`, `parse_stream`, `docker_command`,
+  `title_agent_config`, `_api_key`, `_run_docker`, `_remove`, `SCRIPT`) and the
+  `Titler.generate` branch. `generate` now dispatches to `_catalogue` and `_kiro`, and a
+  private `_KiroCallError` carries a failed call's model key and credits. Also updated:
+  `_log_call` (` credits=`), `TitleResult.credits`, the conftest guard, the `pyproject.toml`
+  marker, and the docs (`config.md`, `architecture.md`, `kiro.md`, the `OrchestratorConfig`
+  docstring). Evidence:
+  - `tests/test_kiro_titles.py`, `tests/test_session_titles.py` and
+    `tests/test_session_title_tracking.py` give 107 passed.
+  - The full suite gives 5899 passed and 1 deselected (baseline 5868).
+  - `ruff check .` is clean, and `ruff format --check` is clean on the touched files.
+  - Real-run check: `/tmp/099-script-check.py` ran `kiro_titles.complete` with
+    `_run_docker` swapped for running `sh -c SCRIPT` locally, and `_api_key` stubbed
+    because this container blocks host-store reads. It used real kiro-cli and the stored
+    key, and returned `'Fix flaky question test'` for 0.0292 credits. It wrote the agent
+    file and the D7 settings.
 
 ### [ ] M3 — Host smoke test (user-run)
 
