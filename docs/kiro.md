@@ -173,7 +173,7 @@ prompt, `tools: []`, the light model. The key is the stored `kiro.api_key` (else
 orchestrator's `KIRO_API_KEY`). A title costs about 0.03 credits on `gpt-5.6-luna`; Kiro
 still counts about 5k tokens of built-in tool definitions in its context. The orchestrator log
 line shows `model=kiro/<id>` and `credits=`, and errors (a missing image, Docker, Kiro's
-`runError` message, a timeout after 60 s) leave the session's name as it was. See
+`runError` message, a timeout after 20 s) leave the session's name as it was. See
 [Session titles](architecture.md#session-titles).
 
 ## Debugging

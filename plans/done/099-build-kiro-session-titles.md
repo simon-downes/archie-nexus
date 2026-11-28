@@ -59,9 +59,9 @@ Catalogue keys keep working unchanged, and the default stays Bedrock.
 | D5 | Conversation input | `render_input(...)` on the container's stdin (`docker run -i`) | positional argument | keeps conversation text out of argv and `ps` | self |
 | D6 | Credential | `archie_shared.credentials.get_credential("kiro")` `.api_key`; `KeyError`/`ValueError` from it is logged at WARNING and treated as no credential; then host `KIRO_API_KEY`. Passed as `-e KIRO_API_KEY` with the value only in the docker CLI's env | stored credential only, no env fallback | same order and error handling as the agent's `resolve_api_key` (`agent/.../kiro/harness.py`), so one key setup serves sessions and titles | self |
 | D7 | Kiro settings in the container | The script writes `~/.kiro/settings/cli.json` = `{"telemetry.enabled": false, "chat.enableKnowledge": false, "chat.enableCodeIntelligence": false}` | telemetry only, as `agent_files.merge_settings` does | headless V3 turns knowledge and code intelligence on by default, which sessions don't hit (ACP); the image's `~/.kiro` has no settings to keep | self |
-| D8 | Flags | `kiro-cli chat --v3 --no-interactive --agent archie-title --trust-tools= --output-format stream-json`, wrapped in `exec timeout 60` | `--trust-all-tools` | trust nothing; the agent has no tools anyway | self |
+| D8 | Flags | `kiro-cli chat --v3 --no-interactive --agent archie-title --trust-tools= --output-format stream-json`, wrapped in `exec timeout 20` | `--trust-all-tools` | trust nothing; the agent has no tools anyway | self |
 | D9 | Container name | `archie_title_<12 hex>` (`secrets.token_hex(6)`) | `archie-title-…` | `list_sessions` filters `name=archie-` and `parse_container_name` would read `archie-title-<sid>` as a session | self |
-| D10 | Timeouts | Kiro's limit is the in-container `timeout 60` (exit 124). The host-side subprocess timeout `HOST_TIMEOUT = 75.0` is a backstop for a stuck docker CLI or container start; on expiry it runs `docker rm -f <name>` (10 s timeout, errors ignored), so a call blocks a worker thread for at most 85 s. Both give the error `Kiro title call timed out after 60 s` | one shared 60 s clock; the existing 15 s `REQUEST_TIMEOUT` | the inner timer starts only once the container is up, so the outer one must be longer or the two race; container start plus Kiro start takes several seconds (the harness allows 30 s for start alone) | self |
+| D10 | Timeouts | Kiro's limit is the in-container `timeout 20` (exit 124). The host-side subprocess timeout `HOST_TIMEOUT = 30.0` is a backstop for a stuck docker CLI or container start; on expiry it runs `docker rm -f <name>` (10 s timeout, errors ignored), so a call blocks a worker thread for at most 40 s. Both give the error `Kiro title call timed out after 20 s` | one shared clock; 60 s/75 s (the first choice, cut after timing); the existing 15 s `REQUEST_TIMEOUT` | the inner timer starts only once the container is up, so the outer one must be longer or the two race; container start plus Kiro start takes several seconds (measured: 6.2-7.3 s per call on `gpt-5.6-luna`, 8.9-10.6 s on `claude-haiku-5.5`, outside docker) | self |
 | D11 | Missing image | `--pull never` on `docker run`; exit 125 with `No such image` in stderr → error `Image 'archie:latest' not found locally: run \`archie build\`` | `docker.check_image` before each call | without `--pull never`, `docker run` would try Docker Hub; `check_image` has no timeout and reports a stopped daemon as a missing image, and this way one bounded subprocess covers both | self |
 | D12 | Cost | `credits` = sum of `promptTurnSummaries[].usage` with `unit == "credit"` (as `translate.py` `credits()`), from every completion record in the stream, including failed runs. `Titler.generate` prices them: `cost = credit_cost(credits, 0.0, config.kiro.credits)` | pricing against the period's running total | the cost appears only in a log line. Title credits aren't in session logs, so session ledgers don't count them (documented) | self |
 | D13 | Log line and model key | `TitleResult.model_key` = `kiro/<light id>` for every Kiro call, success or failure; a config that can't be read stays `None` (logged `-`), as today. `TitleResult.credits: float \| None`: None for catalogue models, the parsed credits (0.0 when none were reported) for every Kiro call. `_log_call` adds ` credits=%.4f` before `result=` when `credits is not None` | a separate Kiro log line | one line per call, and it stays greppable | self |
@@ -105,7 +105,7 @@ Catalogue keys keep working unchanged, and the default stays Bedrock.
     container also uses 126/127 when it can't run `kiro-cli` (an outdated image); that case
     gets this label too, and the stderr line names the cause. Accepted;
   - the stream contains `runError`: its `data.message`;
-  - exit 124, or the host backstop expires: `Kiro title call timed out after 60 s` (the
+  - exit 124, or the host backstop expires: `Kiro title call timed out after 20 s` (the
     backstop also runs `docker rm -f archie_title_…`);
   - any other non-zero exit: `kiro-cli exited <code>: <last stderr line>`.
   - AC: one test per case through `Titler.generate` with `_run_docker` faked (the image
@@ -158,7 +158,7 @@ set -e
 mkdir -p "$HOME/.kiro/agents" "$HOME/.kiro/settings"
 printf '%s' "$ARCHIE_TITLE_AGENT" > "$HOME/.kiro/agents/archie-title.json"
 printf '%s\n' '{"telemetry.enabled": false, "chat.enableKnowledge": false, "chat.enableCodeIntelligence": false}' > "$HOME/.kiro/settings/cli.json"
-exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust-tools= --output-format stream-json
+exec timeout 20 kiro-cli chat --v3 --no-interactive --agent archie-title --trust-tools= --output-format stream-json
 ```
 
 `docker_command(name)` = `["docker", "run", "--rm", "-i", "--pull", "never", "--name", name,
@@ -168,7 +168,7 @@ exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust
 
 - `orchestrator/src/archie_orchestrator/kiro_titles.py` (new):
   - Constants: `KIRO_TITLE_MODEL = "kiro"`, `TITLE_AGENT = "archie-title"`,
-    `KIRO_TIMEOUT = 60`, `HOST_TIMEOUT = 75.0` and `SCRIPT`.
+    `KIRO_TIMEOUT = 20`, `HOST_TIMEOUT = 30.0` and `SCRIPT`.
   - Types: `KiroCompletion(text: str, credits: float)` and
     `KiroTitleError(RuntimeError)` with a `.credits: float` attribute.
   - Builders: `title_agent_config(model_id, system) -> dict` and
@@ -341,8 +341,8 @@ exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust
 - Each title takes several seconds and a container's memory. This is bounded by
   `TITLE_CONCURRENCY = 2`.
 - If the orchestrator shuts down during a call, the worker thread waits for `subprocess.run`
-  (at most 85 s; 083 accepted the same for its SDK calls). The container ends itself through
-  `timeout 60`.
+  (at most 40 s; 083 accepted the same for its SDK calls). The container ends itself through
+  `timeout 20`.
 
 ## Deviations
 
@@ -370,6 +370,12 @@ exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust
   context, despite `tools: []`. `excludedTools: ["*"]` made no difference (tried; not
   adopted). The cost is about 0.027 credits per title on `gpt-5.6-luna`. No change to
   scope.
+
+- After the PR: the timeouts were cut from 60 s (in the container) and 75 s (host) to 20 s and
+  30 s. Six real runs on `gpt-5.6-luna` took 6.2–7.3 s (median 6.4 s): `kiro-cli` started
+  at 2.0 s, the turn started at 4.5 s, and Kiro's `elapsedTime` was 1.4 s. Three runs on
+  `claude-haiku-5.5` took 8.9–10.6 s. These were measured outside docker, so container
+  start is not included. A stuck call now holds a title slot for at most 40 s, not 85 s.
 
 ## Review
 
@@ -401,7 +407,7 @@ exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust
 - Merge risk: Low. Only `title_model: kiro` reaches the new path, and the default stays
   Bedrock. Its worst failure is a session keeping its ID, with a WARNING line. The key stays
   out of argv, logs, errors and titles (tested). At most 2 title containers run at once,
-  each bounded at 85 s.
+  each bounded at 40 s.
 
 ## Outcome
 

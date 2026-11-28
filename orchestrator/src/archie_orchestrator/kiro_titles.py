@@ -30,9 +30,13 @@ log = logging.getLogger(__name__)
 KIRO_TITLE_MODEL = "kiro"
 """The ``orchestrator.title_model`` value that selects Kiro."""
 TITLE_AGENT = "archie-title"
-KIRO_TIMEOUT = 60
-"""Seconds ``kiro-cli`` may run inside the container (``timeout`` exits 124 after)."""
-HOST_TIMEOUT = 75.0
+KIRO_TIMEOUT = 20
+"""Seconds ``kiro-cli`` may run inside the container (``timeout`` exits 124 after).
+
+A title took 6.2-7.3 s on ``gpt-5.6-luna`` and 8.9-10.6 s on ``claude-haiku-5.5`` (about
+4.5 s of it Kiro starting up), measured with kiro-cli 3.1.0 outside docker.
+"""
+HOST_TIMEOUT = 30.0
 """Seconds the docker CLI may run in all: a backstop for a stuck daemon or container start."""
 REMOVE_TIMEOUT = 10.0
 AGENT_ENV = "ARCHIE_TITLE_AGENT"

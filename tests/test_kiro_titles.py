@@ -218,7 +218,7 @@ def test_the_script_writes_the_agent_and_runs_kiro_headless():
     assert '"$ARCHIE_TITLE_AGENT" > "$HOME/.kiro/agents/archie-title.json"' in SCRIPT
     assert '"telemetry.enabled": false' in SCRIPT
     assert (
-        "exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title "
+        "exec timeout 20 kiro-cli chat --v3 --no-interactive --agent archie-title "
         "--trust-tools= --output-format stream-json"
     ) in SCRIPT
 
@@ -371,7 +371,7 @@ def test_a_run_error_after_usage_still_logs_its_credits(docker, caplog):
 def test_kiro_timing_out_inside_the_container(docker, removed):
     docker.stdout, docker.code = "", 124
     result = Titler(lambda: _config()).generate(SID, UNTITLED)
-    assert result.error == "KiroTitleError: Kiro title call timed out after 60 s"
+    assert result.error == "KiroTitleError: Kiro title call timed out after 20 s"
     assert removed == []  # the container ended itself
 
 
@@ -379,7 +379,7 @@ def test_kiro_timing_out_inside_the_container(docker, removed):
 def test_the_host_backstop_removes_the_container(docker, removed):
     docker.exc = subprocess.TimeoutExpired("docker", HOST_TIMEOUT)
     result = Titler(lambda: _config()).generate(SID, UNTITLED)
-    assert result.error == "KiroTitleError: Kiro title call timed out after 60 s"
+    assert result.error == "KiroTitleError: Kiro title call timed out after 20 s"
     assert result.credits == 0.0
     name = docker.calls[0]["argv"][docker.calls[0]["argv"].index("--name") + 1]
     assert removed == [name]
@@ -389,7 +389,7 @@ def test_the_host_backstop_removes_the_container(docker, removed):
 def test_the_host_backstop_keeps_credits_already_streamed(docker, removed):
     docker.exc = subprocess.TimeoutExpired("docker", HOST_TIMEOUT, output=OK_STREAM.encode())
     result = Titler(lambda: _config()).generate(SID, UNTITLED)
-    assert result.error == "KiroTitleError: Kiro title call timed out after 60 s"
+    assert result.error == "KiroTitleError: Kiro title call timed out after 20 s"
     assert result.credits == pytest.approx(OK_CREDITS)
 
 
