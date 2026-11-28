@@ -1,6 +1,6 @@
 # 099 — Session titles on Kiro's light tier
 
-Status: building
+Status: reviewing
 Branch: build-it/099-kiro-session-titles (base: main @ 636dc80)
 Worktree: /workspace/.git/build-it-worktrees/099-kiro-session-titles
 
@@ -328,6 +328,10 @@ exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust
   - `rg 'Session title .* model=kiro/' ~/.nexus/logs/` shows `result=ok` with non-zero
     `credits`.
   - `docker ps -a --filter name=archie_title_` is empty a minute later.
+
+- **Outcome:** not run, because the build ran in a session container with no docker. The
+  steps are in the PR body for the user. Not verified: the real `docker run` wrapper (the
+  argv, `-e NAME` passing, `--pull never`, `sh -c`, and the image user's `$HOME`).
 
 ## Risks
 
