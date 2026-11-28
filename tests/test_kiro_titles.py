@@ -386,6 +386,43 @@ def test_the_host_backstop_removes_the_container(docker, removed):
 
 
 @pytest.mark.title_calls
+def test_the_host_backstop_keeps_credits_already_streamed(docker, removed):
+    docker.exc = subprocess.TimeoutExpired("docker", HOST_TIMEOUT, output=OK_STREAM.encode())
+    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    assert result.error == "KiroTitleError: Kiro title call timed out after 60 s"
+    assert result.credits == pytest.approx(OK_CREDITS)
+
+
+def test_remove_force_removes_and_ignores_errors(monkeypatch):
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append((argv, kwargs["timeout"]))
+        raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(kiro_titles.subprocess, "run", run)
+    kiro_titles._remove("archie_title_0123456789ab")  # no exception
+    assert calls == [(["docker", "rm", "-f", "archie_title_0123456789ab"], 10.0)]
+
+
+@pytest.mark.title_calls
+def test_a_kiro_exit_after_streaming_is_not_a_docker_failure(docker):
+    """126/127 from ``timeout`` after Kiro streamed output keeps its credits."""
+    docker.stdout, docker.stderr, docker.code = _stream("Partial", usage=0.02), "", 127
+    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    assert result.error == "KiroTitleError: kiro-cli exited 127: (no stderr)"
+    assert result.credits == pytest.approx(0.02)
+
+
+@pytest.mark.title_calls
+def test_a_reply_echoing_the_key_is_redacted(docker):
+    docker.stdout = _stream(f"Key {KEY}")
+    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    assert result.title is not None and KEY not in result.title
+    assert result.title.startswith("Key [redacted]")
+
+
+@pytest.mark.title_calls
 def test_an_empty_reply_is_rejected(docker):
     docker.stdout = _record("runFinished", {"status": "success", "finalText": ""}) + "\n"
     result = Titler(lambda: _config()).generate(SID, UNTITLED)

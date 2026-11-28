@@ -2,7 +2,7 @@
 
 ``orchestrator.title_model: kiro`` sends title requests here instead of to a catalogue
 model. ``kiro-cli`` exists only in the session image, so each call runs
-``docker run --rm -i archie:latest`` with a script that writes a tool-less ``archie-title``
+``docker run --rm -i --pull never archie:latest`` with a script that writes a tool-less ``archie-title``
 agent (the title system prompt, pinned to the ``light`` subagent tier's Kiro model) and runs
 ``kiro-cli chat --v3 --no-interactive --output-format stream-json``. The conversation
 excerpt goes in on stdin and the Kiro key in the docker CLI's environment, so neither
@@ -38,8 +38,8 @@ REMOVE_TIMEOUT = 10.0
 AGENT_ENV = "ARCHIE_TITLE_AGENT"
 KEY_ENV = "KIRO_API_KEY"
 CONTAINER_PREFIX = "archie_title_"
-# Not ``archie-``: ``docker.list_sessions`` filters on that and would read the name as a
-# session (``archie-<workspace>-<10 crockford chars>``).
+"""Not ``archie-``: ``docker.list_sessions`` filters on that and would read the name as a
+session (``archie-<workspace>-<10 crockford chars>``)."""
 SETTINGS = {
     "telemetry.enabled": False,
     "chat.enableKnowledge": False,
@@ -209,11 +209,14 @@ def _remove(name: str) -> None:
 
 
 def _last_line(text: str) -> str:
-    return next((line.strip() for line in reversed(text.splitlines()) if line.strip()), "")
+    line = next((line.strip() for line in reversed(text.splitlines()) if line.strip()), "")
+    return line or "(no stderr)"
 
 
 def complete(model_id: str, system: str, user: str) -> KiroCompletion:
     """Ask Kiro for one reply on ``model_id``, with ``system`` as the agent prompt.
+
+    The reply, like every error message, has the key replaced by ``[redacted]``.
 
     Raises:
         KiroTitleError: The call failed: no key, no image, docker or Kiro failed, or it
@@ -234,9 +237,12 @@ def complete(model_id: str, system: str, user: str) -> KiroCompletion:
     }
     try:
         proc = _run_docker(docker_command(name), env, user, HOST_TIMEOUT)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         _remove(name)
-        raise KiroTitleError(_TIMED_OUT) from None
+        partial = (
+            exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else exc.stdout
+        )
+        raise KiroTitleError(_TIMED_OUT, parse_stream(partial or "").credits) from None
     except OSError as exc:
         raise KiroTitleError(redact(f"Cannot run docker: {exc}")) from None
 
@@ -253,4 +259,4 @@ def complete(model_id: str, system: str, user: str) -> KiroCompletion:
         raise KiroTitleError(f"docker run failed (exit {code}): {stderr}")
     if code != 0:
         raise KiroTitleError(f"kiro-cli exited {code}: {stderr}", stream.credits)
-    return KiroCompletion(text=stream.text, credits=stream.credits)
+    return KiroCompletion(text=redact(stream.text), credits=stream.credits)

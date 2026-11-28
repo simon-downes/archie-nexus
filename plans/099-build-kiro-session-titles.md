@@ -375,6 +375,34 @@ exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust
 
 - Plan review: 2 passes (review-plan criteria, clean-context reviewer). Pass 1 found 17 issues; all fixed in the plan (timeouts, image check, docker-vs-Kiro errors, redaction, credential handling, agent name, marker text, failure credits, M1 key source and recording, Wiring, `complete` signature, failure `model_key`). Pass 2 found M1's key source wrong (fixed: `archie_agent.local_api`), an unbounded `check_image` (fixed: dropped for `--pull never` and stderr mapping), error-prefix ambiguity (fixed: substring ACs on `KiroTitleError: ...`), 126/127 labelling (accepted, noted in R6), the config-failure `model_key` (fixed: `None`), and the R7 failure-credit fixture (fixed: synthetic stream allowed).
 
+- Code review: 1 round with the `general` and `risk` roles (`risk` because of secrets,
+  shell construction and a config value).
+  - `general` raised 5 ℹ️ and 1 ❓, all fixed:
+    - the misplaced D9 comment is now a docstring under `CONTAINER_PREFIX`;
+    - the module docstring now includes `--pull never`;
+    - new test for a 126/127 exit after streamed output (it stays `kiro-cli exited` and
+      keeps its credits);
+    - new test for `_remove` against `subprocess.run` (argv, 10 s, errors ignored);
+    - empty stderr now reads `(no stderr)` instead of a bare `: `;
+    - ❓ the host-backstop timeout now keeps credits parsed from `TimeoutExpired.stdout`, with
+      a test.
+  - `risk` had no findings and 1 ❓: can the title agent run Kiro's built-in tools or the
+    bundled `general-task-execution` subagent on untrusted input? Probed with
+    `/tmp/099-tool-probe.py`: real kiro-cli, the real `SCRIPT` and agent, and three
+    injection prompts asking for a shell `touch`, a file read, and a subagent run. None
+    produced a `tool_call` event, neither marker file was created, the replies were ordinary
+    titles, and the key appeared in no output.
+    - Defence in depth: `complete` now redacts the key from the reply text too, with a test.
+- Spec check: every MUST R1–R9 traces to a test in `tests/test_kiro_titles.py`, and R8 also to
+  the unchanged `tests/test_session_titles.py` and `tests/test_session_title_tracking.py`.
+  R10 traces to the doc edits.
+- Checks after the fixes: the full suite gives 5903 passed and 1 deselected; `ruff check .`
+  is clean.
+- Merge risk: Low. Only `title_model: kiro` reaches the new path, and the default stays
+  Bedrock. Its worst failure is a session keeping its ID, with a WARNING line. The key stays
+  out of argv, logs, errors and titles (tested). At most 2 title containers run at once,
+  each bounded at 85 s.
+
 ## Outcome
 
 PR: pending
