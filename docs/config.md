@@ -11,11 +11,20 @@ global:
   model: bedrock-openai-gpt-5-6-luna
   region: eu-west-1
   workspace_root: ~/dev
+  scratch_workspace: chat
 cli: {}
 web: {}
 agent:
   subagents:
     max_concurrent: 5
+    native:                       # catalogue model key per tier
+      light: bedrock-openai-gpt-6-luna
+      standard: bedrock-claude-sonnet-5-5
+      deep: bedrock-claude-opus-5-5
+    kiro:                         # Kiro model id per tier
+      light: gpt-5.6-luna
+      standard: claude-sonnet-5.5
+      deep: claude-opus-5.5
   turn_cost_limit: 50.0
   compaction:
     model: bedrock-openai-gpt-6-luna
@@ -35,8 +44,9 @@ The agent gets the config from the orchestrator (it never reads the file itself)
 The orchestrator re-reads `config.yaml` when it uses it, so most edits apply without
 restarting it:
 
-- Starting a session reads the file as it is at that moment: `mounts` and
-  `workspace_root`. An invalid file makes `POST /api/sessions` fail with the validation
+- Starting a session reads the file as it is at that moment: `mounts`,
+  `workspace_root` and `scratch_workspace`. Stopping one, and session locations, read
+  `workspace_root` and `scratch_workspace` from the last valid config. An invalid file makes `POST /api/sessions` fail with the validation
   error; no session starts with a stale config.
 - Plugin `settings` that declare `env` (Scalr's `SCALR_HOSTNAME`) and credential
   environment variables are not part of session start. The agent reads them from the
@@ -55,6 +65,67 @@ restarting it:
   region. If the file becomes invalid, titles keep using the last valid config.
 
 The file is parsed again only when its modification time, size or inode changes.
+
+## Scratch workspace
+
+`global.scratch_workspace` names one workspace (a directory under `workspace_root`) whose
+sessions each start in a fresh directory, for general questions that shouldn't see files
+from earlier sessions. It defaults to `chat`, which does nothing until
+`<workspace_root>/chat/` exists. Set another name to use a different workspace, or `null`
+to turn it off.
+
+```yaml
+global:
+  scratch_workspace: null
+```
+
+A session in that workspace (or in a symlinked alias of it) mounts `<workspace_root>/chat/<session_id>/` at `/workspace`
+instead of `<workspace_root>/chat/`. The orchestrator creates the directory before the
+container starts and copies `chat/AGENTS.md` into it when that is a regular file (a symlink
+is not followed), so the workspace's instructions still reach the agent. The session keeps
+the workspace name `chat` everywhere else: the sessions list, search, insights and titles.
+
+When the session is stopped (or its start fails and the container isn't running), the
+directory is removed if the session left nothing in it: it is empty, or holds only an
+`AGENTS.md`, whatever that file now contains. Otherwise it is kept for you to look at or
+delete. A session that ends without being stopped, for example when Docker restarts, keeps
+its directory. The setting is read when a session starts and again when it stops, so
+changing it while a scratch session runs can leave that session's directory behind.
+
+## Subagent tiers
+
+Each delegated task runs on a tier, `light`, `standard` or `deep`, and
+`agent.subagents.native` and `agent.subagents.kiro` map each tier to a model for that
+backend. The calling agent picks the tier by the work, so a premium session can hand
+simple lookups to a cheap model and a cheap session can still get a strong model for a
+review. You can override one tier and keep the defaults for the others:
+
+```yaml
+agent:
+  subagents:
+    native:
+      deep: bedrock-claude-fable-5-1
+```
+
+Subagents no longer run on the session's model. The native defaults are Bedrock models, so
+a setup without Bedrock access (one that runs `openai-*` or `ollama-*` models) must
+override all three `native` tiers. On Kiro, an account that doesn't offer one of the
+`kiro` defaults must set that tier, or the session won't start.
+
+On the native backend each `task` item takes a required `tier`; a missing or unknown tier
+runs on `standard` and the task's result starts with a warning. `native` values are
+catalogue keys, and a key that isn't in the catalogue stops a native session at startup,
+as an unknown `agent.compaction.model` does.
+
+An agent definition under `persona/agents/` can pin its tier with `tier: deep` in its
+frontmatter (`build-it-reviewer` does), and then ignores the caller's tier. A `model:`
+catalogue key in the frontmatter wins over both.
+
+On Kiro, `kiro` values are Kiro model ids. Each tier is a worker agent,
+`archie-worker-<tier>`, pinned to its model, and Kiro chooses the worker by its
+description (see [kiro.md](kiro.md#prompt-tools-skills-and-subagents)). A tier model Kiro
+doesn't offer stops a Kiro session at startup. The ids need not be in `kiro.models`,
+which only limits model switching.
 
 ## Plugins
 
