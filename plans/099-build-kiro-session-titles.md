@@ -193,7 +193,7 @@ exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust
 
 ## Milestones
 
-### [ ] M1 — Capture Kiro's headless title output (prefactor)
+### [x] M1 — Capture Kiro's headless title output (prefactor)
 
 - **Approach:** run inside an Archie Kiro session container. It has `kiro-cli` (the same
   build as `archie:latest`), and any process in it can read the stored key from the agent's local socket with
@@ -228,6 +228,13 @@ exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust
   record types; the capture script printed `key absent: True` for every file; and
   `rg -n 'sess_|sessionId": "[0-9a-f-]{36}' tests/fixtures/kiro/title_*` shows only
   redacted IDs.
+
+- **Outcome:** captured with kiro-cli 3.1.0 (`/tmp/099-capture.py`, not committed), two runs
+  using about 0.027 credits each. `tests/fixtures/kiro/title_ok.jsonl` has 24 records
+  (runStarted, 22 sessionUpdate, runFinished), reply "Kiro session title generation", exit
+  0. `title_run_error.jsonl` has 12 records ending in runError, exit 1. The script printed
+  `key absent: True` for every stdout and stderr file. `sess_<uuid>` is replaced by
+  `sess_fixture`. See "Stream shape" under Deviations.
 
 ### [ ] M2 — `title_model: kiro` titles sessions through a one-shot container
 
@@ -317,6 +324,31 @@ exec timeout 60 kiro-cli chat --v3 --no-interactive --agent archie-title --trust
   `timeout 60`.
 
 ## Deviations
+
+- M1, stream shape (kiro-cli 3.1.0). Every stdout line is a JSON object
+  `{"type", "data"}`. Types seen: `runStarted`, `sandboxStatus`, `sessionUpdate`,
+  `runFinished`, `runError`.
+  - `sessionUpdate.data` = `{sessionId, update}`, where `update` is an ACP `session/update`
+    payload.
+  - Reply text arrives as `update.sessionUpdate == "agent_message_chunk"` with
+    `content.text` as **deltas**: "K", "iro", " session", and so on.
+  - Success ends with `runFinished.data = {sessionId, status: "success", stopReason,
+    finalText, finalTextTruncated}`. `finalText` holds the whole reply.
+  - Credits come in `update.sessionUpdate == "session_info_update"` with
+    `_meta.kiro.kind == "turn_completion"`, under `_meta.kiro.promptTurnSummaries[]`, the same
+    as in ACP sessions. A later `session_usage` record repeats them, and is not added.
+  - Failure (agent model not offered) ends with `runError.data = {sessionId, stage:
+    "prompt", message}`. It has no turn_completion, exit code 1, and empty stderr.
+  - Stderr on success is one `[INFO] [KRS] …` line. No warnings came for `tools: []`, the
+    D7 settings keys or `name`.
+  - No subagent text appears (the agent has no tools).
+  - Effect on M2: `parse_stream` takes `runFinished.data.finalText` when it's a string,
+    else the root chunks joined in order. Credits are summed over `turn_completion`
+    records only.
+- M1: Kiro still counts about 5k tokens of built-in tool definitions in the title agent's
+  context, despite `tools: []`. `excludedTools: ["*"]` made no difference (tried; not
+  adopted). The cost is about 0.027 credits per title on `gpt-5.6-luna`. No change to
+  scope.
 
 ## Review
 
