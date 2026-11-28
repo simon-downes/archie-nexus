@@ -422,7 +422,7 @@ Not verified:
   session container has neither docker nor host-store access. M3 is the user's host smoke
   test.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/47
 CI: pending
 
 ## Follow-ups
