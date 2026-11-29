@@ -15,6 +15,10 @@ the one-shot calls here follow ``agent/.../llm/bedrock_openai.py`` for endpoints
 the agent, they never fall back to the default AWS chain: on the host that is the user's
 own profiles, which may point at any account. Bedrock title models need the stored
 ``bedrock`` credential.
+
+``title_model: kiro`` is not a catalogue key: it titles with Kiro on the ``light`` subagent
+tier's model (``agent.subagents.kiro.light``) through :mod:`archie_orchestrator.kiro_titles`,
+priced from Kiro credits at ``kiro.credits`` rates (plan 099).
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from archie_shared.kiro import credit_cost, kiro_model_key
 from archie_shared.models import (
     BedrockOpenAIProvider,
     BedrockProvider,
@@ -40,6 +45,8 @@ from archie_shared.models import (
     provider_name,
 )
 from archie_shared.schemas import NexusConfig
+
+from archie_orchestrator import kiro_titles
 
 log = logging.getLogger(__name__)
 
@@ -243,8 +250,9 @@ class TitleResult:
         model_key: The title model used, if one was configured.
         input_tokens: Billable input tokens, cache reads and writes included.
         output_tokens: Output tokens.
-        cost: Cost in USD from the catalogue's rates.
+        cost: Cost in USD from the catalogue's rates, or from Kiro credits.
         error: Why no title came back: the call's error, or ``rejected reply``.
+        credits: Kiro credits the call used; None for catalogue models.
     """
 
     title: str | None = None
@@ -254,6 +262,7 @@ class TitleResult:
     output_tokens: int = 0
     cost: float = 0.0
     error: str | None = None
+    credits: float | None = None
 
 
 def _bedrock_keys():
@@ -457,59 +466,114 @@ class Titler:
     def generate(self, session_id: str, title_input: TitleInput) -> TitleResult:
         """Ask the title model for a title and log the call; never raises.
 
-        The config is read once, for both the model key and ``global.region``. A reply of
-        ``KEEP`` keeps the current title; with no current title it is rejected, as are
-        replies :func:`clean_title` refuses.
+        The config is read once, for the model key and ``global.region`` (or, for
+        ``kiro``, the light tier's model and ``kiro.credits``). A reply of ``KEEP`` keeps
+        the current title; with no current title it is rejected, as are replies
+        :func:`clean_title` refuses.
         """
         model_key: str | None = None
+        usage: dict = {}
         try:
             config = self._config()
-            model_key = config.orchestrator.title_model
-            if model_key is None:
+            configured = config.orchestrator.title_model
+            if configured is None:
                 raise ValueError("orchestrator.title_model is not set")
-            model = get_model(self._catalog, model_key)
-            completion = _complete(
-                model, config.global_.region, SYSTEM_PROMPT, render_input(title_input)
-            )
+            if configured == kiro_titles.KIRO_TITLE_MODEL:
+                text, usage = self._kiro(config, title_input)
+                model_key = usage["model_key"]
+            else:
+                model_key = configured
+                text, usage = self._catalogue(config, configured, title_input)
         except Exception as exc:  # noqa: BLE001 — any failure keeps the current name
-            result = TitleResult(model_key=model_key, error=_error_text(exc))
+            if isinstance(exc, _KiroCallError):
+                model_key, usage, exc = exc.usage["model_key"], exc.usage, exc.cause
+            failed = {k: v for k, v in usage.items() if k != "model_key"}
+            result = TitleResult(model_key=model_key, error=_error_text(exc), **failed)
         else:
-            usage = {
-                "model_key": model_key,
-                "input_tokens": completion.input_tokens
-                + completion.cache_read_tokens
-                + completion.cache_write_tokens,
-                "output_tokens": completion.output_tokens,
-                "cost": calculate_cost(
-                    model.cost,
-                    completion.input_tokens,
-                    completion.output_tokens,
-                    completion.cache_read_tokens,
-                    completion.cache_write_tokens,
-                ),
-            }
-            if is_keep(completion.text) and title_input.current_title:
+            if is_keep(text) and title_input.current_title:
                 result = TitleResult(keep=True, **usage)
-            elif (title := clean_title(completion.text)) is not None and not is_keep(
-                completion.text
-            ):
+            elif (title := clean_title(text)) is not None and not is_keep(text):
                 result = TitleResult(title=title, **usage)
             else:
                 result = TitleResult(error="rejected reply", **usage)
         _log_call(session_id, result)
         return result
 
+    def _catalogue(
+        self, config: NexusConfig, model_key: str, title_input: TitleInput
+    ) -> tuple[str, dict]:
+        """One call to a catalogue model: the reply and its token usage and cost."""
+        model = get_model(self._catalog, model_key)
+        completion = _complete(
+            model, config.global_.region, SYSTEM_PROMPT, render_input(title_input)
+        )
+        return completion.text, {
+            "model_key": model_key,
+            "input_tokens": completion.input_tokens
+            + completion.cache_read_tokens
+            + completion.cache_write_tokens,
+            "output_tokens": completion.output_tokens,
+            "cost": calculate_cost(
+                model.cost,
+                completion.input_tokens,
+                completion.output_tokens,
+                completion.cache_read_tokens,
+                completion.cache_write_tokens,
+            ),
+        }
+
+    @staticmethod
+    def _kiro(config: NexusConfig, title_input: TitleInput) -> tuple[str, dict]:
+        """One Kiro call on the light tier's model: the reply and its credits and cost.
+
+        Credits are priced at ``kiro.credits`` rates as if inside the allowance; they are
+        not added to any session's period total (099 D12).
+
+        Raises:
+            _KiroCallError: The call failed; carries the model key and any credits used.
+        """
+        light = config.agent.subagents.kiro.light
+        rates = config.kiro.credits
+
+        def usage(credits: float) -> dict:
+            return {
+                "model_key": kiro_model_key(light),
+                "credits": credits,
+                "cost": credit_cost(credits, 0.0, rates),
+            }
+
+        try:
+            reply = kiro_titles.complete(light, SYSTEM_PROMPT, render_input(title_input))
+        except Exception as exc:  # noqa: BLE001 — re-raised with the call's usage
+            credits = exc.credits if isinstance(exc, kiro_titles.KiroTitleError) else 0.0
+            raise _KiroCallError(exc, usage(credits)) from exc
+        return reply.text, usage(reply.credits)
+
+
+class _KiroCallError(Exception):
+    """A failed Kiro title call with the usage to log for it."""
+
+    def __init__(self, cause: BaseException, usage: dict) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+        self.usage = usage
+
 
 def _log_call(session_id: str, result: TitleResult) -> None:
-    """The D5 log line: INFO for a title or KEEP, WARNING for a failure."""
+    """The D5 log line: INFO for a title or KEEP, WARNING for a failure.
+
+    Kiro calls add ``credits=`` before ``result=`` (099 D13).
+    """
     outcome = "keep" if result.keep else "ok" if result.title else f"error={result.error}"
+    credits = "" if result.credits is None else f" credits={result.credits:.4f}"
     log.log(
         logging.WARNING if result.error else logging.INFO,
-        "Session title %s: model=%s tokens_in=%d tokens_out=%d cost_usd=%.6f result=%s",
+        "Session title %s: model=%s tokens_in=%d tokens_out=%d cost_usd=%.6f%s result=%s",
         session_id,
         result.model_key or "-",
         result.input_tokens,
         result.output_tokens,
         result.cost,
+        credits,
         outcome,
     )

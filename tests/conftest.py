@@ -42,7 +42,8 @@ def _no_title_model_calls(request, monkeypatch):
     """Fail every session-title model call unless a test is marked ``title_calls``.
 
     The orchestrator lifespan titles sessions with the configured model (plan 083); no
-    test may reach a real provider. Tests marked ``title_calls`` patch the SDK clients.
+    test may reach a real provider or start a Kiro title container (plan 099). Tests
+    marked ``title_calls`` patch the SDK clients or ``kiro_titles._run_docker``.
     """
     if request.node.get_closest_marker("title_calls") is not None:
         return
@@ -51,6 +52,7 @@ def _no_title_model_calls(request, monkeypatch):
         raise RuntimeError("title model calls are disabled in tests")
 
     monkeypatch.setattr("archie_orchestrator.titles._complete", _blocked)
+    monkeypatch.setattr("archie_orchestrator.kiro_titles._run_docker", _blocked)
 
 
 @pytest.fixture

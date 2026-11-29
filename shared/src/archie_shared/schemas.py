@@ -126,8 +126,9 @@ class OrchestratorConfig(msgspec.Struct, forbid_unknown_fields=True):
 
     Attributes:
         profiles: Orchestrator addresses keyed by profile name.
-        title_model: Catalogue key of the model that writes session titles; null
-            turns titles off (sessions keep their ID unless renamed).
+        title_model: Catalogue key of the model that writes session titles, or ``kiro``
+            for Kiro on the ``light`` subagent tier's model (``agent.subagents.kiro.light``,
+            plan 099); null turns titles off (sessions keep their ID unless renamed).
     """
 
     profiles: dict[str, OrchestratorProfile] = msgspec.field(default_factory=dict)

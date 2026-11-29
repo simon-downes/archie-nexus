@@ -63,6 +63,11 @@ restarting it:
   named (see [Session titles](architecture.md#session-titles)); `null` turns titles off.
   Each title call reads it, with `global.region` for models whose catalogue entry has no
   region. If the file becomes invalid, titles keep using the last valid config.
+  `title_model: kiro` titles with Kiro instead, on the `light` tier's Kiro model
+  (`agent.subagents.kiro.light`, see [Subagent tiers](#subagent-tiers)). Each call runs
+  `kiro-cli` in a one-shot `archie:latest` container, so it needs the image (`archie build`)
+  and a Kiro key (`archie auth login kiro`, or `KIRO_API_KEY` in the orchestrator's
+  environment). See [kiro.md](kiro.md#session-titles).
 
 The file is parsed again only when its modification time, size or inode changes.
 
