@@ -162,6 +162,24 @@ async def test_download_attachment_rejects_declared_oversize_before_attachment_r
     assert calls.await_count == 1
 
 
+async def test_download_attachment_rejects_oversized_attachment_response(
+    monkeypatch, google_context_installed
+):
+    import base64
+
+    (google_context_installed / "downloads").mkdir()
+    calls = AsyncMock(
+        side_effect=[
+            _attachment_message(),
+            {"size": 10 * 1024 * 1024 + 1, "data": base64.urlsafe_b64encode(b"hello").decode()},
+        ]
+    )
+    monkeypatch.setattr(mail, "gmail_request", calls)
+    with pytest.raises(GoogleAttachmentError, match="10 MiB"):
+        await mail.download_attachment("m1", "a1", "downloads")
+    assert not (google_context_installed / "downloads" / "report.txt").exists()
+
+
 async def test_download_attachment_rejects_invalid_data_without_file(
     monkeypatch, google_context_installed
 ):
@@ -225,10 +243,27 @@ async def test_download_attachment_removes_partial_file_on_write_failure(
     )
     monkeypatch.setattr(mail, "gmail_request", calls)
 
-    def fail_open(*args, **kwargs):
-        raise OSError("injected write failure")
+    real_fdopen = mail.os.fdopen
 
-    monkeypatch.setattr(mail.os, "fdopen", fail_open)
+    class FailingHandle:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return self.handle.__exit__(*args)
+
+        def write(self, data):
+            self.handle.write(data[:1])
+            self.handle.flush()
+            raise OSError("injected write failure")
+
+    def fail_write(fd, *args, **kwargs):
+        return FailingHandle(real_fdopen(fd, *args, **kwargs))
+
+    monkeypatch.setattr(mail.os, "fdopen", fail_write)
     with pytest.raises(GoogleAttachmentError, match="could not be written"):
         await mail.download_attachment("m1", "a1", "downloads")
     assert not (directory / "report.txt").exists()

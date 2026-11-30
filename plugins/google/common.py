@@ -168,9 +168,29 @@ async def _google_get(
 ) -> httpx.Response:
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-            response = await client.request(
-                method, url, params=params, json=json, headers={"Authorization": f"Bearer {token}"}
-            )
+            request_kwargs = {
+                "params": params,
+                "json": json,
+                "headers": {"Authorization": f"Bearer {token}"},
+            }
+            if max_response_bytes is None:
+                response = await client.request(method, url, **request_kwargs)
+            else:
+                async with client.stream(method, url, **request_kwargs) as streamed:
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in streamed.aiter_bytes(chunk_size=64 * 1024):
+                        total += len(chunk)
+                        if total > max_response_bytes:
+                            raise GoogleTransportError("Google response exceeded the allowed size")
+                        chunks.append(chunk)
+                    response = httpx.Response(
+                        streamed.status_code,
+                        headers=streamed.headers,
+                        content=b"".join(chunks),
+                        request=streamed.request,
+                        extensions=streamed.extensions,
+                    )
     except httpx.TimeoutException as exc:
         raise GoogleTransportError(f"Google request timed out ({type(exc).__name__})") from exc
     except httpx.HTTPError as exc:

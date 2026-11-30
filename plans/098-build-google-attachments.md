@@ -148,10 +148,11 @@ tokens.
 
 The maximum decoded attachment is 10 MiB. The base64 JSON attachment response is capped at
 14 MiB before JSON parsing, which allows the base64 representation of a 10 MiB attachment plus
-its small JSON envelope. The normalized attachment list is capped at 50 entries. Attachment
-IDs are capped at 256 characters, filenames at 255, MIME types at 256, directory inputs at
-4096, and returned workspace-relative paths at 4096 characters. Destination creation is
-exclusive, so an existing file is never overwritten.
+its small JSON envelope. MIME traversal is capped at 1,000 nodes and 32 levels of nesting. The
+normalized attachment list is capped at 50 entries. Attachment IDs are capped at 256
+characters, filenames at 255, MIME types at 256, directory inputs at 4096, and returned
+workspace-relative paths at 4096 characters. Destination creation is exclusive, so an existing
+file is never overwritten.
 
 ## Milestones
 
@@ -180,7 +181,10 @@ exclusive, so an existing file is never overwritten.
 
 ## Deviations
 
-_None._
+- M1: Added a 1,000-node/32-level MIME traversal bound, checked the attachment endpoint's own
+  declared size, and streamed the bounded JSON response after code review. These changes keep
+  malformed or unexpectedly large provider input from bypassing the 10 MiB limit or consuming
+  unbounded traversal work; the public scope is unchanged.
 
 ## Risks
 

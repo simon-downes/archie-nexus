@@ -28,6 +28,8 @@ from .common import (
 )
 
 _MAX_ATTACHMENTS = 50
+_MAX_MIME_PARTS = 1000
+_MAX_MIME_DEPTH = 32
 _MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 _MAX_ATTACHMENT_RESPONSE_BYTES = 14 * 1024 * 1024
 _MAX_FILENAME = 255
@@ -163,10 +165,18 @@ def _attachment(part: Any) -> dict[str, Any] | None:
 def _attachments(payload: Any) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     seen: set[str] = set()
+    visited = 0
 
-    def visit(part: Any) -> None:
-        if len(result) >= _MAX_ATTACHMENTS or not isinstance(part, dict):
+    def visit(part: Any, depth: int) -> None:
+        nonlocal visited
+        if (
+            len(result) >= _MAX_ATTACHMENTS
+            or visited >= _MAX_MIME_PARTS
+            or depth > _MAX_MIME_DEPTH
+            or not isinstance(part, dict)
+        ):
             return
+        visited += 1
         item = _attachment(part)
         if item and item["attachment_id"] not in seen:
             result.append(item)
@@ -174,11 +184,11 @@ def _attachments(payload: Any) -> list[dict[str, Any]]:
         parts = part.get("parts")
         if isinstance(parts, list):
             for child in parts:
-                visit(child)
-                if len(result) >= _MAX_ATTACHMENTS:
+                visit(child, depth + 1)
+                if len(result) >= _MAX_ATTACHMENTS or visited >= _MAX_MIME_PARTS:
                     break
 
-    visit(payload)
+    visit(payload, 0)
     return result
 
 
@@ -329,6 +339,15 @@ def _write_attachment(workspace: Path, directory: str, filename: str, content: b
 def _decode_attachment(raw: Any, expected_size: int | None) -> bytes:
     if not isinstance(raw, dict) or not isinstance(raw.get("data"), str):
         raise GoogleTransportError("Google returned an invalid attachment")
+    response_size = raw.get("size")
+    if response_size is not None and (
+        isinstance(response_size, bool) or not isinstance(response_size, int) or response_size < 0
+    ):
+        raise GoogleTransportError("Google returned an invalid attachment size")
+    if response_size is not None and response_size > _MAX_ATTACHMENT_BYTES:
+        raise GoogleAttachmentError("Attachment exceeds 10 MiB")
+    if expected_size is not None and response_size is not None and response_size != expected_size:
+        raise GoogleTransportError("Google returned an attachment with the wrong size")
     encoded = raw["data"]
     try:
         content = base64.b64decode(
@@ -336,10 +355,12 @@ def _decode_attachment(raw: Any, expected_size: int | None) -> bytes:
         )
     except (binascii.Error, ValueError) as exc:
         raise GoogleTransportError("Google returned invalid attachment data") from exc
-    if expected_size is not None and len(content) != expected_size:
-        raise GoogleTransportError("Google returned an attachment with the wrong size")
     if len(content) > _MAX_ATTACHMENT_BYTES:
         raise GoogleAttachmentError("Attachment exceeds 10 MiB")
+    if expected_size is not None and len(content) != expected_size:
+        raise GoogleTransportError("Google returned an attachment with the wrong size")
+    if response_size is not None and len(content) != response_size:
+        raise GoogleTransportError("Google returned an attachment with the wrong size")
     return content
 
 
