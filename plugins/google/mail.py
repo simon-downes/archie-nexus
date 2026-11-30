@@ -103,26 +103,32 @@ def _header(payload: dict[str, Any], name: str) -> str | None:
 
 
 def _body(payload: Any) -> str | None:
-    if not isinstance(payload, dict):
-        return None
-    mime = payload.get("mimeType")
-    data = payload.get("body", {}).get("data") if isinstance(payload.get("body"), dict) else None
-    if isinstance(data, str) and (mime == "text/plain" or mime == "text/html"):
-        import base64
+    visited = 0
 
-        try:
-            return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode(
-                "utf-8", "replace"
-            )
-        except (ValueError, UnicodeError):
-            pass
-    parts = payload.get("parts", [])
-    if isinstance(parts, list):
-        for part in parts:
-            value = _body(part)
-            if value:
-                return value
-    return None
+    def find(part: Any, depth: int) -> str | None:
+        nonlocal visited
+        if visited >= _MAX_MIME_PARTS or depth > _MAX_MIME_DEPTH or not isinstance(part, dict):
+            return None
+        visited += 1
+        mime = part.get("mimeType")
+        body = part.get("body")
+        data = body.get("data") if isinstance(body, dict) else None
+        if isinstance(data, str) and (mime == "text/plain" or mime == "text/html"):
+            try:
+                return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4)).decode(
+                    "utf-8", "replace"
+                )
+            except (ValueError, UnicodeError):
+                pass
+        parts = part.get("parts", [])
+        if isinstance(parts, list):
+            for child in parts:
+                value = find(child, depth + 1)
+                if value:
+                    return value
+        return None
+
+    return find(payload, 0)
 
 
 def _safe_basename(value: Any) -> str | None:

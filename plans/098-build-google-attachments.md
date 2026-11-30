@@ -181,10 +181,11 @@ file is never overwritten.
 
 ## Deviations
 
-- M1: Added a 1,000-node/32-level MIME traversal bound, checked the attachment endpoint's own
-  declared size, and streamed the bounded JSON response after code review. These changes keep
-  malformed or unexpectedly large provider input from bypassing the 10 MiB limit or consuming
-  unbounded traversal work; the public scope is unchanged.
+- M1: Added a 1,000-node/32-level MIME traversal bound to both body and attachment
+  normalization, checked the attachment endpoint's own declared size, and streamed the bounded
+  JSON response after code review. These changes keep malformed or unexpectedly large provider
+  input from bypassing the 10 MiB limit or consuming unbounded traversal work; the public scope
+  is unchanged.
 
 ## Risks
 
