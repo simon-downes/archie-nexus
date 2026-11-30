@@ -210,7 +210,7 @@ skill documentation, tests, and typed attachment errors are included.
 Verified with 125 targeted/plugin-contract tests, full Ruff lint, and Google-plugin formatting.
 The whole suite was executed; its unrelated Kiro-credential failures are recorded under Risks.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/48
 CI: pending
 
 ## Follow-ups
