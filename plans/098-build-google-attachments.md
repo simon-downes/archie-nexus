@@ -46,8 +46,8 @@ policy gates, and HTTP helpers in `plugins/google/common.py`.
   - AC: a nested MIME fixture produces an `attachments` list containing only `attachment_id: str`, `filename: str | None`, `mime_type: str | None`, and `size: int | None` fields, capped at 50 entries.
 - MUST provide `mail.download_attachment(message_id, attachment_id, directory, filename=None)` as an exec tool under the existing `mail` namespace.
   - AC: the plugin tool registry contains `mail.download_attachment`, and a successful call returns `message_id: str`, `attachment_id: str`, `path: str`, `filename: str`, `mime_type: str | None`, `size: int`, and `provenance: "google.gmail"`.
-- MUST validate IDs, the required directory, and the optional basename before policy or provider access.
-  - AC: invalid inputs raise `GoogleValidationError` and the mocked Gmail client has zero calls.
+- MUST validate IDs, the required directory string, and the optional explicit basename before policy or provider access.
+  - AC: invalid types, empty/control-containing IDs or directory, and explicit basenames that are empty, contain `/` or `\\`, equal `.` or `..`, contain controls, or exceed 255 characters raise `GoogleValidationError` and the mocked Gmail client has zero calls.
 - MUST require Google read policy and an active workspace before downloading.
   - AC: policy denial and a missing workspace raise `GoogleAuthorizationError` and `GoogleAttachmentError` respectively, without creating a file.
 - MUST verify the requested attachment belongs to the requested message, reject missing or oversized attachments, fetch bytes through the Gmail attachment endpoint, and decode URL-safe base64.
@@ -71,7 +71,7 @@ the tool will return the workspace-relative path and normalized metadata.
 ### Code structure
 
 - `plugins/google/common.py`: add `GoogleAttachmentError` for workspace and destination
-  failures.
+  failures, and an optional response-content bound used by the attachment JSON request.
 - `plugins/google/mail.py`: attachment normalization, Gmail attachment request, workspace-safe
   destination validation/writing, and the new `mail.download_attachment` tool.
 - `plugins/google/tests/test_google_mail.py`: public-boundary tests for metadata, validation,
@@ -92,6 +92,12 @@ exactly these fields: `attachment_id` is a non-empty string of at most 256 chara
 provided an unsafe name; `mime_type` is a cleaned string of at most 256 characters or `None`;
 `size` is a non-negative integer or `None` when Gmail provides no valid size. Parts without a
 valid attachment ID are omitted, and attachment bytes are never included.
+
+A safe basename is a trimmed, non-empty string of at most 255 characters containing no `/`,
+`\\`, control character, or path component equal to `.` or `..`; Unicode and internal
+whitespace are allowed. Explicit basenames failing this predicate raise `GoogleValidationError`.
+An unsafe or absent provider filename becomes `None` in metadata and causes
+`GoogleAttachmentError` when no explicit filename is supplied.
 
 A successful download returns exactly:
 
@@ -127,28 +133,33 @@ that `size` is a required non-negative integer.
 
 ### Error handling
 
-`GoogleValidationError` handles invalid public arguments. `GoogleAuthorizationError` handles a
-read-policy denial. `GoogleNotFoundError` handles a message attachment ID absent from the
-message. `GoogleTransportError` handles malformed provider attachment JSON, invalid base64,
-and provider/network failures. The new `GoogleAttachmentError` handles missing workspace,
-unsafe or missing destination directories, unsafe filenames, destination collisions, size
-limits, and local write failures. All local-write failures close descriptors and unlink a
-partially written destination; no error includes attachment bytes, raw payloads, or tokens.
+`GoogleValidationError` handles invalid public arguments, including explicit filename syntax.
+`GoogleAuthorizationError` handles a read-policy denial. `GoogleNotFoundError` handles a
+message attachment ID absent from the message. `GoogleTransportError` handles malformed
+provider attachment JSON, invalid base64, response content over 14 MiB, and provider/network
+failures. The new `GoogleAttachmentError` handles missing workspace, a directory that is
+outside the workspace, missing or symlinked destination directories, an unsafe provider
+filename when no explicit basename was supplied, destination collisions, decoded or declared
+size over 10 MiB, and local write failures. All local-write failures close descriptors and
+unlink a partially written destination; no error includes attachment bytes, raw payloads, or
+tokens.
 
 ### Non-functional
 
-The maximum decoded attachment is 10 MiB. The normalized attachment list is capped at 50
-entries. Attachment IDs are capped at 256 characters, filenames at 255, MIME types at 256,
-directory inputs at 4096, and returned workspace-relative paths at 4096 characters. Destination
-creation is exclusive, so an existing file is never overwritten.
+The maximum decoded attachment is 10 MiB. The base64 JSON attachment response is capped at
+14 MiB before JSON parsing, which allows the base64 representation of a 10 MiB attachment plus
+its small JSON envelope. The normalized attachment list is capped at 50 entries. Attachment
+IDs are capped at 256 characters, filenames at 255, MIME types at 256, directory inputs at
+4096, and returned workspace-relative paths at 4096 characters. Destination creation is
+exclusive, so an existing file is never overwritten.
 
 ## Milestones
 
 ### [ ] M1 — Download a verified Gmail attachment into the workspace
 
-- **Approach:** Extend `plugins/google/mail.py` at the existing `gmail_request` and
-  `_message` boundaries, add `GoogleAttachmentError` beside the other Google error classes,
-  and use the no-follow/exclusive workspace writer pattern from
+- **Approach:** Extend `plugins/google/mail.py` at the existing `gmail_request` and `_message`
+  boundaries, add `GoogleAttachmentError` and the bounded JSON response option beside the
+  other shared Google helpers, and use the no-follow/exclusive workspace writer pattern from
   `plugins/jira/attachments.py`. Keep the public result and attachment projection exactly as
   specified in the Data model. Add focused tests at the public `mail.read` and
   `mail.download_attachment` boundaries, then update the Google README and skill to match the
@@ -159,7 +170,7 @@ creation is exclusive, so an existing file is never overwritten.
   absent or unsafe provider filenames require an explicit safe basename; missing/invalid
   directory fails closed; outside-workspace and symlink paths are rejected; declared or decoded
   sizes above 10 MiB leave no file; existing destinations are not overwritten; provider,
-  decode, and write failures leave no partial destination.
+  response-size, decode, and write failures leave no partial destination.
 - **Deliverable:** A model can inspect attachment metadata from `mail.read`, choose an ID, and
   download the attachment to a specified workspace directory with an optional filename.
 - **Verify:** `scripts/dev test tests/test_plugin_layout.py plugins/google` passes with the new
@@ -179,7 +190,7 @@ _None._
 
 ## Review
 
-- Plan review: 1 pass; fixed the filename fallback, schemas, error mapping, bounds, and plugin-layout verification findings.
+- Plan review: 2 passes; fixed the approach wording, filename fallback, schemas, error mapping, bounds, plugin-layout verification, error-class contradiction, basename predicate, and encoded-response bound findings.
 - Code review: pending
 - Merge risk: pending
 
