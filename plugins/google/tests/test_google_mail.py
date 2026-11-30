@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
-from archie_agent.exec.plugin import context, plugin_tools
+from archie_agent.exec.plugin import context, install_context, plugin_tools
 from archie_plugins.google import mail
 from archie_plugins.google.common import (
     GoogleAttachmentError,
@@ -12,6 +12,7 @@ from archie_plugins.google.common import (
     GoogleTransportError,
     GoogleValidationError,
 )
+from google_fakes import google_context
 
 
 def _warm_labels(labels):
@@ -148,6 +149,27 @@ async def test_download_attachment_validates_filename_before_provider(
     monkeypatch.setattr(mail, "gmail_request", calls)
     with pytest.raises(GoogleValidationError):
         await mail.download_attachment("m1", "a1", str(google_context_installed), "bad/name")
+    assert calls.await_count == 0
+
+
+async def test_download_attachment_requires_read_policy(
+    monkeypatch, policy, google_context_installed
+):
+    (google_context_installed / "downloads").mkdir()
+    calls = AsyncMock()
+    monkeypatch.setattr(mail, "gmail_request", calls)
+    policy({"google": {"read": {"enabled": False}}})
+    with pytest.raises(GoogleAuthorizationError):
+        await mail.download_attachment("m1", "a1", "downloads")
+    assert calls.await_count == 0
+
+
+async def test_download_attachment_requires_workspace(monkeypatch, google_context_installed):
+    install_context(google_context(google_context_installed, workspace=None))
+    calls = AsyncMock()
+    monkeypatch.setattr(mail, "gmail_request", calls)
+    with pytest.raises(GoogleAttachmentError):
+        await mail.download_attachment("m1", "a1", ".")
     assert calls.await_count == 0
 
 
