@@ -1,6 +1,6 @@
 # 098 — Google attachment downloads
 
-Status: planning
+Status: building
 Branch: build-it/098-google-attachments (base: main @ 2e8b9cf)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/098-google-attachments
 
