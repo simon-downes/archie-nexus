@@ -43,7 +43,7 @@ Codebase facts from discovery:
   using `_profile_url(profile)` (`http://host:port`). The TUI uses `HttpOrchestrator`
   (`cli/src/archie_cli/tui/client.py`, a fresh `httpx.AsyncClient` per call, plus `WSClient` in
   `cli/src/archie_cli/ws_client.py` for the stream).
-- 28 test files drive the module-level `app` without its lifespan, with base URLs such as
+- 31 test files drive the module-level `app` without its lifespan, with base URLs such as
   `http://test`, `testserver` and `http://10.0.0.2`. CLI tests patch `archie_cli.cli.httpx`.
 - `~/.nexus` is mounted read-write into containers, so a container can write `archie.db`. The user
   chose to keep the auth tables there; removing the mount is a separate roadmap step.
@@ -76,12 +76,12 @@ Codebase facts from discovery:
 | D9  | Resets and rate limiting | Out of scope | Building them now | User: edit the database directly for now | user |
 | D10 | CLI and TUI login | RFC 8628 device flow; approval is a logged-in page that sends the user through login first when needed | Password typed into the TUI; loopback redirect | User decision; works for remote orchestrators | user |
 | D11 | HTTPS | The orchestrator never terminates TLS. `archie serve` refuses a non-loopback bind unless the default profile's `public_url` is `https://`; clients refuse to send a token to a non-loopback `http://` URL | Built-in TLS; allowing remote http | Keeps local and remote on one code path | user |
-| D12 | Cookie attributes | `Secure; HttpOnly; SameSite=Lax; Path=/`, name `archie_login_<port>` (the default profile's port) | `SameSite=Strict`; the `__Host-` prefix; a fixed name | Lax lets links from other sites (Slack, the TUI's browser open) land logged in, and the Origin check blocks cross-site writes. A per-port name stops two orchestrators on one host overwriting each other's cookie, since cookies ignore ports. Browser handling of `__Host-` on `http://localhost` varies | self |
-| D13 | CSRF protection | Reject any HTTP request or WebSocket whose `Origin` is present and not allowed; reject unsafe methods (not GET/HEAD/OPTIONS) authenticated by cookie with no `Origin`; login, setup, logout and device POSTs require an allowed `Origin` | CSRF tokens in forms | Every current browser sends `Origin` on POST, so no token plumbing in forms | self |
-| D14 | Allowed Host and Origin values | `127.0.0.1`, `localhost` and `[::1]` with the default profile's port, the bind host when it's a specific address, and `public_url`'s origin | Starlette `TrustedHostMiddleware` alone | One function serves both checks; `TrustedHostMiddleware` has no Origin check | self |
+| D12 | Cookie attributes | `Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=<seconds until expires_at>`, name `archie_login_<port>` (the bound port) | `SameSite=Strict`; the `__Host-` prefix; a fixed name | Lax lets links from other sites (Slack, the TUI's browser open) land logged in, and the Origin check blocks cross-site writes. A per-port name stops two orchestrators on one host overwriting each other's cookie, since cookies ignore ports. Browser handling of `__Host-` on `http://localhost` varies | self |
+| D13 | CSRF protection | Reject any HTTP request or WebSocket whose `Origin` is present and not allowed; reject unsafe methods (not GET/HEAD/OPTIONS) authenticated by cookie with no `Origin`; the browser form POSTs (`/setup`, `/setup/enrol`, `/login`, `/login/enrol`, `/logout`, `/device`) require an allowed `Origin`. API calls from the CLI (`/api/device/*`, `/api/logout`) send no `Origin` and are checked only when one is present | CSRF tokens in forms | Every current browser sends `Origin` on POST, so no token plumbing in forms | self |
+| D14 | Allowed Host and Origin values | `127.0.0.1`, `localhost` and `[::1]` with the bound port, the bind host when it's a specific address, and `public_url`'s origin. A Host matches with or without the port when the port is the scheme default (80/443). Computed once from the default profile (host, port, `public_url`) when first needed and kept in `LoginState`; changing them needs a restart, as the bind already does | Starlette `TrustedHostMiddleware` alone; re-reading the live config per request | One function serves both checks; re-reading would reject every request (including the gateway's `Host: 127.0.0.1:<port>`) after an edit to the profile while the bind is unchanged | self |
 | D15 | Middleware shape | One pure ASGI middleware, `AccessMiddleware` in new `access.py`, for `http` and `websocket` scopes | `BaseHTTPMiddleware`; per-route decorators | `BaseHTTPMiddleware` skips WebSockets; per-route checks are easy to forget on new routes | self |
-| D16 | Public paths (no user needed) | `GET /health`, `/static/*`, `/api/agent/*` (own token), `GET /auth/callback/{provider}`, `/setup*`, `/login*`, `POST /api/device/code`, `POST /api/device/token` | Gating the OAuth callback | The provider redirect must work without the login cookie; the flow's one-time `state` already protects it | self |
-| D17 | Unauthenticated responses | No active admin: pages 303 to `/setup`, API 401 `{"error": "setup required"}`. Otherwise pages 303 to `/login?next=<path>`, API 401 `{"error": "login required"}`, WebSocket closed before accept (HTTP 403) | A login page served at every URL | Redirects keep URLs clean; APIs need machine-readable errors | self |
+| D16 | Public paths (no user needed), matched on `scope["path"]` | Exact: `/health`, `/setup`, `/setup/enrol`, `/login`, `/login/enrol`, `/api/device/code`, `/api/device/token`. Prefix: `/static/`, `/api/agent/`, `/auth/callback/`. Any path with a `.` or `..` segment gets 400 first (reuse `agent_gateway._has_dot_segment`) | Gating the OAuth callback; prefix wildcards like `/login*` | Gating the callback would send an expired user to `/login` and lose the `code`; the flow's one-time `state` already protects it. Exact paths leave nothing to interpretation | self |
+| D17 | Unauthenticated responses | No active admin: pages 303 to `/setup`, API 401 `{"error": "setup required"}`. Otherwise pages 303 to `/login?next=<path>`, API 401 `{"error": "login required"}`, WebSocket closed before accept (HTTP 403). htmx requests (`HX-Request`) get 401 with `HX-Redirect: /login?next=<HX-Current-URL path>`; `Accept: text/event-stream` gets 401. `/login` redirects to `/setup` while there is no active admin. When both a bearer header and a cookie are present, the bearer decides (an invalid bearer is 401 even with a valid cookie); a WebSocket may use either | A login page served at every URL | Redirects keep URLs clean; APIs need machine-readable errors | self |
 | D18 | Login form | One form: username, password and 6-digit code. A user with NULL `totp_secret` (set by hand to reset MFA) gets the enrolment step after a correct password | Separate password and code steps | One POST; enrolment is shared with setup | self |
 | D19 | TOTP parameters and replay | pyotp defaults (SHA-1, 6 digits, 30 s), ±1 step; a code's step must be later than the last accepted step for that user, kept in memory | Persisting the last step | Blocks replay without a schema column; a restart reopens at most a 90 s window | self |
 | D20 | Password rules | 12 to 1,024 characters, no composition rules | Complexity rules | NIST SP 800-63B; the upper bound caps argon2 input per request | self |
@@ -91,16 +91,20 @@ Codebase facts from discovery:
 | D24 | User code | 8 letters from `BCDFGHJKLMNPQRSTVWXZ`, shown as `XXXX-XXXX`, compared case-insensitively without the dash | Digits | RFC 8628 §6.1 recommendation | self |
 | D25 | External origin for printed and returned URLs | `public_url` when set, else the request's origin; at startup, `http://127.0.0.1:<port>` (or the specific bind host) | Always the request origin | Behind a front end the request origin may be `127.0.0.1` | self |
 | D26 | Short-lived state | Setup token, pending enrolments (10 min) and device grants (10 min) live in a `LoginState` on `app.state`, created lazily | Database tables | All short-lived; matches the OAuth flow store; tests that skip the lifespan keep working | self |
-| D27 | Setup token output | `print(..., file=sys.stderr)` from the lifespan when no active admin exists, and again when `/setup` is requested with no current token; never logged | Logging it | Logs go to `~/.nexus/logs`, which containers can read | self |
-| D28 | Session ownership | `sessions.owner_id TEXT` (store-only column, like `agent_token_hash`); `POST /api/sessions` sets it to the caller; creating the first admin sets it on rows where it's NULL | Adding it to `SessionDescriptor` | No API consumer needs it yet; avoids a wire-schema change | self |
-| D29 | Client base URL | The profile's `public_url` when set, else `http://host:port` | A new profile field | A remote profile is `{public_url: https://...}`; one URL per orchestrator | self |
+| D27 | Setup token output | `print(..., file=sys.stderr)` from the lifespan when no active admin exists, and again when `/setup` is requested with no current token; never logged. `CallbackAccessFilter` (`app.py`) is fixed to match on `record.getMessage()` (it checks `record.msg`, the format string, so it matches nothing today) and also drops `uvicorn.access` records for `/setup` | Logging it; the token only in a form field | Logs go to `~/.nexus/logs`, which containers can read; a clickable URL is easiest for the user | self |
+| D28 | Session ownership | `sessions.owner_id TEXT` (store-only column, like `agent_token_hash`); `POST /api/sessions` sets it to the caller; `UserStore.create_first_admin` sets it on rows where it's NULL in the same transaction | Adding it to `SessionDescriptor` | No API consumer needs it yet; avoids a wire-schema change | self |
+| D29 | Client base URL | The profile's `public_url` when set, else `http://host:port`. `ARCHIE_HOST` also accepts an `https://` URL (becomes a profile with that `public_url`); a non-loopback `host:port` value can no longer carry a token | A new profile field; leaving `ARCHIE_HOST` host:port only | A remote profile is `{public_url: https://...}`; one URL per orchestrator; without the URL form `ARCHIE_HOST` couldn't reach a remote orchestrator at all | self |
 | D30 | Client token store | `$XDG_CONFIG_HOME/archie/tokens.json` (default `~/.config/archie/tokens.json`), keyed by base URL, file 0600, directory 0700 | `~/.nexus`; `config.yaml` | `~/.nexus` and `~/.agents` are mounted into containers | self |
 | D31 | CLI commands | `archie login [PROFILE]`, `archie logout [PROFILE]`; the profile argument follows `archie ls` | `archie user login`; folding into `archie auth` | `archie auth` is plugin credentials | self |
-| D32 | TUI without a token | Run the device flow in the terminal before the TUI starts (print the URL and code, open the browser, poll) | Fail with "run archie login" | One step for the user | self |
-| D33 | 401 at the client | CLI: delete the stored token and exit with "Not logged in to <url>: run `archie login`". TUI: the same message through its existing error path | Silent re-login | Predictable; re-login is cheap | self |
-| D34 | Existing tests | An autouse fixture in `tests/conftest.py` patches `access.authenticate` to return a test admin and allows any Host/Origin, and patches the CLI's `auth_headers` to `{}`; auth tests opt out with `@pytest.mark.real_auth` | Logging in inside 28 test files | The suite tests behaviour behind auth; the bypass is a monkeypatch, so no production code path skips auth | self |
+| D32 | TUI without a token | `_run_tui` calls `login.ensure_login(base_url)`, which runs the device flow in the terminal before the TUI starts (print the URL and code, open the browser, poll) when no token is stored | Fail with "run archie login" | One step for the user | self |
+| D33 | 401 at the client | Delete the stored token, then: single-target CLI commands exit 1 with "Not logged in to <url>: run `archie login`"; `archie ls` across profiles prints that line for the profile and continues; the TUI raises `NotLoggedInError` (a subclass of `OrchestratorError`, raised before the generic 4xx mapping in `_check` and in `feed`), stops the feed loop and exits with the message | Silent re-login | Predictable; re-login is cheap; nothing in the TUI works without a token | self |
+| D34 | Existing tests | An autouse fixture `_login_bypass` in `tests/conftest.py` monkeypatches `access.resolve_user` (the one seam that covers both the setup gate and the token lookup) to return a test admin, `access.host_allowed` and `access.origin_allowed` to return True, and `archie_cli.login.auth_headers` to `{}` and `archie_cli.login.ensure_login` to a no-op. The middleware calls these as module globals and every CLI call site uses `login.<name>(...)` (`from archie_cli import login`), so the patches take effect. New auth test modules set `pytestmark = pytest.mark.real_auth`, which the fixture checks; existing files stay unmarked | Logging in inside 28 test files | The suite tests behaviour behind auth; the bypass is a monkeypatch, so no production code path skips auth | self |
 | D35 | Dependencies | `argon2-cffi>=25.1,<26`, `pyotp>=2.9,<3`, `segno>=1.6,<2` in `orchestrator/pyproject.toml`; exact versions in `uv.lock` | Exact `==` pins | Repository convention is ranges plus the lock | self |
 | D36 | User listing and revocation UI | Out of scope | Building it now | Not asked for; `label` is stored for it | self |
+| D37 | Template user context | Every page helper passes `user=access.current_user(request)` into its template context (`web.py` `_viewer_response`/`_render_viewer` callers, `brain_web._page`, `insights_web._page`, `sessions_page`, `auth_status_page`); both layouts read `user` | `request.state.user` in templates; a ContextVar | Brain pages render through `_render_viewer` in a worker thread with no `request` in the context | self |
+| D38 | Pending device grants | At most 100 pending grants; creating one more drops the oldest | Unbounded | `/api/device/code` is public; a cap bounds memory without rate-limiting anyone | self |
+| D39 | Setup race | `UserStore.create_first_admin` re-checks for an active admin inside `BEGIN IMMEDIATE` and fails if one exists; the handler answers 403 | Trusting the token alone | Two enrolments started from one token could otherwise both create an admin | self |
+| D40 | `public_url` with a path | `archie serve` refuses a `public_url` whose path isn't empty or `/` | Ignoring the path | Redirects (`/login`, `/setup`) and `Path=/` cookies are root-relative | self |
 
 ## Requirements
 
@@ -114,15 +118,19 @@ Data and setup
   calls with 401 `{"error": "setup required"}`, and print
   `Setup required: open <origin>/setup?token=<t>` to stderr once per generated token, never to a
   log.
-  - AC: test with no users: `GET /` → 303 `/setup`; `GET /api/sessions` → 401 setup required;
-    the lifespan prints the URL to stderr (capsys) and `caplog` contains no token.
+  - AC: test with no users: `GET /` → 303 `/setup`; `GET /login` → 303 `/setup`;
+    `GET /api/sessions` → 401 setup required; the lifespan prints the URL to stderr (capsys) and
+    `caplog` contains no token; `CallbackAccessFilter` drops a `uvicorn.access` record for
+    `GET /setup?token=...` and for `/auth/callback/...` (unit test on the filter with a record built
+    the way uvicorn builds it, `msg` format string plus `args`).
 - MUST complete setup only with the current setup token, a username of 1-64 characters from
   `[A-Za-z0-9._-]`, a password of 12-1,024 characters entered twice, and a correct TOTP code for the
   displayed secret; then create an `ACTIVE` `ADMIN`, set `owner_id` on sessions where it is NULL,
   invalidate the setup token, set the login cookie and 303 to `/`.
   - AC: wrong token → 403 and no user; short password or mismatch → 400 form error; wrong code →
     400 and no user; success → one user row with an argon2id hash (`$argon2id$`) and the secret,
-    sessions with NULL owner now owned, `Set-Cookie` present, the same setup token rejected after.
+    sessions with NULL owner now owned, `Set-Cookie` present, the same setup token rejected after;
+    two pending enrolments from one token: the second to finish gets 403 and no second admin.
 - MUST refuse `/setup` (403) once an active admin exists.
   - AC: test.
 
@@ -132,7 +140,8 @@ Login, cookies and logout
   `user_sessions` row with `expires_at` = now + `orchestrator.user_session_days`, set the cookie
   per D12, and 303 to `next` when it is a same-site path (starts with `/`, not `//` or `/\`), else
   `/`.
-  - AC: success sets `archie_login_7600=...` with `HttpOnly`, `Path=/`, `SameSite=lax`, `Secure`;
+  - AC: success sets `archie_login_7600=...` with `HttpOnly`, `Path=/`, `SameSite=lax`, `Secure`
+    and `Max-Age` of 30 days;
     a row exists whose `token_hash` is the SHA-256 of the cookie value; `next=//evil.example` →
     303 `/`.
 - MUST reject a wrong username, password or code, a `DISABLED` user, and a code whose step was
@@ -146,13 +155,16 @@ Login, cookies and logout
   API and WebSocket requests, only while the user is `ACTIVE` and `expires_at` is in the future;
   an expired row is deleted when it is presented.
   - AC: tests: valid cookie → 200 page; valid bearer → 200 `/api/sessions`; expired → 401 and the
-    row is gone; `DISABLED` user → 401; unknown token → 401.
+    row is gone; `DISABLED` user → 401; unknown token → 401; invalid bearer plus valid cookie →
+    401; `HX-Request` with no login → 401 with `HX-Redirect`; `Accept: text/event-stream` with no
+    login → 401.
 - MUST log out with `POST /logout` (browser: deletes the row, clears the cookie, 303 `/login`) and
   `POST /api/logout` (bearer: deletes the row, 204).
   - AC: tests: the token stops working after each.
 - MUST show the username and a logout button in both page layouts (`templates/base.html`,
   `templates/viewer/base.html`).
-  - AC: page tests find the username and a `form` posting to `/logout` on `/` and `/sessions`.
+  - AC: page tests find the username and a `form` posting to `/logout` on `/`, `/sessions`,
+    `/insights` and `/brain`.
 
 Host, Origin and HTTPS
 
@@ -160,19 +172,24 @@ Host, Origin and HTTPS
   - AC: `Host: evil.example` → 400 on `/health` and `/api/sessions`; `127.0.0.1:7600`,
     `localhost:7600` and the `public_url` host → not 400.
 - MUST reject HTTP requests and WebSockets with a present, disallowed `Origin` (403, or close
-  before accept), cookie-authenticated unsafe requests with no `Origin` (403), and login, setup,
-  logout and device POSTs without an allowed `Origin` (403).
+  before accept), cookie-authenticated unsafe requests with no `Origin` (403), and the browser form
+  POSTs listed in D13 without an allowed `Origin` (403), and any path with a dot segment (400).
   - AC: tests for each, including a WebSocket to `/api/sessions/{id}/stream` with
-    `Origin: https://evil.example` refused; a bearer POST with no `Origin` is accepted.
+    `Origin: https://evil.example` refused; a bearer POST with no `Origin` is accepted;
+    `POST /api/device/code` with no `Origin` is accepted; `POST /login` with no `Origin` → 403;
+    `Host: archie.example` matches `public_url: https://archie.example`.
 - MUST keep `/health`, `/static/*`, `/api/agent/*` and `/auth/callback/{provider}` reachable without
   a user, and keep `/api/agent/sync` working through the agent gateway.
-  - AC: `tests/test_agent_gateway.py` and `tests/test_agent_sync_api.py` pass with `real_auth`; a
-    test sends `/api/agent/sync` with no user and gets `agent_api`'s own answer (200 with a valid
-    agent token, 401 without).
+  - AC: new tests in `tests/test_access.py` (module marked `real_auth`): `GET /health`, a static
+    file and `/auth/callback/x` need no user; `POST /api/agent/sync` with no user and
+    `Host: 127.0.0.1:7600` gets `agent_api`'s own answer (401 without an agent token, 200 with a
+    valid one); existing `tests/test_agent_gateway.py` and `tests/test_agent_sync_api.py` stay
+    unmarked and pass.
 - MUST make `archie serve` exit with an error, before binding, when the default profile's host is
   not loopback (`127.0.0.0/8`, `::1`, `localhost`) and its `public_url` is not `https://`.
   - AC: serve tests: `host: 0.0.0.0` with no `public_url` → exit 1 with the message;
-    with `public_url: https://archie.example` → serves; `127.0.0.1` → serves.
+    with `public_url: https://archie.example` → serves; `127.0.0.1` → serves;
+    `public_url: https://archie.example/x` → exit 1 (D40).
 
 Device flow
 
@@ -211,12 +228,17 @@ CLI and TUI
 - MUST refuse to send a token to a non-loopback `http://` base URL, with a message naming
   `public_url`.
   - AC: test with a profile `host: 10.0.0.2` and no `public_url`.
-- MUST, on a 401 from the orchestrator, delete the stored token and exit (CLI) or report (TUI) with
-  ``Not logged in to <url>: run `archie login` ``; with no stored token, CLI commands exit with the
-  same message without calling the server.
-  - AC: tests.
+- MUST, on a 401 from the orchestrator, delete the stored token and act per D33 with the message
+  ``Not logged in to <url>: run `archie login` ``; with no stored token, CLI commands do the same
+  without calling the server.
+  - AC: tests: `archie ls <profile>` 401 → exit 1, token file entry removed; `archie ls` over two
+    profiles with one not logged in prints the message for it and the other's sessions;
+    `HttpOrchestrator.list` 401 → `NotLoggedInError`.
 - MUST run the device flow before the TUI starts when no token is stored for its base URL.
-  - AC: test of `_run_tui` with a fake login function: called once, then the app starts.
+  - AC: test of `_run_tui` with `real_auth` and a fake device login: called once, then the app
+    starts with the token in `HttpOrchestrator`'s headers.
+- MUST accept an `https://` URL in `ARCHIE_HOST` (D29).
+  - AC: `ARCHIE_HOST=https://archie.example archie ls` calls `https://archie.example/api/sessions`.
 
 Docs
 
@@ -250,21 +272,23 @@ CLI and TUI obtain the same kind of token through a logged-in browser.
 
 Orchestrator (`orchestrator/src/archie_orchestrator/`):
 
-- `store.py`: add `_migration_5` to `MIGRATIONS`; `SessionStore.insert(..., owner_id=None)` and
-  `set_null_owners(owner_id)` follow the `agent_token_hash` pattern (store-only column).
+- `store.py`: add `_migration_5` to `MIGRATIONS`; `SessionStore.insert(..., owner_id=None)`
+  follows the `agent_token_hash` pattern (store-only column).
   `SessionTracker.create(..., owner_id=None)` passes it through (`tracker.py`).
 - `users.py` (new): `User` (msgspec Struct), `UserStore(db)` with sync sqlite methods
-  (`has_active_admin`, `get_by_username`, `get`, `create_user` (owner backfill in the same
-  transaction for the first admin), `set_totp_secret`, `create_session(user_id, label, days) ->
+  (`has_active_admin`, `get_by_username`, `get`, `create_first_admin` (D39 re-check and the
+  `sessions.owner_id` backfill in one `BEGIN IMMEDIATE` transaction), `set_totp_secret`, `create_session(user_id, label, days) ->
   token`, `user_for_token(token) -> (User, user_session_id) | None`, `delete_session`,
   `delete_expired`); `hash_password`/`verify_password`; `new_totp_secret`,
   `totp_step(secret, code, now) -> int | None`. Opens connections with `store.connect`.
 - `login_state.py` (new): `LoginState` (setup token, pending enrolments, device grants, last
   accepted TOTP step per user, injectable clock) and `login_state(app)`, created lazily on
   `app.state` (pattern: `web.py` `_session_index`).
-- `access.py` (new): `allowed_hosts(config)`, `allowed_origins(config)`,
-  `external_origin(request)`, `cookie_name(config)`, `authenticate(token) -> User | None`
-  (module function, patched by tests), and `AccessMiddleware`.
+- `access.py` (new): `AccessPolicy` (allowed hosts and origins, cookie name, external origin;
+  built once from the default profile, D14), `host_allowed(policy, host)`,
+  `origin_allowed(policy, origin)`, `async resolve_user(scope, policy) -> User | None | SETUP`
+  (the setup gate plus token lookup, DB calls in `asyncio.to_thread`), `current_user(request)`,
+  and `AccessMiddleware`, which calls the three functions as module globals (D34).
 - `login_web.py` (new): page handlers for `/setup`, `/setup/enrol`, `/login`, `/login/enrol`,
   `/logout`, `/device`; exported `routes` appended inside `pages.routes`.
 - `device.py` (new): `/api/device/code`, `/api/device/token` and `/api/logout` handlers; `routes`
@@ -275,26 +299,34 @@ Orchestrator (`orchestrator/src/archie_orchestrator/`):
 - `api.py`: `sessions_post` passes `request.state.user.user_id` as `owner_id`.
 - Templates (new): `templates/login/{base,setup,enrol,login,device,done}.html`, no scripts, served
   with `VIEWER_CSP` (`web.py`). `templates/base.html` and `templates/viewer/base.html` show the
-  user and a logout form when `request.state.user` is set.
+  user and a logout form when `user` is in the context (D37).
 
 Shared: `shared/src/archie_shared/schemas.py` `OrchestratorConfig.user_session_days: int = 30`
 (validated ≥ 1).
+
+`app.py` `CallbackAccessFilter`: match on `record.getMessage()` and also drop `/setup` access
+records (D27).
 
 CLI (`cli/src/archie_cli/`):
 
 - `login.py` (new): `base_url(profile)`, the token store (`load_token`, `save_token`,
   `delete_token`), `auth_headers(base_url) -> dict` (raises `click.ClickException` when there is
   no token or the URL is insecure; patched by tests), `check_unauthorized(response, base_url)`,
-  `device_login(base_url, label, open_browser)`, and the `login`/`logout` click commands
-  registered in `cli.py` beside `auth`.
-- `cli.py`, `auth.py`: client calls use `login.base_url` instead of `_profile_url`; pass
-  `headers=auth_headers(url)`; call `check_unauthorized` on responses.
+  `device_login(base_url, label, open_browser)`, `ensure_login(base_url)` (patched by tests), and
+  the `login`/`logout` click commands registered in `cli.py` beside `auth`.
+- `cli.py`: client calls use `login.base_url(profile)` instead of `_profile_url`; pass
+  `headers=login.auth_headers(url)`; call `login.check_unauthorized` on responses;
+  `_parse_archie_host` accepts `https://` URLs (D29). `auth.py`: `_orchestrator_url()` returns
+  `login.base_url(default profile)` and the same headers and 401 handling apply to its six calls.
 - `tui/client.py`: `HttpOrchestrator(base_url, headers=None)` passes headers to every
   `AsyncClient` and to `WSClient.connect`; a 401 raises `NotLoggedInError` with the D33 message.
 - `ws_client.py`: `connect(url, headers=None)` passes `additional_headers`.
 
 Tests: `tests/conftest.py` autouse `_login_bypass` (D34) and the `real_auth` marker registered in
 the root `pyproject.toml` pytest config.
+
+Templates get the user per D37; follow `web.py` `_viewer_response` (sets `VIEWER_CSP`) for the
+login pages.
 
 ### Data model
 
@@ -344,12 +376,14 @@ accepted TOTP step per user.
 - Device: CLI `POST /api/device/code` → prints the URL → the user opens `/device?code=` (login
   first when needed) → Approve → `POST /device` → grant approved with a new token → the CLI's
   next poll returns it once.
-- Request: middleware → Host check → Origin check → public path? → no active admin? → token →
-  user, or 401/303.
+- Request: middleware → dot-segment check → Host check → Origin check → public path? →
+  `resolve_user` (no active admin? → bearer, else cookie → user) → user on `scope["state"]`, or
+  the D17 response.
 
 ### Error handling
 
-- Argon2 hashing and verification run in `asyncio.to_thread`.
+- Argon2 hashing and verification, and every `UserStore` call from async code, run in
+  `asyncio.to_thread` (`store.py` docstring rule).
 - A database error in `authenticate` propagates to Starlette's 500 handler: the request is
   refused, never let through.
 - Invalid config at request time: `config_source.latest()` keeps the last valid config.
@@ -371,19 +405,21 @@ accepted TOTP step per user.
 
 ## Milestones
 
-### [ ] M1 — Setup, login and logout in the browser behind the access middleware
+### [ ] M1 — Setup and login in the browser behind the access middleware
 
-- **Approach:** migration 5, `users.py`, `login_state.py`, `access.py` (token resolution and
-  public paths; Host/Origin in M2), `login_web.py` with setup, login, enrolment and logout, the
-  templates and layout changes, `owner_id` on `POST /api/sessions`, `user_session_days`, the
-  dependencies, and the conftest bypass so existing tests keep passing. Follow `web.py`
-  `_render_viewer` for templates and CSP, and `store.py` migrations 3-4 for the schema. ⚠️
-  `tests/test_orchestrator_routes.py` asserts the root route order; login routes go inside
-  `pages.routes`. ⚠️ Tests asserting `user_version == 4` move to 5.
+- **Approach:** migration 5, `users.py`, `login_state.py`, `access.py` (dot segments, public
+  paths, `resolve_user` and the D17 responses; Host/Origin checks arrive in M3 as permissive
+  stubs), `login_web.py` with setup, login and enrolment, the login templates, the
+  `CallbackAccessFilter` fix, `user_session_days`, the dependencies, and the `_login_bypass`
+  fixture so existing tests keep passing. Follow `web.py` `_viewer_response` for templates and
+  CSP, `store.py` migrations 3-4 for the schema, and `auth.py` `AuthFlowStore` for in-memory
+  expiry. ⚠️ `tests/test_orchestrator_routes.py` asserts the root route order; login routes go
+  inside `pages.routes`. ⚠️ `tests/test_session_store.py` and
+  `tests/test_orchestrator_metrics.py:398` assert `user_version == 4`; they move to 5.
 - **Test seam:** HTTP through the ASGI app (`httpx.AsyncClient(transport=ASGITransport(app))`)
-  with `real_auth`; `UserStore` directly for the data model.
-- **Edge cases:** `next` open redirects; an expired pending enrolment; a second setup attempt; a
-  `DISABLED` user with a valid cookie; a replayed TOTP code.
+  in modules marked `real_auth`; `UserStore` directly for the data model.
+- **Edge cases:** `next` open redirects; an expired pending enrolment; a second setup attempt and
+  the setup race (D39); a `DISABLED` user with a valid cookie; a replayed TOTP code.
 - **Deliverable:** a fresh orchestrator prints a setup URL; the browser completes setup and lands
   logged in; pages and APIs require the cookie or bearer token.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider tests/test_users.py
@@ -391,16 +427,28 @@ accepted TOTP step per user.
   then the full suite passes.
 - **Outcome:**
 
-### [ ] M2 — Host and Origin checks and the HTTPS serve rule
+### [ ] M2 — Logout, the user in page layouts, and session ownership
 
-- **Approach:** allowed hosts and origins in `access.py` from `config_source.latest()` and the
-  default profile; the Host check before routing; Origin rules per D13 for HTTP and WebSocket.
-  The `archie serve` loopback/https check goes in `cli.py` before `_listener_probe`. Update
+- **Approach:** `POST /logout` in `login_web.py`; `POST /api/logout` in new `device.py`; D37 user
+  context in every page helper and both layouts; `owner_id` through `api.sessions_post` →
+  `SessionTracker.create` → `SessionStore.insert`.
+- **Test seam:** the ASGI app with `real_auth`; `SessionStore` for the row.
+- **Deliverable:** pages show who is logged in with a logout button; new sessions record their
+  owner.
+- **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider tests/test_login_web.py
+  tests/test_sessions_api.py` passes, then the full suite.
+- **Outcome:**
+
+### [ ] M3 — Host and Origin checks and the HTTPS serve rule
+
+- **Approach:** `AccessPolicy` from the default profile (D14), `host_allowed`/`origin_allowed`,
+  Origin rules per D13 for HTTP and WebSocket. The `archie serve` loopback/https and `public_url`
+  path checks (D11, D40) go in `cli.py` before `_listener_probe`. Update
   `tests/test_orchestrator_remote.py` and serve tests for the new rule.
 - **Test seam:** the ASGI app with `real_auth` (HTTP, and `TestClient` for WebSocket); `archie
   serve` via `CliRunner` with `uvicorn.Server` patched as `tests/test_orchestrator_cli.py` does.
-- **Edge cases:** an IPv6 `[::1]` Host; `public_url` with a path or trailing slash; a Host with no
-  port; gateway-forwarded `/api/agent/sync` (`Host: 127.0.0.1:7600`, no Origin).
+- **Edge cases:** an IPv6 `[::1]` Host; `public_url` with a trailing slash; a Host with no port for
+  an https `public_url`; gateway-forwarded `/api/agent/sync` (`Host: 127.0.0.1:7600`, no Origin).
 - **Deliverable:** cross-origin requests and foreign Hosts are refused; remote binds require
   https.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider tests/test_access.py
@@ -408,10 +456,10 @@ accepted TOTP step per user.
   passes, then the full suite.
 - **Outcome:**
 
-### [ ] M3 — Device flow endpoints and the approval page
+### [ ] M4 — Device flow endpoints and the approval page
 
-- **Approach:** `device.py` API handlers and `/api/logout`; `/device` GET/POST in
-  `login_web.py`; grants in `LoginState`. Follow `auth.py` `AuthFlowStore` for in-memory expiry.
+- **Approach:** `/api/device/code` and `/api/device/token` in `device.py`; `/device` GET/POST in
+  `login_web.py`; grants in `LoginState` with the D38 cap.
 - **Test seam:** the ASGI app with `real_auth`; time injected through `LoginState`'s clock.
 - **Edge cases:** polling too fast; approval after expiry; double approval; a user code typed in
   lower case or without the dash.
@@ -420,29 +468,29 @@ accepted TOTP step per user.
   tests/test_device_flow.py` passes, then the full suite.
 - **Outcome:**
 
-### [ ] M4 — CLI and TUI log in and send the token
+### [ ] M5 — CLI and TUI log in and send the token
 
 - **Approach:** `cli/src/archie_cli/login.py`; `archie login`/`logout`; headers and 401 handling
-  at every call site in `cli.py` and `auth.py`; `HttpOrchestrator` and `WSClient` headers; the
-  device flow before the TUI; base URL per D29. Update CLI tests whose URLs change because of D29.
+  at every call site in `cli.py` and `auth.py`; `HttpOrchestrator` and `WSClient` headers and
+  `NotLoggedInError`; `ensure_login` before the TUI; base URL and `ARCHIE_HOST` per D29. Update CLI
+  tests whose URLs change because of D29.
 - **Test seam:** `CliRunner` for commands, with `httpx.MockTransport` or patched `httpx`;
-  `HttpOrchestrator` with `MockTransport`; `_run_tui` with a fake login function.
-- **Edge cases:** a missing, unreadable or corrupt token file (no token); `ARCHIE_HOST` profiles;
-  `archie ls` across profiles where one isn't logged in (print the message for that profile and
-  continue).
+  `HttpOrchestrator` with `MockTransport`; `_run_tui` with a fake device login.
+- **Edge cases:** a missing, unreadable or corrupt token file (no token); `archie ls` across
+  profiles where one isn't logged in (D33).
 - **Deliverable:** `archie login`, then `archie ls` and the TUI work against an authenticated
   orchestrator.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider tests/test_cli_login.py
   tests/test_tui_app.py tests/test_cli_profiles.py` passes, then the full suite.
 - **Outcome:**
 
-### [ ] M5 — Documentation
+### [ ] M6 — Documentation
 
 - **Approach:** new `docs/login.md` (model, routes, setup, device flow, HTTPS deployment with a
   front end, cookie rules, limits); update `docs/architecture.md` route tables and security
   sections, `docs/auth-credentials.md` security model, `docs/config.md` (`user_session_days`,
-  the client base URL), `docs/session-protocol-walkthrough.md` transport trust boundary,
-  `README.md` quick start (setup step, `archie login`), and module docstrings.
+  the client base URL, `ARCHIE_HOST` URLs), `docs/session-protocol-walkthrough.md` transport trust
+  boundary, `README.md` quick start (setup step, `archie login`), and module docstrings.
 - **Test seam:** none (docs).
 - **Deliverable:** the docs match the code.
 - **Verify:** `rg -n "no client authentication|no client-to-orchestrator authentication|Localhost-only, no auth" docs orchestrator/src README.md`
@@ -463,6 +511,18 @@ accepted TOTP step per user.
   stay free of side effects (true today).
 
 ## Review
+
+- Plan review: 1 pass (deep reviewer). Fixed: the test bypass seam (D34: one `resolve_user`
+  seam after the setup gate, `host_allowed`/`origin_allowed`, `ensure_login`, module-global call
+  style); exact Origin-required paths so CLI calls aren't blocked (D13); the setup token leaking
+  through the uvicorn access log (D27, `CallbackAccessFilter` fix); cookie `Max-Age` (D12);
+  snapshotting the bound host and port (D14); the OAuth callback reason (D16); exact public paths
+  and dot segments (D16); htmx, SSE, bearer-vs-cookie and `/login`-before-setup responses (D17);
+  `ARCHIE_HOST` URLs (D29); `ensure_login` (D32); D33 per-command 401 behaviour and
+  `NotLoggedInError`; brain pages' user context (D37); the pending-grant cap (D38); the setup race
+  (D39); `public_url` paths (D40); `auth.py` `_orchestrator_url`; `_viewer_response`; threaded DB
+  calls; one owner for the backfill; M1 split into M1/M2; the `real_auth` AC scope; the metrics
+  `user_version` test. Rejected: none.
 
 ## Outcome
 
