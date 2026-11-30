@@ -211,7 +211,7 @@ Verified with 125 targeted/plugin-contract tests, full Ruff lint, and Google-plu
 The whole suite was executed; its unrelated Kiro-credential failures are recorded under Risks.
 
 PR: https://github.com/simon-downes/archie-nexus/pull/48
-CI: pending
+CI: none
 
 ## Follow-ups
 
