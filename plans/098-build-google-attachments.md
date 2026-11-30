@@ -155,7 +155,7 @@ exclusive, so an existing file is never overwritten.
 
 ## Milestones
 
-### [ ] M1 — Download a verified Gmail attachment into the workspace
+### [x] M1 — Download a verified Gmail attachment into the workspace
 
 - **Approach:** Extend `plugins/google/mail.py` at the existing `gmail_request` and `_message`
   boundaries, add `GoogleAttachmentError` and the bounded JSON response option beside the
@@ -176,7 +176,7 @@ exclusive, so an existing file is never overwritten.
 - **Verify:** `scripts/dev test tests/test_plugin_layout.py plugins/google` passes with the new
   attachment cases, then `scripts/dev ruff check plugins/google` and
   `scripts/dev ruff format --check plugins/google` both pass.
-- **Outcome:** Pending.
+- **Outcome:** Added bounded nested Gmail attachment metadata to `mail.read`, implemented `mail.download_attachment` with message ownership checks, 10 MiB and 14 MiB decoded/encoded response bounds, URL-safe base64 decoding, workspace confinement, no-follow directory traversal, exclusive writes, and cleanup. Updated README and skill. Verify passed: `scripts/dev test tests/test_plugin_layout.py plugins/google` (120 passed), `scripts/dev ruff check plugins/google`, and `scripts/dev ruff format --check plugins/google`.
 
 ## Deviations
 

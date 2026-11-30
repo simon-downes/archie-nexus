@@ -10,7 +10,7 @@ cross-service search. It calls the Gmail, Calendar v3, Drive v3 and Meet v2 REST
 Five namespaces, all documented for the model in `skills/google/SKILL.md`:
 
 - `google`: `google.search` (metadata-only search across mail, calendar and drive).
-- `mail`: read `mail.search`, `mail.read`, `mail.list_labels`; write `mail.label`,
+- `mail`: read `mail.search`, `mail.read`, `mail.list_labels`, `mail.download_attachment`; write `mail.label`,
   `mail.archive`, `mail.unarchive`, `mail.mark_read`, `mail.mark_unread`, `mail.star`,
   `mail.unstar`.
 - `calendar`: read `calendar.today`, `calendar.upcoming`, `calendar.event`,
@@ -71,7 +71,10 @@ Label cache: `mail.label` resolves USER label names to IDs through `mail.list_la
 cached in the plugin cache under `google.labels` for 24 h (default `cache.max_bytes`, 256 KiB).
 A warm cache lets `mail.label` run with reads disabled; a miss or malformed entry needs read
 policy. System labels (INBOX, UNREAD, STARRED) can only be changed through the dedicated
-functions. Mail mutations take 1-500 message IDs per call. No startup hook.
+functions. Mail mutations take 1-500 message IDs per call. `mail.download_attachment` writes
+one Gmail attachment under an existing active-workspace directory, using the provider filename
+or an explicitly supplied safe basename, and refuses files over 10 MiB or existing destinations.
+No startup hook.
 
 ## Tests
 

@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
+import os
+from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from archie_agent.exec.plugin import context, tool
 
 from .common import (
+    GoogleAttachmentError,
+    GoogleNotFoundError,
     GoogleTransportError,
     GoogleValidationError,
     bounded_limit,
@@ -19,6 +26,13 @@ from .common import (
     safe_id,
     text,
 )
+
+_MAX_ATTACHMENTS = 50
+_MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+_MAX_ATTACHMENT_RESPONSE_BYTES = 14 * 1024 * 1024
+_MAX_FILENAME = 255
+_MAX_DIRECTORY = 4096
+_MAX_PATH = 4096
 
 
 def _valid_cached_labels(value: Any) -> bool:
@@ -49,9 +63,16 @@ async def gmail_request(operation: str, payload: dict[str, Any], token: str) -> 
         return data.get("messages", [])
     if operation == "read":
         return await google_json(
-            f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{payload['id']}",
+            f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{quote(payload['id'], safe='')}",
             token,
             params={"format": "full"},
+        )
+    if operation == "attachment":
+        return await google_json(
+            f"https://gmail.googleapis.com/gmail/v1/users/me/messages/{quote(payload['message_id'], safe='')}"
+            f"/attachments/{quote(payload['attachment_id'], safe='')}",
+            token,
+            max_response_bytes=_MAX_ATTACHMENT_RESPONSE_BYTES,
         )
     if operation == "labels":
         data = await google_json("https://gmail.googleapis.com/gmail/v1/users/me/labels", token)
@@ -102,6 +123,75 @@ def _body(payload: Any) -> str | None:
     return None
 
 
+def _safe_basename(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if (
+        not value
+        or len(value) > _MAX_FILENAME
+        or value in {".", ".."}
+        or "/" in value
+        or "\\" in value
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
+    ):
+        return None
+    return value
+
+
+def _attachment(part: Any) -> dict[str, Any] | None:
+    if not isinstance(part, dict):
+        return None
+    body = part.get("body")
+    if not isinstance(body, dict):
+        return None
+    try:
+        attachment_id = safe_id(body.get("attachmentId"), "attachment_id")
+    except GoogleValidationError:
+        return None
+    size = body.get("size")
+    if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+        size = None
+    return {
+        "attachment_id": attachment_id,
+        "filename": _safe_basename(part.get("filename")),
+        "mime_type": clean(part.get("mimeType"), 256),
+        "size": size,
+    }
+
+
+def _attachments(payload: Any) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def visit(part: Any) -> None:
+        if len(result) >= _MAX_ATTACHMENTS or not isinstance(part, dict):
+            return
+        item = _attachment(part)
+        if item and item["attachment_id"] not in seen:
+            result.append(item)
+            seen.add(item["attachment_id"])
+        parts = part.get("parts")
+        if isinstance(parts, list):
+            for child in parts:
+                visit(child)
+                if len(result) >= _MAX_ATTACHMENTS:
+                    break
+
+    visit(payload)
+    return result
+
+
+def _find_attachment(raw: Any, attachment_id: str) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    payload = raw.get("payload")
+    return next(
+        (item for item in _attachments(payload) if item["attachment_id"] == attachment_id),
+        None,
+    )
+
+
 def _message(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -120,6 +210,7 @@ def _message(raw: Any) -> dict[str, Any] | None:
         "snippet": clean(raw.get("snippet"), 1000),
         "label_ids": [x for x in raw.get("labelIds", []) if isinstance(x, str)][:100],
         "body": clean(raw.get("body"), None) or _body(payload),
+        "attachments": _attachments(payload),
     }
 
 
@@ -150,6 +241,154 @@ async def read(message_id: str) -> dict[str, Any]:
     if result is None:
         raise ValueError("Gmail message was not found")
     return result
+
+
+def _explicit_filename(value: Any) -> str:
+    if not isinstance(value, str):
+        raise GoogleValidationError("filename must be a string")
+    filename = text(value, "filename", maximum=_MAX_FILENAME)
+    if _safe_basename(filename) != filename:
+        raise GoogleValidationError("filename must be a safe basename")
+    return filename
+
+
+def _open_workspace_directory(workspace: Path, directory: str) -> tuple[int, Path]:
+    candidate = Path(directory)
+    if not candidate.is_absolute():
+        candidate = workspace / candidate
+    candidate = Path(os.path.normpath(str(candidate)))
+    try:
+        relative = candidate.relative_to(workspace)
+    except ValueError as exc:
+        raise GoogleAttachmentError("Attachment directory is not allowed") from exc
+    current: int | None = None
+    try:
+        current = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        for component in relative.parts:
+            next_fd = os.open(
+                component,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                dir_fd=current,
+            )
+            os.close(current)
+            current = next_fd
+        return current, relative
+    except (OSError, ValueError) as exc:
+        if current is not None:
+            try:
+                os.close(current)
+            except OSError:
+                pass
+        raise GoogleAttachmentError("Attachment directory is unavailable") from exc
+
+
+def _write_attachment(workspace: Path, directory: str, filename: str, content: bytes) -> str:
+    try:
+        directory_fd, relative = _open_workspace_directory(workspace, directory)
+    except GoogleAttachmentError:
+        raise
+    relative_path = (relative / filename).as_posix() if relative.parts else filename
+    if len(relative_path) > _MAX_PATH:
+        os.close(directory_fd)
+        raise GoogleAttachmentError("Attachment path is too long")
+    file_fd: int | None = None
+    try:
+        try:
+            file_fd = os.open(
+                filename,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o644,
+                dir_fd=directory_fd,
+            )
+        except FileExistsError as exc:
+            raise GoogleAttachmentError("Attachment destination already exists") from exc
+        with os.fdopen(file_fd, "wb") as handle:
+            file_fd = None
+            handle.write(content)
+    except GoogleAttachmentError:
+        raise
+    except (OSError, ValueError) as exc:
+        if file_fd is not None:
+            try:
+                os.close(file_fd)
+            except OSError:
+                pass
+        try:
+            os.unlink(filename, dir_fd=directory_fd)
+        except OSError:
+            pass
+        raise GoogleAttachmentError("Attachment file could not be written") from exc
+    finally:
+        try:
+            os.close(directory_fd)
+        except OSError:
+            pass
+    return relative_path
+
+
+def _decode_attachment(raw: Any, expected_size: int | None) -> bytes:
+    if not isinstance(raw, dict) or not isinstance(raw.get("data"), str):
+        raise GoogleTransportError("Google returned an invalid attachment")
+    encoded = raw["data"]
+    try:
+        content = base64.b64decode(
+            encoded + "=" * (-len(encoded) % 4), altchars=b"-_", validate=True
+        )
+    except (binascii.Error, ValueError) as exc:
+        raise GoogleTransportError("Google returned invalid attachment data") from exc
+    if expected_size is not None and len(content) != expected_size:
+        raise GoogleTransportError("Google returned an attachment with the wrong size")
+    if len(content) > _MAX_ATTACHMENT_BYTES:
+        raise GoogleAttachmentError("Attachment exceeds 10 MiB")
+    return content
+
+
+@tool(namespace="mail")
+async def download_attachment(
+    message_id: str,
+    attachment_id: str,
+    directory: str,
+    filename: str | None = None,
+) -> dict[str, Any]:
+    """Download one bounded Gmail attachment into an existing workspace directory."""
+    message_id = safe_id(message_id, "message_id")
+    attachment_id = safe_id(attachment_id, "attachment_id")
+    directory = text(directory, "directory", maximum=_MAX_DIRECTORY)
+    requested_filename = None if filename is None else _explicit_filename(filename)
+    require_read()
+    root = context().workspace
+    if root is None:
+        raise GoogleAttachmentError("Attachment directory is not allowed")
+    workspace = Path(root).resolve()
+    directory_fd, _ = _open_workspace_directory(workspace, directory)
+    os.close(directory_fd)
+    token = credential().access_token or ""
+    raw = await gmail_request("read", {"id": message_id}, token)
+    attachment = _find_attachment(raw, attachment_id)
+    if attachment is None:
+        raise GoogleNotFoundError("Gmail attachment was not found")
+    declared_size = attachment["size"]
+    if declared_size is not None and declared_size > _MAX_ATTACHMENT_BYTES:
+        raise GoogleAttachmentError("Attachment exceeds 10 MiB")
+    actual_filename = requested_filename or attachment["filename"]
+    if actual_filename is None:
+        raise GoogleAttachmentError("Attachment needs an explicit safe filename")
+    response = await gmail_request(
+        "attachment",
+        {"message_id": message_id, "attachment_id": attachment_id},
+        token,
+    )
+    content = _decode_attachment(response, declared_size)
+    path = _write_attachment(workspace, directory, actual_filename, content)
+    return {
+        "message_id": message_id,
+        "attachment_id": attachment_id,
+        "path": path,
+        "filename": actual_filename,
+        "mime_type": attachment["mime_type"],
+        "size": len(content),
+        "provenance": "google.gmail",
+    }
 
 
 async def _load_labels() -> list[dict[str, str]]:
@@ -291,6 +530,7 @@ async def unstar(message_ids: list[str]) -> dict[str, Any]:
 __all__ = [
     "search",
     "read",
+    "download_attachment",
     "list_labels",
     "label",
     "archive",

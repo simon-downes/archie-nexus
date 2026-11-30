@@ -1,11 +1,10 @@
 ---
 name: google
 description: >
-  Use for bounded Google Workspace discovery, Gmail reads and label/archive
-  operations, Calendar reads, Drive metadata/content reads, and Meet artifact
+  Use for bounded Google Workspace discovery, Gmail reads, attachment downloads and
+  label/archive operations, Calendar reads, Drive metadata/content reads, and Meet artifact
   references through the exec Google namespaces. Not for credentials, raw Google
-  API calls, arbitrary HTTP, unsupported mutations, recording downloads, or
-  participant exports.
+  API calls, arbitrary HTTP, unsupported mutations, recording downloads, or participant exports.
 ---
 
 # Google Workspace
@@ -41,7 +40,7 @@ description: >
 | Namespace | Public functions |
 |---|---|
 | `google` | `search` |
-| `mail` | `search`, `read`, `list_labels`, `label`, `archive`, `unarchive`, `mark_read`, `mark_unread`, `star`, `unstar` |
+| `mail` | `search`, `read`, `download_attachment`, `list_labels`, `label`, `archive`, `unarchive`, `mark_read`, `mark_unread`, `star`, `unstar` |
 | `calendar` | `today`, `upcoming`, `event`, `search` |
 | `drive` | `search`, `list`, `metadata`, `read` |
 | `meet` | `notes`, `transcript`, `recording` |
@@ -90,11 +89,23 @@ Fields may be `null` where the provider has no safe value. Discovery never retur
   "date": "2025-01-01T12:00:00Z",
   "snippet": "Bounded snippet or null",
   "body": "Bounded body or null",
-  "label_ids": ["INBOX", "UNREAD"]
+  "label_ids": ["INBOX", "UNREAD"],
+  "attachments": [
+    {
+      "attachment_id": "provider-attachment-id",
+      "filename": "report.pdf",
+      "mime_type": "application/pdf",
+      "size": 1234
+    }
+  ]
 }
 ```
 
-Do not assume attachments, complete headers, arbitrary MIME parts, or full unbounded message content are available.
+`attachments` is capped at 50 entries. Each entry has a provider attachment ID, a safe provider
+filename or `null`, a MIME type or `null`, and a non-negative byte size or `null`. It never
+contains attachment bytes or raw MIME parts.
+
+Do not assume complete headers, arbitrary MIME parts, or full unbounded message content are available.
 
 ### Calendar event
 
@@ -200,7 +211,19 @@ Searches Gmail messages.
 
 #### `mail.read(message_id)`
 
-Reads one message by a non-empty, control-free ID of at most 256 characters. The result is a bounded message projection.
+Reads one message by a non-empty, control-free ID of at most 256 characters. The result is a bounded message projection and includes normalized metadata for downloadable attachments; it never includes attachment bytes.
+
+#### `mail.download_attachment(message_id, attachment_id, directory, filename=None)`
+
+Downloads one Gmail attachment into the active workspace.
+
+- `message_id`: the message ID returned by `mail.search` or `mail.read`.
+- `attachment_id`: the `attachment_id` from that message's `attachments` list. The tool verifies that it belongs to the message before downloading.
+- `directory`: required existing directory, relative to the workspace or an absolute path beneath the workspace. The tool rejects paths outside the workspace and symlinked directories.
+- `filename`: optional safe basename of at most 255 characters. When omitted, the provider filename is used if it is safe; otherwise an explicit filename is required.
+- The attachment is capped at 10 MiB. Existing destination files are never overwritten.
+
+The result contains the workspace-relative `path`, actual `filename`, decoded `size`, nullable `mime_type`, message and attachment IDs, and `provenance: "google.gmail"`. It never returns attachment bytes.
 
 #### `mail.list_labels()`
 
@@ -397,7 +420,7 @@ async def main():
 The following are intentionally unavailable:
 
 - Raw Google HTTP, arbitrary Google API methods, arbitrary URLs, and credentials as arguments.
-- Gmail send, reply, forward, delete, attachment-byte access, label creation, and thread-ID substitution for message IDs.
+- Gmail send, reply, forward, delete, label creation, and thread-ID substitution for message IDs.
 - Calendar search, event creation, updates, deletion, attendee mutation, and other writes.
 - Drive mutations, binary downloads, executable/HTML retrieval, arbitrary content formats, and unrestricted file access.
 - Free-text Meet search, participant export, recording download, recording bytes, Meet mutation, and generic title-only artifact matching.
