@@ -1,6 +1,6 @@
 # 100 — User authentication for the orchestrator
 
-Status: planning
+Status: building
 Branch: build-it/100-user-auth (base: main @ 8acdacc)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/100-user-auth
 
@@ -98,7 +98,7 @@ Codebase facts from discovery:
 | D31 | CLI commands | `archie login [PROFILE]`, `archie logout [PROFILE]`; the profile argument follows `archie ls` | `archie user login`; folding into `archie auth` | `archie auth` is plugin credentials | self |
 | D32 | TUI without a token | `_run_tui` calls `login.ensure_login(base_url)`, which runs the device flow in the terminal before the TUI starts (print the URL and code, open the browser, poll) when no token is stored | Fail with "run archie login" | One step for the user | self |
 | D33 | 401 at the client | Delete the stored token, then: single-target CLI commands exit 1 with "Not logged in to <url>: run `archie login`"; `archie ls` across profiles prints that line for the profile and continues; the TUI raises `NotLoggedInError` (a subclass of `OrchestratorError`, raised before the generic 4xx mapping in `_check` and in `feed`), stops the feed loop and exits with the message | Silent re-login | Predictable; re-login is cheap; nothing in the TUI works without a token | self |
-| D34 | Existing tests | An autouse fixture `_login_bypass` in `tests/conftest.py` monkeypatches `access.resolve_user` (the one seam that covers both the setup gate and the token lookup) to return a test admin, `access.host_allowed` and `access.origin_allowed` to return True, and `archie_cli.login.auth_headers` to `{}` and `archie_cli.login.ensure_login` to a no-op. The middleware calls these as module globals and every CLI call site uses `login.<name>(...)` (`from archie_cli import login`), so the patches take effect. New auth test modules set `pytestmark = pytest.mark.real_auth`, which the fixture checks; existing files stay unmarked | Logging in inside 28 test files | The suite tests behaviour behind auth; the bypass is a monkeypatch, so no production code path skips auth | self |
+| D34 | Existing tests | An autouse fixture `_login_bypass` in `tests/conftest.py` monkeypatches `access.resolve_user` (the one seam that covers both the setup gate and the token lookup) to return a test admin, `access.host_allowed` and `access.origin_allowed` to return True, and `archie_cli.login.auth_headers` to `{}` and `archie_cli.login.ensure_login` to a no-op. The middleware calls these as module globals and every CLI call site uses `login.<name>(...)` (`from archie_cli import login`), so the patches take effect. New auth test modules set `pytestmark = pytest.mark.real_auth`, which the fixture checks; for those it instead resets `app.state.login_state = None` before and after each test, so no policy, setup token or grant leaks between tests; existing files stay unmarked | Logging in inside 31 test files | The suite tests behaviour behind auth; the bypass is a monkeypatch, so no production code path skips auth | self |
 | D35 | Dependencies | `argon2-cffi>=25.1,<26`, `pyotp>=2.9,<3`, `segno>=1.6,<2` in `orchestrator/pyproject.toml`; exact versions in `uv.lock` | Exact `==` pins | Repository convention is ranges plus the lock | self |
 | D36 | User listing and revocation UI | Out of scope | Building it now | Not asked for; `label` is stored for it | self |
 | D37 | Template user context | Every page helper passes `user=access.current_user(request)` into its template context (`web.py` `_viewer_response`/`_render_viewer` callers, `brain_web._page`, `insights_web._page`, `sessions_page`, `auth_status_page`); both layouts read `user` | `request.state.user` in templates; a ContextVar | Brain pages render through `_render_viewer` in a worker thread with no `request` in the context | self |
@@ -151,8 +151,8 @@ Login, cookies and logout
   session is created.
   - AC: test: no row after the password step; a correct enrolment code stores the secret and logs
     in.
-- MUST accept the token as the cookie on page and API requests and as `Authorization: Bearer` on
-  API and WebSocket requests, only while the user is `ACTIVE` and `expires_at` is in the future;
+- MUST accept the token as the cookie (page, API and WebSocket requests) or as
+  `Authorization: Bearer` (API and WebSocket requests), only while the user is `ACTIVE` and `expires_at` is in the future;
   an expired row is deleted when it is presented.
   - AC: tests: valid cookie → 200 page; valid bearer → 200 `/api/sessions`; expired → 401 and the
     row is gone; `DISABLED` user → 401; unknown token → 401; invalid bearer plus valid cookie →
@@ -281,11 +281,12 @@ Orchestrator (`orchestrator/src/archie_orchestrator/`):
   token`, `user_for_token(token) -> (User, user_session_id) | None`, `delete_session`,
   `delete_expired`); `hash_password`/`verify_password`; `new_totp_secret`,
   `totp_step(secret, code, now) -> int | None`. Opens connections with `store.connect`.
-- `login_state.py` (new): `LoginState` (setup token, pending enrolments, device grants, last
-  accepted TOTP step per user, injectable clock) and `login_state(app)`, created lazily on
+- `login_state.py` (new): `LoginState` (the `AccessPolicy`, built on first use by
+  `access.build_policy`; setup token, pending enrolments, device grants, last accepted TOTP step
+  per user, injectable clock) and `login_state(app)`, created lazily on
   `app.state` (pattern: `web.py` `_session_index`).
-- `access.py` (new): `AccessPolicy` (allowed hosts and origins, cookie name, external origin;
-  built once from the default profile, D14), `host_allowed(policy, host)`,
+- `access.py` (new): `AccessPolicy` and `build_policy(config)` (allowed hosts and origins, cookie
+  name, external origin; from the default profile, held by `LoginState`, D14), `host_allowed(policy, host)`,
   `origin_allowed(policy, origin)`, `async resolve_user(scope, policy) -> User | None | SETUP`
   (the setup gate plus token lookup, DB calls in `asyncio.to_thread`), `current_user(request)`,
   and `AccessMiddleware`, which calls the three functions as module globals (D34).
@@ -321,6 +322,9 @@ CLI (`cli/src/archie_cli/`):
 - `tui/client.py`: `HttpOrchestrator(base_url, headers=None)` passes headers to every
   `AsyncClient` and to `WSClient.connect`; a 401 raises `NotLoggedInError` with the D33 message.
 - `ws_client.py`: `connect(url, headers=None)` passes `additional_headers`.
+- `tui/app.py`: catch `NotLoggedInError` before `OrchestratorError` at the feed loop and fetch
+  sites (around lines 394, 742, 765, 788, 805) and exit the app with the D33 message; `cli.py`
+  prints it after the app returns.
 
 Tests: `tests/conftest.py` autouse `_login_bypass` (D34) and the `real_auth` marker registered in
 the root `pyproject.toml` pytest config.
@@ -384,7 +388,7 @@ accepted TOTP step per user.
 
 - Argon2 hashing and verification, and every `UserStore` call from async code, run in
   `asyncio.to_thread` (`store.py` docstring rule).
-- A database error in `authenticate` propagates to Starlette's 500 handler: the request is
+- A database error in `resolve_user` propagates to Starlette's 500 handler: the request is
   refused, never let through.
 - Invalid config at request time: `config_source.latest()` keeps the last valid config.
 - A device poll for an unknown device code → `invalid_grant`.
@@ -472,7 +476,7 @@ accepted TOTP step per user.
 
 - **Approach:** `cli/src/archie_cli/login.py`; `archie login`/`logout`; headers and 401 handling
   at every call site in `cli.py` and `auth.py`; `HttpOrchestrator` and `WSClient` headers and
-  `NotLoggedInError`; `ensure_login` before the TUI; base URL and `ARCHIE_HOST` per D29. Update CLI
+  `NotLoggedInError` (raised in `tui/client.py`, handled in `tui/app.py`); `ensure_login` before the TUI; base URL and `ARCHIE_HOST` per D29. Update CLI
   tests whose URLs change because of D29.
 - **Test seam:** `CliRunner` for commands, with `httpx.MockTransport` or patched `httpx`;
   `HttpOrchestrator` with `MockTransport`; `_run_tui` with a fake device login.
@@ -522,7 +526,9 @@ accepted TOTP step per user.
   `NotLoggedInError`; brain pages' user context (D37); the pending-grant cap (D38); the setup race
   (D39); `public_url` paths (D40); `auth.py` `_orchestrator_url`; `_viewer_response`; threaded DB
   calls; one owner for the backfill; M1 split into M1/M2; the `real_auth` AC scope; the metrics
-  `user_version` test. Rejected: none.
+  `user_version` test. Rejected: none. Second pass: fixed the TUI exit path (`tui/app.py`
+  handles `NotLoggedInError`), cookie auth on WebSockets made consistent, `AccessPolicy` owned by
+  `LoginState`, the `resolve_user` name, and `LoginState` reset for `real_auth` tests.
 
 ## Outcome
 
