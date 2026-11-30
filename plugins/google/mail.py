@@ -32,6 +32,7 @@ _MAX_MIME_PARTS = 1000
 _MAX_MIME_DEPTH = 32
 _MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 _MAX_ATTACHMENT_RESPONSE_BYTES = 14 * 1024 * 1024
+_MAX_PROVIDER_ATTACHMENT_ID = 4096
 _MAX_FILENAME = 255
 _MAX_DIRECTORY = 4096
 _MAX_PATH = 4096
@@ -147,29 +148,40 @@ def _safe_basename(value: Any) -> str | None:
     return value
 
 
-def _attachment(part: Any) -> dict[str, Any] | None:
+def _attachment(part: Any) -> tuple[dict[str, Any], str] | None:
+    """Return the public projection and the provider attachment ID for one MIME part.
+
+    The public ``attachment_id`` is the part's MIME ``partId``. Gmail's own
+    ``attachmentId`` is several hundred characters long and changes on every message
+    read, so it cannot identify an attachment between ``mail.read`` and
+    ``mail.download_attachment``; it is used only for the immediate download request.
+    """
     if not isinstance(part, dict):
         return None
     body = part.get("body")
     if not isinstance(body, dict):
         return None
     try:
-        attachment_id = safe_id(body.get("attachmentId"), "attachment_id")
+        provider_id = text(
+            body.get("attachmentId"), "attachment_id", maximum=_MAX_PROVIDER_ATTACHMENT_ID
+        )
+        part_id = safe_id(part.get("partId"), "attachment_id")
     except GoogleValidationError:
         return None
     size = body.get("size")
     if isinstance(size, bool) or not isinstance(size, int) or size < 0:
         size = None
-    return {
-        "attachment_id": attachment_id,
+    item = {
+        "attachment_id": part_id,
         "filename": _safe_basename(part.get("filename")),
         "mime_type": clean(part.get("mimeType"), 256),
         "size": size,
     }
+    return item, provider_id
 
 
-def _attachments(payload: Any) -> list[dict[str, Any]]:
-    result: list[dict[str, Any]] = []
+def _attachment_parts(payload: Any) -> list[tuple[dict[str, Any], str]]:
+    result: list[tuple[dict[str, Any], str]] = []
     seen: set[str] = set()
     visited = 0
 
@@ -183,10 +195,10 @@ def _attachments(payload: Any) -> list[dict[str, Any]]:
         ):
             return
         visited += 1
-        item = _attachment(part)
-        if item and item["attachment_id"] not in seen:
-            result.append(item)
-            seen.add(item["attachment_id"])
+        found = _attachment(part)
+        if found and found[0]["attachment_id"] not in seen:
+            result.append(found)
+            seen.add(found[0]["attachment_id"])
         parts = part.get("parts")
         if isinstance(parts, list):
             for child in parts:
@@ -198,12 +210,20 @@ def _attachments(payload: Any) -> list[dict[str, Any]]:
     return result
 
 
-def _find_attachment(raw: Any, attachment_id: str) -> dict[str, Any] | None:
+def _attachments(payload: Any) -> list[dict[str, Any]]:
+    return [item for item, _ in _attachment_parts(payload)]
+
+
+def _find_attachment(raw: Any, attachment_id: str) -> tuple[dict[str, Any], str] | None:
     if not isinstance(raw, dict):
         return None
     payload = raw.get("payload")
     return next(
-        (item for item in _attachments(payload) if item["attachment_id"] == attachment_id),
+        (
+            (item, provider_id)
+            for item, provider_id in _attachment_parts(payload)
+            if item["attachment_id"] == attachment_id
+        ),
         None,
     )
 
@@ -391,9 +411,10 @@ async def download_attachment(
     os.close(directory_fd)
     token = credential().access_token or ""
     raw = await gmail_request("read", {"id": message_id}, token)
-    attachment = _find_attachment(raw, attachment_id)
-    if attachment is None:
+    found = _find_attachment(raw, attachment_id)
+    if found is None:
         raise GoogleNotFoundError("Gmail attachment was not found")
+    attachment, provider_id = found
     declared_size = attachment["size"]
     if declared_size is not None and declared_size > _MAX_ATTACHMENT_BYTES:
         raise GoogleAttachmentError("Attachment exceeds 10 MiB")
@@ -402,7 +423,7 @@ async def download_attachment(
         raise GoogleAttachmentError("Attachment needs an explicit safe filename")
     response = await gmail_request(
         "attachment",
-        {"message_id": message_id, "attachment_id": attachment_id},
+        {"message_id": message_id, "attachment_id": provider_id},
         token,
     )
     content = _decode_attachment(response, declared_size)

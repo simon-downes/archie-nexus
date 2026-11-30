@@ -184,9 +184,14 @@ async def _google_get(
                         if total > max_response_bytes:
                             raise GoogleTransportError("Google response exceeded the allowed size")
                         chunks.append(chunk)
+                    # aiter_bytes() has already decoded any Content-Encoding. Drop the
+                    # encoding headers so httpx does not try to decompress the bytes again.
+                    headers = streamed.headers.copy()
+                    headers.pop("content-encoding", None)
+                    headers.pop("content-length", None)
                     response = httpx.Response(
                         streamed.status_code,
-                        headers=streamed.headers,
+                        headers=headers,
                         content=b"".join(chunks),
                         request=streamed.request,
                         extensions=streamed.extensions,
