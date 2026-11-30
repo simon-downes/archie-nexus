@@ -1,6 +1,6 @@
 # 098 — Google attachment downloads
 
-Status: reviewing
+Status: done
 Branch: build-it/098-google-attachments (base: main @ 2e8b9cf)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/098-google-attachments
 
@@ -189,19 +189,26 @@ file is never overwritten.
 
 ## Risks
 
-- The Gmail API may return attachment metadata shapes not represented by the current fixtures;
-  malformed parts will be omitted rather than exposed, and provider integration behavior is
-  not exercised without live Google credentials.
+- Live Google behavior is not verified because this sandbox has no Google OAuth credential; provider response handling is covered with mocked network seams.
+- The final full suite reports 5,751 passed, 17 failed, and 9 errors. The failures are in existing host-config, local API, question-tool, and WebSocket tests; their startup logs show `No Kiro API key`, and none exercise the changed Google plugin.
+- `scripts/dev ruff check .` passes. Full `scripts/dev ruff format --check .` reports only the pre-existing unrelated `persona/skills/python/assets/output.py` formatting drift.
 
 ## Review
 
 - Plan review: 2 passes; fixed the approach wording, filename fallback, schemas, error mapping, bounds, plugin-layout verification, error-class contradiction, basename predicate, and encoded-response bound findings.
-- Code review: pending
-- Merge risk: pending
+- Code review: `general` and `risk` roles, 2 rounds. Fixed endpoint/message size validation, decoded-size error classification, streaming response limits, MIME traversal bounds, partial-write coverage, malformed-envelope coverage, and the body-normalizer recursion path. No findings remain from the second-round blockers; the second-round ℹ️ coverage finding was also fixed.
+- Merge risk: Medium: a reachable provider or workspace-path failure can prevent a requested download, but read policy, workspace confinement, 10 MiB decoded/14 MiB streamed bounds, exclusive writes, and cleanup limit impact to the requested attachment.
 
 ## Outcome
 
-_To be completed._
+Implemented `mail.download_attachment(message_id, attachment_id, directory, filename=None)`.
+`mail.read` now returns bounded attachment metadata, and downloads verify message ownership,
+read policy, workspace confinement, provider sizes, base64 integrity, safe filenames, and
+exclusive destination writes before returning a workspace-relative result envelope. README,
+skill documentation, tests, and typed attachment errors are included.
+
+Verified with 125 targeted/plugin-contract tests, full Ruff lint, and Google-plugin formatting.
+The whole suite was executed; its unrelated Kiro-credential failures are recorded under Risks.
 
 PR: pending
 CI: pending
