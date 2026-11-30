@@ -44,6 +44,10 @@ class GoogleTransportError(GoogleError):
     pass
 
 
+class GoogleAttachmentError(GoogleError):
+    pass
+
+
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -160,12 +164,33 @@ async def _google_get(
     method: str = "GET",
     json: dict[str, Any] | None = None,
     timeout: float = 30,
+    max_response_bytes: int | None = None,
 ) -> httpx.Response:
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-            response = await client.request(
-                method, url, params=params, json=json, headers={"Authorization": f"Bearer {token}"}
-            )
+            request_kwargs = {
+                "params": params,
+                "json": json,
+                "headers": {"Authorization": f"Bearer {token}"},
+            }
+            if max_response_bytes is None:
+                response = await client.request(method, url, **request_kwargs)
+            else:
+                async with client.stream(method, url, **request_kwargs) as streamed:
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in streamed.aiter_bytes(chunk_size=64 * 1024):
+                        total += len(chunk)
+                        if total > max_response_bytes:
+                            raise GoogleTransportError("Google response exceeded the allowed size")
+                        chunks.append(chunk)
+                    response = httpx.Response(
+                        streamed.status_code,
+                        headers=streamed.headers,
+                        content=b"".join(chunks),
+                        request=streamed.request,
+                        extensions=streamed.extensions,
+                    )
     except httpx.TimeoutException as exc:
         raise GoogleTransportError(f"Google request timed out ({type(exc).__name__})") from exc
     except httpx.HTTPError as exc:
@@ -202,6 +227,8 @@ async def _google_get(
         detail = _provider_error_detail(response)
         suffix = f": {detail}" if detail else ""
         raise GoogleTransportError(f"Google request failed (HTTP {response.status_code}){suffix}")
+    if max_response_bytes is not None and len(response.content) > max_response_bytes:
+        raise GoogleTransportError("Google response exceeded the allowed size")
     return response
 
 
@@ -214,10 +241,17 @@ async def google_json(
     json: dict[str, Any] | None = None,
     timeout: float = 30,
     allow_empty: bool = False,
+    max_response_bytes: int | None = None,
 ) -> Any:
     """Fetch one bounded Google JSON response without exposing credentials."""
     response = await _google_get(
-        url, token, params=params, method=method, json=json, timeout=timeout
+        url,
+        token,
+        params=params,
+        method=method,
+        json=json,
+        timeout=timeout,
+        max_response_bytes=max_response_bytes,
     )
     if allow_empty and not response.content:
         return None
