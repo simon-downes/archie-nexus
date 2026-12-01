@@ -967,14 +967,24 @@ No question event is persisted.
 
 ### Transport trust boundary
 
-The built-in session routes use cleartext HTTP/WebSocket and have no authentication or authorization.
-A session ID identifies the route but is not an access-control credential. The default orchestrator
-profile binds to loopback, and the orchestrator-to-agent connection uses a localhost-mapped container
+The orchestrator's HTTP and WebSocket routes require a logged-in user. A browser sends the
+`archie_login_<port>` cookie; the CLI and TUI send `Authorization: Bearer <token>` from
+`archie login`. Without one, API calls get 401 and the session WebSocket is closed before it is
+accepted. The orchestrator also refuses requests whose `Host` or `Origin` isn't its own. A session
+ID identifies the route but is not an access-control credential; the login token is. See
+[User login](login.md).
+
+The orchestrator never terminates TLS. The default profile binds to loopback, and `archie serve`
+refuses a non-loopback bind unless the profile's `public_url` is an `https://` URL, so a remote
+orchestrator is reached through an HTTPS front end. Clients refuse to send a token to a
+non-loopback `http://` URL. The orchestrator-to-agent connection uses a localhost-mapped container
 port.
 
-If the orchestrator is exposed on a non-loopback interface, prompts, history, tool output, interrupt
-commands, and model changes require a trusted private network or external transport and access
-controls. Nexus does not add TLS or client authentication itself.
+The agent's own port (`/status`, `/events`, `/stream` on port 8080) has no authentication. Docker
+publishes it on host loopback only, and the orchestrator's session routes are the client-facing
+interface, but any local process can reach it directly. Agent-to-orchestrator traffic uses its own
+per-session agent token on `/api/agent/*`. Authenticating the orchestrator-to-agent direction is
+not part of user login.
 
 ## 16. Interruptions, errors, and rejections
 

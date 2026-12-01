@@ -509,7 +509,7 @@ accepted TOTP step per user.
   `tests/test_cli_login.py` (38, `real_auth`); full suite `6249 passed` (run by me after the
   last change); ruff clean.
 
-### [ ] M6 — Documentation
+### [x] M6 — Documentation
 
 - **Approach:** new `docs/login.md` (model, routes, setup, device flow, HTTPS deployment with a
   front end, cookie rules, limits); update `docs/architecture.md` route tables and security
@@ -520,7 +520,9 @@ accepted TOTP step per user.
 - **Deliverable:** the docs match the code.
 - **Verify:** `rg -n "no client authentication|no client-to-orchestrator authentication|Localhost-only, no auth" docs orchestrator/src README.md`
   returns nothing; `scripts/dev ruff check .` passes.
-- **Outcome:**
+- **Outcome:** new `docs/login.md`; `docs/architecture.md`, `docs/auth-credentials.md`,
+  `docs/config.md`, `docs/session-protocol-walkthrough.md` and `README.md` updated. The stale-claim
+  search returns nothing; ruff passes.
 
 ## Deviations
 

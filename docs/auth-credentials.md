@@ -1,6 +1,6 @@
 # Authentication and credentials
 
-This document describes how Archie Nexus authenticates providers, stores credentials, exposes auth APIs, and makes credentials available to agent containers.
+This document describes how Archie Nexus authenticates providers, stores credentials, exposes auth APIs, and makes credentials available to agent containers. It is about plugin and provider credentials. Logging a person in to the orchestrator (the setup flow, passwords and TOTP, `archie login`) is a separate system described in [User login](login.md); the `/api/auth/*` routes below need that login like every other orchestrator route.
 
 ## Overview
 
@@ -389,11 +389,13 @@ If no usable `aws` entry is stored, the helper exits 1 with a message naming `ar
 
 ## Security model
 
-The auth API follows the current trusted local deployment model:
+Credential routes sit behind the orchestrator's user login ([User login](login.md)):
 
-- There is no client-to-orchestrator authentication or authorization layer, except for `/api/agent/*`, which needs a live session's agent token (it identifies the session only and carries none of the user's authority).
-- The orchestrator API is intended for the trusted local host/network boundary.
-- Credential values are accepted over the local HTTP API and persisted in the shared store.
+- Every orchestrator route, including `/api/auth/*` and the `/auth` page, needs a logged-in user (cookie or bearer token), except the public paths listed in [User login](login.md#trust-model). `archie auth ...` sends the token stored by `archie login`, and `archie auth login` checks that login before it prompts for secrets. `/auth/callback/{provider}` is public so the provider's redirect survives an expired login; its one-time `state` protects it. `/api/agent/*` needs a live session's agent token instead (it identifies the session only and carries none of the user's authority).
+- Host and Origin checks refuse requests that don't name this orchestrator, and a non-loopback bind is served only behind HTTPS (see [HTTPS deployment](login.md#https-deployment)).
+- Credential values are accepted over the orchestrator's HTTP API and persisted in the shared store. Clients refuse to send them, or a login token, to a non-loopback `http://` URL.
+- A user logged in to the orchestrator can replace or delete any provider credential; there are no per-user credentials, and roles aren't enforced.
+- `~/.nexus`, which holds `credentials.yaml` and `archie.db`, is still mounted read-write into agent containers, so a container can write `user_sessions` rows (see [Known limits](login.md#known-limits)).
 - Static credential responses and OAuth flow responses are redacted.
 - OAuth state is unpredictable, short-lived, one-use, and kept in orchestrator memory.
 - Callback access-log records are suppressed so authorization query parameters are not written by the normal Uvicorn access logger.
