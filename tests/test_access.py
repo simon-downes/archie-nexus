@@ -133,12 +133,16 @@ def test_refused_hosts(host):
     assert not host_allowed(build_policy(_config()), host)
 
 
-def test_a_specific_bind_host_is_allowed_and_a_wildcard_adds_nothing():
-    specific = build_policy(_config(host="10.0.0.5"))
-    assert host_allowed(specific, "10.0.0.5:7600")
-    assert origin_allowed(specific, "http://10.0.0.5:7600")
-    ipv6 = build_policy(_config(host="fd00::5"))
-    assert host_allowed(ipv6, "[FD00::5]:7600")
+def test_only_a_loopback_bind_host_is_allowed_and_a_wildcard_adds_nothing():
+    loopback = build_policy(_config(host="127.0.0.2"))
+    assert host_allowed(loopback, "127.0.0.2:7600")
+    assert origin_allowed(loopback, "http://127.0.0.2:7600")
+    # A plain-http origin on any other address would carry the login form in cleartext.
+    for host, netloc in (("10.0.0.5", "10.0.0.5:7600"), ("fd00::5", "[fd00::5]:7600")):
+        remote = build_policy(_config(host=host, public_url="https://archie.example"))
+        assert not host_allowed(remote, netloc)
+        assert not origin_allowed(remote, f"http://{netloc}")
+        assert host_allowed(remote, "archie.example")
     for wildcard in ("0.0.0.0", "::"):
         policy = build_policy(_config(host=wildcard))
         assert not host_allowed(policy, "0.0.0.0:7600")
@@ -407,7 +411,7 @@ def test_a_websocket_with_an_allowed_origin_and_cookie_gets_past_the_middleware(
     # Past the middleware, the proxy closes with 4004: there is no such live session.
     with pytest.raises(WebSocketDisconnect) as closed:
         _stream(token, origin=BASE)
-    assert closed.value.code != 1008
+    assert closed.value.code == 4004
 
 
 # ---------------------------------------------------------------------------

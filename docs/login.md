@@ -195,8 +195,8 @@ Every orchestrator call from `cli.py`, `auth.py`, `HttpOrchestrator` and the Web
 
 The allowed values come from the default profile when the orchestrator first needs them and stay fixed until it restarts, as the bind does:
 
-- **Hosts:** `127.0.0.1`, `localhost` and `[::1]` with the bound port; the bind host with the port when it is a specific address; and the `public_url` host. A port that is the scheme's default (80 or 443) may be left out.
-- **Origins:** `http://` plus the same loopback names and bound port, the bind host, and the `public_url` origin.
+- **Hosts:** `127.0.0.1`, `localhost` and `[::1]` with the bound port; the bind host with the port when it is a specific loopback address (such as `127.0.0.2`); and the `public_url` host. A port that is the scheme's default (80 or 443) may be left out. A specific non-loopback bind address is not allowed, so a browser can't reach the login form over plain HTTP on the network; use the `public_url`.
+- **Origins:** `http://` plus the same loopback names and bound port, a loopback bind host, and the `public_url` origin.
 
 The checks, in order:
 

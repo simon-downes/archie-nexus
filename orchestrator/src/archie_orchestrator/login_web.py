@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from datetime import timedelta
 from urllib.parse import parse_qs
 
 from markupsafe import Markup
@@ -45,12 +44,12 @@ from archie_orchestrator.login_state import (
 )
 from archie_orchestrator.users import (
     SetupClosedError,
-    _stamp,
     hash_password,
     new_totp_secret,
     password_error,
     provisioning_uri,
     qr_svg,
+    session_expiry,
     totp_step,
     username_error,
     verify_password,
@@ -467,7 +466,7 @@ async def device_post(request: Request) -> Response:
         except BaseException:
             state.reopen_device_grant(grant)
             raise
-        state.issue_device_token(grant, token, _stamp(now + timedelta(days=days)))
+        state.issue_device_token(grant, token, session_expiry(now, days))
     return _page(request, "done.html", {"approved": approve, "label": grant.label})
 
 

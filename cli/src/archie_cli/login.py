@@ -13,7 +13,6 @@ Every orchestrator call site sends :func:`auth_headers` and passes the response 
 them (D34). Tokens are never printed or logged.
 """
 
-import ipaddress
 import json
 import os
 import socket
@@ -28,6 +27,7 @@ from urllib.parse import urlsplit
 import click
 import httpx
 from archie_shared.protocol import API_PREFIX
+from archie_shared.schemas import is_loopback_host
 
 DEVICE_TIMEOUT = 10.0
 """Seconds allowed for one device-flow or logout request."""
@@ -59,25 +59,6 @@ def base_url(profile) -> str:
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
     return f"http://{host}:{profile.port}"
-
-
-def is_loopback_host(host: str) -> bool:
-    """Whether a host is loopback: ``127.0.0.0/8``, ``::1`` or ``localhost``.
-
-    Wildcards (``0.0.0.0``, ``::``) and names other than ``localhost`` are not.
-    """
-    host = host.strip().lower()
-    if host == "localhost":
-        return True
-    if host.startswith("[") and host.endswith("]"):
-        host = host[1:-1]
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    if isinstance(address, ipaddress.IPv4Address):
-        return address in ipaddress.IPv4Network("127.0.0.0/8")
-    return address == ipaddress.IPv6Address("::1")
 
 
 def not_logged_in_message(url: str) -> str:

@@ -450,14 +450,6 @@ def _resolve_target(arg: str, config) -> tuple:
     return get_profile(config.orchestrator), arg
 
 
-def _is_loopback_host(host: str) -> bool:
-    """Whether a bind host is loopback: ``127.0.0.0/8``, ``::1`` or ``localhost``.
-
-    Wildcards (``0.0.0.0``, ``::``) and names other than ``localhost`` are not.
-    """
-    return login.is_loopback_host(host)
-
-
 def serve_config_error(host: str, public_url: str | None) -> str | None:
     """Why ``archie serve`` must refuse this profile, or None when it may serve.
 
@@ -479,7 +471,7 @@ def serve_config_error(host: str, public_url: str | None) -> str | None:
                 "of its origin. Set orchestrator.profiles.default.public_url to "
                 "https://<host> with no path."
             )
-    if _is_loopback_host(host):
+    if login.is_loopback_host(host):
         return None
     if parts is None or parts.scheme.lower() != "https" or not parts.netloc:
         return (

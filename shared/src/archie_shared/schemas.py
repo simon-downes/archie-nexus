@@ -6,6 +6,7 @@ optional; a missing or empty config file yields all defaults.
 Config file location: <ARCHIE_HOME_DIR>/config.yaml
 """
 
+import ipaddress
 from pathlib import Path
 from typing import Annotated
 
@@ -136,6 +137,25 @@ class OrchestratorConfig(msgspec.Struct, forbid_unknown_fields=True):
     profiles: dict[str, OrchestratorProfile] = msgspec.field(default_factory=dict)
     title_model: str | None = "bedrock-openai-gpt-5-6-luna"
     user_session_days: Annotated[int, msgspec.Meta(ge=1)] = 30
+
+
+def is_loopback_host(host: str) -> bool:
+    """Whether a host is loopback: ``127.0.0.0/8``, ``::1`` or ``localhost``.
+
+    Wildcards (``0.0.0.0``, ``::``) and names other than ``localhost`` are not.
+    """
+    host = host.strip().lower()
+    if host == "localhost":
+        return True
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv4Address):
+        return address in ipaddress.IPv4Network("127.0.0.0/8")
+    return address == ipaddress.IPv6Address("::1")
 
 
 def get_profile(config: OrchestratorConfig, name: str = "default") -> OrchestratorProfile:

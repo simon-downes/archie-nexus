@@ -34,7 +34,7 @@ from urllib.parse import urlencode, urlsplit
 
 import msgspec
 from archie_shared.protocol import API_PREFIX
-from archie_shared.schemas import NexusConfig, get_profile
+from archie_shared.schemas import NexusConfig, get_profile, is_loopback_host
 from starlette.datastructures import Headers
 from starlette.requests import Request, cookie_parser
 from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -197,7 +197,7 @@ def build_policy(config: NexusConfig) -> AccessPolicy:
     """The access policy for the default profile of ``config`` (D12, D14, D25).
 
     Allowed: ``127.0.0.1``, ``localhost`` and ``[::1]`` with the bound port, the bind host
-    when it is a specific address, and ``public_url``'s origin.
+    when it is a specific loopback address, and ``public_url``'s origin.
     """
     profile = get_profile(config.orchestrator)
     port = profile.port
@@ -205,7 +205,9 @@ def build_policy(config: NexusConfig) -> AccessPolicy:
     specific = host.lower() not in _WILDCARD_HOSTS
     local_host = _url_host(host) if specific else "127.0.0.1"
     entries = [("http", name, port) for name in LOOPBACK_HOSTS]
-    if specific:
+    # A specific bind host is allowed only when it is loopback: a plain-http origin on
+    # another address would let a login form cross the network in cleartext (D11).
+    if specific and is_loopback_host(host):
         entries.append(("http", _url_host(host.lower()), port))
     public = _parse_origin(profile.public_url, bare=False) if profile.public_url else None
     if public is not None:

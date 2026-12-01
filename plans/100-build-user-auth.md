@@ -79,7 +79,7 @@ Codebase facts from discovery:
 | D11 | HTTPS | The orchestrator never terminates TLS. `archie serve` refuses a non-loopback bind unless the default profile's `public_url` is `https://`; clients refuse to send a token to a non-loopback `http://` URL | Built-in TLS; allowing remote http | Keeps local and remote on one code path | user |
 | D12 | Cookie attributes | `Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=<seconds until expires_at>`, name `archie_login_<port>` (the bound port) | `SameSite=Strict`; the `__Host-` prefix; a fixed name | Lax lets links from other sites (Slack, the TUI's browser open) land logged in, and the Origin check blocks cross-site writes. A per-port name stops two orchestrators on one host overwriting each other's cookie, since cookies ignore ports. Browser handling of `__Host-` on `http://localhost` varies | self |
 | D13 | CSRF protection | Reject any HTTP request or WebSocket whose `Origin` is present and not allowed; reject unsafe methods (not GET/HEAD/OPTIONS) authenticated by cookie with no `Origin`; the browser form POSTs (`/setup`, `/setup/enrol`, `/login`, `/login/enrol`, `/logout`, `/device`) require an allowed `Origin`. API calls from the CLI (`/api/device/*`, `/api/logout`) send no `Origin` and are checked only when one is present | CSRF tokens in forms | Every current browser sends `Origin` on POST, so no token plumbing in forms | self |
-| D14 | Allowed Host and Origin values | `127.0.0.1`, `localhost` and `[::1]` with the bound port, the bind host when it's a specific address, and `public_url`'s origin. A Host matches with or without the port when the port is the scheme default (80/443). Computed once from the default profile (host, port, `public_url`) when first needed and kept in `LoginState`; changing them needs a restart, as the bind already does | Starlette `TrustedHostMiddleware` alone; re-reading the live config per request | One function serves both checks; re-reading would reject every request (including the gateway's `Host: 127.0.0.1:<port>`) after an edit to the profile while the bind is unchanged | self |
+| D14 | Allowed Host and Origin values | `127.0.0.1`, `localhost` and `[::1]` with the bound port, the bind host when it's a specific loopback address, and `public_url`'s origin (code review: a non-loopback bind host would allow a plaintext login form). A Host matches with or without the port when the port is the scheme default (80/443). Computed once from the default profile (host, port, `public_url`) when first needed and kept in `LoginState`; changing them needs a restart, as the bind already does | Starlette `TrustedHostMiddleware` alone; re-reading the live config per request | One function serves both checks; re-reading would reject every request (including the gateway's `Host: 127.0.0.1:<port>`) after an edit to the profile while the bind is unchanged | self |
 | D15 | Middleware shape | One pure ASGI middleware, `AccessMiddleware` in new `access.py`, for `http` and `websocket` scopes | `BaseHTTPMiddleware`; per-route decorators | `BaseHTTPMiddleware` skips WebSockets; per-route checks are easy to forget on new routes | self |
 | D16 | Public paths (no user needed), matched on `scope["path"]` | Exact: `/health`, `/setup`, `/setup/enrol`, `/login`, `/login/enrol`, `/api/device/code`, `/api/device/token`. Prefix: `/static/`, `/api/agent/`, `/auth/callback/`. Any path with a `.` or `..` segment gets 400 first (reuse `agent_gateway._has_dot_segment`) | Gating the OAuth callback; prefix wildcards like `/login*` | Gating the callback would send an expired user to `/login` and lose the `code`; the flow's one-time `state` already protects it. Exact paths leave nothing to interpretation | self |
 | D17 | Unauthenticated responses | No active admin: pages 303 to `/setup`, API 401 `{"error": "setup required"}`. Otherwise pages 303 to `/login?next=<path>`, API 401 `{"error": "login required"}`, WebSocket closed before accept (HTTP 403). htmx requests (`HX-Request`) get 401 with `HX-Redirect: /login?next=<HX-Current-URL path>`; `Accept: text/event-stream` gets 401. `/login` redirects to `/setup` while there is no active admin. When both a bearer header and a cookie are present, the bearer decides (an invalid bearer is 401 even with a valid cookie); a WebSocket may use either | A login page served at every URL | Redirects keep URLs clean; APIs need machine-readable errors | self |
@@ -547,6 +547,10 @@ accepted TOTP step per user.
   instead of running the device login (D32). `start` now calls `login.ensure_login` unless
   `--detach`; `ARCHIE_HOST` with a non-https scheme now gets a clear error instead of "port must
   be an integer". Two tests added in `tests/test_cli_login.py`.
+- Review: the login layout's referrer policy is `same-origin` (it was `no-referrer`, which
+  makes browsers send `Origin: null` and blocked every form POST); a specific bind host is
+  allowed only when it is loopback (D14); `is_loopback_host` moved to `archie_shared.schemas`
+  so the CLI and the orchestrator share one rule.
 
 ## Risks
 
@@ -574,6 +578,20 @@ accepted TOTP step per user.
   `user_version` test. Rejected: none. Second pass: fixed the TUI exit path (`tui/app.py`
   handles `NotLoggedInError`), cookie auth on WebSockets made consistent, `AccessPolicy` owned by
   `LoginState`, the `resolve_user` name, and `LoginState` reset for `real_auth` tests.
+
+- Code review: `general` and `risk` (the diff touches auth, secrets, external input and
+  public CLI/config interfaces), one round. Fixed: ❌ `no-referrer` on the login layout made
+  browsers send `Origin: null`, so every setup, login and device form POST got 403 (the
+  reviewer reproduced it in headless Chromium; tests set `Origin` by hand) — now `same-origin`
+  with a test; ⚠️ a specific non-loopback bind host was an allowed plain-http Host/Origin,
+  so the login form could cross the LAN in cleartext — now only loopback bind hosts are
+  allowed, with a test; ℹ️ the device token `expires_at` was recomputed from private
+  `users._stamp` — now `users.session_expiry` is the one source; ℹ️ the redundant
+  `cli._is_loopback_host` wrapper is gone (the helper now lives in `archie_shared.schemas`);
+  ℹ️ the two "gets past the middleware" WebSocket tests now assert 4004. Rejected: ❓ Safari
+  on `http://localhost` — the user decided cookies are always `Secure` and Safari there is
+  unsupported (documented in `docs/login.md`). No ❌ from the second-round role remained, so
+  no second round.
 
 ## Outcome
 

@@ -440,6 +440,15 @@ async def test_login_page_drops_an_unsafe_next(admin):
     assert _field(form.text, "next") == "/"
 
 
+async def test_login_pages_keep_the_origin_on_form_posts(admin):
+    # ``no-referrer`` makes browsers send ``Origin: null`` on form POSTs, which the
+    # Origin check refuses; ``same-origin`` keeps the Origin and still keeps the setup
+    # token out of cross-site Referers.
+    page = await _get("/login")
+    assert '<meta name="referrer" content="same-origin">' in page.text
+    assert "no-referrer" not in page.text
+
+
 @pytest.mark.parametrize(
     "case", ["unknown user", "wrong password", "wrong code", "no code", "disabled"]
 )
@@ -664,7 +673,7 @@ def test_a_websocket_with_a_valid_cookie_gets_past_the_middleware(admin, users):
         ) as ws,
     ):
         ws.receive_text()
-    assert closed.value.code != 1008
+    assert closed.value.code == 4004
 
 
 # ---------------------------------------------------------------------------

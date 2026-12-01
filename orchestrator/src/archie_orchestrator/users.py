@@ -176,6 +176,11 @@ def _stamp(when: datetime) -> str:
     return when.astimezone(UTC).isoformat(timespec="seconds")
 
 
+def session_expiry(now: datetime, days: int) -> str:
+    """The stored ``expires_at`` of a user session created at ``now`` for ``days``."""
+    return _stamp(now + timedelta(days=days))
+
+
 # ---------------------------------------------------------------------------
 # Store
 # ---------------------------------------------------------------------------
@@ -303,7 +308,7 @@ class UserStore:
                     token_hash(token),
                     label or None,
                     _stamp(now),
-                    _stamp(now + timedelta(days=days)),
+                    session_expiry(now, days),
                 ),
             )
         return token
