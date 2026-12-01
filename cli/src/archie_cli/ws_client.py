@@ -28,13 +28,20 @@ class WSClient:
         state = getattr(self._ws, "state", None)
         return state is None or state is State.OPEN
 
-    async def connect(self, url: str) -> WSClient:
-        """Connect to the agent WebSocket endpoint with keepalive pings."""
+    async def connect(self, url: str, headers: dict[str, str] | None = None) -> WSClient:
+        """Connect to the agent WebSocket endpoint with keepalive pings.
+
+        Args:
+            url: The ``ws://`` or ``wss://`` stream URL.
+            headers: Extra handshake headers (the login's ``Authorization``), if any.
+        """
+        extra = {"additional_headers": headers} if headers else {}
         self._ws = await websockets.connect(
             url,
             ping_interval=20,
             ping_timeout=20,
             close_timeout=5,
+            **extra,
         )
         return self
 

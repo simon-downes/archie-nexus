@@ -19,6 +19,7 @@ from archie_shared.protocol import API_PREFIX
 from archie_shared.session import SessionDescriptor
 from rich.console import Console
 
+from archie_cli import login
 from archie_cli.project import detect_project_dir
 
 # Repo root: cli.py is at {repo}/cli/src/archie_cli/cli.py → parents[3] = repo root
@@ -68,6 +69,8 @@ from archie_cli.config_cmd import config  # noqa: E402
 from archie_cli.stats import stats  # noqa: E402
 
 main.add_command(auth)
+main.add_command(login.login_cmd)
+main.add_command(login.logout_cmd)
 main.add_command(config)
 main.add_command(stats)
 
@@ -169,12 +172,14 @@ def start(detach: bool, kiro: bool, workspace: str | None):
             '  workspace_root: "~/dev"\n'
         )
 
-    url = _profile_url(profile)
+    url = login.base_url(profile)
+    headers = login.auth_headers(url)
     with _startup_status(kiro):
         try:
             response = httpx.post(
                 f"{url}{API_PREFIX}/sessions",
                 json={"workspace": ws_name, **({"backend": "kiro"} if kiro else {})},
+                headers=headers,
                 timeout=30.0,
             )
         except httpx.HTTPError as exc:
@@ -182,6 +187,7 @@ def start(detach: bool, kiro: bool, workspace: str | None):
                 f"Cannot reach the orchestrator at {url}: {exc}\nStart it first with: archie serve"
             ) from None
 
+        login.check_unauthorized(response, url)
         if response.status_code == 400:
             raise click.ClickException(_error_body(response, "Bad request"))
         if response.status_code == 200:
@@ -203,12 +209,22 @@ def start(detach: bool, kiro: bool, workspace: str | None):
 
 
 def _run_tui(profile, info, *, focus: str | None) -> None:
-    """Open the multi-session TUI on ``profile``'s orchestrator (084 D19)."""
-    from archie_cli.tui.app import ArchieApp
-    from archie_cli.tui.client import HttpOrchestrator
+    """Open the multi-session TUI on ``profile``'s orchestrator (084 D19).
 
-    app = ArchieApp(HttpOrchestrator(_profile_url(profile)), profile=info, focus=focus)
-    app.run()
+    Runs the device login first when no token is stored for the orchestrator (plan 100
+    D32). When the app stops because the orchestrator refused the token, exits 1 with
+    the not-logged-in message (D33).
+    """
+    from archie_cli.tui.app import ArchieApp
+    from archie_cli.tui.client import HttpOrchestrator, NotLoggedInError
+
+    base = login.base_url(profile)
+    login.ensure_login(base)
+    client = HttpOrchestrator(base, headers=login.auth_headers(base))
+    app = ArchieApp(client, profile=info, focus=focus)
+    result = app.run()
+    if isinstance(result, NotLoggedInError):
+        raise click.ClickException(str(result))
 
 
 def _profile_info(arg: str | None, profile):
@@ -217,11 +233,12 @@ def _profile_info(arg: str | None, profile):
     The label is ``local`` for the default profile, the profile's name for a named one,
     or the ``ARCHIE_HOST`` value. ``local`` follows ``archie shell``'s rule: only the
     default profile with no ``ARCHIE_HOST`` reaches containers with ``docker exec``
-    (084 D20). The web link is the profile's ``public_url``, else ``http://host:port``.
+    (084 D20). The web link is the profile's ``public_url``, else ``http://host:port``:
+    the orchestrator's base URL (plan 100 D29).
     """
     from archie_cli.tui.client import ProfileInfo
 
-    base = (profile.public_url or _profile_url(profile)).rstrip("/")
+    base = login.base_url(profile)
     env_host = os.environ.get("ARCHIE_HOST", "")
     if env_host:
         return ProfileInfo(label=env_host, web_url=f"{base}/", local=False)
@@ -245,7 +262,11 @@ def _reject_blocking_start(url: str, response: httpx.Response) -> NoReturn:
     if not isinstance(session_id, str) or not session_id:
         raise click.ClickException(message)
     try:
-        stopped = httpx.delete(f"{url}{API_PREFIX}/sessions/{session_id}", timeout=15.0)
+        stopped = httpx.delete(
+            f"{url}{API_PREFIX}/sessions/{session_id}",
+            headers=login.auth_headers(url),
+            timeout=15.0,
+        )
         stopped_ok = stopped.status_code < 400
     except httpx.HTTPError:
         stopped_ok = False
@@ -283,11 +304,16 @@ def _wait_until_started(url: str, descriptor: SessionDescriptor) -> SessionDescr
             )
         time.sleep(START_POLL_INTERVAL_S)
         try:
-            response = httpx.get(f"{url}{API_PREFIX}/sessions/{descriptor.session_id}", timeout=5.0)
+            response = httpx.get(
+                f"{url}{API_PREFIX}/sessions/{descriptor.session_id}",
+                headers=login.auth_headers(url),
+                timeout=5.0,
+            )
         except httpx.HTTPError as exc:
             raise click.ClickException(
                 f"Cannot reach the orchestrator at {url}: {exc}\nStart it first with: archie serve"
             ) from None
+        login.check_unauthorized(response, url)
         if response.status_code != 200:
             raise click.ClickException(
                 f"Orchestrator error ({response.status_code}): {_error_body(response)}"
@@ -302,8 +328,10 @@ def _wait_until_started(url: str, descriptor: SessionDescriptor) -> SessionDescr
 
 def _fetch_sessions(url: str) -> list[SessionDescriptor]:
     """Fetch running sessions from the orchestrator. Raises ClickException on error."""
+    headers = login.auth_headers(url)
     try:
-        response = httpx.get(f"{url}{API_PREFIX}/sessions", timeout=5.0)
+        response = httpx.get(f"{url}{API_PREFIX}/sessions", headers=headers, timeout=5.0)
+        login.check_unauthorized(response, url)
         response.raise_for_status()
     except httpx.ConnectError:
         raise click.ClickException(
@@ -342,11 +370,6 @@ def _resolve_prefix(
     return _pick_session(matches)
 
 
-def _profile_url(profile) -> str:
-    """Return the base HTTP URL for an OrchestratorProfile."""
-    return f"http://{profile.host}:{profile.port}"
-
-
 def _error_body(response: httpx.Response, default: str = "unknown error") -> str:
     """Safely extract an error message from a response body.
 
@@ -361,12 +384,16 @@ def _error_body(response: httpx.Response, default: str = "unknown error") -> str
 
 
 def _parse_archie_host(env_host: str):
-    """Parse ARCHIE_HOST='host:port' or 'host' into an OrchestratorProfile.
+    """Parse ARCHIE_HOST='host:port', 'host' or 'https://...' into an OrchestratorProfile.
+
+    An ``https://`` URL becomes a profile with that ``public_url`` (plan 100 D29).
 
     Raises click.ClickException on malformed port.
     """
     from archie_shared.schemas import OrchestratorProfile
 
+    if env_host.lower().startswith("https://"):
+        return OrchestratorProfile(public_url=env_host)
     host, _, raw_port = env_host.partition(":")
     if raw_port:
         try:
@@ -420,20 +447,7 @@ def _is_loopback_host(host: str) -> bool:
 
     Wildcards (``0.0.0.0``, ``::``) and names other than ``localhost`` are not.
     """
-    import ipaddress
-
-    host = host.strip().lower()
-    if host == "localhost":
-        return True
-    if host.startswith("[") and host.endswith("]"):
-        host = host[1:-1]
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return False
-    if isinstance(address, ipaddress.IPv4Address):
-        return address in ipaddress.IPv4Network("127.0.0.0/8")
-    return address == ipaddress.IPv6Address("::1")
+    return login.is_loopback_host(host)
 
 
 def serve_config_error(host: str, public_url: str | None) -> str | None:
@@ -653,7 +667,8 @@ def ls_cmd(profile: str | None):
     """List running agent sessions.
 
     With no argument, lists sessions across all configured profiles (plus the
-    implicit default). With a profile name, lists sessions for that profile only.
+    implicit default); a profile this machine isn't logged in to is reported and
+    skipped. With a profile name, lists sessions for that profile only.
     """
     from archie_shared.schemas import get_profile, load_nexus_config
 
@@ -662,7 +677,9 @@ def ls_cmd(profile: str | None):
     # ARCHIE_HOST env override: query that single address regardless of profiles
     env_host = os.environ.get("ARCHIE_HOST", "")
     if env_host:
-        _print_sessions_for_profile(_profile_url(_parse_archie_host(env_host)), label="ARCHIE_HOST")
+        _print_sessions_for_profile(
+            login.base_url(_parse_archie_host(env_host)), label="ARCHIE_HOST"
+        )
         return
 
     if profile is not None:
@@ -673,7 +690,7 @@ def ls_cmd(profile: str | None):
                 f"Unknown profile: '{profile}'.\n"
                 "Add it to ~/.nexus/config.yaml under orchestrator.profiles."
             )
-        _print_sessions_for_profile(_profile_url(prof), label=profile)
+        _print_sessions_for_profile(login.base_url(prof), label=profile)
     else:
         # All profiles: explicit ones + implicit default
         all_profiles: dict[str, object] = {"default": get_profile(config.orchestrator)}
@@ -682,18 +699,33 @@ def ls_cmd(profile: str | None):
 
         multiple = len(all_profiles) > 1
         for label, prof in all_profiles.items():
-            _print_sessions_for_profile(_profile_url(prof), label=label, show_label=multiple)
+            url = login.base_url(prof)
+            if not multiple:
+                _print_sessions_for_profile(url, label=label, show_label=False)
+                continue
+            try:
+                _print_sessions_for_profile(url, label=label)
+            except click.ClickException as exc:
+                # Not logged in (or an insecure URL): report it and go on (D33).
+                click.echo(f"  ✗ {exc.message}")
 
 
 def _print_sessions_for_profile(url: str, label: str, show_label: bool = True) -> None:
-    """Fetch and print sessions for a single orchestrator URL."""
+    """Fetch and print sessions for a single orchestrator URL.
+
+    Raises:
+        click.ClickException: No login for ``url`` (none stored, or the orchestrator
+            answered 401 and the token was deleted), or ``url`` is insecure.
+    """
     import msgspec
 
     if show_label:
         click.echo(f"\n[{label}]")
 
+    headers = login.auth_headers(url)
     try:
-        response = httpx.get(f"{url}{API_PREFIX}/sessions", timeout=5.0)
+        response = httpx.get(f"{url}{API_PREFIX}/sessions", headers=headers, timeout=5.0)
+        login.check_unauthorized(response, url)
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         click.echo(f"  ✗ Error {exc.response.status_code} from {url}")
@@ -735,7 +767,7 @@ def shell(session_id: str | None):
 
     config = load_nexus_config()
     profile = get_profile(config.orchestrator)
-    url = _profile_url(profile)
+    url = login.base_url(profile)
     sessions = _fetch_sessions(url)
     target = _resolve_prefix(sessions, session_id)
 

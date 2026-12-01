@@ -488,7 +488,7 @@ accepted TOTP step per user.
   `/api/device/token` in `device.py`, `GET`/`POST /device` with `device.html` and `done.html`.
   `tests/test_device_flow.py` (64, `real_auth`); full suite `6211 passed`; ruff clean.
 
-### [ ] M5 — CLI and TUI log in and send the token
+### [x] M5 — CLI and TUI log in and send the token
 
 - **Approach:** `cli/src/archie_cli/login.py`; `archie login`/`logout`; headers and 401 handling
   at every call site in `cli.py` and `auth.py`; `HttpOrchestrator` and `WSClient` headers and
@@ -502,7 +502,12 @@ accepted TOTP step per user.
   orchestrator.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider tests/test_cli_login.py
   tests/test_tui_app.py tests/test_cli_profiles.py` passes, then the full suite.
-- **Outcome:**
+- **Outcome:** `cli/src/archie_cli/login.py` (base URL, token store, `auth_headers`,
+  `check_unauthorized`, `device_login`, `ensure_login`, `archie login`/`logout`); every call
+  in `cli.py` and `auth.py` sends the bearer and handles 401; `HttpOrchestrator`/`WSClient`
+  headers; `NotLoggedInError` handled in `tui/app.py`; `ARCHIE_HOST` accepts `https://` URLs.
+  `tests/test_cli_login.py` (38, `real_auth`); full suite `6249 passed` (run by me after the
+  last change); ruff clean.
 
 ### [ ] M6 — Documentation
 
@@ -531,6 +536,11 @@ accepted TOTP step per user.
   expired grants are kept 600 s more so a late poll still sees `expired_token`; `slow_down`
   applies only while pending; approval claims the grant before the database write so two
   approvals cannot both issue a token. No scope change.
+- M5: `_profile_url` was removed (no callers left); `archie ls <profile>`, `ARCHIE_HOST` and a
+  default-only `archie ls` exit 1 when not logged in, only the multi-profile listing continues;
+  `archie auth login` checks the user login before prompting for secrets; a 403 on the TUI
+  WebSocket handshake is not mapped to `NotLoggedInError` (the feed 401 exits the TUI). No
+  scope change.
 
 ## Risks
 
