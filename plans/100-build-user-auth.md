@@ -54,7 +54,8 @@ Codebase facts from discovery:
   `scripts/dev ruff check .`; `scripts/dev ruff format --check .`
 - Setup: `scripts/dev sync` in the worktree; no config copied.
 - Setup leftovers: none (`.venv-archie` is created by `scripts/dev sync` and is gitignored).
-- Failing before this work: none with `ARCHIE_BACKEND` unset (5919 passed). With
+- Failing before this work: none with `ARCHIE_BACKEND` unset (5919 passed). `scripts/dev ruff
+  format --check .` already reports `persona/skills/python/assets/output.py` (untouched here). With
   `ARCHIE_BACKEND=kiro` from the session environment, `test_ws_integration`, `test_question_tool`,
   `test_host_config` and `test_local_api` fail (no Kiro key); always run tests with it unset.
 - Not included: the user's untracked `plans/060-spec-container-aws-profiles.md` and
@@ -409,7 +410,7 @@ accepted TOTP step per user.
 
 ## Milestones
 
-### [ ] M1 — Setup and login in the browser behind the access middleware
+### [x] M1 — Setup and login in the browser behind the access middleware
 
 - **Approach:** migration 5, `users.py`, `login_state.py`, `access.py` (dot segments, public
   paths, `resolve_user` and the D17 responses; Host/Origin checks arrive in M3 as permissive
@@ -429,7 +430,12 @@ accepted TOTP step per user.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider tests/test_users.py
   tests/test_login_web.py tests/test_session_store.py tests/test_orchestrator_routes.py` passes,
   then the full suite passes.
-- **Outcome:**
+- **Outcome:** built `users.py`, `login_state.py`, `access.py`, `login_web.py`, the login
+  templates, migration 5, the access-log filter fix, `user_session_days`, the new dependencies
+  (argon2-cffi 25.1.0, pyotp 2.12.2, segno 1.6.6 in `uv.lock`) and the `_login_bypass` fixture.
+  `tests/test_users.py` (34) and `tests/test_login_web.py` (72, `real_auth`) pass; full suite
+  `6025 passed`; `ruff check .` passes. `tests/test_web_brain.py`'s `%2e%2e` cases now expect the
+  D16 400.
 
 ### [ ] M2 — Logout, the user in page layouts, and session ownership
 
@@ -502,6 +508,11 @@ accepted TOTP step per user.
 - **Outcome:**
 
 ## Deviations
+
+- M1: htmx and `text/event-stream` requests before setup get the same shapes as the login case
+  (401 with `HX-Redirect: /setup`, 401); `GET /setup` without the current token shows a 403 page
+  pointing to the console; an expired login enrolment returns to `/login`. These fill gaps in D17
+  and the setup flow; no scope change.
 
 ## Risks
 

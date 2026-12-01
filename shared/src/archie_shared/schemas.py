@@ -129,10 +129,13 @@ class OrchestratorConfig(msgspec.Struct, forbid_unknown_fields=True):
         title_model: Catalogue key of the model that writes session titles, or ``kiro``
             for Kiro on the ``light`` subagent tier's model (``agent.subagents.kiro.light``,
             plan 099); null turns titles off (sessions keep their ID unless renamed).
+        user_session_days: Days a login (browser or CLI/TUI user session) lasts before
+            the user must log in again (plan 100 D6); fixed at login, not sliding.
     """
 
     profiles: dict[str, OrchestratorProfile] = msgspec.field(default_factory=dict)
     title_model: str | None = "bedrock-openai-gpt-5-6-luna"
+    user_session_days: Annotated[int, msgspec.Meta(ge=1)] = 30
 
 
 def get_profile(config: OrchestratorConfig, name: str = "default") -> OrchestratorProfile:

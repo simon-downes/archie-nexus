@@ -1,0 +1,32 @@
+{% extends "login/base.html" %}
+{% block title %}Set up{% endblock %}
+{% block brand %}setup{% endblock %}
+{% block content %}
+<h1>Set up Archie</h1>
+{% if closed %}
+<p>Setup is complete. <a href="/login">Log in</a>.</p>
+{% elif invalid_token %}
+<p>This setup link isn't valid. Open the setup URL printed in the <code>archie serve</code> console.</p>
+{% else %}
+<p>Create the first admin. You'll add an authenticator app next.</p>
+<form method="post" action="/setup">
+    <input type="hidden" name="token" value="{{ token }}">
+    <p>
+        <label for="username">Username</label>
+        <input id="username" name="username" value="{{ username }}" required maxlength="64"
+               pattern="[A-Za-z0-9._\-]{1,64}" autocomplete="username" autocapitalize="none" spellcheck="false">
+    </p>
+    <p>
+        <label for="password">Password (at least 12 characters)</label>
+        <input id="password" name="password" type="password" required minlength="12" maxlength="1024"
+               autocomplete="new-password">
+    </p>
+    <p>
+        <label for="password2">Password again</label>
+        <input id="password2" name="password2" type="password" required minlength="12" maxlength="1024"
+               autocomplete="new-password">
+    </p>
+    <button type="submit">Continue</button>
+</form>
+{% endif %}
+{% endblock %}

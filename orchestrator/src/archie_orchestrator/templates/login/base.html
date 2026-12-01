@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>{% block title %}Log in{% endblock %} — Archie</title>
+    <link rel="stylesheet" href="/static/vendor/nimble.min.css">
+    <link rel="stylesheet" href="/static/viewer/viewer.css">
+</head>
+<body class="viewer">
+    <header class="chrome topbar">
+        <span class="brand">Archie <span>{% block brand %}log in{% endblock %}</span></span>
+        <span class="meta">v{{ version }}</span>
+    </header>
+    <main>
+        <section class="chrome">
+            {% if error %}<p class="err" role="alert">{{ error }}</p>{% endif %}
+            {% block content %}{% endblock %}
+        </section>
+    </main>
+</body>
+</html>

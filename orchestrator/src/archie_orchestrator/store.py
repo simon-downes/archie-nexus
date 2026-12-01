@@ -7,9 +7,11 @@ ordered migrations in :data:`MIGRATIONS`, which run under an exclusive ``flock``
 ``archie.db.lock``. Migration 1 imports every existing session log once as a ``stopped``
 row; migration 2 moves a name's source into the name itself and drops ``name_fixed``;
 migration 3 adds the ``location`` column (JSON, plan 084 D25); migration 4 adds
-``agent_token_hash``, the SHA-256 of the session's agent token (plan 090 D1). That
-column isn't part of ``SessionDescriptor``, so it isn't in :data:`COLUMNS` and record
-writes leave it alone.
+``agent_token_hash``, the SHA-256 of the session's agent token (plan 090 D1); migration 5
+adds the ``users`` and ``user_sessions`` tables (read and written by
+:mod:`archie_orchestrator.users`) and ``owner_id``, the user who owns the session (plan
+100). ``agent_token_hash`` and ``owner_id`` aren't part of ``SessionDescriptor``, so they
+aren't in :data:`COLUMNS` and record writes leave them alone.
 
 A stored ``name`` is ``<source>:<name>`` (``id:proj-01kx77jkz8``, ``user:Review PR 26``,
 ``llm:Workspaces API``), so queries show where a name came from. Only this module knows
@@ -273,11 +275,36 @@ def _migration_4(conn: sqlite3.Connection, sessions_dir: Path) -> None:
     conn.execute("CREATE UNIQUE INDEX idx_sessions_agent_token_hash ON sessions(agent_token_hash)")
 
 
+def _migration_5(conn: sqlite3.Connection, sessions_dir: Path) -> None:
+    """Add ``users``, ``user_sessions`` and ``sessions.owner_id`` (plan 100 D1-D4, D28).
+
+    There are no foreign keys: deleting a user must not delete agent sessions (D4).
+    Existing session rows keep a null owner until the first admin is created.
+    """
+    del sessions_dir
+    conn.execute(
+        """CREATE TABLE users (
+ user_id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+ password_hash TEXT NOT NULL, totp_secret TEXT,
+ role TEXT NOT NULL CHECK (role IN ('ADMIN', 'MEMBER')),
+ state TEXT NOT NULL CHECK (state IN ('ACTIVE', 'DISABLED')),
+ created_at TEXT NOT NULL)"""
+    )
+    conn.execute(
+        """CREATE TABLE user_sessions (
+ user_session_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
+ label TEXT, created_at TEXT NOT NULL, expires_at TEXT NOT NULL)"""
+    )
+    conn.execute("CREATE INDEX idx_user_sessions_user_id ON user_sessions(user_id)")
+    conn.execute("ALTER TABLE sessions ADD COLUMN owner_id TEXT")
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_1,
     _migration_2,
     _migration_3,
     _migration_4,
+    _migration_5,
 )
 """Canonical schema migrations; migration N brings ``user_version`` to N."""
 

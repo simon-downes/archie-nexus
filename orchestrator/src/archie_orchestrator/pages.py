@@ -14,6 +14,8 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET /brain/{path}                     — brain browser: one file or directory
   GET /auth                             — credential status
   GET /auth/callback/{provider}         — OAuth callback (the browser lands here)
+  GET|POST /setup, POST /setup/enrol    — first-admin setup (login_web)
+  GET|POST /login, POST /login/enrol    — login and TOTP enrolment (login_web)
 """
 
 import html
@@ -24,7 +26,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from archie_orchestrator import brain_web, insights_web
+from archie_orchestrator import brain_web, insights_web, login_web
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.web import (
     auth_status_page,
@@ -111,4 +113,5 @@ routes = [
     Route("/brain/{path:path}", brain_web.path_page, methods=["GET"]),
     Route("/auth", auth_status_page, methods=["GET"]),
     Route("/auth/callback/{provider}", auth_callback, methods=["GET"]),
+    *login_web.routes,
 ]
