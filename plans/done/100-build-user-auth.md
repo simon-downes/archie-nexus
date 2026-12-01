@@ -1,6 +1,6 @@
 # 100 — User authentication for the orchestrator
 
-Status: reviewing
+Status: done
 Branch: build-it/100-user-auth (base: main @ 8acdacc)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/100-user-auth
 
@@ -595,9 +595,38 @@ accepted TOTP step per user.
   still said a front end rewriting `Host` to any upstream address works (only loopback does now)
   and ℹ️ `serve_config_error` now imports `is_loopback_host` from `archie_shared.schemas`.
 
+- Merge risk: High: every page and API route now depends on the login path, so an
+  environment-specific fault (a front end that rewrites `Host`, Safari on `http://localhost`,
+  a damaged `archie.db`) locks the user out of their own orchestrator; it fails closed, the full
+  setup, login, device and logout flow passed in headless Chromium, and the change reverts
+  cleanly (migration 5 only adds tables and a nullable column).
+
 ## Outcome
+
+Delivered users and user sessions in `archie.db` (migration 5), the web setup flow with a
+console setup token, password plus required TOTP login, logout, one token sent as a `Secure`
+cookie or a bearer header, Host/Origin/CSRF checks in one ASGI middleware, the RFC 8628 device
+flow with an approval page, `archie login`/`logout`, the token on every CLI and TUI call, the
+HTTPS rules for `archie serve` and clients, session ownership, and docs (`docs/login.md`).
+
+Verification: full suite `6251 passed` before review and the auth modules (342) after the
+review fixes; `ruff check .` clean; `ruff format --check` clean on every touched file (the one
+pre-existing failure is untouched). Browser: in headless Chromium against the worktree app
+(fake Docker runtime), `/` redirected to `/setup`, setup and TOTP enrolment logged in, the
+layout showed the user, a device code was approved on `/device` and its bearer got 200 on
+`/api/sessions` (401 without, 403 with a foreign `Origin`, 400 with a foreign `Host`), logout
+returned to `/login`, and no setup token, device code or bearer appeared in the logs.
+
+Not verified: Safari and Firefox; a real TLS front end (Tailscale Serve, Cloudflare Tunnel,
+Caddy); `archie serve` with real Docker; the TUI against a live orchestrator.
 
 PR: pending
 CI: pending
 
 ## Follow-ups
+
+- Password and MFA resets, and user listing and revocation (D9, D36).
+- Remove the read-write `~/.nexus` mount so containers cannot write `user_sessions` (D1).
+- Orchestrator-to-agent auth on the agent's `/status`, `/events` and `/stream`.
+- Map a 403 on the TUI WebSocket handshake to the not-logged-in exit.
+- Rename `access._unauthenticated` so the docs stale-claim search is fully clean.
