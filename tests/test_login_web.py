@@ -32,6 +32,7 @@ pytestmark = pytest.mark.real_auth
 
 NOW = datetime(2026, 7, 1, 12, 0, 0, tzinfo=UTC)
 BASE = "http://127.0.0.1:7600"
+WS_BASE = "ws://127.0.0.1:7600"
 COOKIE = "archie_login_7600"
 PASSWORD = "correct horse battery"
 SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
@@ -77,7 +78,8 @@ def admin(users):
 
 
 def _client() -> AsyncClient:
-    return AsyncClient(transport=ASGITransport(app=app), base_url=BASE)
+    # Same-origin, as a browser sends it: form POSTs need an allowed Origin (D13).
+    return AsyncClient(transport=ASGITransport(app=app), base_url=BASE, headers={"Origin": BASE})
 
 
 async def _get(path: str, **kwargs):
@@ -646,7 +648,7 @@ async def test_without_login_event_streams_get_401(admin):
 def test_without_login_a_websocket_is_closed_before_accept(admin):
     with (
         pytest.raises(WebSocketDisconnect) as closed,
-        TestClient(app).websocket_connect(f"/api/sessions/{SID}/stream"),
+        TestClient(app).websocket_connect(f"{WS_BASE}/api/sessions/{SID}/stream"),
     ):
         pass
     assert closed.value.code == 1008
@@ -658,7 +660,7 @@ def test_a_websocket_with_a_valid_cookie_gets_past_the_middleware(admin, users):
     with (
         pytest.raises(WebSocketDisconnect) as closed,
         TestClient(app).websocket_connect(
-            f"/api/sessions/{SID}/stream", headers={"Cookie": f"{COOKIE}={token}"}
+            f"{WS_BASE}/api/sessions/{SID}/stream", headers={"Cookie": f"{COOKIE}={token}"}
         ) as ws,
     ):
         ws.receive_text()

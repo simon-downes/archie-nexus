@@ -453,7 +453,7 @@ accepted TOTP step per user.
   one store test; full suite `6043 passed`; `ruff check .` passes. The tests live in
   `tests/test_logout.py` rather than `tests/test_login_web.py`/`test_sessions_api.py`.
 
-### [ ] M3 — Host and Origin checks and the HTTPS serve rule
+### [x] M3 — Host and Origin checks and the HTTPS serve rule
 
 - **Approach:** `AccessPolicy` from the default profile (D14), `host_allowed`/`origin_allowed`,
   Origin rules per D13 for HTTP and WebSocket. The `archie serve` loopback/https and `public_url`
@@ -468,7 +468,11 @@ accepted TOTP step per user.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider tests/test_access.py
   tests/test_orchestrator_cli.py tests/test_orchestrator_remote.py tests/test_agent_gateway.py`
   passes, then the full suite.
-- **Outcome:**
+- **Outcome:** `AccessPolicy.allowed_hosts/allowed_origins`, real `host_allowed`/`origin_allowed`,
+  `login_via` recorded by `resolve_user`, the D13 rules in the middleware, and
+  `serve_config_error` checked by `archie serve` before probing. `tests/test_access.py`
+  (`real_auth`) covers the Host/Origin/HTTPS ACs; full suite `6148 passed`; ruff clean. The
+  existing serve, remote and gateway tests needed no change.
 
 ### [ ] M4 — Device flow endpoints and the approval page
 
@@ -517,6 +521,10 @@ accepted TOTP step per user.
   (401 with `HX-Redirect: /setup`, 401); `GET /setup` without the current token shows a 403 page
   pointing to the console; an expired login enrolment returns to `/login`. These fill gaps in D17
   and the setup flow; no scope change.
+- M3: fail-closed details beyond the plan: an unsafe request with no `Origin` is refused unless
+  `login_via` is `bearer` (missing counts as cookie); repeated `Host`/`Origin` headers are
+  refused; `Origin` must be a bare `scheme://host[:port]` (`null` refused); loopback origins are
+  `http` only. No scope change.
 
 ## Risks
 

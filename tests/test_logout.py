@@ -48,7 +48,8 @@ def admin(users):
 
 
 def _client() -> AsyncClient:
-    return AsyncClient(transport=ASGITransport(app=app), base_url=BASE)
+    # Same-origin, as a browser sends it: form POSTs need an allowed Origin (D13).
+    return AsyncClient(transport=ASGITransport(app=app), base_url=BASE, headers={"Origin": BASE})
 
 
 def _token(users: UserStore, admin) -> str:

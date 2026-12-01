@@ -415,6 +415,60 @@ def _resolve_target(arg: str, config) -> tuple:
     return get_profile(config.orchestrator), arg
 
 
+def _is_loopback_host(host: str) -> bool:
+    """Whether a bind host is loopback: ``127.0.0.0/8``, ``::1`` or ``localhost``.
+
+    Wildcards (``0.0.0.0``, ``::``) and names other than ``localhost`` are not.
+    """
+    import ipaddress
+
+    host = host.strip().lower()
+    if host == "localhost":
+        return True
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv4Address):
+        return address in ipaddress.IPv4Network("127.0.0.0/8")
+    return address == ipaddress.IPv6Address("::1")
+
+
+def serve_config_error(host: str, public_url: str | None) -> str | None:
+    """Why ``archie serve`` must refuse this profile, or None when it may serve.
+
+    The orchestrator never terminates TLS, so a non-loopback bind needs an ``https://``
+    ``public_url`` (a TLS front end) (plan 100 D11). ``public_url`` must have no path,
+    since redirects and the ``Path=/`` cookie are root-relative (D40).
+    """
+    from urllib.parse import urlsplit
+
+    parts = None
+    if public_url:
+        try:
+            parts = urlsplit(public_url.strip())
+        except ValueError:
+            return f"public_url {public_url!r} is not a valid URL."
+        if parts.path not in ("", "/"):
+            return (
+                f"public_url {public_url!r} has a path; archie must be served at the root "
+                "of its origin. Set orchestrator.profiles.default.public_url to "
+                "https://<host> with no path."
+            )
+    if _is_loopback_host(host):
+        return None
+    if parts is None or parts.scheme.lower() != "https" or not parts.netloc:
+        return (
+            f"Refusing to bind {host}: a non-loopback bind needs an https:// public_url. "
+            "The orchestrator does not terminate TLS; put an HTTPS front end in front of it "
+            "and set orchestrator.profiles.default.public_url to its https:// URL, or bind "
+            "127.0.0.1."
+        )
+    return None
+
+
 def _listener_probe(host: str, port: int, label: str) -> None:
     """Fail before logging if a listener address is unavailable."""
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
@@ -505,6 +559,8 @@ def serve():
 
     The operator-facing server binds to 127.0.0.1:7600 by default. Agents use the
     adjacent gateway port, 7601, which exposes only health and /api/agent/* routes.
+    A non-loopback bind needs an https:// ``public_url`` (a TLS front end), and
+    ``public_url`` may not have a path.
     """
     from archie_orchestrator.agent_gateway import gateway_port
     from archie_shared.schemas import get_profile, load_nexus_config
@@ -513,6 +569,8 @@ def serve():
     profile = get_profile(cfg.orchestrator)
     host = profile.host
     port = profile.port
+    if (error := serve_config_error(host, profile.public_url)) is not None:
+        raise click.ClickException(error)
     try:
         agent_port = gateway_port(port)
     except ValueError as exc:

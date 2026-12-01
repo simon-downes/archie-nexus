@@ -4,15 +4,21 @@ One pure ASGI middleware in front of the whole app handles ``http`` and ``websoc
 scopes, in this order:
 
 1. A path with a ``.`` or ``..`` segment (even percent-encoded) gets 400.
-2. The ``Host`` and ``Origin`` checks (:func:`host_allowed`, :func:`origin_allowed`).
-3. Public paths (:data:`PUBLIC_PATHS`, :data:`PUBLIC_PREFIXES`) pass without a user.
-4. :func:`resolve_user` finds the logged-in user from the login token: the
+2. A ``Host`` that doesn't name this orchestrator gets 400 (:func:`host_allowed`); a
+   present ``Origin`` that isn't this orchestrator's gets 403 (:func:`origin_allowed`).
+   WebSockets are closed before accept instead.
+3. An unsafe request (not GET/HEAD/OPTIONS) to a browser form path
+   (:data:`FORM_POST_PATHS`) with no ``Origin`` gets 403 (D13).
+4. Public paths (:data:`PUBLIC_PATHS`, :data:`PUBLIC_PREFIXES`) pass without a user.
+5. :func:`resolve_user` finds the logged-in user from the login token: the
    ``archie_login_<port>`` cookie, or ``Authorization: Bearer`` on API and WebSocket
    requests (the bearer decides when both are sent). The user goes on
    ``request.state.user`` (:func:`current_user`); otherwise the request gets the D17
    response: a redirect to ``/setup`` or ``/login`` for pages, 401 JSON for the API,
    401 with ``HX-Redirect`` for htmx, 401 for ``EventSource``, and a close before accept
    for WebSockets.
+6. An unsafe request with no ``Origin`` that wasn't authenticated by the bearer gets 403
+   (D13): browsers always send ``Origin`` on writes; our CLI and TUI send a bearer.
 
 The middleware calls :func:`resolve_user`, :func:`host_allowed` and :func:`origin_allowed`
 as module globals, so the test suite's ``_login_bypass`` fixture can patch them (D34).
@@ -23,7 +29,7 @@ let through.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Final
+from typing import Any, Final, Literal
 from urllib.parse import urlencode, urlsplit
 
 import msgspec
@@ -55,8 +61,22 @@ PUBLIC_PREFIXES: Final = ("/static/", "/api/agent/", "/auth/callback/")
 """Path prefixes reachable without a user (D16). ``/api/agent/*`` authenticates its own
 per-session agent token; the OAuth callback is protected by its one-time ``state``."""
 
+FORM_POST_PATHS: Final = frozenset(
+    {"/setup", "/setup/enrol", "/login", "/login/enrol", "/logout", "/device"}
+)
+"""Browser form targets: an unsafe request to one needs an allowed ``Origin`` (D13)."""
+
+SAFE_METHODS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
+
+LoginVia = Literal["cookie", "bearer"]
+"""What carried the login token, recorded by :func:`resolve_user` as ``login_via``."""
+
 COOKIE_PREFIX: Final = "archie_login_"
+LOOPBACK_HOSTS: Final = ("127.0.0.1", "localhost", "[::1]")
+"""Host names always allowed with the bound port (D14)."""
+
 _WILDCARD_HOSTS: Final = frozenset({"", "0.0.0.0", "::", "[::]"})
+_DEFAULT_PORTS: Final = {"http": 80, "https": 443}
 _NEXT_MAX: Final = 2048
 
 
@@ -85,6 +105,10 @@ class AccessPolicy(msgspec.Struct, frozen=True):
         public_origin: ``scheme://host[:port]`` of the profile's ``public_url``, or None.
         startup_origin: The origin printed at startup (D25): the public origin, else
             ``http://127.0.0.1:<port>`` or the specific bind host.
+        allowed_hosts: Normalised ``Host`` values that name this orchestrator: ``host:port``,
+            plus the bare host when the port is its scheme's default (D14).
+        allowed_origins: Normalised origins (``scheme://host[:port]``, the port left out
+            when it is the scheme's default) a browser may send (D13, D14).
     """
 
     cookie_name: str
@@ -92,31 +116,109 @@ class AccessPolicy(msgspec.Struct, frozen=True):
     bind_host: str
     public_origin: str | None
     startup_origin: str
+    allowed_hosts: frozenset[str] = frozenset()
+    allowed_origins: frozenset[str] = frozenset()
 
 
 def _url_host(host: str) -> str:
     return f"[{host}]" if ":" in host and not host.startswith("[") else host
 
 
-def _origin_of(url: str) -> str | None:
-    parts = urlsplit(url.strip())
-    if not parts.scheme or not parts.netloc:
+def _split_host(value: str) -> tuple[str, int | None] | None:
+    """The lower-cased host and optional port of a ``Host`` value, or None when malformed.
+
+    IPv6 addresses keep their brackets; an unbracketed IPv6 address is malformed, as is
+    anything with userinfo, a path, whitespace or a port outside 1-65535.
+    """
+    value = value.lower()
+    if not value or any(char in value for char in "/\\@?# \t\r\n"):
         return None
-    return f"{parts.scheme.lower()}://{parts.netloc.lower()}"
+    if value.startswith("["):
+        end = value.find("]")
+        if end < 2:
+            return None
+        host, rest = value[: end + 1], value[end + 1 :]
+        if rest and not rest.startswith(":"):
+            return None
+        port_text = rest[1:] if rest else None
+    else:
+        if value.count(":") > 1:
+            return None
+        host, sep, port_text = value.partition(":")
+        if not host:
+            return None
+        port_text = port_text if sep else None
+    if port_text is None:
+        return host, None
+    if not (port_text.isascii() and port_text.isdigit()) or len(port_text) > 5:
+        return None
+    port = int(port_text)
+    if not 0 < port <= 65535:
+        return None
+    return host, port
+
+
+def _parse_origin(value: str, *, bare: bool) -> tuple[str, str, int] | None:
+    """``(scheme, host, port)`` of an http(s) URL, or None when it isn't one.
+
+    Args:
+        value: The URL.
+        bare: Require an origin only (an ``Origin`` header): no path, query or fragment.
+    """
+    try:
+        parts = urlsplit(value.strip())
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    if scheme not in _DEFAULT_PORTS or not parts.netloc:
+        return None
+    if bare and (parts.path or parts.query or parts.fragment or "?" in value or "#" in value):
+        return None
+    split = _split_host(parts.netloc)
+    if split is None:
+        return None
+    host, port = split
+    return scheme, host, _DEFAULT_PORTS[scheme] if port is None else port
+
+
+def _origin_text(scheme: str, host: str, port: int) -> str:
+    if port == _DEFAULT_PORTS[scheme]:
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
+
+
+def _host_forms(scheme: str, host: str, port: int) -> tuple[str, ...]:
+    if port == _DEFAULT_PORTS[scheme]:
+        return (f"{host}:{port}", host)
+    return (f"{host}:{port}",)
 
 
 def build_policy(config: NexusConfig) -> AccessPolicy:
-    """The access policy for the default profile of ``config``."""
+    """The access policy for the default profile of ``config`` (D12, D14, D25).
+
+    Allowed: ``127.0.0.1``, ``localhost`` and ``[::1]`` with the bound port, the bind host
+    when it is a specific address, and ``public_url``'s origin.
+    """
     profile = get_profile(config.orchestrator)
-    public_origin = _origin_of(profile.public_url) if profile.public_url else None
+    port = profile.port
     host = profile.host.strip()
-    local_host = "127.0.0.1" if host in _WILDCARD_HOSTS else _url_host(host)
+    specific = host.lower() not in _WILDCARD_HOSTS
+    local_host = _url_host(host) if specific else "127.0.0.1"
+    entries = [("http", name, port) for name in LOOPBACK_HOSTS]
+    if specific:
+        entries.append(("http", _url_host(host.lower()), port))
+    public = _parse_origin(profile.public_url, bare=False) if profile.public_url else None
+    if public is not None:
+        entries.append(public)
+    public_origin = _origin_text(*public) if public is not None else None
     return AccessPolicy(
-        cookie_name=f"{COOKIE_PREFIX}{profile.port}",
-        port=profile.port,
+        cookie_name=f"{COOKIE_PREFIX}{port}",
+        port=port,
         bind_host=host,
         public_origin=public_origin,
-        startup_origin=public_origin or f"http://{local_host}:{profile.port}",
+        startup_origin=public_origin or f"http://{local_host}:{port}",
+        allowed_hosts=frozenset(form for entry in entries for form in _host_forms(*entry)),
+        allowed_origins=frozenset(_origin_text(*entry) for entry in entries),
     )
 
 
@@ -134,21 +236,24 @@ def external_origin(access_policy: AccessPolicy, request: Request) -> str:
 
 
 def host_allowed(access_policy: AccessPolicy, host: str) -> bool:
-    """Whether ``Host`` names this orchestrator (D14).
+    """Whether ``Host`` names this orchestrator (D14); an empty or malformed one doesn't.
 
-    Permissive until plan 100 M3 implements the check.
+    Compared case-insensitively; the port may be left out when it is the scheme default.
     """
-    del access_policy, host
-    return True
+    split = _split_host(host)
+    if split is None:
+        return False
+    name, port = split
+    return (name if port is None else f"{name}:{port}") in access_policy.allowed_hosts
 
 
 def origin_allowed(access_policy: AccessPolicy, origin: str) -> bool:
     """Whether a present ``Origin`` is this orchestrator's (D13, D14).
 
-    Permissive until plan 100 M3 implements the check.
+    ``null`` and anything that isn't a bare http(s) origin are refused.
     """
-    del access_policy, origin
-    return True
+    parsed = _parse_origin(origin, bare=True)
+    return parsed is not None and _origin_text(*parsed) in access_policy.allowed_origins
 
 
 def is_public(path: str) -> bool:
@@ -192,8 +297,11 @@ def current_user_session_id(request: Request) -> str | None:
     return getattr(request.state, "user_session_id", None)
 
 
-def _token(scope: dict[str, Any], headers: Headers, cookie_name: str) -> str | None:
-    """The login token: the bearer on API and WebSocket requests, else the cookie.
+def _token(
+    scope: dict[str, Any], headers: Headers, cookie_name: str
+) -> tuple[str | None, LoginVia]:
+    """The login token and what carried it: the bearer on API and WebSocket requests, else
+    the cookie.
 
     When an ``Authorization`` header is sent to the API or a WebSocket it decides, so an
     invalid bearer fails even with a valid cookie (D17); a non-bearer scheme is invalid.
@@ -202,9 +310,9 @@ def _token(scope: dict[str, Any], headers: Headers, cookie_name: str) -> str | N
     if authorization is not None and (scope["type"] == "websocket" or _is_api(scope["path"])):
         scheme, _, credentials = authorization.partition(" ")
         if scheme.lower() != "bearer":
-            return ""
-        return credentials.strip()
-    return cookie_parser(headers.get("cookie", "")).get(cookie_name)
+            return "", "bearer"
+        return credentials.strip(), "bearer"
+    return cookie_parser(headers.get("cookie", "")).get(cookie_name), "cookie"
 
 
 def _lookup(users: UserStore, token: str | None, now) -> User | _SetupRequired | None:
@@ -222,15 +330,19 @@ async def resolve_user(
 
     Returns :data:`SETUP` while no ``ADMIN`` user is ``ACTIVE`` (before any token is
     looked at); otherwise the ``ACTIVE`` user whose unexpired token the request carries,
-    or None. Also puts the user session's ID on ``scope["state"]["user_session_id"]``.
+    or None. With a user, also puts the user session's ID on
+    ``scope["state"]["user_session_id"]`` and what carried the token (``"cookie"`` or
+    ``"bearer"``) on ``scope["state"]["login_via"]``, which the CSRF rule reads (D13).
     Database calls run in a worker thread.
     """
     state = login_state(scope["app"])
-    token = _token(scope, Headers(scope=scope), access_policy.cookie_name)
+    token, via = _token(scope, Headers(scope=scope), access_policy.cookie_name)
     found = await asyncio.to_thread(_lookup, state.users, token, state.now())
     if isinstance(found, tuple):
         user, user_session_id = found
-        scope.setdefault("state", {})["user_session_id"] = user_session_id
+        scope_state = scope.setdefault("state", {})
+        scope_state["user_session_id"] = user_session_id
+        scope_state["login_via"] = via
         return user
     return found
 
@@ -278,12 +390,21 @@ class AccessMiddleware:
             return
         access_policy = policy(scope["app"])
         headers = Headers(scope=scope)
-        if not host_allowed(access_policy, headers.get("host", "")):
+        # A missing or repeated Host or Origin is passed on as a value the checks refuse
+        # (empty; comma-joined), so the two functions stay the only deciders (D34).
+        hosts = headers.getlist("host")
+        if not host_allowed(access_policy, hosts[0] if len(hosts) == 1 else ""):
             await _refuse(scope, receive, send, 400, "invalid host")
             return
-        origin = headers.get("origin")
+        origins = headers.getlist("origin")
+        origin = ", ".join(origins) if origins else None
         if origin is not None and not origin_allowed(access_policy, origin):
             await _refuse(scope, receive, send, 403, "origin not allowed")
+            return
+        unsafe = scope["type"] == "http" and scope["method"] not in SAFE_METHODS
+        if unsafe and origin is None and scope["path"] in FORM_POST_PATHS:
+            # Browser forms always send Origin; one without it isn't from our pages (D13).
+            await _refuse(scope, receive, send, 403, "origin required")
             return
         if is_public(scope["path"]):
             await self.app(scope, receive, send)
@@ -296,7 +417,12 @@ class AccessMiddleware:
             response = _unauthenticated(scope, headers, setup=user is SETUP)
             await response(scope, receive, send)
             return
-        scope.setdefault("state", {})["user"] = user
+        scope_state = scope.setdefault("state", {})
+        if unsafe and origin is None and scope_state.get("login_via") != "bearer":
+            # Only the bearer (sent by our CLI and TUI) may skip Origin on a write (D13).
+            await _refuse(scope, receive, send, 403, "origin required")
+            return
+        scope_state["user"] = user
         await self.app(scope, receive, send)
 
 

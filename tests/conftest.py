@@ -63,10 +63,10 @@ def _login_bypass(request, monkeypatch):
     """Let every request through the orchestrator's access middleware as a test admin.
 
     The suite tests behaviour behind login (plan 100 D34): ``access.resolve_user`` (the
-    setup gate and token lookup) returns a test admin, and the Host and Origin checks
-    pass. Modules marked ``real_auth`` keep the real checks; for them the app's
-    ``LoginState`` is reset before and after each test so no policy, setup token or
-    pending enrolment leaks between tests.
+    setup gate and token lookup) returns a test admin authenticated as if by a bearer
+    token, and the Host and Origin checks pass. Modules marked ``real_auth`` keep the
+    real checks; for them the app's ``LoginState`` is reset before and after each test so
+    no policy, setup token or pending enrolment leaks between tests.
     """
     from archie_orchestrator import access
     from archie_orchestrator.app import app
@@ -89,6 +89,8 @@ def _login_bypass(request, monkeypatch):
     )
 
     async def _resolve_user(scope, policy):
+        # As if a bearer authenticated, so writes without an Origin pass the CSRF rule.
+        scope.setdefault("state", {})["login_via"] = "bearer"
         return admin
 
     monkeypatch.setattr(access, "resolve_user", _resolve_user)
