@@ -441,8 +441,20 @@ class SessionStore:
         with closing(connect(self.db)) as conn, conn:
             yield conn
 
-    def insert(self, record: SessionDescriptor, *, agent_token_hash: str | None = None) -> None:
-        """Insert a new row, with the hash of its agent token when it has one.
+    def insert(
+        self,
+        record: SessionDescriptor,
+        *,
+        agent_token_hash: str | None = None,
+        owner_id: str | None = None,
+    ) -> None:
+        """Insert a new row, with the hash of its agent token and its owner when it has them.
+
+        Args:
+            record: The session record.
+            agent_token_hash: SHA-256 of the session's agent token (plan 090).
+            owner_id: ID of the user who started the session (plan 100 D28); store-only,
+                like ``agent_token_hash``.
 
         Raises:
             sqlite3.IntegrityError: If a row with that session ID (or token hash) exists.
@@ -453,6 +465,11 @@ class SessionStore:
                 conn.execute(
                     "UPDATE sessions SET agent_token_hash = ? WHERE session_id = ?",
                     (agent_token_hash, record.session_id),
+                )
+            if owner_id is not None:
+                conn.execute(
+                    "UPDATE sessions SET owner_id = ? WHERE session_id = ?",
+                    (owner_id, record.session_id),
                 )
 
     def session_for_token_hash(self, agent_token_hash: str) -> str | None:

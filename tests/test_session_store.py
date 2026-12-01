@@ -237,6 +237,16 @@ def test_names_without_a_known_prefix_still_read(store, stored, expected):
     assert (got.name, got.name_source) == expected
 
 
+def test_insert_stores_the_owner_apart_from_the_record(store):
+    store.insert(record(SID), owner_id="u1")
+    store.insert(record("b-01kx77jkz2"))
+
+    with closing(sqlite3.connect(store.db)) as conn:
+        owners = conn.execute("SELECT session_id, owner_id FROM sessions ORDER BY 1").fetchall()
+    assert owners == [("b-01kx77jkz2", None), (SID, "u1")]
+    assert store.get(SID) == record(SID)  # not part of SessionDescriptor
+
+
 def test_update_keeps_the_stored_half_of_a_name(store):
     store.insert(record(SID, name="Mine", name_source="user"))
     renamed = store.update(SID, name="Renamed")

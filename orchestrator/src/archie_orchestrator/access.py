@@ -187,6 +187,11 @@ def current_user(request: Request) -> User | None:
     return getattr(request.state, "user", None)
 
 
+def current_user_session_id(request: Request) -> str | None:
+    """The ID of the user session whose token the request carried, or None."""
+    return getattr(request.state, "user_session_id", None)
+
+
 def _token(scope: dict[str, Any], headers: Headers, cookie_name: str) -> str | None:
     """The login token: the bearer on API and WebSocket requests, else the cookie.
 

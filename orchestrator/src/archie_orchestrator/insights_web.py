@@ -18,7 +18,7 @@ from urllib.parse import urlencode
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
 
-from archie_orchestrator import insights
+from archie_orchestrator import access, insights
 from archie_orchestrator.metrics import connect, default_index, is_current
 from archie_orchestrator.web import _SESSION_ID, _viewer_response
 
@@ -122,6 +122,7 @@ async def _page(
             "since_presets": SINCE_PRESETS,
             "notices": [*notices, *sync_notices],
             "link": lambda path, **extra: _link(path, raw, **extra),
+            "user": access.current_user(request),
             **result,
             **context,
         },
@@ -178,6 +179,7 @@ async def session_page(request: Request) -> HTMLResponse:
             "data": data,
             "session_id": session_id,
             "link": lambda path, **extra: _link(path, raw, **extra),
+            "user": access.current_user(request),
         },
     )
 
@@ -186,7 +188,12 @@ def _not_found(request: Request, session_id: str) -> HTMLResponse:
     return _viewer_response(
         request,
         "insights/not_found.html",
-        {"session_id": session_id, "views": VIEWS, "view": "sessions"},
+        {
+            "session_id": session_id,
+            "views": VIEWS,
+            "view": "sessions",
+            "user": access.current_user(request),
+        },
         status_code=404,
     )
 

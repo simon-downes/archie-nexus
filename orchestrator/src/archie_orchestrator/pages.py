@@ -16,6 +16,7 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET /auth/callback/{provider}         — OAuth callback (the browser lands here)
   GET|POST /setup, POST /setup/enrol    — first-admin setup (login_web)
   GET|POST /login, POST /login/enrol    — login and TOTP enrolment (login_web)
+  POST /logout                          — log out (login_web)
 """
 
 import html

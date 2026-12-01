@@ -68,6 +68,23 @@ body.viewer {
     font-size: 0.75rem;
 }
 
+.viewer .topbar .logout {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    margin: 0;
+}
+
+.viewer .topbar .logout .username {
+    font-weight: 600;
+}
+
+.viewer .topbar .logout button {
+    margin: 0;
+    padding: 0.15rem 0.6rem;
+    font-size: 0.8rem;
+}
+
 /* --- list page --------------------------------------------------------- */
 
 .viewer .search-bar form {

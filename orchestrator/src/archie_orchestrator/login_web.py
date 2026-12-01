@@ -1,7 +1,8 @@
-"""Setup and login pages (plan 100): the first admin, password plus TOTP login, enrolment.
+"""Setup, login and logout pages (plan 100): the first admin, password plus TOTP login.
 
-All of these paths are public (``access.PUBLIC_PATHS``), so each handler checks the
-setup gate itself:
+The setup and login paths are public (``access.PUBLIC_PATHS``), so each of their handlers
+checks the setup gate itself; ``/logout`` is not public, so the middleware has already
+found the user:
 
   GET  /setup?token=<t>   — first-admin form, only with the current setup token
   POST /setup             — check the token, username and password; show the enrolment
@@ -10,6 +11,7 @@ setup gate itself:
   POST /login             — username, password and code; enrolment when the user has no
                             TOTP secret yet
   POST /login/enrol       — check the first code, store the secret, log in
+  POST /logout            — delete the user session, clear the cookie, 303 to ``/login``
 
 Forms are urlencoded and parsed with ``urllib.parse.parse_qs`` (D22). Pages render
 through ``web._viewer_response`` with the viewer CSP and contain no scripts; the TOTP QR
@@ -346,6 +348,32 @@ async def login_enrol(request: Request) -> Response:
     return await _logged_in(request, state, user.user_id, pending.next_url)
 
 
+# ---------------------------------------------------------------------------
+# Logout
+# ---------------------------------------------------------------------------
+
+
+async def logout_post(request: Request) -> Response:
+    """POST /logout — delete the caller's user session, clear the cookie, go to ``/login``.
+
+    Not a public path: the middleware has already found the user session (its ID is on
+    ``request.state``), so a caller with no valid cookie is redirected to ``/login`` before
+    reaching this handler. The cookie is cleared with the attributes it was set with.
+    """
+    user_session_id = access.current_user_session_id(request)
+    if user_session_id is not None:
+        await asyncio.to_thread(login_state(request.app).users.delete_session, user_session_id)
+    response = RedirectResponse("/login", status_code=303)
+    response.delete_cookie(
+        access.policy(request.app).cookie_name,
+        path="/",
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+    return response
+
+
 routes = [
     Route("/setup", setup_page, methods=["GET"]),
     Route("/setup", setup_post, methods=["POST"]),
@@ -353,4 +381,5 @@ routes = [
     Route("/login", login_page, methods=["GET"]),
     Route("/login", login_post, methods=["POST"]),
     Route("/login/enrol", login_enrol, methods=["POST"]),
+    Route("/logout", logout_post, methods=["POST"]),
 ]

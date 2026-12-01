@@ -437,7 +437,7 @@ accepted TOTP step per user.
   `6025 passed`; `ruff check .` passes. `tests/test_web_brain.py`'s `%2e%2e` cases now expect the
   D16 400.
 
-### [ ] M2 — Logout, the user in page layouts, and session ownership
+### [x] M2 — Logout, the user in page layouts, and session ownership
 
 - **Approach:** `POST /logout` in `login_web.py`; `POST /api/logout` in new `device.py`; D37 user
   context in every page helper and both layouts; `owner_id` through `api.sessions_post` →
@@ -447,7 +447,11 @@ accepted TOTP step per user.
   owner.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider tests/test_login_web.py
   tests/test_sessions_api.py` passes, then the full suite.
-- **Outcome:**
+- **Outcome:** `POST /logout`, `POST /api/logout` (`device.py`), the user and logout form in both
+  layouts for every page helper (D37), and `owner_id` through `sessions_post` →
+  `SessionTracker.create` → `SessionStore.insert`. `tests/test_logout.py` (16, `real_auth`) plus
+  one store test; full suite `6043 passed`; `ruff check .` passes. The tests live in
+  `tests/test_logout.py` rather than `tests/test_login_web.py`/`test_sessions_api.py`.
 
 ### [ ] M3 — Host and Origin checks and the HTTPS serve rule
 

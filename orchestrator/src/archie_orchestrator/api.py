@@ -23,6 +23,8 @@ are relative to the mount:
   POST   /auth/refresh/{provider}         — refresh OAuth credentials
   PUT    /auth/credential/{provider}      — replace a static credential
   DELETE /auth/credential/{provider}      — remove a credential
+  POST   /logout                          — log out: delete the caller's user session
+                                            (bearer token; :mod:`.device`)
   POST   /agent/sync                      — agent config and credential sync
                                             (bearer agent token; :mod:`.agent_api`)
 """
@@ -45,7 +47,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route, WebSocketRoute
 
-from archie_orchestrator import agent_api, store, workspaces
+from archie_orchestrator import access, agent_api, device, store, workspaces
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.docker import DockerError
@@ -226,9 +228,14 @@ async def sessions_post(request: Request) -> Response:
     except ConfigError as exc:
         return JSONResponse({"error": str(exc)}, status_code=500)
 
+    user = access.current_user(request)
     try:
         record = await request.app.state.tracker.create(
-            workspace, backend=backend, name=name, config=config
+            workspace,
+            backend=backend,
+            name=name,
+            config=config,
+            owner_id=user.user_id if user is not None else None,
         )
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -619,5 +626,6 @@ routes = [
     Route("/auth/refresh/{provider}", auth_refresh, methods=["POST"]),
     Route("/auth/credential/{provider}", auth_credential_put, methods=["PUT"]),
     Route("/auth/credential/{provider}", auth_credential_delete, methods=["DELETE"]),
+    *device.routes,
     Mount("/agent", routes=agent_api.routes),
 ]

@@ -22,6 +22,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from archie_shared.brain import BrainError, brain_root, parse_entry, search
@@ -29,8 +30,11 @@ from markupsafe import Markup, escape
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
 
-from archie_orchestrator import transcript
+from archie_orchestrator import access, transcript
 from archie_orchestrator.web import VIEWER_CSP, _render_viewer, templates
+
+if TYPE_CHECKING:
+    from archie_orchestrator.users import User
 
 log = logging.getLogger(__name__)
 
@@ -205,12 +209,16 @@ def _dir_view(root: Path, path: Path, rel: str) -> dict:
     }
 
 
-def _page(main: dict, *, current: str = "", q: str = "") -> str:
-    """Render the full page: sidebar tree plus ``main``. Runs in a worker thread."""
+def _page(main: dict, user: User | None, *, current: str = "", q: str = "") -> str:
+    """Render the full page: sidebar tree plus ``main``. Runs in a worker thread.
+
+    ``user`` is the logged-in user for the layout (plan 100 D37); a worker thread has no
+    request, so the handlers pass it in.
+    """
     root = brain_root()
     return _render_viewer(
         "brain/page.html",
-        {"tree": build_tree(root, current), "main": main, "q": q, "root": str(root)},
+        {"tree": build_tree(root, current), "main": main, "q": q, "root": str(root), "user": user},
     )
 
 
@@ -263,12 +271,12 @@ def _results_view(q: str) -> dict:
     return {**view, "hits": [_hit(hit, terms) for hit in hits]}
 
 
-def _index_body(q: str, partial: bool) -> str:
+def _index_body(q: str, partial: bool, user: User | None) -> str:
     """Render ``/brain``: search results for a non-blank ``q``, else the landing pane."""
     main = _results_view(q) if q.strip() else {"view": "landing"}
     if partial:
         return _render_viewer("brain/_main.html", {"main": main, "root": str(brain_root())})
-    return _page(main, q=q)
+    return _page(main, user, q=q)
 
 
 async def index_page(request: Request) -> HTMLResponse:
@@ -282,12 +290,14 @@ async def index_page(request: Request) -> HTMLResponse:
         request.headers.get("hx-request") == "true"
         and request.headers.get("hx-history-restore-request") != "true"
     )
-    response = _response(await asyncio.to_thread(_index_body, q, partial))
+    response = _response(
+        await asyncio.to_thread(_index_body, q, partial, access.current_user(request))
+    )
     response.headers["Vary"] = "HX-Request, HX-History-Restore-Request"
     return response
 
 
-def _path_body(rel: str) -> tuple[str, int]:
+def _path_body(rel: str, user: User | None) -> tuple[str, int]:
     """Render ``/brain/<rel>``; a path that can't be shown gets the 404 pane."""
     root = brain_root()
     path = resolve_brain_path(rel)
@@ -304,8 +314,8 @@ def _path_body(rel: str) -> tuple[str, int]:
             log.info("Brain browser: cannot read %s: %s", rel, exc)
             main = None
         if main is not None:
-            return _page(main, current=shown), 200
-    return _page({"view": "missing", "rel": rel}), 404
+            return _page(main, user, current=shown), 200
+    return _page({"view": "missing", "rel": rel}, user), 404
 
 
 async def path_page(request: Request) -> HTMLResponse:
@@ -313,5 +323,5 @@ async def path_page(request: Request) -> HTMLResponse:
     rel = request.path_params["path"]
     if not rel.strip("/"):
         return await index_page(request)
-    body, status = await asyncio.to_thread(_path_body, rel)
+    body, status = await asyncio.to_thread(_path_body, rel, access.current_user(request))
     return _response(body, status)
