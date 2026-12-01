@@ -621,7 +621,7 @@ Not verified: Safari and Firefox; a real TLS front end (Tailscale Serve, Cloudfl
 Caddy); `archie serve` with real Docker; the TUI against a live orchestrator.
 
 PR: https://github.com/simon-downes/archie-nexus/pull/50
-CI: pending
+CI: none (no checks configured on the repository)
 
 ## Follow-ups
 
