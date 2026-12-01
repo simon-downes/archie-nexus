@@ -23,6 +23,8 @@ are relative to the mount:
   POST   /auth/refresh/{provider}         — refresh OAuth credentials
   PUT    /auth/credential/{provider}      — replace a static credential
   DELETE /auth/credential/{provider}      — remove a credential
+  POST   /device/code                     — start a device login (public; :mod:`.device`)
+  POST   /device/token                    — poll a device login for its token (public)
   POST   /logout                          — log out: delete the caller's user session
                                             (bearer token; :mod:`.device`)
   POST   /agent/sync                      — agent config and credential sync

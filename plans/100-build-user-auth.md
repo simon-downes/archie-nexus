@@ -474,7 +474,7 @@ accepted TOTP step per user.
   (`real_auth`) covers the Host/Origin/HTTPS ACs; full suite `6148 passed`; ruff clean. The
   existing serve, remote and gateway tests needed no change.
 
-### [ ] M4 — Device flow endpoints and the approval page
+### [x] M4 — Device flow endpoints and the approval page
 
 - **Approach:** `/api/device/code` and `/api/device/token` in `device.py`; `/device` GET/POST in
   `login_web.py`; grants in `LoginState` with the D38 cap.
@@ -484,7 +484,9 @@ accepted TOTP step per user.
 - **Deliverable:** a client obtains a bearer token when a logged-in user approves its code.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider
   tests/test_device_flow.py` passes, then the full suite.
-- **Outcome:**
+- **Outcome:** device grants in `LoginState` (cap 100), `POST /api/device/code` and
+  `/api/device/token` in `device.py`, `GET`/`POST /device` with `device.html` and `done.html`.
+  `tests/test_device_flow.py` (64, `real_auth`); full suite `6211 passed`; ruff clean.
 
 ### [ ] M5 — CLI and TUI log in and send the token
 
@@ -525,6 +527,10 @@ accepted TOTP step per user.
   `login_via` is `bearer` (missing counts as cookie); repeated `Host`/`Origin` headers are
   refused; `Origin` must be a bare `scheme://host[:port]` (`null` refused); loopback origins are
   `http` only. No scope change.
+- M4: a malformed device API body gets 400 `invalid_request` (RFC 6749 name, not in D23);
+  expired grants are kept 600 s more so a late poll still sees `expired_token`; `slow_down`
+  applies only while pending; approval claims the grant before the database write so two
+  approvals cannot both issue a token. No scope change.
 
 ## Risks
 

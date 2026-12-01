@@ -352,11 +352,13 @@ async def test_post_login_from_the_public_origin_is_handled(admin):
     assert response.status_code == 400
 
 
-@pytest.mark.parametrize("path", ["/api/device/code", "/api/device/token"])
-async def test_device_api_without_origin_is_not_refused_by_the_origin_rule(tracker, path):
-    response = await _request("POST", path, json={"label": "cli"})
-    # No route until M4; what matters is that the middleware let it through.
-    assert response.status_code != 403
+async def test_device_api_without_origin_is_not_refused_by_the_origin_rule(tracker):
+    code = await _request("POST", "/api/device/code", json={"label": "cli"})
+    token = await _request("POST", "/api/device/token", json={"device_code": "unknown"})
+    # The handlers' own answers, not the middleware's 403.
+    assert code.status_code == 200
+    assert set(code.json()) >= {"device_code", "user_code"}
+    assert (token.status_code, token.json()) == (400, {"error": "invalid_grant"})
 
 
 async def test_api_logout_with_a_bearer_and_no_origin_is_accepted(admin, token):

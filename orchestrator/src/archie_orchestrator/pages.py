@@ -17,6 +17,7 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET|POST /setup, POST /setup/enrol    — first-admin setup (login_web)
   GET|POST /login, POST /login/enrol    — login and TOTP enrolment (login_web)
   POST /logout                          — log out (login_web)
+  GET|POST /device[?code=]              — approve or deny a device login (login_web)
 """
 
 import html

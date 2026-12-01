@@ -1,8 +1,9 @@
-"""Setup, login and logout pages (plan 100): the first admin, password plus TOTP login.
+"""Setup, login, logout and device approval pages (plan 100): the first admin, password plus
+TOTP login, and approving a CLI or TUI login (the RFC 8628 device flow).
 
 The setup and login paths are public (``access.PUBLIC_PATHS``), so each of their handlers
-checks the setup gate itself; ``/logout`` is not public, so the middleware has already
-found the user:
+checks the setup gate itself; ``/logout`` and ``/device`` are not public, so the
+middleware has already found the user:
 
   GET  /setup?token=<t>   — first-admin form, only with the current setup token
   POST /setup             — check the token, username and password; show the enrolment
@@ -12,6 +13,8 @@ found the user:
                             TOTP secret yet
   POST /login/enrol       — check the first code, store the secret, log in
   POST /logout            — delete the user session, clear the cookie, 303 to ``/login``
+  GET  /device[?code=]    — the code form, or the device login to approve or deny
+  POST /device            — approve (create the client's user session) or deny
 
 Forms are urlencoded and parsed with ``urllib.parse.parse_qs`` (D22). Pages render
 through ``web._viewer_response`` with the viewer CSP and contain no scripts; the TOTP QR
@@ -23,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from datetime import timedelta
 from urllib.parse import parse_qs
 
 from markupsafe import Markup
@@ -32,9 +36,16 @@ from starlette.routing import Route
 
 from archie_orchestrator import access
 from archie_orchestrator.config_source import config_source
-from archie_orchestrator.login_state import LoginState, PendingEnrolment, login_state
+from archie_orchestrator.login_state import (
+    DeviceGrant,
+    LoginState,
+    PendingEnrolment,
+    format_user_code,
+    login_state,
+)
 from archie_orchestrator.users import (
     SetupClosedError,
+    _stamp,
     hash_password,
     new_totp_secret,
     password_error,
@@ -48,9 +59,13 @@ from archie_orchestrator.web import _viewer_response
 
 LOGIN_FAILED = "Incorrect username, password or code."
 CODE_FAILED = "That code didn't match. Enter the current code from your authenticator app."
+DEVICE_CODE_FAILED = "That code isn't valid or has expired. Check the code in your terminal."
+DEVICE_CODE_USED = "That code has already been approved or denied."
+DEVICE_CHOOSE = "Choose Approve or Deny."
 FORM_MAX_BYTES = 16 * 1024
 _FORM_MAX_FIELDS = 20
 _LABEL_UA_CHARS = 80
+_DEVICE_CODE_ECHO = 32
 
 
 # ---------------------------------------------------------------------------
@@ -374,6 +389,88 @@ async def logout_post(request: Request) -> Response:
     return response
 
 
+# ---------------------------------------------------------------------------
+# Device approval (D10, D24)
+# ---------------------------------------------------------------------------
+
+
+def _device_form(
+    request: Request, *, code: str = "", error: str | None = None, status_code: int = 200
+) -> Response:
+    """The page asking for the code shown in the terminal."""
+    context = {"code": code[:_DEVICE_CODE_ECHO], "error": error}
+    return _page(request, "device.html", context, status_code=status_code)
+
+
+def _device_confirm(
+    request: Request, grant: DeviceGrant, *, error: str | None = None, status_code: int = 200
+) -> Response:
+    """The page showing a pending grant's code and label with Approve and Deny buttons."""
+    context = {
+        "grant_code": format_user_code(grant.user_code),
+        "label": grant.label,
+        "error": error,
+    }
+    return _page(request, "device.html", context, status_code=status_code)
+
+
+async def device_page(request: Request) -> Response:
+    """GET /device[?code=] — the code form, or the grant to approve or deny.
+
+    Not a public path: a visitor with no login is sent to ``/login?next=/device?code=...``
+    by the middleware and comes back here afterwards.
+    """
+    typed = request.query_params.get("code", "")
+    if not typed.strip():
+        return _device_form(request)
+    grant = login_state(request.app).device_grant_for_user_code(typed)
+    if grant is None:
+        return _device_form(request, code=typed, error=DEVICE_CODE_FAILED, status_code=400)
+    if grant.status != "pending":
+        return _device_form(request, error=DEVICE_CODE_USED, status_code=400)
+    return _device_confirm(request, grant)
+
+
+async def device_post(request: Request) -> Response:
+    """POST /device — approve or deny a pending grant (``user_code``, ``action``).
+
+    Approval creates a user session for the logged-in user, labelled with the client's
+    label, whose token the client's next poll receives once.
+    """
+    form = await _form(request)
+    if form is None:
+        return _bad_form()
+    user = access.current_user(request)
+    if user is None:
+        # The middleware only lets a logged-in user through; refuse if that ever changes.
+        return RedirectResponse(access.login_url("/device"), status_code=303)
+    state = login_state(request.app)
+    typed = form.get("user_code", "")
+    grant = state.device_grant_for_user_code(typed)
+    if grant is None:
+        return _device_form(request, code=typed, error=DEVICE_CODE_FAILED, status_code=400)
+    action = form.get("action", "")
+    if action not in ("approve", "deny"):
+        if grant.status != "pending":
+            return _device_form(request, error=DEVICE_CODE_USED, status_code=400)
+        return _device_confirm(request, grant, error=DEVICE_CHOOSE, status_code=400)
+    approve = action == "approve"
+    if not state.decide_device_grant(grant, user.user_id, approve=approve):
+        return _device_form(request, error=DEVICE_CODE_USED, status_code=400)
+    if approve:
+        days = config_source.latest().orchestrator.user_session_days
+        now = state.now()
+        try:
+            token = await asyncio.to_thread(
+                state.users.create_session, user.user_id, grant.label, days, now=now
+            )
+        except BaseException:
+            state.reopen_device_grant(grant)
+            raise
+        state.issue_device_token(grant, token, _stamp(now + timedelta(days=days)))
+    return _page(request, "done.html", {"approved": approve, "label": grant.label})
+
+
 routes = [
     Route("/setup", setup_page, methods=["GET"]),
     Route("/setup", setup_post, methods=["POST"]),
@@ -382,4 +479,6 @@ routes = [
     Route("/login", login_post, methods=["POST"]),
     Route("/login/enrol", login_enrol, methods=["POST"]),
     Route("/logout", logout_post, methods=["POST"]),
+    Route("/device", device_page, methods=["GET"]),
+    Route("/device", device_post, methods=["POST"]),
 ]
