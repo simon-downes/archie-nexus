@@ -16,6 +16,7 @@ import click
 import httpx
 import uvicorn
 from archie_shared.protocol import API_PREFIX
+from archie_shared.schemas import is_loopback_host
 from archie_shared.session import SessionDescriptor
 from rich.console import Console
 
@@ -471,7 +472,7 @@ def serve_config_error(host: str, public_url: str | None) -> str | None:
                 "of its origin. Set orchestrator.profiles.default.public_url to "
                 "https://<host> with no path."
             )
-    if login.is_loopback_host(host):
+    if is_loopback_host(host):
         return None
     if parts is None or parts.scheme.lower() != "https" or not parts.netloc:
         return (

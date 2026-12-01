@@ -240,7 +240,7 @@ orchestrator:
 
 Point the front end at the bound port and make it:
 
-- forward the public `Host` header unchanged. If it rewrites `Host` to the upstream address, the request arrives as `127.0.0.1:<port>`, which is also allowed; any other `Host` gets 400;
+- forward the public `Host` header unchanged. If it rewrites `Host` to the upstream address, that only works when the upstream is a loopback address (`127.0.0.1:<port>`); a non-loopback upstream such as `10.0.0.5:7600` must receive the public `Host`, and any other `Host` gets 400;
 - pass WebSockets and server-sent events through.
 
 Clients refuse to send a token to a non-loopback `http://` URL. The error names `public_url`.

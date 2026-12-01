@@ -590,8 +590,10 @@ accepted TOTP step per user.
   `cli._is_loopback_host` wrapper is gone (the helper now lives in `archie_shared.schemas`);
   ℹ️ the two "gets past the middleware" WebSocket tests now assert 4004. Rejected: ❓ Safari
   on `http://localhost` — the user decided cookies are always `Secure` and Safari there is
-  unsupported (documented in `docs/login.md`). No ❌ from the second-round role remained, so
-  no second round.
+  unsupported (documented in `docs/login.md`). Round 2 (`general`, on the fix commit): confirmed the fixes,
+  including `Origin` on a same-origin form POST in headless Chromium; fixed ⚠️ `docs/login.md`
+  still said a front end rewriting `Host` to any upstream address works (only loopback does now)
+  and ℹ️ `serve_config_error` now imports `is_loopback_host` from `archie_shared.schemas`.
 
 ## Outcome
 
