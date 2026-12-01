@@ -620,7 +620,7 @@ returned to `/login`, and no setup token, device code or bearer appeared in the 
 Not verified: Safari and Firefox; a real TLS front end (Tailscale Serve, Cloudflare Tunnel,
 Caddy); `archie serve` with real Docker; the TUI against a live orchestrator.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/50
 CI: pending
 
 ## Follow-ups
