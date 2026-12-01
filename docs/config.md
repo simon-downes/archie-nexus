@@ -103,7 +103,7 @@ front of it. Clients refuse to send a login token to a non-loopback `http://` UR
 `ARCHIE_HOST` overrides profile selection for CLI commands. It accepts `host`, `host:port`
 (port 7600 when omitted) or an `https://` URL, which becomes a profile with that `public_url`.
 A non-loopback `host[:port]` can no longer carry a login token; use the `https://` form to
-reach a remote orchestrator.
+reach a remote orchestrator. Other URL schemes, such as `http://`, are refused.
 
 ## Scratch workspace
 

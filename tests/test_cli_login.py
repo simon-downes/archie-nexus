@@ -450,7 +450,7 @@ async def test_http_orchestrator_401_raises_not_logged_in_and_forgets_the_token(
             pass
 
 
-@pytest.mark.parametrize("args", [["ls"], ["auth", "status"], ["shell"], ["start", "ws"]])
+@pytest.mark.parametrize("args", [["ls"], ["auth", "status"], ["shell"], ["start", "-d", "ws"]])
 def test_without_a_token_commands_exit_before_any_request(monkeypatch, args):
     _sync_http(monkeypatch, _no_http)
 
@@ -458,6 +458,39 @@ def test_without_a_token_commands_exit_before_any_request(monkeypatch, args):
 
     assert result.exit_code == 1
     assert f"Not logged in to {BASE}: run `archie login`" in result.output
+
+
+def test_start_without_a_token_logs_in_before_creating_the_session(monkeypatch):
+    """``archie start`` opens the TUI, so it runs the device login first (D32)."""
+    events: list[str] = []
+
+    def fake_device_login(url, label, **kwargs):
+        events.append("login")
+        login.save_token(url, TOKEN, FUTURE)
+        return TOKEN
+
+    def handler(request):
+        events.append(f"{request.method} {request.url.path}")
+        assert request.headers["authorization"] == f"Bearer {TOKEN}"
+        return httpx.Response(401, json={"error": "login required"})
+
+    monkeypatch.setattr(login, "device_login", fake_device_login)
+    _sync_http(monkeypatch, handler)
+
+    result = CliRunner().invoke(main, ["start", "ws"])
+
+    assert events == ["login", "POST /api/sessions"]
+    assert result.exit_code == 1
+
+
+def test_archie_host_refuses_an_http_url(monkeypatch):
+    monkeypatch.setenv("ARCHIE_HOST", "http://archie.example:7600")
+    _sync_http(monkeypatch, _no_http)
+
+    result = CliRunner().invoke(main, ["ls"])
+
+    assert result.exit_code == 1
+    assert "use host[:port] or an https:// URL" in result.output
 
 
 def test_archie_host_accepts_an_https_url(monkeypatch):

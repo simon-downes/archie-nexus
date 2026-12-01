@@ -1,6 +1,6 @@
 # 100 — User authentication for the orchestrator
 
-Status: building
+Status: reviewing
 Branch: build-it/100-user-auth (base: main @ 8acdacc)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/100-user-auth
 
@@ -543,6 +543,10 @@ accepted TOTP step per user.
   `archie auth login` checks the user login before prompting for secrets; a 403 on the TUI
   WebSocket handshake is not mapped to `NotLoggedInError` (the feed 401 exits the TUI). No
   scope change.
+- M6: writing the docs showed `archie start` (which opens the TUI) failed with "Not logged in"
+  instead of running the device login (D32). `start` now calls `login.ensure_login` unless
+  `--detach`; `ARCHIE_HOST` with a non-https scheme now gets a clear error instead of "port must
+  be an integer". Two tests added in `tests/test_cli_login.py`.
 
 ## Risks
 

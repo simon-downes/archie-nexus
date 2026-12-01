@@ -173,6 +173,10 @@ def start(detach: bool, kiro: bool, workspace: str | None):
         )
 
     url = login.base_url(profile)
+    if not detach:
+        # The TUI follows, so log in now rather than fail (plan 100 D32); a detached
+        # start stays non-interactive.
+        login.ensure_login(url)
     headers = login.auth_headers(url)
     with _startup_status(kiro):
         try:
@@ -394,6 +398,10 @@ def _parse_archie_host(env_host: str):
 
     if env_host.lower().startswith("https://"):
         return OrchestratorProfile(public_url=env_host)
+    if "://" in env_host:
+        raise click.ClickException(
+            f"Invalid ARCHIE_HOST value '{env_host}': use host[:port] or an https:// URL."
+        )
     host, _, raw_port = env_host.partition(":")
     if raw_port:
         try:

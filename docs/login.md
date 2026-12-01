@@ -189,7 +189,7 @@ Tokens are stored per base URL in `$XDG_CONFIG_HOME/archie/tokens.json` (default
 
 A missing, unreadable or corrupt file counts as no token, as does an entry past its `expires_at`.
 
-Every orchestrator call from `cli.py`, `auth.py`, `HttpOrchestrator` and the WebSocket client sends the token. With no stored token, a command exits 1 with ``Not logged in to <url>: run `archie login` `` without calling the server. A 401 from the orchestrator deletes the stored token and gives the same message; `archie ls` over several profiles prints it for that profile and carries on with the rest, and the TUI stops and exits with it. Running `archie` with no token stored runs the device login in the terminal before the TUI opens. `archie start` and the other commands don't: they exit with the message, so run `archie login` first.
+Every orchestrator call from `cli.py`, `auth.py`, `HttpOrchestrator` and the WebSocket client sends the token. With no stored token, a command exits 1 with ``Not logged in to <url>: run `archie login` `` without calling the server. A 401 from the orchestrator deletes the stored token and gives the same message; `archie ls` over several profiles prints it for that profile and carries on with the rest, and the TUI stops and exits with it. Running `archie`, or `archie start` without `--detach`, with no token stored runs the device login in the terminal before anything else. The other commands, including `archie start --detach`, don't: they exit with the message, so run `archie login` first.
 
 ## Host, Origin and CSRF
 
@@ -257,7 +257,7 @@ A client reaches an orchestrator at the profile's `public_url` (trailing `/` rem
 | `host:port` | `http://host:port` |
 | `https://host[:port]` | a profile with that `public_url` |
 
-A non-loopback `host[:port]` value can't carry a token, so it can no longer log in; use the `https://` form for a remote orchestrator.
+A non-loopback `host[:port]` value can't carry a token, so it can no longer log in; use the `https://` form for a remote orchestrator. Any other URL scheme, such as `http://`, is refused.
 
 ## Known limits
 
