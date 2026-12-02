@@ -2,9 +2,9 @@
 name: jira
 description: >
   Use for Jira project discovery, issue search and reads, user lookup, issue
-  creation and updates, transitions, comments, and workspace-file attachments
-  through the exec jira namespace. Not for raw Jira HTTP, raw JQL, credentials,
-  or unsupported Jira APIs.
+  creation and updates, transitions, comments, issue links, and workspace-file
+  attachments through the exec jira namespace. Not for raw Jira HTTP, raw JQL,
+  credentials, or unsupported Jira APIs.
 ---
 
 # Jira
@@ -68,9 +68,21 @@ An issue summary plus:
   ],
   "attachments": [
     {"filename": "report.pdf", "size": 12345, "content_url": "https://..."}
+  ],
+  "links": [
+    {
+      "id": "10500",
+      "type": "Blocks",
+      "relation": "is blocked by",
+      "key": "PLAT-100",
+      "summary": "Name or null",
+      "status": "Open"
+    }
   ]
 }
 ```
+
+Each link reads as "<this issue> <relation> <key>": the example says this issue is blocked by PLAT-100. Links to issues outside the read scope are left out, and at most 100 are returned. Pass a link's `id` to `unlink_issues` to remove it.
 
 At most 50 comments are returned. Description and comment bodies are Markdown in the same dialect writes accept (see "Formatting descriptions and comments"), so text you read can be edited and saved back with its formatting intact.
 
@@ -123,6 +135,16 @@ Returns up to `limit` candidate objects without selecting one:
 ```
 
 `query` must be 1–200 characters and matches display name or email. `limit` must be `1..50`. Ambiguous candidates are returned; this function never silently selects an assignee. Without `project`, it searches all active users and is read-gated but not project-scoped. With `project`, it returns only users who can be assigned issues in that project, and the project must be in the read scope. `email` is an empty string when the user's profile hides it. To assign someone, pass their `account_id` as `assignee`.
+
+### `jira.list_link_types()`
+
+Returns the site's issue link types:
+
+```json
+{"id": "10000", "name": "Blocks", "outward": "blocks", "inward": "is blocked by"}
+```
+
+Read-gated but not project-scoped. Sites rename and add types, so check this list before linking with a type you haven't seen on the site.
 
 ## Write functions
 
@@ -187,6 +209,21 @@ Returns the resulting issue detail. All local validation, including status valid
 
 The comment is externally visible and is converted to ADF. A transport or response failure after submission is indeterminate; verify with `get_issue` before repeating.
 
+### `jira.link_issues(issue_key, relation, other_key)`
+
+Links two issues so that "`issue_key` `relation` `other_key`" reads true. For "PLAT-2 is blocked by PLAT-1", call `link_issues("PLAT-2", "is blocked by", "PLAT-1")`; `link_issues("PLAT-1", "blocks", "PLAT-2")` creates the same link.
+
+- `relation`: a link type's outward or inward phrase, or its name, which means the outward phrase (`"Blocks"` is `"blocks"`). Matching is case-insensitive and exact; a relation that matches no type, or more than one, is rejected before any write.
+- The two keys must differ, and both issues' projects must be in the write scope.
+
+Returns the link as seen from `issue_key`, in the issue-detail `links` shape, plus `created`:
+
+```json
+{"id": "10500", "type": "Blocks", "relation": "is blocked by", "key": "PLAT-1", "summary": "Name or null", "status": "Open", "created": true}
+```
+
+If the same link already exists, it is returned with `created: false` and nothing is written. If the opposite link exists (asking for "is blocked by" when `issue_key` already blocks `other_key`), the call is rejected with the existing link's id; remove that link first if it is wrong. After creating, the tool reads `issue_key` back to confirm the direction.
+
 ### `jira.attach_file(issue_key, path)`
 
 Uploads one file under `/workspace`. Relative paths are workspace-relative; absolute paths must still be under `/workspace`.
@@ -212,7 +249,7 @@ Errors are sanitized and appear in the exec error envelope as a type and message
 - `JiraNotFoundError`: an in-scope resource does not exist. Check the key, then report it.
 - `JiraRateLimitError`: Jira throttled the request. Wait before retrying; no automatic retry is performed.
 - `JiraInputError` / `JiraSearchValidationError` / `JiraValidationError`: input is invalid locally or rejected by Jira. Correct the input; do not retry unchanged.
-- `JiraResponseError`: Jira returned an unexpected or malformed response. Do not automatically repeat a mutation.
+- `JiraResponseError`: Jira returned an unexpected or malformed response. Do not automatically repeat a mutation. From `link_issues`, "Jira stored the link reversed; it was removed" means the tool undid a link Jira recorded the wrong way round; report it rather than retrying.
 - `JiraTransportError`: the request failed at the network boundary. For mutations, treat the outcome as unknown unless the tool explicitly reports a definite pre-transmission failure.
 - `JiraMutationIndeterminateError`: a mutation may have succeeded or its verification failed. Verify with `get_issue` before repeating. Never automatically retry.
 

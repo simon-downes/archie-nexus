@@ -1,7 +1,7 @@
 # Jira plugin
 
 Gives the agent Jira Cloud project and issue reads, structured issue search, and gated
-issue writes (create, update, transition, comment, attach). It calls the Jira Cloud REST API
+issue writes (create, update, transition, comment, link, attach). It calls the Jira Cloud REST API
 v3 through `https://api.atlassian.com/ex/jira/<cloud_id>/rest/api/3` with `httpx`.
 
 ## Namespaces and functions
@@ -9,9 +9,9 @@ v3 through `https://api.atlassian.com/ex/jira/<cloud_id>/rest/api/3` with `httpx
 One namespace, `jira`. The model learns the functions from `skills/jira/SKILL.md`.
 
 - Read (`policy.read`): `jira.list_projects`, `jira.get_project`, `jira.list_issues`,
-  `jira.get_issue`, `jira.search_users`.
+  `jira.get_issue`, `jira.search_users`, `jira.list_link_types`.
 - Write (`policy.write`): `jira.create_issue`, `jira.update_issue`, `jira.transition_issue`,
-  `jira.add_comment`, `jira.attach_file`.
+  `jira.add_comment`, `jira.link_issues`, `jira.attach_file`.
 
 ## Credential
 
@@ -56,8 +56,8 @@ block fails every call closed. `enabled: false` removes the namespace and skill.
   scopes and check the issue's project against the block's scope.
 - `search.py`: `list_issues` builds JQL from structured filters (no raw JQL) and adds
   `project in (...)` from the read scope, so the scope cannot be bypassed.
-- `tools.py` (projects), `issues.py` (issue reads, users, mutations), `attachments.py`,
-  `formatting.py`.
+- `tools.py` (projects), `issues.py` (issue reads, users, mutations), `links.py` (link types
+  and links), `attachments.py`, `formatting.py`.
 - `adf.py`: `markdown_to_adf()` converts description and comment Markdown (CommonMark plus GFM
   tables and strikethrough, parsed with `markdown-it-py`) to Atlassian Document Format. A
   normaliser keeps every node where ADF allows it, using the `ALLOWED` table, and degrades
@@ -81,6 +81,16 @@ Safety rules enforced in code:
   inside it, every component is opened with `O_NOFOLLOW` (no symlinks), the extension must be
   one of `.png .jpg .jpeg .gif .pdf .txt .csv .json .zip`, and the file is at most 10 MiB.
 - A write that may have been sent and then failed raises `JiraMutationIndeterminateError`.
+- `list_link_types` is read-gated but not project-scoped. Issue detail drops links whose other
+  issue's project is outside the read scope, then keeps the first 100.
+- `link_issues` needs both issues' projects in the write scope. It takes a relation read as
+  "issue_key <relation> other_key" (a type name means its outward phrase) and sends
+  `inwardIssue` as the issue the outward phrase reads from. That is what Jira Cloud does
+  (checked live in plan 102), although Atlassian's reference says the opposite. It pre-reads
+  the issue's links (an identical link returns `created: false`; the opposite link is
+  rejected), POSTs, and reads the issue back. A new link that reads the wrong way round is
+  deleted and reported as `JiraResponseError`, in case Jira's behaviour changes to match its
+  docs.
 
 No cache and no startup hook.
 

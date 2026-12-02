@@ -45,3 +45,13 @@ def test_skill_documents_markdown_contract():
 def test_readme_lists_adf_module():
     readme = SKILL.parents[2] / "README.md"
     assert "`adf.py`" in readme.read_text(encoding="utf-8")
+
+
+def test_skill_documents_issue_links():
+    text = SKILL.read_text(encoding="utf-8")
+    for function in ("jira.link_issues", "jira.list_link_types"):
+        assert f"### `{function}(" in text
+    assert '"links": [' in text and '"relation": "is blocked by"' in text
+    assert "issue links" in text.split("---", 2)[1]  # the skill description
+    readme = (SKILL.parents[2] / "README.md").read_text(encoding="utf-8")
+    assert "`jira.link_issues`" in readme and "`jira.list_link_types`" in readme

@@ -53,7 +53,7 @@ unambiguous direction, and see an issue's links in its detail.
 | D2 | Live direction check | One live link: PLAT-2110 is blocked by PLAT-2109, created with the new tool and left in place | unit tests only | The sources conflict on the POST direction; the user named a real relationship to create | user Q2 |
 | D3 | Direction interface | `link_issues(issue_key, relation, other_key)`, where `relation` is a link type name, its outward phrase or its inward phrase, read as "issue_key <relation> other_key" | separate `type` and `direction` args; raw `inward_issue`/`outward_issue` args | Phrases such as "is blocked by" read as a sentence, so the model can't swap the two ends; raw inward/outward is the confusion the sources show | self |
 | D4 | A type name used as `relation` | Means the outward phrase ("Blocks" = "blocks") | reject names | Jira's own UI and the API's `type.name` treat the outward side as the default reading | self |
-| D5 | POST field mapping | `outwardIssue` = the issue the outward phrase starts from; type sent by `id` | the python-jira reading (`inwardIssue` = from) | Atlassian's reference and a worked third-party example agree; D6 catches it if wrong, and M1's live check settles it | self |
+| D5 | POST field mapping | `inwardIssue` = the issue the outward phrase reads from; type sent by `id` | Atlassian's reference (`outwardIssue` = from) | Planned as the reference reading; M1's live run showed Jira Cloud stores it the other way (see Deviations) | self |
 | D6 | Direction safety net | After POST, read `issue_key` back; if the new link reads reversed, delete it and raise | trust the POST | The cost of a silently reversed dependency is high, and the read-side semantics are documented | self |
 | D7 | Existing identical link | Return it with `created: false` and send no POST | always POST | Jira reports a duplicate POST as created, so the tool could not otherwise tell the model nothing changed | self |
 | D8 | Write scope for links | Both issues' projects must be in the write scope (link and unlink) | only `issue_key`'s project | A link shows on, and adds history to, both issues; this keeps every write gated by the project it touches | self |
@@ -152,7 +152,7 @@ then reads back to find the new link id and confirm its direction. Issue detail 
 
 ## Milestones
 
-### [ ] M1 — Create a link with a verified direction, and show links in detail
+### [x] M1 — Create a link with a verified direction, and show links in detail
 
 - **Approach:** `formatting.link()`; `_detail()` in `issues.py` adds `links`, filtered by
   `policies()[0]["scope"]` on the other key's project, then the first 100; `links.py` with
@@ -178,7 +178,14 @@ then reads back to find the new link id and confirm its direction. Issue detail 
   `scripts/dev ruff check plugins/jira` and `scripts/dev ruff format --check plugins/jira`
   pass; the live script shows PLAT-2110 `relation: is blocked by`, `key: PLAT-2109`, and
   PLAT-2109's links include `relation: blocks`, `key: PLAT-2110`.
-- **Outcome:**
+- **Outcome:** `formatting.link()`, `links` in `_detail()`, `links.py` (`list_link_types`,
+  `link_issues`), exports, SKILL.md, README and 23 new tests in
+  `plugins/jira/tests/test_jira_links.py` plus a skill-doc test. `scripts/dev test -q -p
+  no:cacheprovider plugins/jira`: 179 passed; ruff check and format clean. Live: the first run
+  with the reference mapping raised "Jira stored the link reversed; it was removed"; after the
+  swap the run returned link 58060, `relation: is blocked by`, `key: PLAT-2109`,
+  `created: true`, and PLAT-2109's only link reads `blocks PLAT-2110` (so the reversed link
+  was gone). Deviation: D5 reversed.
 
 ### [ ] M2 — Remove a link
 
@@ -193,9 +200,11 @@ then reads back to find the new link id and confirm its direction. Issue detail 
 
 ## Deviations
 
+- M1: D5 reversed. Live on Jira Cloud, `POST /issueLink` with `outwardIssue: PLAT-2109, inwardIssue: PLAT-2110` stored "PLAT-2110 blocks PLAT-2109"; the read-back safety net deleted it. `link_issues` now sends the from issue as `inwardIssue`. The safety net stays, in case Jira changes to match its docs. Behaviour for callers is unchanged.
+
 ## Risks
 
-- D5 may be wrong; M1's live run settles it before M2.
+- The POST mapping rests on one live run on one site; the read-back check covers a change.
 - The live link on PLAT-2110/PLAT-2109 is real and stays; the user named the relationship.
 - `unlink_issues` is not run live: it would remove the real link the user asked for.
 
