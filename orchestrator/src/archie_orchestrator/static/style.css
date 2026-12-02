@@ -147,6 +147,44 @@ td {
     white-space: nowrap;
 }
 
+.hint {
+    color: var(--color-muted);
+    margin-bottom: var(--space-md);
+}
+
+.actions details {
+    display: inline-block;
+    vertical-align: top;
+}
+
+.actions summary {
+    cursor: pointer;
+}
+
+.credential-form {
+    white-space: normal;
+    margin-top: var(--space-sm);
+}
+
+.credential-form label {
+    display: block;
+    font-size: var(--font-size-sm);
+}
+
+.credential-form input {
+    font: inherit;
+    min-width: 18rem;
+    padding: var(--space-xs);
+}
+
+.inline-form {
+    display: inline;
+}
+
+.status-unavailable {
+    color: #b91c1c;
+}
+
 .button {
     border: 0;
     border-radius: var(--radius);

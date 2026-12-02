@@ -4,25 +4,14 @@ This document describes how Archie Nexus authenticates providers, stores credent
 
 ## Overview
 
-Nexus has three cooperating parts:
+Nexus has four cooperating parts:
 
 - **CLI** — starts authentication, gathers static credentials, opens the OAuth browser flow, and displays redacted status.
-- **Orchestrator** — owns the client-facing `/api/auth/*` HTTP API, OAuth state, discovery, token exchange, refresh, validation, and credential persistence.
-- **Shared credential package** — defines provider schemas, typed credential records, provider metadata, API DTOs, and the YAML-backed store used by the orchestrator and agents.
+- **Web client** — the `/auth` credentials page, where each user manages their own credentials and admins manage system credentials and OAuth clients (see [Credentials page](#credentials-page)).
+- **Orchestrator** — owns the client-facing `/api/auth/*` HTTP API, OAuth state, discovery, token exchange, refresh, validation, and credential persistence in `archie.db`.
+- **Shared credential package** — defines provider schemas, typed credential records, provider metadata and API DTOs, plus the reader of the legacy `credentials.yaml` used only to import it.
 
-The credential persistence boundary is the shared file:
-
-```text
-<ARCHIE_HOME_DIR>/credentials.yaml
-```
-
-By default:
-
-```text
-~/.nexus/credentials.yaml
-```
-
-`ARCHIE_HOME_DIR` changes this location for the host-side orchestrator and CLI. Agent containers don't read the file: they get credentials from the orchestrator (see [Agent container access](#agent-container-access)).
+Credentials are stored encrypted in the orchestrator's database, `<ARCHIE_HOME_DIR>/archie.db` (by default `~/.nexus/archie.db`), with a key that is supplied when the orchestrator starts and never stored (see [Credential storage](#credential-storage)). Agent containers never read them: they get them from the orchestrator (see [Agent container access](#agent-container-access)).
 
 ## Supported providers
 
@@ -43,41 +32,39 @@ By default:
 
 `bedrock` and `aws` are separate provider identities and separate store entries. Their fields are intentionally distinct even though both represent AWS access keys.
 
+### Scope
+
+Every provider has a `scope` (plugin manifest `credential.scope`, see [Plugins](plugins.md)):
+
+- `system`: one credential for the whole deployment, used by every session. Only `bedrock` (defined in code) and `openai` are system providers. Every user sees their status; only an `ADMIN` can set or remove them.
+- `user` (the default): one credential per user. A user's credential is used only by sessions that user owns; nobody else can read or replace it, admins included. A session no user owns gets no per-user credentials.
+
+A credential shared by a team (one API key for everyone) isn't a supported scope; give each user their own key or run the shared integration outside Archie.
+
 ## Credential storage
 
-The store is a YAML mapping keyed by provider name. Each provider contains a flat mapping of fields. A representative file has this shape:
+Credentials live in two tables of `archie.db` (migration 6), which `migrate` keeps at mode `0600`:
 
-```yaml
-bedrock:
-  aws_access_key_id: AKIA...
-  aws_secret_access_key: ...
-  aws_session_token: ...
+- `credentials`: one row per (scope, owner, provider). The provider's fields are one JSON object encrypted into the `secret` column. `kind` (`static` or `oauth`), `expires_at`, `has_refresh` and `updated_at` are kept in plain text so status and the refresh loop don't decrypt. A system row has an empty `owner_id`.
+- `oauth_clients`: the admin-managed OAuth app registration of a provider: `client_id` in plain text and the encrypted `client_secret` (NULL for a public client). See [OAuth clients](#oauth-clients).
 
-github:
-  personal_token: github_pat_...
-  work_token: github_pat_...
+Each value is encrypted with AES-256-GCM, a random 96-bit nonce and associated data naming its place (`credential|<SYSTEM or USER>|<owner_id>|<provider>`, `oauth_client|<provider>`), and stored as `v1.<key_id>.<base64url>`. A value copied to another row or another user fails to decrypt, and is reported as `needs_reauthentication`. Users' TOTP secrets are encrypted the same way (see [User login](login.md)).
 
-scalr:
-  token: ...
+A static credential write replaces the provider's whole row; omitted optional fields are removed. Every read-modify-write (OAuth completion, refresh, discovery metadata) re-reads and writes its row in one transaction. Known provider entries are validated against concrete `msgspec.Struct` types; unknown fields are rejected, and invalid stored data is reported as status/error information rather than returned as a credential object.
 
-google:
-  access_token: ...
-  refresh_token: ...
-  expires_at: 2026-09-03T12:00:00+00:00
-  client_id: ...
-```
+Credential values are never returned by status or provider-description APIs or the credentials page. They should not be logged or included in command arguments.
 
-The file is created with mode `0600`. Writes use a temporary file followed by an atomic replacement. Provider replacement, deletion, and merge updates use an advisory lock at:
+### The credentials key
 
-```text
-<ARCHIE_HOME_DIR>/credentials.yaml.lock
-```
+The key is 32 random bytes, shown once as 43 base64url characters. Keep it in a password manager: it is never stored, and the database holds only a check value (`meta` rows `credentials_key_id` and `credentials_key_check`) that lets a wrong key fail start-up.
 
-A provider replacement replaces that provider’s complete entry. Omitted fields are removed, so stale optional values are not retained. Updates preserve unrelated provider entries.
+- **Creating it.** On a fresh install the first-run setup shows a generated key before the admin step and asks for it to be pasted back (see [User login](login.md#setup)). An existing install without a key gets it from the admin-only page `/admin/key` (generate, show once, paste back). While no key exists, an admin's page requests are redirected to `/admin/key`, credential API routes answer 503 `{"error": "credentials key not set up"}`, and agent syncs report each credential as an error.
+- **Supplying it.** Once a key exists, `archie serve` needs it at every start: from `ARCHIE_CREDENTIALS_KEY` (removed from the process environment straight away, so no child process inherits it), else a hidden prompt on a terminal. With neither it exits with `ARCHIE_CREDENTIALS_KEY is not set and there is no terminal to prompt on`; a malformed or wrong key exits with `the credentials key does not match this database`. Before a key exists the variable is ignored with a warning.
+- **Losing it.** `archie serve --reset-key` asks you to type `RESET` (terminal only), then deletes every credential and OAuth client, clears every user's TOTP secret (users enrol an authenticator again at their next login) and forgets the key, and starts with no key. Set up a new key at `/admin/key` and enter the credentials again.
 
-The store validates known provider entries against concrete `msgspec.Struct` types. Unknown fields are rejected. Invalid stored data is reported as provider status/error information rather than returned as a credential object.
+### Importing `credentials.yaml`
 
-Credential values are never returned by status or provider-description APIs. They should not be logged or included in command arguments.
+Installs from before plan 101 kept credentials in plaintext in `<ARCHIE_HOME_DIR>/credentials.yaml`. Creating the key (setup or `/admin/key`) imports that file in the same transaction and then deletes it and its `.lock` file: `bedrock` and `openai` become system rows; every other provider becomes the importing admin's own credential; for `google` and `slack` the `client_id` (the config value if set, else the stored one) and `client_secret` go to `oauth_clients` and only the tokens stay in the user row; unknown providers are kept as user rows with their raw fields. An import error rolls everything back and keeps the file. Once a key exists the file is never read again; if one is left behind, the orchestrator logs a warning at start-up naming it, and you should delete it.
 
 ## Provider metadata and configuration
 
@@ -101,7 +88,7 @@ For example:
   `archie auth login slack` adds newly requested scopes to the existing token.
 - Google requests offline access with consent.
 
-Overrides are configured under `plugins.<id>.auth` in `config.yaml`; the orchestrator re-reads them on each auth request, so edits apply without a restart (see [Configuration](config.md)). Google uses fixed authorization and token endpoints but does not support dynamic client registration, so `plugins.google.auth.client_id` is required before `archie auth login google` can start. Slack takes its `client_id` the same way:
+Overrides are configured under `plugins.<id>.auth` in `config.yaml`; the orchestrator re-reads them on each auth request, so edits apply without a restart (see [Configuration](config.md)). Google and Slack use fixed endpoints and don't support dynamic client registration, so they need an admin-managed OAuth client (see [OAuth clients](#oauth-clients)). Without one, `plugins.<id>.auth.client_id` from config is used as a public client (no secret); with neither, login fails with "an admin must configure the OAuth client for <provider>":
 
 ```yaml
 plugins:
@@ -133,13 +120,27 @@ The exact Google redirect URI is then:
 http://127.0.0.1:7600/auth/callback/google
 ```
 
-Supported override fields are OAuth `client_id`, `authorization_endpoint`, `token_endpoint`, `registration_endpoint`, `server_url`, `scopes`, `token_path`, `refresh_token_path`, `expires_in_path` and `extra_params`, plus `env` and `set_env` for static providers. A static provider rejects the OAuth fields and an OAuth provider rejects `env` and `set_env`. Bedrock has no config overrides. Client secrets are credential-store data, not public provider configuration.
+Supported override fields are OAuth `client_id`, `authorization_endpoint`, `token_endpoint`, `registration_endpoint`, `server_url`, `scopes`, `token_path`, `refresh_token_path`, `expires_in_path` and `extra_params`, plus `env` and `set_env` for static providers. A static provider rejects the OAuth fields and an OAuth provider rejects `env` and `set_env`. Bedrock has no config overrides. Client secrets are never configuration: they live encrypted in `oauth_clients`.
 
 Effective OAuth values are resolved in this order:
 
 1. Code-defined provider defaults.
 2. Explicit `config.yaml` overrides.
-3. Persisted OAuth metadata, such as discovered endpoints and dynamically registered client IDs, where no explicit value already exists.
+3. Persisted OAuth metadata, such as discovered endpoints and dynamically registered client IDs, where no explicit value already exists. For Notion (which has a `server_url`) these live in the user's own row; for Google and Slack the client ID comes from `oauth_clients` first.
+
+### OAuth clients
+
+An OAuth provider without a `server_url` (Google, Slack) shares one app registration for the deployment, since every user's login uses the same redirect URI. An admin sets it once, on the credentials page or with `PUT /api/auth/clients/{provider}`; it holds `client_id` and an optional `client_secret`. A user's Google or Slack credential then holds only `access_token`, `refresh_token` and `expires_at`, and login and refresh send the admin-managed client. Notion registers dynamically, so its client and discovered endpoints stay in each user's row.
+
+### Credentials page
+
+`/auth` in the web client is the credentials page. It has three sections:
+
+- **Your credentials**: every enabled `user` provider and its state for you. A static provider has a form with one input per field (secret-like fields such as tokens, keys and passwords are password inputs); stored values are never shown or pre-filled, and saving replaces every field. An OAuth provider has Connect, which opens the provider's login in a new tab, and Refresh. Each configured credential has Remove.
+- **System**: the `system` providers and their state. Only admins get the forms.
+- **OAuth clients** (admins only): each provider that takes an admin-managed client, its `client_id` and whether a secret is set, a form to replace both (an empty secret stores a public client), and Remove.
+
+The forms post to `POST /auth/credentials/{provider}`, `POST /auth/credentials/{provider}/delete`, `POST /auth/clients/{provider}` and `POST /auth/clients/{provider}/delete`, which answer with a 303 back to `/auth` and a short fixed message; submitted values are never echoed. A member posting to a system provider or an OAuth client route gets a 403 page.
 
 The running local CLI targets the configured default orchestrator profile. The current auth CLI does not expose remote profile selection.
 
@@ -159,7 +160,7 @@ For `notion`, `slack`, and `google`:
 4. The orchestrator creates short-lived PKCE and state data in memory.
 5. The CLI opens the returned authorization URL.
 6. The provider redirects the browser to the orchestrator callback.
-7. The orchestrator validates the flow, exchanges the authorization code, normalizes token fields, and persists the credential.
+7. The orchestrator validates the flow, exchanges the authorization code, normalizes token fields, and stores the credential in the row of the user who started the flow (the callback itself needs no login).
 8. The CLI polls `GET /api/auth/flow/{flow_id}` until the flow succeeds or fails.
 
 The browser callback is orchestrator-owned. The authorization code and PKCE verifier remain inside the orchestrator flow; they are not returned to the CLI.
@@ -232,7 +233,7 @@ Example using interactive prompts:
 archie auth login jira
 ```
 
-The CLI sends static credentials to `PUT /api/auth/credential/{provider}`. The orchestrator performs strict structural decoding, validates required fields, replaces that provider entry atomically, and returns only redacted status.
+The CLI sends static credentials to `PUT /api/auth/credential/{provider}`. The orchestrator performs strict structural decoding, validates required fields, replaces the caller's row (or the system row, for an admin writing a system provider), and returns only redacted status.
 
 ### `archie auth refresh <provider>`
 
@@ -254,10 +255,11 @@ Status calls:
 GET /api/auth/status
 ```
 
-The response contains one redacted status per provider. Status includes:
+The response contains one redacted status per provider: the system credential for system providers and the caller's own for the rest. Status includes:
 
 - provider name;
 - auth type;
+- scope (`system` or `user`);
 - whether a usable credential is present;
 - state such as `missing`, `configured`, `valid`, `expired`, or `needs_reauthentication`;
 - expiry time where applicable;
@@ -267,21 +269,27 @@ No access tokens, refresh tokens, API keys, secret keys, or client secrets are d
 
 ## Orchestrator HTTP API
 
+Every route acts for the caller: a `user` provider means the caller's own credential, and writing a `system` provider (PUT, DELETE, login, refresh) needs an `ADMIN` (403 `{"error": "admin required"}` otherwise). While no credentials key is loaded, the routes answer 503 `{"error": "credentials key not set up"}`.
+
 ### `GET /api/auth/providers`
 
 Returns effective, secret-free provider descriptors. Static entries expose required fields. OAuth entries expose endpoint metadata, scopes, token paths, extra authorization parameters, effective non-secret client ID, and the selected callback URI where applicable.
 
 ### `GET /api/auth/status`
 
-Returns redacted status for every registered provider.
+Returns redacted status for every enabled provider, for the caller.
 
 ### `PUT /api/auth/credential/{provider}`
 
-Replaces one static provider entry. The request body is JSON matching that provider’s concrete credential struct. Unknown fields, malformed JSON, OAuth-provider submissions, missing required fields, and unknown providers are rejected without changing the existing entry.
+Replaces one static credential: the caller's, or the system one. The request body is JSON matching that provider's concrete credential struct. Unknown fields, malformed JSON, OAuth-provider submissions, missing required fields, and unknown providers are rejected without changing the existing entry.
 
 ### `DELETE /api/auth/credential/{provider}`
 
-Deletes one provider entry. Deleting a missing entry is idempotent. The response is redacted status.
+Deletes the caller's (or the system) credential. Deleting a missing entry is idempotent. The response is redacted status.
+
+### `GET /api/auth/clients`, `PUT` and `DELETE /api/auth/clients/{provider}`
+
+Admin only. `GET` lists the stored OAuth clients as `{provider, client_id, has_secret}`; `PUT` takes `{"client_id": "...", "client_secret": "..."}` (the secret is optional); `DELETE` answers `{provider, deleted}`. No response contains a client secret. An unknown or disabled provider is 404; a static provider, or one that registers per user (Notion), is 400.
 
 ### `POST /api/auth/login/{provider}`
 
@@ -301,7 +309,7 @@ Consumes the browser callback. It validates provider, state, flow expiry, one-ti
 
 ### `GET /api/auth/flow/{flow_id}`
 
-Returns redacted flow state and outcome while the flow is retained. It does not expose authorization codes, PKCE verifiers, CSRF state, tokens, or provider error payloads.
+Returns redacted flow state and outcome while the flow is retained; another user's flow is 404. It does not expose authorization codes, PKCE verifiers, CSRF state, tokens, or provider error payloads.
 
 ### `POST /api/auth/refresh/{provider}`
 
@@ -309,11 +317,11 @@ Performs non-interactive OAuth refresh and returns redacted credential status.
 
 ## Agent container access
 
-The host Nexus home is still mounted into each agent container, but the agent never reads `credentials.yaml` (plan 090). It asks the orchestrator with `POST /api/agent/sync`, authenticated by the session's `ARCHIE_AGENT_TOKEN`, and keeps each credential it has been asked for in memory: the first read fetches it, later reads use the held value, and an absent credential is held as absent. See [Agent config and credentials](architecture.md#agent-config-and-credentials) for the protocol. Bedrock integrations read the typed `bedrock` entry this way and fall back to the normal AWS chain when appropriate.
+The agent never reads the credential store (plan 090). It asks the orchestrator with `POST /api/agent/sync`, authenticated by the session's `ARCHIE_AGENT_TOKEN`, and gets the system credentials plus those of the session's owner; a session no user owns gets no per-user credentials. It keeps each credential it has been asked for in memory: the first read fetches it, later reads use the held value, and an absent credential is held as absent. See [Agent config and credentials](architecture.md#agent-config-and-credentials) for the protocol. Bedrock integrations read the typed `bedrock` entry this way and fall back to the normal AWS chain when appropriate.
 
-A new login on the host reaches a running session at the agent's next sync, every 5 minutes. A held OAuth credential within 3 minutes of its `expires_at` is synced when it is read (at most once per 30 seconds), and the orchestrator refreshes OAuth tokens 4–5 minutes before they expire, so an hourly token is replaced before the held one runs out. Bedrock syncs immediately after an expired-token error. The projected environment (see [Command environment projection](#command-environment-projection)) is rebuilt after a sync changes anything. The `gh` wrapper (see [GitHub CLI token selection](#github-cli-token-selection)), the AWS `credential_process` helper (see [AWS credential refresh](#aws-credential-refresh)) and plugin code in exec runs ask the agent over its local socket (`ARCHIE_AGENT_SOCKET`) on every call. A process that is already running, such as a long-lived server started from a shell, keeps the values it loaded.
+A new login reaches the owner's running sessions at the agent's next sync, every 5 minutes. A held OAuth credential within 3 minutes of its `expires_at` is synced when it is read (at most once per 30 seconds), and the orchestrator refreshes OAuth tokens 4–5 minutes before they expire, so an hourly token is replaced before the held one runs out. Bedrock syncs immediately after an expired-token error. The projected environment (see [Command environment projection](#command-environment-projection)) is rebuilt after a sync changes anything. The `gh` wrapper (see [GitHub CLI token selection](#github-cli-token-selection)), the AWS `credential_process` helper (see [AWS credential refresh](#aws-credential-refresh)) and plugin code in exec runs ask the agent over its local socket (`ARCHIE_AGENT_SOCKET`) on every call. A process that is already running, such as a long-lived server started from a shell, keeps the values it loaded.
 
-In an agent container (`ARCHIE_AGENT_CONTAINER=1`) the shared store functions raise `HostFileAccessError`, so code that still tries to read the file fails instead of using the mounted copy.
+In an agent container (`ARCHIE_AGENT_CONTAINER=1`) the shared legacy-file reader (`store_path`, `load_store`) raises `HostFileAccessError`, so code that tries to read a mounted `credentials.yaml` fails instead.
 
 ### Command environment projection
 
@@ -391,12 +399,14 @@ If no usable `aws` entry is stored, the helper exits 1 with a message naming `ar
 
 Credential routes sit behind the orchestrator's user login ([User login](login.md)):
 
-- Every orchestrator route, including `/api/auth/*` and the `/auth` page, needs a logged-in user (cookie or bearer token), except the public paths listed in [User login](login.md#trust-model). `archie auth ...` sends the token stored by `archie login`, and `archie auth login` checks that login before it prompts for secrets. `/auth/callback/{provider}` is public so the provider's redirect survives an expired login; its one-time `state` protects it. `/api/agent/*` needs a live session's agent token instead (it identifies the session only and carries none of the user's authority).
-- Host and Origin checks refuse requests that don't name this orchestrator, and a non-loopback bind is served only behind HTTPS (see [HTTPS deployment](login.md#https-deployment)).
-- Credential values are accepted over the orchestrator's HTTP API and persisted in the shared store. Clients refuse to send them, or a login token, to a non-loopback `http://` URL.
-- A user logged in to the orchestrator can replace or delete any provider credential; there are no per-user credentials, and roles aren't enforced.
-- `~/.nexus`, which holds `credentials.yaml` and `archie.db`, is still mounted read-write into agent containers, so a container can write `user_sessions` rows (see [Known limits](login.md#known-limits)).
-- Static credential responses and OAuth flow responses are redacted.
+- Every orchestrator route, including `/api/auth/*` and the `/auth` page, needs a logged-in user (cookie or bearer token), except the public paths listed in [User login](login.md#trust-model). `archie auth ...` sends the token stored by `archie login`, and `archie auth login` checks that login before it prompts for secrets. `/auth/callback/{provider}` is public so the provider's redirect survives an expired login; its one-time `state` protects it, and the flow records which user started it. `/api/agent/*` needs a live session's agent token instead (it identifies the session only and carries none of the user's authority).
+- Host and Origin checks refuse requests that don't name this orchestrator; cookie-authenticated form posts need a matching `Origin`. A non-loopback bind is served only behind HTTPS (see [HTTPS deployment](login.md#https-deployment)).
+- Credential values are accepted over the orchestrator's HTTP API and the credentials page and stored encrypted. Clients refuse to send them, or a login token, to a non-loopback `http://` URL.
+- Each user reads and writes only their own `user` credentials; only admins write `system` credentials and OAuth clients. A session gets only its owner's credentials and the system ones.
+- No plaintext secret is stored in `archie.db`, and the key is never stored beside it. Compromise of the running orchestrator (its memory or environment) exposes the key and every credential: accepted.
+- Accepted risk: `~/.nexus`, which holds `archie.db`, is still mounted read-write into agent containers. A container can't decrypt credentials without the key, but it can change rows such as `sessions.owner_id` or `user_sessions`, so per-user isolation holds fully only once the mount is removed (see [Known limits](login.md#known-limits)).
+- Accepted risk: system credentials (Bedrock, OpenAI) reach every container, because the agent calls those models itself.
+- Static credential responses, OAuth flow responses and the credentials page are redacted.
 - OAuth state is unpredictable, short-lived, one-use, and kept in orchestrator memory.
 - Callback access-log records are suppressed so authorization query parameters are not written by the normal Uvicorn access logger.
 - Unexpected application errors return a generic 500 response and are logged without exception message text.
@@ -428,7 +438,7 @@ aws sso login
 archie auth login bedrock
 ```
 
-Bedrock and general AWS credentials are persisted under different provider names and are not conflated.
+Bedrock is a system credential, so this needs an admin. Bedrock and general AWS credentials are persisted under different provider names and are not conflated.
 
 ### Authenticate with Google
 
@@ -437,7 +447,7 @@ archie auth login google
 archie auth status
 ```
 
-The browser flow is handled by the orchestrator and the resulting tokens are written to the shared credential store.
+An admin must have set up the Google OAuth client first. The browser flow is handled by the orchestrator and the resulting tokens are stored as your own credential. The Connect button on the credentials page does the same.
 
 ### Configure Jira from a pipe
 

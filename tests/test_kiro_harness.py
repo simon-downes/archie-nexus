@@ -1183,8 +1183,10 @@ async def test_close_kills_kiro_and_mcp(home, tmp_path):
 async def test_missing_key_fails_startup(home, tmp_path):
     credential_store(home).delete("kiro", TEST_ADMIN_ID)
     h = _harness(home, tmp_path)
-    with pytest.raises(KiroStartupError, match="No Kiro API key"):
+    with pytest.raises(KiroStartupError, match="No Kiro API key") as raised:
         await h.start()
+    assert "credentials page" in str(raised.value)
+    assert "credentials.yaml" not in str(raised.value)
     await h.close()
 
 

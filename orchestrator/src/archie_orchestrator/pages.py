@@ -12,7 +12,9 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET /insights[/sessions[/{id}]|/models|/tools|/subagents|/errors] — usage insights
   GET /brain[?q=<terms>]                — brain browser: tree, landing or search results
   GET /brain/{path}                     — brain browser: one file or directory
-  GET /auth                             — credential status
+  GET /auth                             — credentials page (credentials_web)
+  POST /auth/credentials/{provider}[/delete] — save or remove a credential (credentials_web)
+  POST /auth/clients/{provider}[/delete]     — save or remove an OAuth client; admins
   GET /auth/callback/{provider}         — OAuth callback (the browser lands here)
   GET|POST /setup, POST /setup/enrol    — first-admin setup (login_web)
   GET|POST /login, POST /login/enrol    — login and TOTP enrolment (login_web)
@@ -29,11 +31,10 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from archie_orchestrator import admin_web, brain_web, insights_web, login_web
+from archie_orchestrator import admin_web, brain_web, credentials_web, insights_web, login_web
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.credential_store import CredentialsLocked
 from archie_orchestrator.web import (
-    auth_status_page,
     session_detail_page,
     session_list_page,
     session_live,
@@ -124,7 +125,13 @@ routes = [
     Route("/insights/errors", insights_web.errors_page, methods=["GET"]),
     Route("/brain", brain_web.index_page, methods=["GET"]),
     Route("/brain/{path:path}", brain_web.path_page, methods=["GET"]),
-    Route("/auth", auth_status_page, methods=["GET"]),
+    Route("/auth", credentials_web.credentials_page, methods=["GET"]),
+    Route("/auth/credentials/{provider}", credentials_web.credential_save, methods=["POST"]),
+    Route(
+        "/auth/credentials/{provider}/delete", credentials_web.credential_delete, methods=["POST"]
+    ),
+    Route("/auth/clients/{provider}", credentials_web.client_save, methods=["POST"]),
+    Route("/auth/clients/{provider}/delete", credentials_web.client_delete, methods=["POST"]),
     Route("/auth/callback/{provider}", auth_callback, methods=["GET"]),
     *login_web.routes,
     *admin_web.routes,

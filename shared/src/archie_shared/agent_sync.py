@@ -1,10 +1,12 @@
 """Wire contract for agent config and credential sync (plan 090).
 
-An agent container doesn't read ``config.yaml`` or ``credentials.yaml``. It sends the
-orchestrator the versions it holds and gets back only what changed. A version is a
+An agent container doesn't read ``config.yaml`` or the orchestrator's credential store
+(encrypted in ``archie.db``, plan 101). It sends the orchestrator the versions it holds
+and gets back only what changed. A version is a
 content hash, so neither side keeps counters, and hand edits on the host are picked up
 like any other change. A held version of ``None`` means "not held": the item is always
-returned, which is how a cache miss is filled.
+returned, which is how a cache miss is filled. The orchestrator answers with the system
+credentials and those of the session's owner only.
 
 The agent authenticates with the per-session token the orchestrator passes in
 :data:`TOKEN_ENV`; the orchestrator stores only :func:`token_hash` of it.

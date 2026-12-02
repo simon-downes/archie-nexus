@@ -1,7 +1,8 @@
 """The agent's view of the host config, synced from the orchestrator (plan 090).
 
-Agent code never reads ``config.yaml`` or ``credentials.yaml``. :class:`HostConfig`
-holds the config and the credentials it has been asked for in memory, and refreshes
+Agent code never reads ``config.yaml`` or the credential store in ``archie.db``.
+:class:`HostConfig` holds the config and the credentials it has been asked for in memory
+(the system ones and the session owner's, plan 101), and refreshes
 them with :meth:`HostConfig.sync`, which sends the held versions and gets back only what
 changed (``archie_shared.agent_sync``). A credential that isn't held is fetched on
 first read, and an absent one is held as absent, so repeated reads make no request.

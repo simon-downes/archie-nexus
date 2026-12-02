@@ -1,8 +1,8 @@
 # User login
 
-The orchestrator needs a logged-in user for every page and API route except a short public list. This document covers users, the setup and login flows, cookies and bearer tokens, the device flow the CLI and TUI use, the Host and Origin checks, and HTTPS deployment. Plugin credentials (`archie auth ...`, `/auth`) are a separate subject: see [Authentication and credentials](auth-credentials.md).
+The orchestrator needs a logged-in user for every page and API route except a short public list. This document covers users, the setup and login flows, cookies and bearer tokens, the device flow the CLI and TUI use, the Host and Origin checks, and HTTPS deployment. Plugin credentials (`archie auth ...`, the `/auth` credentials page) and the credentials key are a separate subject: see [Authentication and credentials](auth-credentials.md).
 
-Code: `orchestrator/src/archie_orchestrator/` `access.py` (middleware and policy), `users.py` (users, passwords, TOTP), `login_state.py` (short-lived state), `login_web.py` (pages), `device.py` (device and logout API); `cli/src/archie_cli/login.py` (client side).
+Code: `orchestrator/src/archie_orchestrator/` `access.py` (middleware, policy, `require_admin`, `owns_session`), `users.py` (users, passwords, TOTP), `login_state.py` (short-lived state), `login_web.py` (pages), `admin_web.py` (`/admin/key`), `device.py` (device and logout API); `cli/src/archie_cli/login.py` (client side).
 
 ## Trust model
 
@@ -17,7 +17,7 @@ The public paths, exactly as `access.py` lists them:
 
 | Match | Paths |
 | --- | --- |
-| Exact | `/health`, `/setup`, `/setup/enrol`, `/login`, `/login/enrol`, `/api/device/code`, `/api/device/token` |
+| Exact | `/health`, `/setup`, `/setup/key`, `/setup/enrol`, `/login`, `/login/enrol`, `/api/device/code`, `/api/device/token` |
 | Prefix | `/static/`, `/api/agent/`, `/auth/callback/` |
 
 Public means no user is needed; the Host and Origin checks still apply. `/api/agent/*` authenticates its own per-session agent token (see [Agent config and credentials](architecture.md#agent-config-and-credentials)). The OAuth callback `/auth/callback/{provider}` is protected by its one-time `state`; gating it would send an expired user to `/login` and lose the authorization `code`. The setup, login and device handlers check their own conditions.
@@ -47,7 +47,7 @@ A database error while looking up the user is a 500: the request is refused, nev
 | `user_id` | primary key, `uuid4().hex` |
 | `username` | unique, case-insensitive; 1 to 64 characters from `[A-Za-z0-9._-]` |
 | `password_hash` | argon2id PHC string |
-| `totp_secret` | base32; NULL until enrolment (or after a manual reset) |
+| `totp_secret` | base32, encrypted with the credentials key (`v1.` values) once one is set up; NULL until enrolment (or after a manual reset or `--reset-key`) |
 | `role` | `ADMIN` or `MEMBER` (CHECK) |
 | `state` | `ACTIVE` or `DISABLED` (CHECK); only active users can log in or use a token |
 | `created_at` | ISO 8601 UTC |
@@ -64,7 +64,7 @@ A database error while looking up the user is a 500: the request is refused, nev
 
 A row is created at setup, login or device approval. It is deleted at logout, when its token is presented after expiry, and by an hourly purge of expired rows in the orchestrator.
 
-`sessions.owner_id` is a nullable, store-only column (like `agent_token_hash`; it is not in `SessionDescriptor` or any API response). `POST /api/sessions` sets it to the calling user, and creating the first admin sets it on every session row that has none. Nothing checks it yet.
+`sessions.owner_id` is a nullable, store-only column (like `agent_token_hash`; it is not in `SessionDescriptor` or any API response). `POST /api/sessions` sets it to the calling user, and creating the first admin sets it on every session row that has none. It decides who may reach a session (see [Roles and session ownership](#roles-and-session-ownership)).
 
 The schema allows `MEMBER` users and the `DISABLED` state, but only the first admin can be created through the product; anything else is a hand edit of `archie.db`.
 
@@ -82,13 +82,33 @@ While no `ADMIN` user is `ACTIVE`, every non-public page redirects to `/setup`, 
 
    `<origin>` is the default profile's `public_url` when set, else `http://127.0.0.1:<port>` (or the bind host when it is a specific address). `GET /setup` with no current token prints a new URL the same way (using the request's origin when `public_url` is unset).
 2. Open the URL. The setup token proves you can read the orchestrator's console; without it, whoever reached the port first could claim the admin account. `GET /setup` without the current token shows a 403 page. The token lives in memory only: a restart prints a new one.
-3. Choose a username and a password (entered twice). Passwords are 12 to 1,024 characters, with no composition rules.
-4. The next page shows a QR code (inline SVG) and the base32 secret for an authenticator app. TOTP is SHA-1, 6 digits, 30 seconds, issuer `Archie`. Enter the current code.
-5. A correct code creates the `ACTIVE` `ADMIN`, backfills `sessions.owner_id`, invalidates the setup token, sets the login cookie and redirects to `/`.
+3. The first page shows a generated credentials key (see [The credentials key](auth-credentials.md#the-credentials-key)). Save it in a password manager and paste it back; `POST /setup/key` checks the copy. The key is never put in a URL, and the key pages send `Cache-Control: no-store`. Nothing is stored yet.
+4. Choose a username and a password (entered twice). Passwords are 12 to 1,024 characters, with no composition rules.
+5. The next page shows a QR code (inline SVG) and the base32 secret for an authenticator app. TOTP is SHA-1, 6 digits, 30 seconds, issuer `Archie`. Enter the current code.
+6. A correct code, in one transaction, writes the key check value, creates the `ACTIVE` `ADMIN` with an encrypted TOTP secret, backfills `sessions.owner_id` and imports a legacy `credentials.yaml` when there is one (then deletes it). It then loads the key, invalidates the setup token, sets the login cookie and redirects to `/`. From then on `archie serve` needs the key at every start.
 
-The pending enrolment lives 10 minutes in memory. `/setup` answers 403 once an active admin exists. The final step re-checks that inside one `BEGIN IMMEDIATE` transaction, so two enrolments started from one token can't both create an admin.
+The pending key and the pending enrolment each live 10 minutes in memory; an abandoned flow stores nothing. `/setup` answers 403 once an active admin exists. The final step re-checks that inside one `BEGIN IMMEDIATE` transaction, so two enrolments started from one token can't both create an admin.
 
 The uvicorn access log drops records for `/setup` and `/auth/callback/*`, so the setup token never reaches `~/.nexus/logs`.
+
+### Setting up a key on an existing install
+
+An install set up before credentials were encrypted has no key. While none exists, an admin's page requests are redirected to `/admin/key` (except `/logout` and static files). That admin-only page shows a generated key and asks for it to be pasted back (`POST /admin/key`); on a match, one transaction writes the key check value, encrypts every plaintext TOTP secret and imports `credentials.yaml`, after which the file is deleted and the key is loaded. A member gets 403, and once a key exists the page answers 409. Until then a TOTP enrolment stores its secret in plaintext, and key creation encrypts it.
+
+`archie serve --reset-key` recovers from a lost key; it clears every user's TOTP secret, so everyone enrols again at their next login (see [The credentials key](auth-credentials.md#the-credentials-key)).
+
+## Roles and session ownership
+
+A user is an `ADMIN` or a `MEMBER`. Admin-only routes answer members with 403 (`{"error": "admin required"}` on the API, a 403 page otherwise): `/admin/key`, every `/insights` page, writes of system credentials and the OAuth client routes (see [Authentication and credentials](auth-credentials.md)).
+
+Sessions belong to the user who created them (`sessions.owner_id`):
+
+- Only the owner can reach a session: `GET`, `PATCH` and `DELETE /api/sessions/{id}`, `/events`, `/metrics`, the `/stream` WebSocket (closed with 4004 before accept) and `/sessions/{id}/live`. Anyone else, admins included, gets 404 `{"error": "session not found"}`, the same as for an unknown session.
+- `GET /api/sessions`, the feed and the `/` page list only the caller's sessions, admins included.
+- The session log viewer (`/sessions`, `/sessions/{id}`) shows admins every session and members their own. An admin reading another user's log gets no live follow and triggers no title.
+- A session no user owns is reachable by nobody on the owner-only routes; its log is visible to admins.
+
+A session's agent gets only its owner's credentials plus the system ones.
 
 ## Login
 
@@ -204,7 +224,7 @@ The checks, in order:
 | --- | --- |
 | `Host` missing, repeated, malformed or not allowed | 400 `{"error": "invalid host"}` |
 | `Origin` present but not allowed (also repeated, `null`, or anything but a bare `scheme://host[:port]`) | 403 `{"error": "origin not allowed"}`; a WebSocket is closed before accept |
-| Unsafe method (not `GET`, `HEAD` or `OPTIONS`) to `/setup`, `/setup/enrol`, `/login`, `/login/enrol`, `/logout` or `/device` with no `Origin` | 403 `{"error": "origin required"}` |
+| Unsafe method (not `GET`, `HEAD` or `OPTIONS`) to `/setup`, `/setup/key`, `/setup/enrol`, `/login`, `/login/enrol`, `/logout` or `/device` with no `Origin` | 403 `{"error": "origin required"}` |
 | Unsafe method with no `Origin`, from a user found by cookie | 403 `{"error": "origin required"}` |
 
 Browsers send `Origin` on every cross-origin and every POST request, so there are no CSRF tokens in forms. Only a bearer-authenticated request may omit `Origin`, which is how the CLI and TUI call the API. `/api/device/*` and `/api/agent/*` calls without an `Origin` pass these checks; one with a wrong `Origin` doesn't.
@@ -262,7 +282,7 @@ A non-loopback `host[:port]` value can't carry a token, so it can no longer log 
 ## Known limits
 
 - No password reset, MFA reset UI, rate limiting or lockout, user listing, revocation UI or member management. Fix users by editing `archie.db` ([Resetting MFA](#resetting-mfa)).
-- `~/.nexus`, which holds `archie.db`, is still mounted read-write into agent containers. A container can write a `user_sessions` row and act as that user until the mount is removed.
+- `~/.nexus`, which holds `archie.db`, is still mounted read-write into agent containers. A container can't decrypt credentials or TOTP secrets, but it can write a `user_sessions` row and act as that user, or change `sessions.owner_id`, until the mount is removed.
 - The agent's own port (8080, published on host loopback) has no user login, and neither does the orchestrator-to-agent direction.
 - Setup tokens, pending enrolments, device grants and the last accepted TOTP steps are in memory and don't survive a restart.
-- `sessions.owner_id` is recorded but not enforced: every logged-in user sees every session.
+- Only the first admin can be created through the product; members are a hand edit of `archie.db`. Insights aggregate every user's sessions, so they are admin-only.

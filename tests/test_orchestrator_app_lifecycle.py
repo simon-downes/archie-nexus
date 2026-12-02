@@ -111,7 +111,7 @@ async def test_delete_session_not_found(http_client):
             response = await client.delete("/api/sessions/myproject-01abc12345")
 
     assert response.status_code == 404
-    assert "myproject-01abc12345" in response.json()["error"]
+    assert response.json() == {"error": "session not found"}
 
 
 async def test_post_sessions_kiro_backend(http_client):
