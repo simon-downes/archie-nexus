@@ -11,6 +11,12 @@ import pyotp
 import pytest
 from archie_orchestrator import crypto
 from archie_orchestrator import store as store_module
+from archie_orchestrator.credential_store import (
+    KEY_ID_META,
+    KeyExistsError,
+    verify_key,
+    write_key_check,
+)
 from archie_orchestrator.crypto import SecretBox, totp_aad
 from archie_orchestrator.store import SessionStore, db_path, migrate
 from archie_orchestrator.users import (
@@ -284,6 +290,60 @@ def test_a_plaintext_secret_is_read_unchanged_with_a_key(db, users):
     crypto.set_key(KEY)
     assert users.get("u1").totp_secret == SECRET
     assert totp_step(users.get("u1").totp_secret, pyotp.TOTP(SECRET).at(NOW), NOW) is not None
+
+
+def _meta(db):
+    return dict(_query(db, "SELECT key, value FROM meta WHERE key LIKE 'credentials_key%'"))
+
+
+def test_create_first_admin_with_a_new_key_writes_the_check_value_and_ciphertext(db):
+    users = UserStore(db)
+    admin = users.create_first_admin("alice", "hash", SECRET, now=NOW, key=KEY)
+
+    stored = _stored_secret(db, admin.user_id)
+    assert stored.startswith(f"v1.{crypto.key_id(KEY)}.") and SECRET not in stored
+    assert SecretBox(KEY).decrypt(stored, totp_aad(admin.user_id)) == SECRET
+    assert _meta(db)[KEY_ID_META] == crypto.key_id(KEY)
+    assert verify_key(db, KEY)
+    assert admin.totp_secret == SECRET
+    assert crypto.box() is None  # the caller loads the key
+
+
+def test_create_first_admin_with_a_new_key_ignores_a_loaded_one(db):
+    crypto.set_key(bytes(range(1, 33)))
+    admin = UserStore(db).create_first_admin("alice", "hash", SECRET, key=KEY)
+    assert SecretBox(KEY).decrypt(_stored_secret(db, admin.user_id), totp_aad(admin.user_id))
+
+
+def test_create_first_admin_calls_on_create_inside_its_transaction(db):
+    seen = []
+
+    def on_create(conn, user_id):
+        # The new row is visible on the transaction's connection.
+        row = conn.execute("SELECT username FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        seen.append((user_id, row[0]))
+
+    admin = UserStore(db).create_first_admin("alice", "hash", SECRET, key=KEY, on_create=on_create)
+    assert seen == [(admin.user_id, "alice")]
+
+
+def test_a_failing_on_create_rolls_back_the_admin_and_the_key(db):
+    def on_create(conn, user_id):
+        raise RuntimeError("import failed")
+
+    with pytest.raises(RuntimeError, match="import failed"):
+        UserStore(db).create_first_admin("alice", "hash", SECRET, key=KEY, on_create=on_create)
+    assert _query(db, "SELECT COUNT(*) FROM users") == [(0,)]
+    assert _meta(db) == {}
+
+
+def test_create_first_admin_with_a_key_when_one_exists_changes_nothing(db):
+    with closing(sqlite3.connect(db)) as conn, conn:
+        write_key_check(conn, SecretBox(KEY))
+    with pytest.raises(KeyExistsError):
+        UserStore(db).create_first_admin("alice", "hash", SECRET, key=bytes(range(1, 33)))
+    assert _query(db, "SELECT COUNT(*) FROM users") == [(0,)]
+    assert verify_key(db, KEY)
 
 
 def test_box_source_is_injectable(db):

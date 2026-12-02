@@ -3,7 +3,8 @@
 The key check value (D7) is two ``meta`` rows: ``credentials_key_id`` and
 ``credentials_key_check``, the encryption of :data:`KEY_CHECK_PLAINTEXT` with the
 associated data ``key_check``. Their presence means a key has been set up, and
-``archie serve`` then refuses to start without it (D8).
+``archie serve`` then refuses to start without it (D8). :func:`reset_key` is the
+destructive recovery from a lost key (D13).
 
 Like :mod:`archie_orchestrator.store`, everything here is synchronous ``sqlite3``.
 """
@@ -17,6 +18,7 @@ from typing import Final, Literal
 
 from archie_orchestrator import crypto
 from archie_orchestrator.crypto import DecryptError, SecretBox
+from archie_orchestrator.store import connect
 
 KEY_ID_META: Final = "credentials_key_id"
 KEY_CHECK_META: Final = "credentials_key_check"
@@ -111,3 +113,28 @@ def encrypt_totp_secrets(conn: sqlite3.Connection, box: SecretBox) -> int:
         [(box.encrypt(secret, crypto.totp_aad(user_id)), user_id) for user_id, secret in plain],
     )
     return len(plain)
+
+
+def reset_key(db: Path) -> None:
+    """Forget the credentials key and everything encrypted with it (D13, ``--reset-key``).
+
+    In one ``BEGIN IMMEDIATE`` transaction: deletes every ``credentials`` and
+    ``oauth_clients`` row, sets every ``users.totp_secret`` to NULL (users re-enrol at
+    their next login) and deletes the key check value. Freed bytes are overwritten
+    (``secure_delete``) and the WAL is checkpointed afterwards. The database must be
+    migrated.
+    """
+    with closing(connect(db)) as conn:
+        conn.isolation_level = None  # explicit transaction below
+        conn.execute("PRAGMA secure_delete = ON")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("DELETE FROM credentials")
+            conn.execute("DELETE FROM oauth_clients")
+            conn.execute("UPDATE users SET totp_secret = NULL WHERE totp_secret IS NOT NULL")
+            conn.execute("DELETE FROM meta WHERE key IN (?, ?)", (KEY_ID_META, KEY_CHECK_META))
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        conn.execute("COMMIT")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")

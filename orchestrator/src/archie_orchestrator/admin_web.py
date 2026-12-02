@@ -29,12 +29,10 @@ from archie_orchestrator.credential_store import (
     write_key_check,
 )
 from archie_orchestrator.login_state import LoginState, login_state
-from archie_orchestrator.login_web import _bad_form, _form, _page
+from archie_orchestrator.login_web import KEY_EXPIRED, KEY_MISMATCH, _bad_form, _form, _page
 from archie_orchestrator.store import connect
 
 KEY_ACTION = "/admin/key"
-KEY_MISMATCH = "That isn't the key shown above. Paste the key exactly as shown."
-KEY_EXPIRED = "That key expired before it was confirmed. Here is a new one."
 
 
 def create_key(db: Path, key: bytes) -> int:

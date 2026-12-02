@@ -614,15 +614,53 @@ def _load_credentials_key() -> None:
     crypto.set_key(key)
 
 
+RESET_NO_TERMINAL = "--reset-key needs a terminal to confirm the reset"
+RESET_CANCELLED = "the reset was not confirmed; nothing was changed"
+RESET_WORD = "RESET"
+
+
+def _reset_credentials_key() -> None:
+    """Delete the credentials key and everything encrypted with it, after confirmation (D13).
+
+    Only on a terminal, and only when the user types ``RESET``; otherwise nothing changes.
+    The database is migrated first so the tables exist.
+    """
+    from archie_orchestrator.credential_store import reset_key
+    from archie_orchestrator.store import db_path, migrate
+    from archie_shared.config import home_dir
+
+    if not _stdin_is_terminal():
+        raise click.ClickException(RESET_NO_TERMINAL)
+    click.echo(
+        "This deletes every stored credential and OAuth client and every user's "
+        "authenticator (users set one up again at their next login), and forgets the "
+        "credentials key. It can't be undone.",
+        err=True,
+    )
+    typed = click.prompt(f"Type {RESET_WORD} to continue", default="", show_default=False, err=True)
+    if typed.strip() != RESET_WORD:
+        raise click.ClickException(RESET_CANCELLED)
+    db = db_path(home_dir())
+    migrate(db)
+    reset_key(db)
+    click.echo("The credentials key and the secrets encrypted with it were deleted.", err=True)
+
+
 @main.command()
-def serve():
+@click.option(
+    "--reset-key",
+    is_flag=True,
+    help="Delete the credentials key and every secret encrypted with it (after confirmation).",
+)
+def serve(reset_key: bool):
     """Start the archie orchestrator and its agent gateway.
 
     The operator-facing server binds to 127.0.0.1:7600 by default. Agents use the
     adjacent gateway port, 7601, which exposes only health and /api/agent/* routes.
     A non-loopback bind needs an https:// ``public_url`` (a TLS front end), and
     ``public_url`` may not have a path. Once a credentials key has been set up, it must be
-    supplied in ``ARCHIE_CREDENTIALS_KEY`` or at the prompt.
+    supplied in ``ARCHIE_CREDENTIALS_KEY`` or at the prompt. ``--reset-key`` recovers from a
+    lost key by deleting it and every secret encrypted with it, then starts with no key.
     """
     from archie_orchestrator.agent_gateway import gateway_port
     from archie_shared.schemas import get_profile, load_nexus_config
@@ -637,6 +675,8 @@ def serve():
         agent_port = gateway_port(port)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from None
+    if reset_key:
+        _reset_credentials_key()
     _load_credentials_key()
     # Check the main socket first so an occupied operator port fails without requiring
     # Docker bridge discovery. Neither server starts until both sockets are available.

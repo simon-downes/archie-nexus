@@ -5,9 +5,13 @@ The setup and login paths are public (``access.PUBLIC_PATHS``), so each of their
 checks the setup gate itself; ``/logout`` and ``/device`` are not public, so the
 middleware has already found the user:
 
-  GET  /setup?token=<t>   — first-admin form, only with the current setup token
+  GET  /setup?token=<t>   — on a fresh install, a generated credentials key to save and
+                            paste back (plan 101 D10); else the first-admin form. Only
+                            with the current setup token
+  POST /setup/key         — check the token and the pasted key; show the first-admin form
   POST /setup             — check the token, username and password; show the enrolment
-  POST /setup/enrol       — check the first code, create the admin, log in
+  POST /setup/enrol       — check the first code, create the admin (with the key check
+                            value and the encrypted TOTP secret), load the key, log in
   GET  /login?next=<path> — login form (``/setup`` while there is no active admin)
   POST /login             — username, password and code; enrolment when the user has no
                             TOTP secret yet
@@ -20,11 +24,18 @@ Forms are urlencoded and parsed with ``urllib.parse.parse_qs`` (D22). Pages rend
 through ``web._viewer_response`` with the viewer CSP and contain no scripts; the TOTP QR
 code is inline SVG (D21). Every login failure gets the same message. Argon2 and every
 ``UserStore`` call run in a worker thread.
+
+On a fresh install (no key check value yet) the setup key is held in memory as a
+``PendingKey``; its reference ``key_ref`` (never the key) is a hidden field on every later
+setup page, and nothing is stored until ``/setup/enrol`` succeeds. When a key already
+exists (setup reopened because no active admin is left) the key step is skipped and the
+loaded key encrypts the new admin's TOTP secret.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hmac
 import sqlite3
 from urllib.parse import parse_qs
 
@@ -33,12 +44,14 @@ from starlette.requests import Request
 from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from archie_orchestrator import access
+from archie_orchestrator import access, crypto
 from archie_orchestrator.config_source import config_source
+from archie_orchestrator.credential_store import KeyExistsError, key_state
 from archie_orchestrator.login_state import (
     DeviceGrant,
     LoginState,
     PendingEnrolment,
+    PendingKey,
     format_user_code,
     login_state,
 )
@@ -61,6 +74,9 @@ CODE_FAILED = "That code didn't match. Enter the current code from your authenti
 DEVICE_CODE_FAILED = "That code isn't valid or has expired. Check the code in your terminal."
 DEVICE_CODE_USED = "That code has already been approved or denied."
 DEVICE_CHOOSE = "Choose Approve or Deny."
+KEY_MISMATCH = "That isn't the key shown above. Paste the key exactly as shown."
+KEY_EXPIRED = "That key expired before it was confirmed. Here is a new one."
+SETUP_KEY_ACTION = "/setup/key"
 FORM_MAX_BYTES = 16 * 1024
 _FORM_MAX_FIELDS = 20
 _LABEL_UA_CHARS = 80
@@ -121,6 +137,7 @@ def _enrol_page(
     enrolment_id: str,
     pending: PendingEnrolment,
     username: str,
+    key_ref: str = "",
     error: str | None = None,
     status_code: int = 200,
 ) -> Response:
@@ -131,6 +148,7 @@ def _enrol_page(
         {
             "action": action,
             "enrolment_id": enrolment_id,
+            "key_ref": key_ref,
             # segno's SVG is built from our own URI; it holds no user markup.
             "qr": Markup(qr_svg(uri)),
             "secret": pending.totp_secret,
@@ -177,8 +195,56 @@ async def _logged_in(request: Request, state: LoginState, user_id: str, next_url
 # ---------------------------------------------------------------------------
 
 
+def _setup_form(
+    request: Request,
+    *,
+    token: str,
+    key_ref: str,
+    username: str = "",
+    error: str | None = None,
+    status_code: int = 200,
+) -> Response:
+    """The first-admin form, carrying the setup token and the confirmed key's reference."""
+    context = {"token": token, "key_ref": key_ref, "username": username, "error": error}
+    return _page(request, "setup.html", context, status_code=status_code)
+
+
+def _setup_key_page(
+    request: Request,
+    state: LoginState,
+    token: str,
+    *,
+    key_ref: str = "",
+    error: str | None = None,
+    status_code: int = 200,
+) -> Response:
+    """Show the pending setup key ``key_ref``, or a newly generated one (plan 101 D10)."""
+    pending = state.pending_key(key_ref) if key_ref else None
+    if pending is None:
+        key_ref = state.add_pending_key(crypto.parse_key(crypto.generate_key()))
+        pending = state.pending_keys[key_ref]
+    context = {
+        "action": SETUP_KEY_ACTION,
+        "key": crypto.format_key(pending.key),
+        "key_ref": key_ref,
+        "token": token,
+        "error": error,
+    }
+    return _page(request, "setup_key.html", context, status_code=status_code)
+
+
+async def _key_exists(state: LoginState) -> bool:
+    return await asyncio.to_thread(key_state, state.users.db) == "present"
+
+
+def _confirmed_key(state: LoginState, key_ref: str) -> PendingKey | None:
+    """The unexpired setup key ``key_ref`` once it has been pasted back, or None."""
+    pending = state.pending_key(key_ref) if key_ref else None
+    return pending if pending is not None and pending.confirmed else None
+
+
 async def setup_page(request: Request) -> Response:
-    """GET /setup — the first-admin form, shown only with the current setup token."""
+    """GET /setup — the key step (fresh install) or the first-admin form, with the token."""
     state = login_state(request.app)
     if await _has_active_admin(state):
         return _setup_closed(request)
@@ -189,7 +255,41 @@ async def setup_page(request: Request) -> Response:
     token = request.query_params.get("token", "")
     if not state.setup_token_valid(token):
         return _setup_refused(request)
-    return _page(request, "setup.html", {"token": token, "username": ""})
+    if await _key_exists(state):
+        return _setup_form(request, token=token, key_ref="")
+    return _setup_key_page(request, state, token)
+
+
+async def setup_key_post(request: Request) -> Response:
+    """POST /setup/key — check the token and the pasted key, then show the first-admin form.
+
+    Nothing is stored: the key is only marked confirmed in memory.
+    """
+    form = await _form(request)
+    if form is None:
+        return _bad_form()
+    state = login_state(request.app)
+    if await _has_active_admin(state):
+        return _setup_closed(request)
+    token = form.get("token", "")
+    if not state.setup_token_valid(token):
+        return _setup_refused(request)
+    if await _key_exists(state):
+        return _setup_form(request, token=token, key_ref="")
+    key_ref = form.get("key_ref", "")
+    pending = state.pending_key(key_ref) if key_ref else None
+    if pending is None:
+        return _setup_key_page(request, state, token, error=KEY_EXPIRED, status_code=400)
+    try:
+        pasted = crypto.parse_key(form.get("key", ""))
+    except crypto.KeyFormatError:
+        pasted = b""
+    if not hmac.compare_digest(pasted, pending.key):
+        return _setup_key_page(
+            request, state, token, key_ref=key_ref, error=KEY_MISMATCH, status_code=400
+        )
+    state.confirm_pending_key(key_ref)
+    return _setup_form(request, token=token, key_ref=key_ref)
 
 
 async def setup_post(request: Request) -> Response:
@@ -203,6 +303,11 @@ async def setup_post(request: Request) -> Response:
     token = form.get("token", "")
     if not state.setup_token_valid(token):
         return _setup_refused(request)
+    key_ref = ""
+    if not await _key_exists(state):
+        key_ref = form.get("key_ref", "")
+        if _confirmed_key(state, key_ref) is None:
+            return RedirectResponse("/setup", status_code=303)
     username = form.get("username", "").strip()
     password = form.get("password", "")
     error = username_error(username) or password_error(password)
@@ -211,15 +316,21 @@ async def setup_post(request: Request) -> Response:
     if error is None and await asyncio.to_thread(state.users.get_by_username, username):
         error = "That username is taken."
     if error is not None:
-        return _page(
+        return _setup_form(
             request,
-            "setup.html",
-            {"token": token, "username": username, "error": error},
+            token=token,
+            key_ref=key_ref,
+            username=username,
+            error=error,
             status_code=400,
         )
     password_hash = await asyncio.to_thread(hash_password, password)
     enrolment_id = state.add_enrolment(
-        "setup", totp_secret=new_totp_secret(), username=username, password_hash=password_hash
+        "setup",
+        totp_secret=new_totp_secret(),
+        username=username,
+        password_hash=password_hash,
+        key_ref=key_ref,
     )
     pending = state.enrolments[enrolment_id]
     return _enrol_page(
@@ -228,11 +339,16 @@ async def setup_post(request: Request) -> Response:
         enrolment_id=enrolment_id,
         pending=pending,
         username=username,
+        key_ref=key_ref,
     )
 
 
 async def setup_enrol(request: Request) -> Response:
-    """POST /setup/enrol — check the first code, create the admin and log in."""
+    """POST /setup/enrol — check the first code, create the admin, load the key, log in.
+
+    On a fresh install the key check value and the admin (with its TOTP secret encrypted
+    under the new key) are written in one transaction; only then is the key loaded.
+    """
     form = await _form(request)
     if form is None:
         return _bad_form()
@@ -243,6 +359,13 @@ async def setup_enrol(request: Request) -> Response:
     pending = state.enrolment(enrolment_id, "setup")
     if pending is None:
         return RedirectResponse("/setup", status_code=303)
+    key: bytes | None = None
+    if pending.key_ref:
+        confirmed = _confirmed_key(state, pending.key_ref)
+        same_ref = hmac.compare_digest(form.get("key_ref", ""), pending.key_ref)
+        if confirmed is None or not same_ref:
+            return RedirectResponse("/setup", status_code=303)
+        key = confirmed.key
     step = totp_step(pending.totp_secret, form.get("code", ""), state.now())
     if step is None:
         return _enrol_page(
@@ -251,6 +374,7 @@ async def setup_enrol(request: Request) -> Response:
             enrolment_id=enrolment_id,
             pending=pending,
             username=pending.username,
+            key_ref=pending.key_ref,
             error=CODE_FAILED,
             status_code=400,
         )
@@ -261,21 +385,33 @@ async def setup_enrol(request: Request) -> Response:
             pending.password_hash,
             pending.totp_secret,
             now=state.now(),
+            key=key,
         )
     except SetupClosedError:
         state.drop_enrolment(enrolment_id)
+        state.drop_pending_key(pending.key_ref)
         return _setup_closed(request)
+    except KeyExistsError:
+        # A key was set up meanwhile; start again, without the key step.
+        state.drop_enrolment(enrolment_id)
+        state.drop_pending_key(pending.key_ref)
+        return RedirectResponse("/setup", status_code=303)
     except sqlite3.IntegrityError:
         # A user with this name was added meanwhile (by hand); pick another name.
         state.drop_enrolment(enrolment_id)
         if state.setup_token is None:
             return _setup_refused(request)
-        context = {
-            "token": state.setup_token,
-            "username": pending.username,
-            "error": "That username is taken.",
-        }
-        return _page(request, "setup.html", context, status_code=400)
+        return _setup_form(
+            request,
+            token=state.setup_token,
+            key_ref=pending.key_ref,
+            username=pending.username,
+            error="That username is taken.",
+            status_code=400,
+        )
+    if key is not None:
+        crypto.set_key(key)
+    state.drop_pending_key(pending.key_ref)
     state.accept_step(user.user_id, step)
     state.close_setup()
     return await _logged_in(request, state, user.user_id, "/")
@@ -473,6 +609,7 @@ async def device_post(request: Request) -> Response:
 routes = [
     Route("/setup", setup_page, methods=["GET"]),
     Route("/setup", setup_post, methods=["POST"]),
+    Route(SETUP_KEY_ACTION, setup_key_post, methods=["POST"]),
     Route("/setup/enrol", setup_enrol, methods=["POST"]),
     Route("/login", login_page, methods=["GET"]),
     Route("/login", login_post, methods=["POST"]),

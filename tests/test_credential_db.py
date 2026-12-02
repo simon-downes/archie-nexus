@@ -1,4 +1,4 @@
-"""Migration 6, the ``archie.db`` mode and the key check value (plan 101 M1)."""
+"""Migration 6, the ``archie.db`` mode, the key check value and ``reset_key`` (plan 101)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from archie_orchestrator.credential_store import (
     KeyExistsError,
     encrypt_totp_secrets,
     key_state,
+    reset_key,
     verify_key,
     write_key_check,
 )
@@ -199,3 +200,55 @@ def test_encrypt_totp_secrets_encrypts_only_plaintext(tmp_path):
     assert box.decrypt(stored["u1"], totp_aad("u1")) == SECRET
     assert stored["u2"] == already
     assert stored["u3"] is None
+
+
+# ---------------------------------------------------------------------------
+# reset_key (D13)
+# ---------------------------------------------------------------------------
+
+
+def seed_encrypted_install(db) -> None:
+    """A migrated database with a key, two users, a credential, an OAuth client and a session."""
+    migrate(db)
+    box = SecretBox(KEY)
+    _write_check(db)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        for user_id, secret in (("u1", box.encrypt(SECRET, totp_aad("u1"))), ("u2", SECRET)):
+            conn.execute(
+                "INSERT INTO users (user_id, username, password_hash, totp_secret, role, state, "
+                "created_at) VALUES (?, ?, 'h', ?, 'ADMIN', 'ACTIVE', 'now')",
+                (user_id, user_id, secret),
+            )
+        conn.execute(
+            "INSERT INTO credentials (scope, owner_id, provider, kind, secret, updated_at) "
+            "VALUES ('USER', 'u1', 'jira', 'static', 'v1.x.y', 'now')"
+        )
+        conn.execute(
+            "INSERT INTO oauth_clients (provider, client_id, secret, updated_at) "
+            "VALUES ('google', 'cid', 'v1.x.y', 'now')"
+        )
+        conn.execute(
+            "INSERT INTO user_sessions (user_session_id, user_id, token_hash, label, "
+            "created_at, expires_at) VALUES ('s1', 'u1', 'hash', NULL, 'now', 'later')"
+        )
+        conn.execute("INSERT INTO meta (key, value) VALUES ('other', 'kept')")
+
+
+def test_reset_key_deletes_every_secret_and_the_check_value(tmp_path):
+    db = db_path(tmp_path)
+    seed_encrypted_install(db)
+
+    reset_key(db)
+
+    assert _query(db, "SELECT COUNT(*) FROM credentials") == [(0,)]
+    assert _query(db, "SELECT COUNT(*) FROM oauth_clients") == [(0,)]
+    assert _query(db, "SELECT user_id, totp_secret FROM users ORDER BY user_id") == [
+        ("u1", None),
+        ("u2", None),
+    ]
+    meta = dict(_query(db, "SELECT key, value FROM meta"))
+    assert KEY_ID_META not in meta and KEY_CHECK_META not in meta
+    assert meta["other"] == "kept"  # other meta rows stay
+    assert key_state(db) == "none"
+    # Users and their logins stay; they re-enrol TOTP at the next login.
+    assert _query(db, "SELECT COUNT(*) FROM user_sessions") == [(1,)]

@@ -48,6 +48,7 @@ PUBLIC_PATHS: Final = frozenset(
     {
         "/health",
         "/setup",
+        "/setup/key",
         "/setup/enrol",
         "/login",
         "/login/enrol",
@@ -62,7 +63,7 @@ PUBLIC_PREFIXES: Final = ("/static/", "/api/agent/", "/auth/callback/")
 per-session agent token; the OAuth callback is protected by its one-time ``state``."""
 
 FORM_POST_PATHS: Final = frozenset(
-    {"/setup", "/setup/enrol", "/login", "/login/enrol", "/logout", "/device"}
+    {"/setup", "/setup/key", "/setup/enrol", "/login", "/login/enrol", "/logout", "/device"}
 )
 """Browser form targets: an unsafe request to one needs an allowed ``Origin`` (D13)."""
 

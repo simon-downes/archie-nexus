@@ -67,8 +67,10 @@ Codebase facts from discovery (at 77c3f66):
 - Setup: `scripts/dev sync` in the worktree; no config copied.
 - Setup leftovers: none yet (`.venv-archie` is gitignored).
 - Failing before this work: `ruff format --check` reports `persona/skills/python/assets/output.py`
-  (untouched here); ruff check passes; test suite result pending (running in the background; the
-  suite is slow, so milestones run focused tests and the full suite runs only before review).
+  (untouched here); ruff check passes; `tests/test_kiro_harness.py::
+  test_question_call_failed_by_kiro_clears_it` hangs indefinitely in this container, so every
+  full run passes `--deselect` for it; with that, 6254 passed in 6 minutes. Milestones run
+  focused tests; the full suite runs before review.
 - Not included: the user's untracked `plans/060-spec-container-aws-profiles.md` and
   `plans/070-build-nexus-plugins.md`.
 
@@ -396,7 +398,7 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   `/admin/key` in new `admin_web.py`, `require_admin`. Verify files plus `test_session_store.py`:
   326 passed; `ruff check .` clean.
 
-### [ ] M2 — Key step in fresh-install setup, and `--reset-key`
+### [x] M2 — Key step in fresh-install setup, and `--reset-key`
 
 - **Approach:** in `login_web.py`, `GET /setup?token=` creates a `PendingKey` and renders
   `setup_key.html`; `POST /setup/key` checks token, pending id and the pasted key
@@ -416,7 +418,9 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider
   tests/test_login_web.py tests/test_users.py tests/test_orchestrator_cli.py
   tests/test_credential_db.py` passes.
-- **Outcome:**
+- **Outcome:** setup key step (`GET /setup`, `POST /setup/key`, `key_ref` on every render),
+  `create_first_admin(key=, on_create=)`, `reset_key` and `serve --reset-key`. Verify files plus
+  admin key, access, device flow, logout and crypto tests: 403 passed; `ruff check .` clean.
 
 ### [ ] M3 — Credentials in the database, scoped per user
 
