@@ -619,7 +619,7 @@ throwaway home. Not verified: a real OAuth round trip with Google, Slack or Noti
 endpoints only), and the import against a real `credentials.yaml`.
 
 PR: https://github.com/simon-downes/archie-nexus/pull/51
-CI: pending
+CI: none (no checks configured on the repository)
 
 ## Follow-ups
 
