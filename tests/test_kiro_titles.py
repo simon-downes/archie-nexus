@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 from archie_orchestrator import kiro_titles, titles
+from archie_orchestrator.credential_store import CredentialsLocked
+from archie_orchestrator.crypto import DecryptError
 from archie_orchestrator.kiro_titles import (
     HOST_TIMEOUT,
     SCRIPT,
@@ -328,6 +330,27 @@ def test_an_unreadable_stored_key_falls_back_to_the_environment(docker, caplog):
     seed_credential("kiro", {"api_key": "k", "stale_field": "x"}, "alice")
     caplog.set_level(logging.WARNING, logger="archie_orchestrator.titles")
     Titler(lambda: _config()).generate(SID, UNTITLED, owner_id="alice")
+    assert docker.calls[0]["env"]["KIRO_API_KEY"] == KEY
+    assert "Cannot read the kiro credential" in caplog.text
+
+
+class _FailingCredentials:
+    def __init__(self, exc: Exception) -> None:
+        self.exc = exc
+
+    def typed(self, provider, owner_id):
+        raise self.exc
+
+
+@pytest.mark.title_calls
+@pytest.mark.parametrize(
+    "exc", [CredentialsLocked(), DecryptError("bad tag")], ids=["locked", "undecryptable"]
+)
+def test_a_locked_or_undecryptable_key_falls_back_to_the_environment(docker, caplog, exc):
+    caplog.set_level(logging.WARNING, logger="archie_orchestrator.titles")
+    titler = Titler(lambda: _config(), credentials=_FailingCredentials(exc))
+    result = titler.generate(SID, UNTITLED, owner_id="alice")
+    assert result.error is None
     assert docker.calls[0]["env"]["KIRO_API_KEY"] == KEY
     assert "Cannot read the kiro credential" in caplog.text
 

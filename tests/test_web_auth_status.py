@@ -204,6 +204,28 @@ async def test_admin_saves_a_system_credential_and_an_oauth_client(act_as):
 
 
 @pytest.mark.asyncio
+async def test_the_client_form_without_a_secret_keeps_the_stored_one(act_as):
+    act_as(ADMIN)
+    credential_store().put_oauth_client("google", "g-old", "g-secret")
+    async with _client() as http:
+        changed = await http.post(
+            "/auth/clients/google", data={"client_id": "g-new", "client_secret": ""}, headers=ORIGIN
+        )
+        new = await http.post("/auth/clients/slack", data={"client_id": "s-id"}, headers=ORIGIN)
+        page = await http.get("/auth")
+
+    assert changed.headers["location"] == "/auth?ok=client_saved&provider=google"
+    assert new.headers["location"] == "/auth?ok=client_saved&provider=slack"
+    stored = credential_store().oauth_client("google")
+    assert (stored.client_id, stored.client_secret) == ("g-new", "g-secret")
+    assert credential_store().oauth_client("slack").client_secret is None  # a public client
+    clients = _section(page.text, "OAuth clients")
+    assert ">set<" in _row(clients, "client-google")
+    assert "leave the secret empty to keep the current secret" in clients.lower()
+    assert "Remove the client to clear it" in clients
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("path", "data"),
     [

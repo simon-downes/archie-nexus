@@ -115,6 +115,17 @@ async def test_a_put_replaces_the_client_and_without_a_secret_stores_a_public_cl
 
 
 @pytest.mark.asyncio
+async def test_a_put_without_a_secret_replaces_a_stored_secret(act_as):
+    """Unlike the /auth page form, the API PUT replaces: no secret means a public client."""
+    act_as(ADMIN)
+    credential_store().put_oauth_client("google", "g", SECRET)
+    async with _client() as http:
+        put = await http.put("/api/auth/clients/google", json={"client_id": "g"})
+    assert put.json() == {"provider": "google", "client_id": "g", "has_secret": False}
+    assert credential_store().oauth_client("google").client_secret is None
+
+
+@pytest.mark.asyncio
 async def test_delete_removes_the_client(act_as):
     act_as(ADMIN)
     async with _client() as http:

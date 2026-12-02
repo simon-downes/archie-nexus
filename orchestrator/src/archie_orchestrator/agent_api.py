@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import msgspec
@@ -32,6 +33,7 @@ from archie_orchestrator.crypto import DecryptError
 
 if TYPE_CHECKING:
     from archie_shared.schemas import NexusConfig
+    from starlette.applications import Starlette
 
 log = logging.getLogger(__name__)
 
@@ -116,6 +118,24 @@ async def _authenticated_session(request: Request) -> tuple[str, str | None] | N
     return found
 
 
+def _credential_store(app: Starlette) -> CredentialStore:
+    """The app's one credential store, so a sync doesn't build (and migrate) its own.
+
+    The lifespan's ``auth_service.credentials`` when it is for the tracker's database;
+    otherwise (an app driven without its lifespan, as in tests) a store for that
+    database, made once and kept on ``app.state``.
+    """
+    db = Path(app.state.tracker.store.db)
+    service = getattr(app.state, "auth_service", None)
+    if service is not None and service.credentials.db == db:
+        return service.credentials
+    store = getattr(app.state, "sync_credentials", None)
+    if store is None or store.db != db:
+        store = CredentialStore(db)
+        app.state.sync_credentials = store
+    return store
+
+
 async def sync(request: Request) -> Response:
     """Answer an agent's sync (see :func:`answer_sync`); 401 without a live session's token."""
     found = await _authenticated_session(request)
@@ -126,7 +146,7 @@ async def sync(request: Request) -> Response:
         body = msgspec.json.decode(await request.body(), type=SyncRequest)
     except (msgspec.DecodeError, msgspec.ValidationError) as exc:
         return _json({"error": f"invalid sync request: {exc}"}, 400)
-    credentials = CredentialStore(request.app.state.tracker.store.db)
+    credentials = _credential_store(request.app)
     response = await asyncio.to_thread(
         answer_sync,
         body,

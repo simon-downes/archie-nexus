@@ -322,6 +322,28 @@ async def test_a_completion_racing_another_gets_409(users, admin, monkeypatch):
     assert crypto.box() is None
 
 
+def test_create_key_calls_on_commit_once_the_key_is_committed(users, admin):
+    from archie_orchestrator import admin_web
+
+    key = crypto.parse_key(crypto.generate_key())
+    seen = []
+    admin_web.create_key(_db(), key, on_commit=lambda: seen.append(key_state(_db())))
+    assert seen == ["present"]
+
+
+def test_a_failed_create_key_does_not_call_on_commit(users, admin):
+    from archie_orchestrator import admin_web
+    from archie_orchestrator.credential_store import KeyExistsError
+
+    admin_web.create_key(_db(), crypto.parse_key(crypto.generate_key()))
+    seen = []
+    with pytest.raises(KeyExistsError):
+        admin_web.create_key(
+            _db(), crypto.parse_key(crypto.generate_key()), on_commit=lambda: seen.append(1)
+        )
+    assert seen == []
+
+
 # ---------------------------------------------------------------------------
 # Importing credentials.yaml, and the no-key state (plan 101 M3)
 # ---------------------------------------------------------------------------

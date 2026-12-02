@@ -33,7 +33,7 @@ from urllib.parse import urlencode
 
 import msgspec
 from archie_shared.credentials.api import CredentialStatus
-from archie_shared.credentials.providers import StaticProvider
+from archie_shared.credentials.providers import StaticProvider, is_secret_field
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
@@ -50,8 +50,6 @@ from archie_orchestrator.web import _get_version, _uptime, templates
 if TYPE_CHECKING:
     from archie_orchestrator.users import User
 
-_SECRET_PARTS: Final = ("token", "secret", "password", "key")
-
 OK_MESSAGES: Final = {
     "saved": "Saved the {provider} credential.",
     "removed": "Removed the {provider} credential.",
@@ -66,14 +64,6 @@ ERROR_MESSAGES: Final = {
     "bad_form": "The form couldn't be read. Try again.",
 }
 """The only notices the page shows: fixed texts, so a crafted URL can't put text on it."""
-
-
-def is_secret_field(field: str) -> bool:
-    """Whether ``field`` holds a secret (rendered as a password input).
-
-    The same rule as the CLI's hidden prompts (``archie_cli.auth._is_secret_field``).
-    """
-    return any(part in field.lower() for part in _SECRET_PARTS)
 
 
 def _expiry(value: str | None) -> tuple[str, str]:
@@ -219,10 +209,10 @@ def _back(provider: str, *, ok: str | None = None, error: str | None = None) -> 
 
 
 def _system_write_refused(request: Request, provider: str) -> Response | None:
-    """403 page for a non-admin writing a system provider, else None."""
-    if not request.app.state.auth_service.is_system(provider):
+    """The 403 page for a caller who may not write ``provider`` (a system one), else None."""
+    if access.may_write_provider(request, provider):
         return None
-    return access.require_admin(request)
+    return access.forbidden(request)
 
 
 async def _write(provider: str, call, ok: str) -> Response:
@@ -278,7 +268,9 @@ async def credential_delete(request: Request) -> Response:
 async def client_save(request: Request) -> Response:
     """POST /auth/clients/{provider} — set an OAuth client (``client_id``, ``client_secret``).
 
-    An empty ``client_secret`` stores a public client. Admins only.
+    An empty ``client_secret`` keeps the stored secret, so changing only the client_id
+    doesn't clear it (a new client without one is public); removing the client clears it.
+    The JSON ``PUT /api/auth/clients/{provider}`` replaces instead. Admins only.
     """
     if (refused := access.require_admin(request)) is not None:
         return refused
@@ -293,7 +285,9 @@ async def client_save(request: Request) -> Response:
             "client_secret": form.get("client_secret") or None,
         }
     )
-    return await _write(name, lambda: service.put_oauth_client(name, body), "client_saved")
+    return await _write(
+        name, lambda: service.put_oauth_client(name, body, keep_secret=True), "client_saved"
+    )
 
 
 async def client_delete(request: Request) -> Response:

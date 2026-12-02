@@ -1,6 +1,6 @@
 # 101 — Encrypted, per-user credential store in archie.db
 
-Status: reviewing
+Status: done
 Branch: build-it/101-credentials-store (base: main @ 77c3f66)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/101-credentials-store
 
@@ -585,8 +585,38 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   M3. ⚠️ owner lookup moved to M3. ⚠️ unknown-provider row columns stated. ⚠️ `key_ref` on every
   setup render. ℹ️ `typed()` conversion named; M1 wording; M6 Verify wording. Stopped after two
   passes.
+- Code review round 1: `general` and `risk` (risk run because the diff touches secrets,
+  encryption, auth, roles and SQL). Fixed: ⚠️ CLI dropped the new 503/403 error bodies (now shown
+  via `_response_error`); ⚠️ a new `CredentialStore` per sync ran `migrate` under the blocking
+  `archie.db.lock` flock (now migrates only on an outdated schema, and sync reuses one store);
+  ℹ️ a plaintext TOTP secret could be written between key commit and holder load
+  (`set_totp_secret` now refuses plaintext when a check value exists, in one transaction, and
+  enrolment shows a retryable 503); ℹ️ Kiro titles now fall back to `KIRO_API_KEY` on
+  `CredentialsLocked`/`DecryptError` (answers the general ❓); ℹ️ `delete` checks the key first;
+  ℹ️ one shared `is_secret_field` and one `access.may_write_provider` rule; ℹ️ stale
+  `host_config.py` docstrings; ❓ OAuth client form with an empty secret now keeps the stored
+  secret (API PUT still replaces). Rejected: setup's failed `credentials.yaml` deletion is only
+  logged, not shown, because setup ends in a login redirect and the D30 start-up warning repeats
+  it; caching unowned sessions in `_owners` would miss the first-admin backfill, and the cost is
+  one store read per feed update for unowned live sessions only. No ❌, so no second round.
+- Merge risk: High: key creation imports `credentials.yaml` and then deletes the only plaintext
+  copy, and every credential and session read now goes through new owner checks, so an import or
+  scoping bug would lose credentials or hide them from sessions; this is limited by the import
+  running in one transaction that keeps the file on any error, tests for each mapping and
+  ownership route, and credentials being re-enterable from the new page.
 
 ## Outcome
+
+Delivered A1-A3: an AES-256-GCM credential store in `archie.db` with the key supplied at start-up
+(web setup creates it; `/admin/key` for existing installs; `--reset-key` recovery), encrypted TOTP
+secrets, system/user credential scopes with owner-scoped agent sync, admin-managed OAuth clients,
+session-ownership and admin checks on every session and insights route, and the `/auth`
+credentials page with docs. Evidence: the full suite after the review fixes passed (implementor
+run: 6497 passed, 1 pre-existing hang deselected; my focused re-run of the touched files: 541
+passed); `ruff check .` clean; `ruff format --check` reports only the pre-existing
+`persona/skills/python/assets/output.py`; browser check of `/auth` and the setup key step on a
+throwaway home. Not verified: a real OAuth round trip with Google, Slack or Notion (mock token
+endpoints only), and the import against a real `credentials.yaml`.
 
 PR: pending
 CI: pending
@@ -599,3 +629,4 @@ CI: pending
 - Config in the database (separate build).
 - Per-member insights; per-user `/api/metrics` and `/api/workspaces` aggregates.
 - `archie credentials rotate-key`.
+- Members still see aggregate cost in `/api/metrics` and live counts in `/api/workspaces`.

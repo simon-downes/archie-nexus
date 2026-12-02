@@ -328,6 +328,36 @@ def test_without_a_key_reads_and_writes_are_locked(tmp_path):
         locked.refreshable(datetime.now(UTC))
 
 
+def test_delete_without_a_key_is_locked_and_keeps_the_row(tmp_path):
+    _store(tmp_path).put("jira", "alice", {"api_token": "x"})
+    with pytest.raises(CredentialsLocked):
+        _store(tmp_path, key=None).delete("jira", "alice")
+    assert len(_rows(tmp_path)) == 1
+
+
+def test_a_current_schema_is_not_migrated_again(tmp_path, monkeypatch):
+    _store(tmp_path).put("jira", "alice", {"api_token": "x"})  # migrates the new database
+    calls = []
+    monkeypatch.setattr(
+        "archie_orchestrator.credential_store.migrate", lambda *a, **k: calls.append(a)
+    )
+    assert _store(tmp_path).get("jira", "alice") == {"api_token": "x"}
+    assert calls == []
+
+
+def test_an_outdated_schema_is_migrated_on_first_use(tmp_path, monkeypatch):
+    calls = []
+    real = store_module.migrate
+    monkeypatch.setattr(
+        "archie_orchestrator.credential_store.migrate",
+        lambda db, *a: calls.append(db) or real(db, *a),
+    )
+    store = _store(tmp_path)
+    store.put("jira", "alice", {"api_token": "x"})
+    store.get("jira", "alice")
+    assert calls == [db_path(tmp_path)]
+
+
 def test_another_key_or_a_moved_secret_does_not_decrypt(tmp_path):
     _store(tmp_path).put("jira", "alice", {"api_token": "alice-token"})
     with pytest.raises(DecryptError):
@@ -533,12 +563,22 @@ def test_oauth_clients_round_trip_encrypted_and_bound_to_their_provider(tmp_path
     assert [item.provider for item in store.oauth_clients()] == ["slack"]
 
 
+def test_set_oauth_client_id_keeps_the_secret_and_a_new_client_is_public(tmp_path):
+    store = _store(tmp_path)
+    store.put_oauth_client("google", "g-old", "g-secret")
+    assert store.set_oauth_client_id("google", "g-new") is True
+    assert store.oauth_client("google") == ("google", "g-new", "g-secret")
+    assert store.set_oauth_client_id("slack", "s-id") is False
+    assert store.oauth_client("slack") == ("slack", "s-id", None)
+
+
 def test_oauth_clients_need_the_key(tmp_path):
     store = CredentialStore(db_path(tmp_path), box_source=lambda: None)
     for call in (
         lambda: store.oauth_client("google"),
         store.oauth_clients,
         lambda: store.put_oauth_client("google", "g", "s"),
+        lambda: store.set_oauth_client_id("google", "g"),
         lambda: store.delete_oauth_client("google"),
     ):
         with pytest.raises(CredentialsLocked):

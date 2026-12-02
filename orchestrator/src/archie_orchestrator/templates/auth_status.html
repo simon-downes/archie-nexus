@@ -71,7 +71,7 @@
 {% if is_admin %}
 <section class="credential-group">
     <h3 id="clients-heading">OAuth clients</h3>
-    <p class="hint">The app registration every user's login uses. Leave the secret empty for a public client; saving replaces the stored secret.</p>
+    <p class="hint">The app registration every user's login uses. Leave the secret empty to keep the current secret; Remove the client to clear it. A client set up without a secret is a public client.</p>
     {% if clients %}
     <table aria-labelledby="clients-heading">
         <thead>
