@@ -25,7 +25,7 @@ discussion, not from the interview):
   the precursor to removing it, which is the final, separate step.
 - Server-side AES-256-GCM with associated data and a `key_id`; TOTP secrets encrypted too.
 - The key is a random 256-bit value shown once in web setup (before the admin step on a fresh
-  install, or `/setup/key` on an existing one), kept by the user in a password manager, and supplied
+  install, or the admin-only `/admin/key` page on an existing one), kept by the user in a password manager, and supplied
   at each start via `ARCHIE_CREDENTIALS_KEY` or a terminal prompt. A stored key check value makes a
   wrong key fail start-up. `archie serve --reset-key` is the destructive recovery path.
 - Only `bedrock` and `openai` are system credentials. Every other provider is per-user; shared
@@ -113,11 +113,11 @@ Key lifecycle
 
 - MUST add migration 6 creating `credentials` and `oauth_clients` (Design: Data model) and set
   `archie.db` to mode 0600 in `migrate`.
-  - AC: `tests/test_credential_store.py` migrates a fresh and a version-5 database; `PRAGMA
+  - AC: `tests/test_credential_db.py` (new) migrates a fresh and a version-5 database; `PRAGMA
     table_info` shows the columns; `migrate()` returns 6; the file mode is `0o600`.
 - MUST encrypt with AES-256-GCM into `v1.<key_id>.<b64>` text, with the associated data in D5, and
   fail decryption for a different key, a modified value, or a value moved to another place.
-  - AC: `tests/test_crypto.py`: round trip; wrong key raises `DecryptError`; flipping one
+  - AC: `tests/test_crypto.py` (new): round trip; wrong key raises `DecryptError`; flipping one
     character raises; decrypting a USER value with another owner's associated data raises; two
     encryptions of one value differ.
 - MUST make `archie serve` require the key when the database holds a check value: from
@@ -125,10 +125,12 @@ Key lifecycle
   with `ARCHIE_CREDENTIALS_KEY is not set and there is no terminal to prompt on`; a key that is
   malformed or fails the check exits 1 with `the credentials key does not match this database`.
   With no check value, `serve` starts without a key and ignores the variable with one warning.
+  `key_state` reads `meta` read-only and answers "none" when `archie.db` or the row is missing, so
+  it works before the lifespan migrates.
   - AC: serve tests (patched `_serve_servers`): env key accepted and absent from `os.environ`
     after; prompt used on a TTY; no TTY and no env exits 1 with the message; wrong key exits 1;
     no check value starts with no prompt; `crypto.box()` holds the key after a successful start.
-- MUST add `archie serve --reset-key` per D13.
+- MUST add `archie serve --reset-key` per D13; it runs `store.migrate` first so the tables exist.
   - AC: test: after typing `RESET`, `credentials` and `oauth_clients` are empty, every
     `totp_secret` is NULL and the `meta` rows are gone; without a TTY it exits 1 and changes
     nothing; a wrong confirmation exits 1 and changes nothing.
@@ -136,20 +138,25 @@ Key lifecycle
   back at `POST /setup/key` before the admin form; the key is never put in a URL, the pages send
   `Cache-Control: no-store`, and nothing is stored until `POST /setup/enrol` succeeds, which
   writes the check value, the admin with an encrypted TOTP secret and imports `credentials.yaml`
-  (when present) in one transaction, then loads the key into the holder.
+  (when present) in one transaction, then deletes `credentials.yaml` and its lock file and loads
+  the key into the holder.
   - AC: `tests/test_login_web.py`: a wrong pasted key re-renders with 400 and no `meta` row; an
     abandoned flow leaves no `meta` row; success leaves `meta` rows, `users.totp_secret` starting
     `v1.`, login with the TOTP code working, and `crypto.box()` set.
 - MUST give an admin of an existing install with no key `GET/POST /admin/key` with the same
   steps; completion encrypts every plaintext TOTP secret and imports `credentials.yaml` in one
   transaction, then deletes `credentials.yaml` and its lock file and loads the key. Members get 403.
-  - AC: `tests/test_admin_key.py`: member 403; admin success encrypts the secret, creates rows per
-    D19, removes the file; while no key exists, admin page requests 303 to `/admin/key` and
-    `/api/auth/status` answers 503.
-- MUST read TOTP secrets through the box (`v1.` values decrypted; legacy plaintext accepted) and
-  write them only encrypted.
-  - AC: `tests/test_users.py`: `create_first_admin` and `set_totp_secret` store `v1.` values;
-    `get` returns the plaintext secret; a legacy plaintext row still logs in.
+  - AC (M1): `tests/test_admin_key.py` (new): member 403; admin success encrypts the secret and
+    writes the check value; a second completion after a key exists gets 409.
+  - AC (M3): the same file: completion creates rows per D19 and removes the file; while no key
+    exists, admin page requests 303 to `/admin/key` and `/api/auth/status` answers 503.
+- MUST read TOTP secrets through the box (`v1.` values decrypted; plaintext accepted) and, while a
+  key is loaded, write them only encrypted. While no key exists (an existing install before
+  `/admin/key`, or after `--reset-key`), a TOTP enrolment stores plaintext, and key creation
+  encrypts every plaintext secret in its transaction.
+  - AC: `tests/test_users.py`: with a key, `create_first_admin` and `set_totp_secret` store `v1.`
+    values and `get` returns the plaintext secret; without a key, `set_totp_secret` stores
+    plaintext and login works; a plaintext row still logs in after a key is loaded.
 
 Credentials
 
@@ -199,7 +206,7 @@ Credentials
 Access
 
 - MUST enforce D22 on every session route and D23 on insights.
-  - AC: `tests/test_session_access.py`: a member gets 404 for another user's session on GET,
+  - AC: `tests/test_session_access.py` (new): a member gets 404 for another user's session on GET,
     PATCH, DELETE, `/events`, `/metrics` and `/sessions/{id}/live`, and the stream WebSocket is
     closed with 4004; an admin non-owner gets the same on those routes but 200 on
     `/sessions/{id}` with no live-follow attribute; `GET /api/sessions` and the feed snapshot
@@ -210,9 +217,13 @@ Docs
 - MUST update `docs/auth-credentials.md` (storage, scope, key, security model), `docs/login.md`
   (setup key step, `/admin/key`, roles, ownership), `docs/architecture.md` (persistence and route
   tables), `docs/plugins.md` (`credential.scope`), `docs/config.md` (`ARCHIE_CREDENTIALS_KEY`)
-  and `README.md`, and reword the Kiro harness's no-key message.
+  `docs/kiro.md` and `README.md`, the docstrings that describe the store
+  (`shared/src/archie_shared/agent_sync.py`, `agent/src/archie_agent/host_config.py`,
+  `orchestrator/src/archie_orchestrator/agent_api.py`), and reword the Kiro harness's no-key
+  message.
   - AC: `rg -n "credentials\.yaml" docs README.md agent orchestrator shared cli` finds only
-    the import and the legacy warning; the route tables list the new routes.
+    the import, the legacy warning, the host-file guard and their docs; the route tables list the
+    new routes.
 
 Out of scope: A4 (access tokens only to agents, dropping env projection, log redaction audit),
 removing the `~/.nexus` mount (accepted risk), orchestrator-to-agent auth and Docker network
@@ -253,9 +264,12 @@ Orchestrator (`orchestrator/src/archie_orchestrator/`):
   `reset_key(db)`. Raises `CredentialsLocked` when no key is loaded.
 - `store.py`: `_migration_6`; `migrate` chmods the file; `SessionStore.owner_of(id)`;
   `session_for_token_hash` returns `(session_id, owner_id)`.
-- `users.py`: `UserStore(db, box_source=crypto.box)` encrypts on write, decrypts in `_user`;
-  `create_first_admin(..., key: bytes | None = None)` writes the check value and runs
-  `import_legacy` in its transaction when given a key.
+- `users.py`: `UserStore(db, box_source=crypto.box)` encrypts on write when a key is loaded,
+  decrypts in `_user`; `create_first_admin(..., key: bytes | None = None, on_create:
+  Callable[[sqlite3.Connection, str], None] | None = None)` writes the check value and calls
+  `on_create(conn, user_id)` in its transaction. The setup handler passes
+  `functools.partial(import_legacy, box=..., config=config_source.latest())` as `on_create`, so
+  `users.py` needs no config access.
 - `login_state.py`: `PendingKey` (key, expires_at) in `LoginState.pending_keys`, 10-minute TTL;
   `PendingEnrolment.key_ref`.
 - `login_web.py`: setup key step, `POST /setup/key` (added to `PUBLIC_PATHS` and
@@ -277,12 +291,20 @@ Shared and plugins: `CredentialSpec.scope` (`shared/.../plugins/manifest.py`), f
 `provider_from_manifest` (`shared/.../plugins/credentials.py`) to `StaticProvider`/`OAuthProvider`
 (`shared/.../credentials/providers.py`, bedrock `scope="system"`); `CredentialStatus.scope`
 (`shared/.../credentials/api.py`); `plugins/openai/plugin.yaml` `scope: system`. Shared
-`credentials/store.py` keeps only `store_path` and `load_store`.
+`credentials/store.py` keeps only `store_path` and `load_store`; `credentials/__init__.py` stops
+exporting the removed functions and `refresh_credential`; `runtime_environment`'s `lookup` becomes
+a required argument (its only production caller, `agent/.../exec/tools/_runtime_env.py:57`,
+already passes one).
 
 Tests: `tests/conftest.py` gains an autouse fixture that loads a fixed test key into the holder
-(and clears it after); a `tests/credential_fakes.py` helper `seed_credential(provider, fields,
-owner_id=TEST_ADMIN_ID)` replaces YAML seeding; `session_fakes.make_tracker` sets `owner_id` to
-`TEST_ADMIN_ID` on the rows it saves; the root `conftest.py` `FileSource` uses the new lookup.
+(and clears it after); a new `tests/credential_fakes.py` helper `seed_credential(provider, fields,
+owner_id=TEST_ADMIN_ID)` migrates the temp home's `archie.db` and writes through `CredentialStore`,
+replacing YAML seeding and the removed store functions; `session_fakes.make_tracker` sets
+`owner_id` to `TEST_ADMIN_ID` on the rows it saves. The root `conftest.py` `FileSource.sync` calls
+`answer_sync` with a lookup over a `CredentialStore` on the temp home's migrated `archie.db`, owner
+`TEST_ADMIN_ID` and the test key, so agent tests (`test_host_config.py`, `test_local_api.py` and
+others) seed with `seed_credential`. `tests/test_credential_store.py` keeps only the `load_store`
+tests; store and migration tests go in the new `tests/test_credential_db.py`.
 
 ### Data model
 
@@ -350,11 +372,12 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 - **Approach:** add `cryptography` to `orchestrator/pyproject.toml` and lock. Write `crypto.py`
   and the key-check/reset parts of `credential_store.py`; `_migration_6` (both tables) and the
   chmod in `store.py` (follow `_migration_5`). `serve` loads and verifies the key per D8 and
-  handles `--reset-key` (follow the TTY check in `cli/src/archie_cli/auth.py:96-121`). `UserStore`
+  (follow the TTY check in `cli/src/archie_cli/auth.py:96-121`). `UserStore`
   encrypts/decrypts TOTP via `crypto.box()`. New `admin_web.py` with `GET/POST /admin/key` and
   `templates/login/setup_key.html` (follow `login_web._page`); completion runs
   `write_key_check` + `encrypt_totp_secrets` in one `BEGIN IMMEDIATE` transaction. Add
-  `require_admin` and the D12 redirect to `access.py`. Credential import is M3. ⚠️ `_lookup`
+  `require_admin` to `access.py`. `--reset-key` is M2; credential import, the D12 redirect and the
+  503 mapping are M3. ⚠️ `_lookup`
   calls `user_for_token`, which decrypts `totp_secret` in `_user`: make decryption lazy-safe for
   legacy plaintext and a missing key (return the stored value unchanged when it isn't `v1.`).
   ⚠️ Serve tests assert `_serve_servers` kwargs exactly; don't add kwargs.
@@ -364,26 +387,30 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   key expired -> page restarts with a new key; second admin completing after the first -> 409 page
   "a key already exists".
 - **Deliverable:** an admin sets up a key at `/admin/key`; TOTP secrets are ciphertext; restarting
-  `serve` needs the key; `--reset-key` recovers.
+  `serve` needs the key.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider tests/test_crypto.py
-  tests/test_credential_store.py tests/test_admin_key.py tests/test_users.py
-  tests/test_login_web.py tests/test_access.py tests/test_orchestrator_cli.py` passes.
+  tests/test_credential_db.py tests/test_admin_key.py tests/test_users.py
+  tests/test_login_web.py tests/test_access.py tests/test_orchestrator_cli.py` passes (the M1 ACs).
 - **Outcome:**
 
-### [ ] M2 — Key step in fresh-install setup
+### [ ] M2 — Key step in fresh-install setup, and `--reset-key`
 
 - **Approach:** in `login_web.py`, `GET /setup?token=` creates a `PendingKey` and renders
   `setup_key.html`; `POST /setup/key` checks token, pending id and the pasted key
   (`hmac.compare_digest` on the parsed bytes) and renders `setup.html` with a hidden `key_ref`;
   `/setup` and `/setup/enrol` carry it; `create_first_admin(key=)` writes the check value and the
   encrypted secret in its existing transaction; on success `crypto.set_key`. Add `/setup/key` to
-  `PUBLIC_PATHS` and `FORM_POST_PATHS`.
-- **Test seam:** ASGI requests to `/setup*` (`real_auth`, helpers in `tests/test_login_web.py`).
+  `PUBLIC_PATHS` and `FORM_POST_PATHS`. Credential import joins this transaction in M3 (through
+  `on_create`). `--reset-key` in `serve` per D13, using `reset_key(db)` after `store.migrate`.
+- **Test seam:** ASGI requests to `/setup*` (`real_auth`, helpers in `tests/test_login_web.py`);
+  `archie serve --reset-key` via `CliRunner`.
 - **Edge cases:** wrong pasted key -> 400, same key shown again; missing or expired `key_ref` at
   `/setup` or `/setup/enrol` -> 303 `/setup`; abandoned flow -> no `meta` row.
-- **Deliverable:** a fresh install sets the key during setup and never stores plaintext TOTP.
+- **Deliverable:** a fresh install sets the key during setup and never stores plaintext TOTP;
+  `--reset-key` recovers from a lost key.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider
-  tests/test_login_web.py tests/test_users.py` passes.
+  tests/test_login_web.py tests/test_users.py tests/test_orchestrator_cli.py
+  tests/test_credential_db.py` passes.
 - **Outcome:**
 
 ### [ ] M3 — Credentials in the database, scoped per user (static providers and sync)
@@ -394,8 +421,9 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   `replace_static` and `delete`; `api.py` auth handlers pass `access.current_user`, check
   `require_admin` for system writes and map `CredentialsLocked` to 503; `CredentialStatus.scope`;
   `agent_api` owner-aware sync (D21); titles per D28; remove the shared YAML write functions and
-  `refresh.py`'s `refresh_credential`; D30 warning. Move test seeding to `seed_credential`;
-  test-key fixture in `tests/conftest.py`; `make_tracker` owners.
+  `refresh.py`'s `refresh_credential`, and the `__init__.py` exports; D30 warning; the D12
+  redirect in `access.py`. Move test seeding to `seed_credential`; test-key fixture in
+  `tests/conftest.py`; `make_tracker` owners; `FileSource` per Code structure.
 - **Test seam:** `/api/auth/*` and `/api/agent/sync` over ASGI; `CredentialStore`; `Titler`.
 - **Edge cases:** unknown provider in the file -> imported as USER raw; invalid YAML -> import
   fails, nothing stored, file kept; decrypt failure -> `needs_reauthentication`.
@@ -404,8 +432,12 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider
   tests/test_credential_store.py tests/test_orchestrator_credentials.py
   tests/test_agent_sync_api.py tests/test_session_titles.py tests/test_kiro_titles.py
-  tests/test_admin_key.py tests/test_host_config.py tests/test_local_api.py` passes, and `rg`
-  from the Credentials requirement finds no store use.
+  tests/test_admin_key.py tests/test_host_config.py tests/test_local_api.py
+  tests/test_plugin_manifest.py tests/test_providers.py tests/test_plugin_credentials.py
+  tests/test_credentials_runtime.py tests/test_plugin_enabled.py tests/test_runtime_env_live.py
+  tests/test_host_file_guard.py tests/test_openai_api.py tests/test_kiro_credits.py
+  tests/test_orchestrator_config_reload.py tests/test_login_web.py` passes, and `rg` from the
+  Credentials requirement finds no store use.
 - **Outcome:**
 
 ### [ ] M4 — Per-user OAuth with admin-managed OAuth clients
@@ -431,10 +463,19 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 
 - **Approach:** `SessionStore.owner_of`; tracker `_owners` (filled in `create` and `start`),
   `owner_of`, `list(owner_id=)`, `subscribe_feed(owner_id=)`; one helper
-  `_owned(request, session_id) -> bool` in `api.py` reused by `proxy.py` and `web.py`; apply D22
-  to every route in the survey table (`api.py` session routes, `proxy_events`, `proxy_stream`
-  before accept, `web.session_live`, `web.session_detail_page`, `session_list_page`,
-  `sessions_page`); `insights_web` pages call `require_admin`.
+  `_owned(request, session_id) -> bool` in `api.py` reused by `proxy.py` and `web.py`. Apply D22
+  to these routes:
+  - owner-only: `api.session_get`, `api.session_patch`, `api.session_delete`
+    (`GET/PATCH/DELETE /api/sessions/{id}`), `api.get_session_metrics`
+    (`GET /api/sessions/{id}/metrics`), `proxy.proxy_events` (`GET /api/sessions/{id}/events`),
+    `proxy.proxy_stream` (WS `/api/sessions/{id}/stream`, checked before accept),
+    `web.session_live` (`GET /sessions/{id}/live`);
+  - caller's sessions only: `api.sessions_get` (`GET /api/sessions`), `api.sessions_feed`
+    (`GET /api/sessions/feed`, snapshot and updates), `web.sessions_page` (`GET /`);
+  - admins all, members own: `web.session_list_page` (`GET /sessions`), `web.session_detail_page`
+    (`GET /sessions/{id}`; non-owner admin: `active` false and no `title_if_untitled`);
+  - admin-only: every `insights_web` page (`/insights`, `/insights/sessions`,
+    `/insights/sessions/{id}` and the other `/insights/*` routes), via `require_admin`.
 - **Test seam:** ASGI requests acting as a MEMBER and a second ADMIN (patch `access.resolve_user`
   in the test, as `tests/conftest.py` does).
 - **Edge cases:** session with NULL owner -> owner-only routes 404 for everyone, log viewer for
@@ -454,7 +495,7 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   `POST /auth/clients/{provider}`, `POST /auth/clients/{provider}/delete` in `pages.py`, parsing
   with `login_web._form`; keep the existing OAuth connect/refresh script. Field inputs are
   `type=password` for names containing token/secret/password/key (match
-  `cli/src/archie_cli/auth.py` `_static_fields`). Reword the Kiro harness message; update the docs
+  `cli/src/archie_cli/auth.py` `_is_secret_field`). Reword the Kiro harness message; update the docs
   listed in the Docs requirement.
 - **Test seam:** ASGI page requests (`tests/test_web_auth_status.py`).
 - **Deliverable:** users and admins manage credentials in the web client.
@@ -475,6 +516,17 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   only once the mount is gone.
 
 ## Review
+
+- Plan review pass 1: 2 ❌, 6 ⚠️, 8 ℹ️, all accepted and fixed. ❌ TOTP writes with no key: plaintext
+  while no key exists, encrypted by key creation (TOTP requirement). ❌ M5 route list: listed
+  explicitly by module. ⚠️ M1 size: `--reset-key` moved to M2, the D12 redirect and 503 to M3.
+  ⚠️ `test_admin_key.py` ACs split by milestone. ⚠️ M3 Verify now lists every test file that
+  imports the removed functions plus the manifest/provider tests. ⚠️ Context path fixed to
+  `/admin/key`. ⚠️ serve before migration: `key_state` tolerates a missing DB or row;
+  `--reset-key` migrates first. ⚠️ fresh setup also deletes `credentials.yaml`. ℹ️ new files
+  marked; migration tests in new `test_credential_db.py`; `on_create` callback supplies config to
+  the import; `runtime_environment` lookup required and `__init__` exports listed;
+  `_is_secret_field`; `FileSource` spelt out; docs AC file list widened.
 
 ## Outcome
 
