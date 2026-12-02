@@ -1,0 +1,334 @@
+# 103 — Test suite health: no hangs, faster runs, env isolation, test-scope guidance
+
+Status: planning
+Branch: build-it/103-test-suite-health (base: main @ 77c3f66)
+Worktree: /workspace/archie-nexus/.git/build-it-worktrees/103-test-suite-health
+
+## Objective
+
+`scripts/dev test` never finishes inside an Archie session: one test hangs for ever, 26 tests
+fail because the container's environment leaks in, and a serial run takes about 6 minutes.
+When done, every test has a timeout, the hanging and timing-dependent tests are
+deterministic, the suite ignores the container's `ARCHIE_*` variables, a serial run takes at
+most 3.5 minutes, and CONTRIBUTING.md tells agents which tests to run for each kind of change.
+
+## Context
+
+GitHub issue #53. The user asked for tests that "run in a timely fashion, reliable (no hangs)"
+and "instructions around test scopes to make it easier for future sessions to run targeted
+tests rather than blindly running the entire suite for a simple change to a skill or similar".
+The test-coverage gaps from the December mutation reviews are separate issues (#54–#61) that
+start after this merges; pytest-xdist is #62. Brain reports:
+`knowledge/archie-nexus/test-review-2026-12/{agent-kiro,tui}.md`.
+
+Facts found during discovery (77c3f66, 4-CPU ARM64 container):
+
+- **Hang:** `tests/fake_kiro.py` `ask_question(fail=True)` sends `tool_call_update
+  status=failed` 0.5 s after starting the MCP `question` call. Its MCP client needs about
+  510 ms to connect, so the failure arrives before the harness registers the question.
+  `QuestionBroker.cancel()` is then a no-op, the question waits, the fake's
+  `wait_for(task, 5)` raises inside its prompt task, and `session/prompt` is never answered.
+  With the delay at 3 s the test passed 3/3. No per-test timeout exists (`pytest-timeout` isn't
+  installed).
+- **Env leak:** the container exports `ARCHIE_BACKEND=kiro`, `ARCHIE_SESSION_ID`,
+  `ARCHIE_ORCHESTRATOR_URL`, `ARCHIE_AGENT_CONTAINER`, `ARCHIE_AGENT_SOCKET`,
+  `ARCHIE_HOME_DIR`, `ARCHIE_PERSONA_DIR` and `ARCHIE_PLUGINS_DIR`. `conftest.py` pins
+  `ARCHIE_PLUGINS_DIR`/`ARCHIE_PERSONA_DIR` to the repo at import, and fixtures reset
+  `ARCHIE_HOME_DIR`, `ARCHIE_AGENT_SOCKET`, `ARCHIE_AGENT_CONTAINER` and `ARCHIE_AGENT_TOKEN`
+  per test. Nothing clears `ARCHIE_BACKEND` (read at `agent/src/archie_agent/app.py:123`) or
+  `ARCHIE_SESSION_ID` (read at `app.py:136,204,271`). Code also reads `KIRO_API_KEY`
+  (`kiro/harness.py:127`) and `OPENAI_API_KEY` (`llm/openai_api.py:54`, `titles.py:368`) as
+  fallbacks.
+- **Fixture overhead:** of 351 s measured per test, 89 s is setup and 37 s teardown.
+  `tmp_path_factory.mktemp()` runs three times per test (`conftest.py:47` `nexus-home`,
+  `tests/conftest.py:37` `archie-home`, `tests/conftest.py:79` `xdg-config`) and scans the
+  whole basetemp each call. `archie-home` duplicates `nexus-home` (both set
+  `ARCHIE_HOME_DIR`). `fake_agent_socket` (`conftest.py:139-144`) pays `serve_forever`'s 0.5 s
+  poll on `shutdown()`. A trial with one session-scoped base dir plus `tempfile.mkdtemp` and
+  `serve_forever(0.01)` took the run from 357 s to 266 s with all tests passing.
+- **Sleeps:** `cli/src/archie_cli/login.py:262` `float(grant.get("interval") or 5)` turns
+  interval 0 into 5 s; four `tests/test_cli_login.py` tests spend about 35 s sleeping. No test
+  covers a grant without `interval` (RFC 8628 default 5 s).
+- **Slow TUI walks:** `tests/test_tui_window.py` (about 54 s): `_wheel` and `_scroll` always do 4
+  `pilot.pause()`s and `_page` 3; the walk-to-the-edge tests take up to 100–200 steps.
+- **Timing-dependent tests:** `test_restart_kills_orphaned_tool_processes` (fake exits 0.3 s
+  after `tool_call`, below the MCP connect time; machine-wide `pgrep -af "sleep 30"`);
+  `test_interrupt_cancels_turn_and_kills_tool` (waits for `ToolCall` + 0.3 s, so the shell may
+  not have started); `test_a_second_question_does_not_cancel_the_first` (0.2 s gap between two
+  ~0.5 s connects, so the registration order is a race); `tests/test_host_config.py:398-424`
+  (`_run_loop` sleeps a fixed `0.01*ticks+0.05` s, then counts requests or log lines);
+  `tests/test_cli_stats.py::test_waits_for_lock_with_notice` (a 0.3 s `threading.Timer`
+  releases the lock whether or not the 0.05 s notice timer has fired);
+  `test_tui_window.py::test_live_rows_while_following_trim_the_top_beyond_the_overscan` (flaky
+  kill of mutation tu07), `test_a_grown_window_following_the_end_trims_on_append_or_resize`
+  and `test_replay_mounts_only_the_latest_window` (failed under CPU contention).
+- `tests/test_kiro_mcp.py:112` already uses the `echo $$ > {pid_file}; sleep 30` pattern for a
+  tool pid; the shell tool runs `subprocess.run(command, shell=True)` semantics.
+- Guidance today: `CONTRIBUTING.md` "Checks" lists only `scripts/dev test` (everything).
+  `AGENTS.md` says "Run focused tests while iterating" with no mapping.
+- Real plugin skills are validated (`tests/test_skills.py::test_repo_plugin_skills_are_discovered`,
+  `tests/test_plugin_layout.py`); real persona skills are only checked for name uniqueness.
+- Open PR #51 (credential store) also edits `conftest.py` (`FileSource`), `tests/conftest.py`
+  (imports, a key fixture, moves `TEST_ADMIN_ID`), `tests/test_host_config.py` and
+  `tests/test_kiro_harness.py`. Whichever merges second rebases; the overlaps are small.
+
+## Baseline
+
+- Check commands: `scripts/dev test`, `scripts/dev ruff check .`, `scripts/dev ruff format --check .`
+- Setup: `scripts/dev sync` in the worktree (venv `.venv-archie`, `UV_PROJECT_ENVIRONMENT` is
+  relative); imports resolve to the worktree.
+- Setup leftovers: `.venv-archie`
+- Failing before this work: in the session container, `scripts/dev test --deselect
+  tests/test_kiro_harness.py::test_question_call_failed_by_kiro_clears_it` gives 17 failed,
+  9 errors, 6,228 passed in 353 s, all from `ARCHIE_BACKEND=kiro`; without the deselect the run
+  hangs. `ruff format --check` would reformat `persona/skills/python/assets/output.py`
+  (pre-existing, not touched here). `ruff check` passes.
+- Not included: `plans/060-spec-container-aws-profiles.md`, `plans/070-build-nexus-plugins.md`
+  (untracked in the user's checkout).
+
+## Decisions
+
+| #  | Decision | Chosen | Rejected | Why | Source |
+|----|----------|--------|----------|-----|--------|
+| D1 | Scope of this build | Suite health and test-scope guidance (issue #53); test gaps as issues #54–#61 | All findings in one build | User chose GitHub issues split for parallel agents | user Q1 |
+| D2 | Speed strategy | Serial fixes only; xdist as issue #62 | xdist default; optional xdist | Lower risk; guidance makes full runs rare | user Q2 |
+| D3 | Per-test timeout mechanism | `pytest-timeout` dev dependency, `timeout = 60` in `[tool.pytest.ini_options]`, default `signal` method | `asyncio.wait_for` wrappers per test; `faulthandler_timeout` | One setting covers sync, async and fixture hangs; signal method fails only the stuck test and the run continues; faulthandler only dumps | self |
+| D4 | Timeout value | 60 s | 30 s; 120 s | Slowest test is 15 s now and about 7 s after M6; 60 s leaves 4× headroom on a loaded box and still bounds a hang | self |
+| D5 | Version spec | `pytest-timeout>=2.4,<3` in the root `dev` group, locked in `uv.lock` | `==2.4.0` | Repo style is lower-bound specs (`pytest>=9`) with `uv.lock` pinning the exact version; the upper bound blocks a breaking major | self |
+| D6 | Making the question-failure test deterministic | Gate files: the fake waits for `<FAKE_KIRO_GATE_DIR>/<name>.go`, which the test writes once the harness shows the question pending | Longer fixed delay; signalling over ACP | A longer delay is still a race under load; a file needs no protocol change and the fake already reads env paths | self |
+| D7 | Which env the suite strips | At root `conftest.py` import, remove every `ARCHIE_*` variable except `ARCHIE_PLUGINS_DIR`/`ARCHIE_PERSONA_DIR` (then pinned to the repo), plus `KIRO_API_KEY` and `OPENAI_API_KEY` | Per-variable `delenv`; per-test monkeypatch; also stripping cloud tokens | Two leaks so far were `ARCHIE_*`; import time also covers subprocesses; the two keys are the only non-`ARCHIE_` variables product code reads as fallbacks; no plugin reads env | self |
+| D8 | Per-test temp dirs | One session-scoped base from `tmp_path_factory.mktemp("per-test")`, per-test dirs from `tempfile.mkdtemp(dir=base)`; drop the duplicate `archie-home` fixture | Keep `tmp_path_factory.mktemp` | `mktemp` is O(entries in basetemp) per call; dirs stay under basetemp so pytest's retention still applies | self |
+| D9 | Proving a tool process died | The fake's shell command writes its pid to the gate dir; tests wait for the file and check that pid | `pgrep` filtered by cwd | A pid is exact and can't see other tests' or runs' processes | self |
+| D10 | TUI waits | Replace fixed pause counts in `_wheel`/`_scroll`/`_page` with "pause until the view state is unchanged across two consecutive pauses" (min 2, max 40); flaky tests wait on their target condition with `_settled` | Fewer pauses; larger steps per wheel | Keeps one event per step (the regression the tests guard), stops early when settled, waits longer under load | self |
+| D11 | Guidance format | A "Choosing tests" section in `CONTRIBUTING.md` mapping each area to an exact `scripts/dev test …` command, plus a pointer in `AGENTS.md` | A script that maps `git diff` to tests; pytest markers per area | A table stays readable and reviewable; a mapping script needs upkeep and hides what runs | self |
+| D12 | A real check for persona skill edits | Add `test_repo_persona_skills_are_discovered` in `tests/test_skills.py`, mirroring the plugin-skills test | No test; validate in a new file | Without it the guidance's "skill change" row has nothing that reads the real files; the plugin test is the pattern | self |
+| D13 | Overlap with open PR #51 | Base on `main`; note the expected small conflicts in the PR | Stack on #51's branch | #51 is unreviewed; stacking ties this fix to its review | self |
+
+## Requirements
+
+- MUST give every test a 60 s timeout, after which that test fails with a traceback and the
+  run continues.
+  - AC: a temporary probe file with an async test that sleeps 120 s followed by a passing test,
+    run with `-o timeout=2`, reports 1 failed ("Timeout") and 1 passed in under 15 s.
+- MUST make `test_question_call_failed_by_kiro_clears_it` deterministic: the fake's
+  `question_fail` path has no fixed delay before failing the call.
+  - AC: the test passes 20 runs out of 20 (`for i in $(seq 20)`), each under 10 s.
+- MUST stop tests, and the subprocesses they start, from seeing the session container's
+  `ARCHIE_*` variables other than those the suite or a test sets, and `KIRO_API_KEY` and
+  `OPENAI_API_KEY`.
+  - AC: new `tests/test_test_environment.py` asserts that inside a test (and in a
+    `sys.executable` subprocess) the `ARCHIE_*` names are a subset of
+    `{ARCHIE_PLUGINS_DIR, ARCHIE_PERSONA_DIR, ARCHIE_HOME_DIR, ARCHIE_AGENT_SOCKET}` and neither
+    key is set. Run in this container (where `ARCHIE_BACKEND=kiro` is exported), it fails before
+    M2 and passes after.
+  - AC: `scripts/dev test tests/test_question_tool.py tests/test_ws_integration.py
+    tests/test_local_api.py tests/test_host_config.py` passes in this container without
+    unsetting anything.
+- MUST bring a serial `scripts/dev test` to at most 210 s on this container with nothing else
+  running, with no failures.
+  - AC: two consecutive full runs report 0 failed and a wall time ≤ 210 s each.
+- MUST honour the device-flow interval from the server: 0 means no wait, and a missing or
+  null interval means 5 s.
+  - AC: `tests/test_cli_login.py` has a test with `interval=0` asserting `sleeps == [0, …]`
+    (fails before the fix) and one with no `interval` asserting the first sleep is 5; the file
+    runs in under 5 s.
+- MUST remove fixed delays and machine-wide process checks from the timing-dependent tests
+  listed in Context.
+  - AC: none of those tests calls `asyncio.sleep`/`time.sleep` with a fixed wait before
+    asserting, nor `pgrep`; each passes 20 runs in a row, and 3 concurrent runs of
+    `tests/test_kiro_harness.py tests/test_host_config.py tests/test_cli_stats.py
+    tests/test_tui_window.py` all pass.
+- MUST tell agents which tests to run for each kind of change, and when the full suite is
+  needed.
+  - AC: `CONTRIBUTING.md` has a "Choosing tests" section with an area → command table and
+    rules for when to run the full suite; `AGENTS.md` points to it; every command in the table
+    exits 0 when run in the worktree.
+- MUST give persona skill edits a targeted test that reads the real files.
+  - AC: `test_repo_persona_skills_are_discovered` fails if a persona `SKILL.md` lacks `name`
+    (checked by temporarily breaking one and reverting) and passes on the real tree.
+
+Out of scope: the coverage gaps in issues #54–#61 (including the Kiro harness race itself,
+#56), pytest-xdist (#62), the pre-existing `ruff format` finding in
+`persona/skills/python/assets/output.py`.
+
+## Design
+
+### Overview
+
+Infrastructure first, then fixes. Add `pytest-timeout` and gate the fake Kiro's racy steps
+on files the tests write. Strip the container's variables in the root conftest at import. Make
+the per-test temp dirs cheap. Then fix the login interval and the timing-dependent tests,
+speed up the TUI walks, and document targeted test runs.
+
+### Stack
+
+- `pytest-timeout` (new, dev group in the root `pyproject.toml`): see D3–D5. Add it with
+  `uv add --group dev --no-sync 'pytest-timeout>=2.4,<3'`, then `scripts/dev sync`.
+
+### Code structure
+
+- `pyproject.toml`: the dependency, and `timeout = 60` under `[tool.pytest.ini_options]`.
+- `conftest.py` (root):
+  - `_strip_session_env()` runs at import, before the existing `ARCHIE_PLUGINS_DIR`/`ARCHIE_PERSONA_DIR` pins. It removes the D7 names from `os.environ`.
+  - Session fixture `_per_test_dirs`.
+  - `_isolated_nexus_home` uses `tempfile.mkdtemp(prefix="home-", dir=_per_test_dirs)`.
+  - `fake_agent_socket` passes `poll_interval=0.01` to `serve_forever`.
+- `tests/conftest.py`: delete `_isolated_archie_home`. `_login_bypass` gets `XDG_CONFIG_HOME` from `tempfile.mkdtemp(prefix="xdg-", dir=_per_test_dirs)`.
+- `tests/test_test_environment.py` (new): the env assertions.
+- `tests/fake_kiro.py`:
+  - `GATE_DIR = os.environ.get("FAKE_KIRO_GATE_DIR")`.
+  - `async def wait_gate(name)` polls for `GATE_DIR/<name>.go` every 10 ms for up to 10 s, then raises.
+  - `tool_pid_command()` returns `echo $$ > GATE_DIR/tool.pid; exec sleep 30`. It falls back to `sleep 30` when the gate dir is unset.
+  - `async def wait_tool_pid()`.
+  - `question_fail`: `wait_gate("question_fail")` replaces `sleep(0.5)`.
+  - `question_twice`: `wait_gate("question_twice")` replaces `sleep(0.2)`.
+  - `exit_tool`: `wait_tool_pid()` replaces `sleep(0.3)`.
+  - `sleep`: uses `tool_pid_command()`.
+  - Update the module docstring.
+- `tests/test_kiro_harness.py`:
+  - The `home` fixture sets `FAKE_KIRO_GATE_DIR=tmp_path/"gates"` (created).
+  - New helpers: `_open_gate(tmp_path, name)`, `_tool_pid(tmp_path)` (waits for the file) and `_pid_gone(pid)`. A pid counts as gone if `/proc/<pid>` is absent or its state is Z.
+  - Rework the four tests named in Context to use them.
+- `tests/test_host_config.py`: `_run_loop(host, until)` polls `until()` every 10 ms up to 5 s, then cancels.
+- `cli/src/archie_cli/stats.py`:
+  - Module function `_wait_notice()` echoes the notice. The timer calls `lambda: _wait_notice()`, so tests can patch it.
+- `tests/test_cli_stats.py`: the test patches `_wait_notice` to echo and then set `release`. The holder waits on `release` for up to 5 s.
+- `cli/src/archie_cli/login.py:262`: `raw = grant.get("interval")`. The interval is `5.0` if `raw is None`, else `max(0.0, float(raw))`.
+- `tests/test_cli_login.py`:
+  - `_grant`/`_device_server` accept `interval=None` to omit the field.
+  - New tests for interval 0 and a missing interval, both calling `device_login` with `sleep=sleeps.append`.
+- `tests/test_tui_window.py`:
+  - `_quiet(pilot, view)` (new): pauses until `(view.window, view.scroll_y, view.max_scroll_y, len(_mounted_keys(view)))` is unchanged across two consecutive pauses (min 2, max 40). `_wheel`, `_scroll` and `_page` use it.
+  - The three flaky tests:
+    - an immediate synchronous `view.window` assertion after `_add(view, 1)` (tu07);
+    - `_settled` on the asserted condition instead of fixed pauses.
+- `tests/test_skills.py`: `test_repo_persona_skills_are_discovered`, following `test_repo_plugin_skills_are_discovered` (line 229).
+- `CONTRIBUTING.md`: the "Choosing tests" section, plus a note on the 60 s timeout, `@pytest.mark.timeout(n)` and no fixed sleeps.
+- `AGENTS.md`: a pointer in "Working rules".
+
+### Error handling
+
+- A gate or pid file that never appears: the fake's `wait_gate` raises after 10 s. Its prompt task then dies without answering `session/prompt`. The test's own `asyncio.wait_for(task, 10)`, or the 60 s pytest timeout, fails the test with a traceback instead of hanging.
+- `_strip_session_env` only deletes names. A test that needs a variable sets it with `monkeypatch`, as today.
+
+## Milestones
+
+### [ ] M1 — No hangs: per-test timeout and a deterministic question-failure test
+
+- **Approach:**
+  - Add `pytest-timeout` and `timeout = 60` (D3–D5).
+  - Add the gate dir to the `home` fixture, plus `wait_gate` and `_open_gate`.
+  - Rework `test_question_call_failed_by_kiro_clears_it`:
+    1. start `handle_message("question_fail")` as a task;
+    2. `await _until(lambda: harness.pending_question)`;
+    3. open the `question_fail` gate;
+    4. `await asyncio.wait_for(task, 10)`;
+    5. keep the existing assertions.
+  - ⚠️ Confirm that the `signal` method interrupts an asyncio test cleanly and the next test runs. If it doesn't, use `timeout_method = "thread"` only if the run still continues; otherwise wrap with `func_only`, and record a deviation.
+- **Test seam:** pytest's outcome for the probe file; the harness's public `handle_message` and `pending_question`.
+- **Deliverable:** a full run can no longer hang, and the hanging test passes.
+- **Verify:**
+  - the probe AC (1 failed, 1 passed, under 15 s; delete the probe afterwards);
+  - `for i in $(seq 20); do scripts/dev test -q tests/test_kiro_harness.py -k question_call_failed || break; done`: 20 passes;
+  - `scripts/dev test tests/test_kiro_harness.py` passes.
+- **Outcome:**
+
+### [ ] M2 — The suite ignores the session container's environment
+
+- **Approach:**
+  - Write `tests/test_test_environment.py` first and see it fail in this container.
+  - Add `_strip_session_env()` to the root `conftest.py` (D7) above the existing pins, with a comment naming the October and December leaks.
+- **Test seam:** `os.environ` as seen by a test and by a `sys.executable -c` subprocess.
+- **Deliverable:** `scripts/dev test` in a session container no longer fails the 26 `ARCHIE_BACKEND` tests.
+- **Verify:** `scripts/dev test tests/test_test_environment.py tests/test_question_tool.py tests/test_ws_integration.py tests/test_local_api.py tests/test_host_config.py` passes with `ARCHIE_BACKEND=kiro` still exported. Before the fix, `test_test_environment.py` fails.
+- **Outcome:**
+
+### [ ] M3 — Cheap per-test fixtures
+
+- **Approach:** D8 and the `serve_forever(poll_interval=0.01)` change, as listed in Code structure.
+- **Test seam:** the existing suite (behaviour unchanged); `--durations` for the cost.
+- **Deliverable:** per-test setup and teardown overhead mostly gone.
+- **Verify:**
+  - `scripts/dev test tests/test_markup.py` finishes in under 8 s (was about 19 s);
+  - `scripts/dev test tests/test_gh_wrapper.py plugins/aws/tests --durations=0` shows teardown totals under 2 s;
+  - `scripts/dev test tests plugins` passes.
+- **Outcome:**
+
+### [ ] M4 — Device login honours the server's interval
+
+- **Approach:**
+  - Add the two `test_cli_login.py` tests first: interval 0 gives `sleeps[0] == 0`, which fails before the fix; a missing interval gives 5.
+  - Then fix `login.py:262` as in Code structure.
+- **Test seam:** `login.device_login(..., sleep=sleeps.append)`, and the existing CliRunner tests.
+- **Deliverable:** the four CliRunner login tests no longer sleep 5–10 s each.
+- **Verify:** `scripts/dev test tests/test_cli_login.py` passes in under 5 s.
+- **Outcome:**
+
+### [ ] M5 — Deterministic timing-dependent tests
+
+- **Approach:**
+  - **Kiro:** in `fake_kiro.py` and `test_kiro_harness.py`, as listed in Code structure (D9).
+    - The restart test waits for the pid, finishes the restart and asserts `_pid_gone(pid)` via `_until`.
+    - The interrupt test waits for the pid instead of `ToolCall` + 0.3 s. After the interrupt it asserts `_pid_gone(pid)` and keeps the under-3 s check.
+    - The two-question test opens the `question_twice` gate after the first question is pending.
+  - **`test_host_config.py`:** `_run_loop(host, until=…)` with the conditions the asserts check.
+  - **`stats.py`/`test_cli_stats.py`:** the `_wait_notice` hook.
+  - **`test_tui_window.py`:** fix the three flaky tests as in Code structure.
+- **Test seam:** the same public harness and CLI and TUI entry points the tests use now.
+- **Edge cases:** if the shell tool wraps the command so that `$$` is an outer shell, the pid still identifies the process group that the harness kills. `_pid_gone` treats a zombie as gone.
+- **Deliverable:** the listed tests have no fixed waits or `pgrep`, and they pass under load.
+- **Verify:**
+  - each reworked test passes 20 runs in a row;
+  - 3 concurrent runs of `scripts/dev test tests/test_kiro_harness.py tests/test_host_config.py tests/test_cli_stats.py tests/test_tui_window.py` all pass;
+  - `rg -n 'pgrep|asyncio.sleep\(0\.3\)' tests/test_kiro_harness.py tests/fake_kiro.py` finds nothing.
+- **Outcome:**
+
+### [ ] M6 — Faster TUI window walks
+
+- **Approach:** add `_quiet` (D10) and use it in `_wheel`, `_scroll` and `_page`. Keep every assertion as it is.
+- **Test seam:** `tests/test_tui_window.py` through `App.run_test()`.
+- **Deliverable:** `test_tui_window.py` takes about half as long, with the same assertions.
+- **Verify:**
+  - `scripts/dev test tests/test_tui_window.py` passes in at most 30 s (was about 54 s);
+  - it passes 10 runs in a row and 3 concurrent runs.
+  - If `_quiet` causes a failure, set its minimum to 3 pauses and record that. If it is still unstable, revert M6 and record a deviation.
+- **Outcome:**
+
+### [ ] M7 — Test-scope guidance and a persona skill check
+
+- **Approach:**
+  - Add `test_repo_persona_skills_are_discovered` (D12).
+  - Write "Choosing tests" in `CONTRIBUTING.md`:
+    - a short rule set: targeted tests while iterating; the full suite before a PR, and for any change to `shared/`, the conftests, `pyproject.toml`, `uv.lock` or `scripts/dev`;
+    - a table from area to command covering persona skills, prompts and agents, each plugin, the TUI, other CLI, the Kiro backend, the native loop and harness, exec and tools, orchestrator web and API, auth and login, lifecycle, metrics and insights, and shared contracts;
+    - notes on `-k`, `--lf`, the timeout and `@pytest.mark.timeout`.
+  - Point to the section from `AGENTS.md` "Working rules" and from `CONTRIBUTING.md` "Checks".
+  - Build the table from the test-to-module map gathered in discovery; every path in it must exist.
+- **Test seam:** the commands in the table.
+- **Deliverable:** an agent changing one area can find and run its tests in one step.
+- **Verify:**
+  - a script extracts every `scripts/dev test …` command from the table and runs each; all exit 0;
+  - the persona-skill AC: temporarily remove `name:` from one persona `SKILL.md`, see the test fail, revert.
+- **Outcome:**
+
+## Deviations
+
+## Risks
+
+- The `signal` timeout method could interact badly with Textual or asyncio internals. M1 checks this on an asyncio probe; the TUI is covered by the full runs.
+- `_quiet` could stop too early under load if Textual defers work past two idle pauses. M6 has a fallback.
+- PR #51 conflicts in `conftest.py`, `tests/conftest.py`, `tests/test_host_config.py` and `tests/test_kiro_harness.py`.
+- The 210 s target is measured on this 4-CPU container. A slower host will take longer; the guidance states the number with its context.
+
+## Review
+
+## Outcome
+
+PR: pending
+CI: pending
+
+## Follow-ups
+
+- #54–#61: test gaps from the December 2026 mutation reviews.
+- #62: pytest-xdist.
+- #56: the Kiro harness race behind the old hang (a question failed before it registers).
