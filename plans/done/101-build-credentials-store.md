@@ -618,7 +618,7 @@ passed); `ruff check .` clean; `ruff format --check` reports only the pre-existi
 throwaway home. Not verified: a real OAuth round trip with Google, Slack or Notion (mock token
 endpoints only), and the import against a real `credentials.yaml`.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/51
 CI: pending
 
 ## Follow-ups
