@@ -16,16 +16,12 @@ from archie_agent.exec.plugin import tool
 
 from .client import JiraResponseError, JiraTransportError, jira_client
 from .formatting import link, text
-from .issues import JiraInputError, JiraMutationIndeterminateError
+from .issues import JiraInputError, JiraMutationIndeterminateError, _issue_project
 from .policy import JiraValidationError, require_read, require_write
 from .policy import issue_key as validate_issue_key
 
 _MAX_RELATION = 200
 _LINK_ID = re.compile(r"^[1-9][0-9]{0,18}$")
-
-
-def _project(key: str) -> str:
-    return key.rsplit("-", 1)[0]
 
 
 async def _link_types(client: Any) -> list[dict]:
@@ -64,13 +60,29 @@ def _resolve(types: list[dict], relation: str) -> tuple[dict, str]:
         )
     if len(matches) > 1:
         names = ", ".join(sorted(item["name"] for item, _ in matches.values()))
-        raise JiraInputError(f"relation matches several link types ({names}); use a type name")
+        raise JiraInputError(
+            f"relation matches several link types ({names}); pass a type name, which reads as "
+            "its outward phrase, swapping the keys if you meant the inward one"
+        )
     return next(iter(matches.values()))
+
+
+def _require_current(data: Any, key: str) -> None:
+    """Fail when Jira answered for ``key`` with another key: the issue was moved.
+
+    Jira resolves an old key to the moved issue, whose project the write scope never saw.
+    """
+    current = str(data.get("key") or "").upper() if isinstance(data, dict) else ""
+    if not current:
+        raise JiraResponseError("Jira returned malformed issue details")
+    if current != key:
+        raise JiraInputError(f"{key} is now {current}; use the current key")
 
 
 async def _issue_links(client: Any, key: str) -> list[dict]:
     data = await client.request("GET", f"/issue/{key}?fields=issuelinks")
-    fields = data.get("fields") if isinstance(data, dict) else None
+    _require_current(data, key)
+    fields = data.get("fields")
     entries = fields.get("issuelinks") if isinstance(fields, dict) else None
     if not isinstance(entries, list):
         raise JiraResponseError("Jira returned malformed issue links")
@@ -112,61 +124,70 @@ async def link_issues(issue_key: str, relation: str, other_key: str) -> dict:
         raise JiraInputError("an issue cannot be linked to itself")
     if not isinstance(relation, str) or not relation.strip() or len(relation) > _MAX_RELATION:
         raise JiraInputError(f"relation must be 1-{_MAX_RELATION} characters and not blank")
-    require_write(_project(key))
-    require_write(_project(other))
+    require_write(_issue_project(key))
+    require_write(_issue_project(other))
     unverified = f"Link between {key} and {other} may have been created; verify with jira.get_issue"
+    # Each phase gets its own client and so its own 60 s budget: one budget over every
+    # request could expire after the POST and surface as a bare TimeoutError.
     async with jira_client() as client:
         link_type, direction = _resolve(await _link_types(client), relation)
         before = await _issue_links(client, key)
-        for entry in before:
-            found = _compare(entry, link_type, direction, other)
-            if found == "same":
-                return _result(entry, created=False)
-            if found == "opposite":
-                raise JiraInputError(
-                    f"{key} already has the opposite {link_type['name']} link with {other} "
-                    f"(link {entry.get('id')}); remove it with jira.unlink_issues first"
-                )
-        # Observed on Jira Cloud (plan 102): the outward phrase reads from inwardIssue, the
-        # opposite of Atlassian's reference, which calls outwardIssue the "from" issue.
-        source, target = (key, other) if direction == "outward" else (other, key)
-        payload = {
-            "type": {"id": link_type["id"]},
-            "inwardIssue": {"key": source},
-            "outwardIssue": {"key": target},
-        }
-        try:
+        _require_current(await client.request("GET", f"/issue/{other}?fields=summary"), other)
+    for entry in before:
+        found = _compare(entry, link_type, direction, other)
+        if found == "same":
+            return _result(entry, created=False)
+        if found == "opposite":
+            raise JiraInputError(
+                f"{key} already has the opposite {link_type['name']} link with {other} "
+                f"(link {entry.get('id')}); remove it with jira.unlink_issues first"
+            )
+    # Observed on Jira Cloud (plan 102): the outward phrase reads from inwardIssue, the
+    # opposite of Atlassian's reference, which calls outwardIssue the "from" issue.
+    source, target = (key, other) if direction == "outward" else (other, key)
+    payload = {
+        "type": {"id": link_type["id"]},
+        "inwardIssue": {"key": source},
+        "outwardIssue": {"key": target},
+    }
+    try:
+        async with jira_client() as client:
             await client.request("POST", "/issueLink", json=payload)
-        except JiraTransportError as exc:
-            if exc.transmitted:
-                raise JiraMutationIndeterminateError(unverified) from exc
-            raise
-        seen = {str(entry.get("id")) for entry in before}
-        try:
-            after = await _issue_links(client, key)
-        except Exception as exc:
+    except JiraTransportError as exc:
+        if exc.transmitted:
             raise JiraMutationIndeterminateError(unverified) from exc
-        new = [entry for entry in after if str(entry.get("id")) not in seen]
-        reversed_ids = []
-        for entry in new:
-            found = _compare(entry, link_type, direction, other)
-            if found == "same":
-                return _result(entry, created=True)
-            if found == "opposite":
-                reversed_ids.append(str(entry.get("id")))
-        if reversed_ids:
-            link_id = reversed_ids[0]
-            try:
-                if not _LINK_ID.fullmatch(link_id):
-                    raise JiraResponseError("Jira returned a malformed link id")
-                await client.request("DELETE", f"/issueLink/{link_id}")
-            except Exception as exc:
-                raise JiraMutationIndeterminateError(
-                    f"Jira stored the {key}/{other} link reversed (link {link_id}) and removing "
-                    "it failed; remove it with jira.unlink_issues"
-                ) from exc
-            raise JiraResponseError("Jira stored the link reversed; it was removed")
-    raise JiraMutationIndeterminateError(unverified)
+        raise
+    except TimeoutError as exc:
+        raise JiraMutationIndeterminateError(unverified) from exc
+    seen = {str(entry.get("id")) for entry in before}
+    try:
+        async with jira_client() as client:
+            after = await _issue_links(client, key)
+    except Exception as exc:
+        raise JiraMutationIndeterminateError(unverified) from exc
+    reversed_ids = []
+    for entry in after:
+        if str(entry.get("id")) in seen:
+            continue
+        found = _compare(entry, link_type, direction, other)
+        if found == "same":
+            return _result(entry, created=True)
+        if found == "opposite":
+            reversed_ids.append(str(entry.get("id")))
+    if not reversed_ids:
+        raise JiraMutationIndeterminateError(unverified)
+    link_id = reversed_ids[0]
+    try:
+        if not _LINK_ID.fullmatch(link_id):
+            raise JiraResponseError("Jira returned a malformed link id")
+        async with jira_client() as client:
+            await client.request("DELETE", f"/issueLink/{link_id}")
+    except Exception as exc:
+        raise JiraMutationIndeterminateError(
+            f"Jira stored the {key}/{other} link reversed (link {link_id}) and removing "
+            "it failed; remove it with jira.unlink_issues"
+        ) from exc
+    raise JiraResponseError("Jira stored the link reversed; it was removed")
 
 
 @tool(namespace="jira")
@@ -183,13 +204,13 @@ async def unlink_issues(link_id: str) -> dict:
             raise JiraResponseError("Jira returned a malformed issue link")
         try:
             keys = sorted(
-                validate_issue_key((data.get(side) or {}).get("key"))
-                for side in ("inwardIssue", "outwardIssue")
+                validate_issue_key(end.get("key") if isinstance(end, dict) else None)
+                for end in (data.get("inwardIssue"), data.get("outwardIssue"))
             )
         except JiraValidationError as exc:
             raise JiraResponseError("Jira returned a malformed issue link") from exc
         for key in keys:
-            require_write(_project(key))
+            require_write(_issue_project(key))
         try:
             await client.request("DELETE", f"/issueLink/{link_id}")
         except JiraTransportError as exc:

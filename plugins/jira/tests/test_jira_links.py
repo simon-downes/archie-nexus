@@ -13,6 +13,7 @@ from archie_plugins.jira.issues import (
     JiraInputError,
     JiraMutationIndeterminateError,
     get_issue,
+    update_issue,
 )
 from archie_plugins.jira.links import link_issues, list_link_types, unlink_issues
 from archie_plugins.jira.policy import JiraValidationError, JiraWritePolicyError
@@ -28,8 +29,11 @@ def _entry(link_id, side, key, link_type=BLOCKS):
     return {"id": link_id, "type": link_type, side: {"key": key, "fields": fields}}
 
 
-def _links(*entries):
-    return {"fields": {"issuelinks": list(entries)}}
+def _links(*entries, key="PLAT-1"):
+    return {"key": key, "fields": {"issuelinks": list(entries)}}
+
+
+OTHER = {"key": "PLAT-2", "fields": {"summary": "PLAT-2 summary"}}
 
 
 def _client(*responses):
@@ -79,16 +83,17 @@ async def test_list_link_types_needs_reads(policy):
 
 async def test_is_blocked_by_makes_the_other_issue_the_source(policy):
     policy(WRITE)
-    client = _client(TYPES, _links(), None, _links(_entry("500", "inwardIssue", "PLAT-2")))
+    client = _client(TYPES, _links(), OTHER, None, _links(_entry("500", "inwardIssue", "PLAT-2")))
     result = await _run(client, lambda: link_issues("plat-1", "Is Blocked By", "PLAT-2"))
     assert _calls(client) == [
         ("GET", "/issueLinkType"),
         ("GET", "/issue/PLAT-1?fields=issuelinks"),
+        ("GET", "/issue/PLAT-2?fields=summary"),
         ("POST", "/issueLink"),
         ("GET", "/issue/PLAT-1?fields=issuelinks"),
     ]
     # Jira Cloud reads the outward phrase from inwardIssue (checked live, plan 102).
-    assert client.request.call_args_list[2].kwargs["json"] == {
+    assert client.request.call_args_list[3].kwargs["json"] == {
         "type": {"id": "10000"},
         "inwardIssue": {"key": "PLAT-2"},
         "outwardIssue": {"key": "PLAT-1"},
@@ -107,9 +112,9 @@ async def test_is_blocked_by_makes_the_other_issue_the_source(policy):
 @pytest.mark.parametrize("relation", ["blocks", "Blocks", " BLOCKS "])
 async def test_type_name_and_outward_phrase_make_this_issue_the_outward_end(policy, relation):
     policy(WRITE)
-    client = _client(TYPES, _links(), None, _links(_entry("500", "outwardIssue", "PLAT-2")))
+    client = _client(TYPES, _links(), OTHER, None, _links(_entry("500", "outwardIssue", "PLAT-2")))
     result = await _run(client, lambda: link_issues("PLAT-1", relation, "PLAT-2"))
-    payload = client.request.call_args_list[2].kwargs["json"]
+    payload = client.request.call_args_list[3].kwargs["json"]
     assert payload["inwardIssue"] == {"key": "PLAT-1"}
     assert payload["outwardIssue"] == {"key": "PLAT-2"}
     assert (result["relation"], result["created"]) == ("blocks", True)
@@ -129,6 +134,16 @@ async def test_relation_matching_two_types_is_ambiguous(policy):
     client = _client({"issueLinkTypes": [BLOCKS, gate]})
     with pytest.raises(JiraInputError, match="Blocks, Gate"):
         await _run(client, lambda: link_issues("PLAT-1", "blocks", "PLAT-2"))
+    assert _calls(client) == [("GET", "/issueLinkType")]
+
+
+async def test_type_name_matching_another_types_phrase_is_ambiguous(policy):
+    policy(WRITE)
+    depends = {"id": "30", "name": "Depends", "inward": "is needed by", "outward": "needs"}
+    requires = {"id": "31", "name": "Requires", "inward": "is required by", "outward": "depends"}
+    client = _client({"issueLinkTypes": [depends, requires]})
+    with pytest.raises(JiraInputError, match="Depends, Requires"):
+        await _run(client, lambda: link_issues("PLAT-1", "depends", "PLAT-2"))
     assert _calls(client) == [("GET", "/issueLinkType")]
 
 
@@ -174,7 +189,7 @@ async def test_link_needs_both_projects_in_the_write_scope(policy, snapshot, oth
 
 async def test_identical_link_is_returned_without_a_post(policy):
     policy(WRITE)
-    client = _client(TYPES, _links(_entry("7", "inwardIssue", "PLAT-2")))
+    client = _client(TYPES, _links(_entry("7", "inwardIssue", "PLAT-2")), OTHER)
     result = await _run(client, lambda: link_issues("PLAT-1", "is blocked by", "PLAT-2"))
     assert (result["id"], result["created"]) == ("7", False)
     assert ("POST", "/issueLink") not in _calls(client)
@@ -182,7 +197,7 @@ async def test_identical_link_is_returned_without_a_post(policy):
 
 async def test_opposite_link_is_rejected_with_its_id(policy):
     policy(WRITE)
-    client = _client(TYPES, _links(_entry("7", "outwardIssue", "PLAT-2")))
+    client = _client(TYPES, _links(_entry("7", "outwardIssue", "PLAT-2")), OTHER)
     with pytest.raises(JiraInputError, match=r"link 7.*jira.unlink_issues"):
         await _run(client, lambda: link_issues("PLAT-1", "is blocked by", "PLAT-2"))
     assert ("POST", "/issueLink") not in _calls(client)
@@ -190,7 +205,7 @@ async def test_opposite_link_is_rejected_with_its_id(policy):
 
 async def test_symmetric_link_matches_either_end(policy):
     policy(WRITE)
-    client = _client(TYPES, _links(_entry("8", "inwardIssue", "PLAT-2", RELATES)))
+    client = _client(TYPES, _links(_entry("8", "inwardIssue", "PLAT-2", RELATES)), OTHER)
     result = await _run(client, lambda: link_issues("PLAT-1", "relates to", "PLAT-2"))
     assert (result["id"], result["created"]) == ("8", False)
 
@@ -202,9 +217,20 @@ async def test_link_to_another_issue_or_type_does_not_count_as_existing(policy):
         _entry("2", "inwardIssue", "PLAT-2", RELATES),
     ]
     after = _links(*existing, _entry("3", "inwardIssue", "PLAT-2"))
-    client = _client(TYPES, _links(*existing), None, after)
+    client = _client(TYPES, _links(*existing), OTHER, None, after)
     result = await _run(client, lambda: link_issues("PLAT-1", "is blocked by", "PLAT-2"))
     assert (result["id"], result["created"]) == ("3", True)
+
+
+@pytest.mark.parametrize("moved", ["issue", "other"])
+async def test_moved_issue_is_rejected_before_any_write(policy, moved):
+    policy(WRITE)
+    this = _links(key="OPS-9") if moved == "issue" else _links()
+    other = {**OTHER, "key": "OPS-9"} if moved == "other" else OTHER
+    client = _client(TYPES, this, other)
+    with pytest.raises(JiraInputError, match="is now OPS-9"):
+        await _run(client, lambda: link_issues("PLAT-1", "is blocked by", "PLAT-2"))
+    assert ("POST", "/issueLink") not in _calls(client)
 
 
 # --- link_issues: verification ----------------------------------------------------------------
@@ -212,7 +238,9 @@ async def test_link_to_another_issue_or_type_does_not_count_as_existing(policy):
 
 async def test_reversed_link_is_removed_and_reported(policy):
     policy(WRITE)
-    client = _client(TYPES, _links(), None, _links(_entry("501", "outwardIssue", "PLAT-2")), None)
+    client = _client(
+        TYPES, _links(), OTHER, None, _links(_entry("501", "outwardIssue", "PLAT-2")), None
+    )
     with pytest.raises(JiraResponseError, match="reversed; it was removed"):
         await _run(client, lambda: link_issues("PLAT-1", "is blocked by", "PLAT-2"))
     assert _calls(client)[-1] == ("DELETE", "/issueLink/501")
@@ -222,7 +250,7 @@ async def test_reversed_link_that_cannot_be_removed_is_indeterminate(policy):
     policy(WRITE)
     failure = JiraTransportError("x", transmitted=True)
     client = _client(
-        TYPES, _links(), None, _links(_entry("501", "outwardIssue", "PLAT-2")), failure
+        TYPES, _links(), OTHER, None, _links(_entry("501", "outwardIssue", "PLAT-2")), failure
     )
     with pytest.raises(JiraMutationIndeterminateError, match="link 501"):
         await _run(client, lambda: link_issues("PLAT-1", "is blocked by", "PLAT-2"))
@@ -230,7 +258,7 @@ async def test_reversed_link_that_cannot_be_removed_is_indeterminate(policy):
 
 async def test_reversed_link_with_a_malformed_id_is_not_deleted(policy):
     policy(WRITE)
-    client = _client(TYPES, _links(), None, _links(_entry("1/x", "outwardIssue", "PLAT-2")))
+    client = _client(TYPES, _links(), OTHER, None, _links(_entry("1/x", "outwardIssue", "PLAT-2")))
     with pytest.raises(JiraMutationIndeterminateError):
         await _run(client, lambda: link_issues("PLAT-1", "is blocked by", "PLAT-2"))
     assert all(method != "DELETE" for method, _ in _calls(client))
@@ -242,21 +270,28 @@ async def test_reversed_link_with_a_malformed_id_is_not_deleted(policy):
 )
 async def test_unverified_link_is_indeterminate(policy, read_back):
     policy(WRITE)
-    client = _client(TYPES, _links(), None, read_back)
+    client = _client(TYPES, _links(), OTHER, None, read_back)
     with pytest.raises(JiraMutationIndeterminateError, match="verify with jira.get_issue"):
         await _run(client, lambda: link_issues("PLAT-1", "is blocked by", "PLAT-2"))
 
 
 async def test_post_transport_failure_after_sending_is_indeterminate(policy):
     policy(WRITE)
-    client = _client(TYPES, _links(), JiraTransportError("x", transmitted=True))
+    client = _client(TYPES, _links(), OTHER, JiraTransportError("x", transmitted=True))
+    with pytest.raises(JiraMutationIndeterminateError):
+        await _run(client, lambda: link_issues("PLAT-1", "is blocked by", "PLAT-2"))
+
+
+async def test_post_timeout_is_indeterminate(policy):
+    policy(WRITE)
+    client = _client(TYPES, _links(), OTHER, TimeoutError())
     with pytest.raises(JiraMutationIndeterminateError):
         await _run(client, lambda: link_issues("PLAT-1", "is blocked by", "PLAT-2"))
 
 
 async def test_post_transport_failure_before_sending_is_a_transport_error(policy):
     policy(WRITE)
-    client = _client(TYPES, _links(), JiraTransportError("x", transmitted=False))
+    client = _client(TYPES, _links(), OTHER, JiraTransportError("x", transmitted=False))
     with pytest.raises(JiraTransportError):
         await _run(client, lambda: link_issues("PLAT-1", "is blocked by", "PLAT-2"))
 
@@ -305,6 +340,19 @@ async def test_detail_drops_links_outside_the_read_scope_then_caps(policy):
     assert len(result["links"]) == 100
     assert result["links"][0]["key"] == "PLAT-2"
     assert all(item["key"].startswith("PLAT-") for item in result["links"])
+
+
+async def test_mutation_results_include_links(policy):
+    policy(WRITE)
+    issue = {
+        "id": "1",
+        "key": "PLAT-1",
+        "fields": {"issuelinks": [_entry("1", "inwardIssue", "PLAT-2")]},
+    }
+    result = await _run(_client(None, issue), lambda: update_issue("PLAT-1", summary="New"))
+    assert [(item["relation"], item["key"]) for item in result["links"]] == [
+        ("is blocked by", "PLAT-2")
+    ]
 
 
 @pytest.mark.parametrize("issuelinks", [None, {}, "x"])
@@ -368,7 +416,13 @@ async def test_unlink_of_a_missing_link_does_not_delete(policy):
 
 
 @pytest.mark.parametrize(
-    "body", [[], {"type": BLOCKS, "inwardIssue": {"key": "PLAT-1"}}, {"id": "1"}]
+    "body",
+    [
+        [],
+        {"id": "1"},
+        {"type": BLOCKS, "inwardIssue": {"key": "PLAT-1"}},
+        {"type": BLOCKS, "inwardIssue": "PLAT-1", "outwardIssue": {"key": "PLAT-2"}},
+    ],
 )
 async def test_unlink_of_a_malformed_link_does_not_delete(policy, body):
     policy(WRITE)
@@ -382,4 +436,11 @@ async def test_unlink_transport_failure_after_sending_is_indeterminate(policy):
     policy(WRITE)
     client = _client(_link(), JiraTransportError("x", transmitted=True))
     with pytest.raises(JiraMutationIndeterminateError, match="link 58060"):
+        await _run(client, lambda: unlink_issues("58060"))
+
+
+async def test_unlink_delete_rejection_passes_through(policy):
+    policy(WRITE)
+    client = _client(_link(), JiraNotFoundError("Jira resource was not found"))
+    with pytest.raises(JiraNotFoundError):
         await _run(client, lambda: unlink_issues("58060"))

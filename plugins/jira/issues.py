@@ -11,8 +11,8 @@ from archie_agent.exec.plugin import ToolError, tool
 from .adf import adf_to_markdown, markdown_to_adf
 from .client import JiraResponseError, JiraTransportError, jira_client
 from .formatting import attachment, comment, gmt, issue_fields, link
+from .policy import JiraValidationError, policies, project_key, require_read, require_write
 from .policy import issue_key as validate_issue_key
-from .policy import policies, project_key, require_read, require_write
 
 _MAX_TEXT = 8000
 # Jira Cloud rejects descriptions and comments over 32,767 characters.
@@ -70,7 +70,11 @@ def _links(entries: Any) -> list[dict]:
         item = link(entry)
         if item is None:
             continue
-        if scope is not None and item["key"].rsplit("-", 1)[0].upper() not in scope:
+        try:
+            project = _issue_project(item["key"])
+        except JiraValidationError:
+            continue
+        if scope is not None and project not in scope:
             continue
         result.append(item)
         if len(result) == _MAX_LINKS:

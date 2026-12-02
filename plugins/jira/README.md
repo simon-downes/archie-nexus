@@ -83,12 +83,13 @@ Safety rules enforced in code:
 - A write that may have been sent and then failed raises `JiraMutationIndeterminateError`.
 - `list_link_types` is read-gated but not project-scoped. Issue detail drops links whose other
   issue's project is outside the read scope, then keeps the first 100.
-- `link_issues` needs both issues' projects in the write scope. It takes a relation read as
-  "issue_key <relation> other_key" (a type name means its outward phrase) and sends
-  `inwardIssue` as the issue the outward phrase reads from. That is what Jira Cloud does
-  (checked live in plan 102), although Atlassian's reference says the opposite. It pre-reads
-  the issue's links (an identical link returns `created: false`; the opposite link is
-  rejected), POSTs, and reads the issue back. A new link that reads the wrong way round is
+- `link_issues` needs both issues' projects in the write scope, and rejects a key that Jira
+  answers with a different (moved) key, whose project the scope check never saw. It takes a
+  relation read as "issue_key <relation> other_key" (a type name means its outward phrase)
+  and sends `inwardIssue` as the issue the outward phrase reads from. That is what Jira Cloud
+  does (checked live in plan 102), although Atlassian's reference says the opposite. It
+  pre-reads the issue's links (an identical link returns `created: false`; the opposite link
+  is rejected), POSTs, and reads the issue back. A new link that reads the wrong way round is
   deleted and reported as `JiraResponseError`, in case Jira's behaviour changes to match its
   docs.
 - `unlink_issues` reads the link (`GET /issueLink/{id}`) and needs both issues' projects in

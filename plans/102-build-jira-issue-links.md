@@ -129,9 +129,11 @@ then reads back to find the new link id and confirm its direction. Issue detail 
    the reversed branch in step 5 never fires for them.
 3. `GET /issue/{issue_key}?fields=issuelinks`. An entry of that type id reading in the
    requested direction to `other_key` is returned with `created: false`. One reading the
-   opposite way (non-symmetric type) raises `JiraInputError` (D12).
-4. `POST /issueLink` (`outwardIssue` = the from issue per D5). Transmitted transport error
-   means indeterminate.
+   opposite way (non-symmetric type) raises `JiraInputError` (D12). `GET
+   /issue/{other_key}?fields=summary`; either read answering with a different key (a moved
+   issue) raises `JiraInputError`.
+4. `POST /issueLink` (`inwardIssue` = the from issue per D5), in its own client so the 60 s
+   budget restarts. Transmitted transport error or timeout means indeterminate.
 5. Read back; new entries are that type, other key `other_key`, id not seen in step 3. One in
    the requested direction is returned with `created: true`. Only reversed: `DELETE` it and
    raise `JiraResponseError("Jira stored the link reversed; it was removed")`. Otherwise
@@ -202,6 +204,11 @@ then reads back to find the new link id and confirm its direction. Issue detail 
 
 ## Deviations
 
+- Code review: `link_issues` also reads `other_key` before the POST and rejects either key
+  when Jira answers with a different (moved) key, so the write scope check covers the issue
+  actually linked. One more request per link; callers passing a moved key now get
+  `JiraInputError`. The pre-read, POST, read-back and DELETE each use their own
+  `jira_client()`, so a slow Jira can't expire one 60 s budget after the POST.
 - M1: D5 reversed. Live on Jira Cloud, `POST /issueLink` with `outwardIssue: PLAT-2109, inwardIssue: PLAT-2110` stored "PLAT-2110 blocks PLAT-2109"; the read-back safety net deleted it. `link_issues` now sends the from issue as `inwardIssue`. The safety net stays, in case Jira changes to match its docs. Behaviour for callers is unchanged.
 
 ## Risks
@@ -212,6 +219,24 @@ then reads back to find the new link id and confirm its direction. Issue detail 
 
 ## Review
 
+- Code review: 1 round, `general` and `risk` (the change takes external input and adds
+  public tool interfaces and policy gates). No ❌.
+  - Fixed (risk ⚠️): one 60 s `asyncio.timeout` spanned up to six requests; a timeout
+    after the POST, or during the reversed-link DELETE, escaped as a bare `TimeoutError`.
+    Each phase now has its own client; POST timeout maps to indeterminate; test added.
+  - Fixed (risk ℹ️): the ambiguity error now says a type name reads as the outward
+    phrase and to swap keys; SKILL.md says the same.
+  - Fixed (risk ❓): moved-key guard (see Deviations); tests for both keys.
+  - Fixed (risk ℹ️): test that mutation results (`update_issue`) carry `links`.
+  - Fixed (general ℹ️): project-from-key copies now use `issues._issue_project`;
+    non-dict link end in `unlink_issues` raises `JiraResponseError`; tests for name-vs-phrase
+    ambiguity and a DELETE 4xx passing through; SKILL.md shows `list_link_types` as a list.
+  - Answered (general ❓): the live run's record is this plan's M1 Outcome; link 58060
+    exists on PLAT-2110/PLAT-2109, and a re-run after the fixes returned it with
+    `created: false` and both sides reading correctly.
+- Merge risk: Medium: if Jira's POST direction differs on some site, `link_issues` creates a
+  link, deletes it and raises, leaving add/remove entries in both issues' history; writes
+  are off by default, and the read-back check stops a reversed link from staying.
 - Plan review: 1 pass, no ❌. Fixed: ruff added to every Verify; unlink success, 404 and
   DELETE-error ACs; `link_issues` return shape named; D11 type and order fixed; D12 (opposite
   link) added; links cap order defined; test paths corrected; live-run mechanism named;

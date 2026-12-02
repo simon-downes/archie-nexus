@@ -138,10 +138,10 @@ Returns up to `limit` candidate objects without selecting one:
 
 ### `jira.list_link_types()`
 
-Returns the site's issue link types:
+Returns a list of the site's issue link types:
 
 ```json
-{"id": "10000", "name": "Blocks", "outward": "blocks", "inward": "is blocked by"}
+[{"id": "10000", "name": "Blocks", "outward": "blocks", "inward": "is blocked by"}]
 ```
 
 Read-gated but not project-scoped. Sites rename and add types, so check this list before linking with a type you haven't seen on the site.
@@ -213,8 +213,8 @@ The comment is externally visible and is converted to ADF. A transport or respon
 
 Links two issues so that "`issue_key` `relation` `other_key`" reads true. For "PLAT-2 is blocked by PLAT-1", call `link_issues("PLAT-2", "is blocked by", "PLAT-1")`; `link_issues("PLAT-1", "blocks", "PLAT-2")` creates the same link.
 
-- `relation`: a link type's outward or inward phrase, or its name, which means the outward phrase (`"Blocks"` is `"blocks"`). Matching is case-insensitive and exact; a relation that matches no type, or more than one, is rejected before any write.
-- The two keys must differ, and both issues' projects must be in the write scope.
+- `relation`: a link type's outward or inward phrase, or its name, which means the outward phrase (`"Blocks"` is `"blocks"`). Matching is case-insensitive and exact; a relation that matches no type, or more than one, is rejected before any write. If a phrase is ambiguous, pass the type name instead, and swap the keys when you meant the inward phrase.
+- The two keys must differ, and both issues' projects must be in the write scope. A key that Jira now resolves to a moved issue is rejected; use the current key.
 
 Returns the link as seen from `issue_key`, in the issue-detail `links` shape, plus `created`:
 
