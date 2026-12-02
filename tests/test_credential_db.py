@@ -407,12 +407,18 @@ mystery:
 """
 
 
-def _import(tmp_path, text: str, owner_id: str = "admin-1") -> int:
+def _import(tmp_path, text: str, owner_id: str = "admin-1", config=None) -> int:
     (tmp_path / "credentials.yaml").write_text(text)
     (tmp_path / "credentials.yaml").chmod(0o600)
     migrate(db_path(tmp_path))
     with closing(sqlite3.connect(db_path(tmp_path))) as conn, conn:
-        return import_legacy(conn, SecretBox(KEY), owner_id, None)
+        return import_legacy(conn, SecretBox(KEY), owner_id, config)
+
+
+def _clients(tmp_path) -> list[tuple]:
+    return _query(
+        db_path(tmp_path), "SELECT provider, client_id, secret FROM oauth_clients ORDER BY 1"
+    )
 
 
 def test_import_maps_system_user_and_unknown_providers(tmp_path, monkeypatch):
@@ -436,9 +442,107 @@ def test_import_maps_system_user_and_unknown_providers(tmp_path, monkeypatch):
     store = _store(tmp_path)
     assert store.get("bedrock", None)["aws_secret_access_key"] == "bedrock-secret"
     assert store.get("mystery", "admin-1") == {"key": "value", "count": 3}
-    # This milestone keeps google's client fields in the user row (M4 splits them out).
-    assert store.get("google", "admin-1")["client_secret"] == "g-client-secret"
+    # D19: google's client goes to oauth_clients; its user row keeps only the tokens.
+    assert store.get("google", "admin-1") == {
+        "access_token": "g-access",
+        "refresh_token": "g-refresh",
+        "expires_at": "2026-07-01T12:00:00+00:00",
+    }
+    client = store.oauth_client("google")
+    assert (client.client_id, client.client_secret) == ("g-client", "g-client-secret")
+    [(_, _, secret)] = _clients(tmp_path)
+    assert secret.startswith("v1.") and "g-client-secret" not in secret
     assert all("legacy" not in row["secret"] for row in rows.values())
+
+
+def test_import_takes_the_config_client_id_over_the_stored_one(tmp_path, monkeypatch):
+    from archie_shared.plugins.config import PluginAuthConfig, PluginConfig
+    from archie_shared.schemas import NexusConfig
+
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    config = NexusConfig(
+        plugins={"slack": PluginConfig(auth=PluginAuthConfig(client_id="config-client"))}
+    )
+    text = (
+        "slack:\n  access_token: s-access\n  client_id: stored-client\n  client_secret: s-secret\n"
+    )
+    assert _import(tmp_path, text, config=config) == 1
+
+    client = _store(tmp_path).oauth_client("slack")
+    assert (client.client_id, client.client_secret) == ("config-client", "s-secret")
+    assert _store(tmp_path).get("slack", "admin-1") == {"access_token": "s-access"}
+
+
+def test_import_without_any_client_id_writes_no_client_row(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    assert _import(tmp_path, "google:\n  access_token: g\n  refresh_token: r\n") == 1
+    assert _clients(tmp_path) == []
+    assert _store(tmp_path).get("google", "admin-1") == {"access_token": "g", "refresh_token": "r"}
+
+
+def test_import_keeps_a_public_client_without_a_secret(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    assert _import(tmp_path, "google:\n  access_token: g\n  client_id: public\n") == 1
+    assert _clients(tmp_path) == [("google", "public", None)]
+
+
+def test_import_keeps_notions_dynamic_registration_in_the_user_row(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    text = (
+        "notion:\n  access_token: n\n  client_id: dynamic\n  client_secret: n-secret\n"
+        "  token_endpoint: https://auth.example/token\n"
+    )
+    assert _import(tmp_path, text) == 1
+    assert _clients(tmp_path) == []
+    assert _store(tmp_path).get("notion", "admin-1") == {
+        "access_token": "n",
+        "client_id": "dynamic",
+        "client_secret": "n-secret",
+        "token_endpoint": "https://auth.example/token",
+    }
+
+
+# ---------------------------------------------------------------------------
+# OAuth clients (D15)
+# ---------------------------------------------------------------------------
+
+
+def test_oauth_clients_round_trip_encrypted_and_bound_to_their_provider(tmp_path):
+    store = _store(tmp_path)
+    assert store.oauth_client("google") is None
+    store.put_oauth_client("google", "g", "g-secret")
+    store.put_oauth_client("slack", "s", None)
+
+    assert store.oauth_client("google").client_secret == "g-secret"
+    assert store.oauth_client("slack").client_secret is None
+    assert [tuple(item) for item in store.oauth_clients()] == [
+        ("google", "g", True),
+        ("slack", "s", False),
+    ]
+    # A secret moved to another provider's row doesn't decrypt.
+    db = db_path(tmp_path)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(
+            "UPDATE oauth_clients SET secret = (SELECT secret FROM oauth_clients "
+            "WHERE provider = 'google') WHERE provider = 'slack'"
+        )
+    with pytest.raises(DecryptError):
+        store.oauth_client("slack")
+    assert store.delete_oauth_client("google") is True
+    assert store.delete_oauth_client("google") is False
+    assert [item.provider for item in store.oauth_clients()] == ["slack"]
+
+
+def test_oauth_clients_need_the_key(tmp_path):
+    store = CredentialStore(db_path(tmp_path), box_source=lambda: None)
+    for call in (
+        lambda: store.oauth_client("google"),
+        store.oauth_clients,
+        lambda: store.put_oauth_client("google", "g", "s"),
+        lambda: store.delete_oauth_client("google"),
+    ):
+        with pytest.raises(CredentialsLocked):
+            call()
 
 
 @pytest.mark.parametrize(
