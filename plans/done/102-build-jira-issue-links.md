@@ -1,6 +1,6 @@
 # 102 — Jira issue links
 
-Status: reviewing
+Status: done
 Branch: build-it/102-jira-issue-links (base: main @ 77c3f66)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/102-jira-issue-links
 
@@ -245,7 +245,18 @@ then reads back to find the new link id and confirm its direction. Issue detail 
 
 ## Outcome
 
+The Jira plugin gains `jira.list_link_types`, `jira.link_issues` and `jira.unlink_issues`,
+and every issue detail carries `links`. Evidence: `scripts/dev test -q -p no:cacheprovider
+plugins/jira` 202 passed (144 at baseline); `scripts/dev test -q -p no:cacheprovider
+tests/test_plugin_layout.py` 61 passed; `scripts/dev ruff check plugins/jira` and
+`ruff format --check plugins/jira` clean. Live on Jira Cloud: PLAT-2110 "is blocked by"
+PLAT-2109 (link 58060) created, read correctly from both issues, and returned with
+`created: false` on a re-run. Not verified: `unlink_issues` against live Jira; the full test
+suite (out of the check set at the user's request).
+
 PR: pending
 CI: pending
 
 ## Follow-ups
+
+- Remote (web) links, and links at `create_issue` time.
