@@ -490,7 +490,7 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   admin client used for google/slack login and refresh, token-only user rows, import split, 404
   for another user's flow. M4 and M5 test files together: 689 passed; ruff clean.
 
-### [ ] M5 — Session ownership and admin-only insights
+### [x] M5 — Session ownership and admin-only insights
 
 - **Approach:** reuse M3's `tracker.owner_of`; add `list(owner_id=)`, `subscribe_feed(owner_id=)`;
   one helper
@@ -517,7 +517,9 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   tests/test_orchestrator_ws_proxy.py tests/test_web_session_list.py
   tests/test_web_session_detail.py tests/test_web_session_live.py tests/test_web_insights.py`
   passes.
-- **Outcome:**
+- **Outcome:** owner checks via `access.owns_session` on every listed route, owner-filtered lists and
+  feed (`tracker.list/subscribe_feed(owner_id=)`, `SessionStore.owned_by`), admin/member log viewer,
+  admin-only insights. M4 and M5 test files together: 689 passed; ruff clean.
 
 ### [ ] M6 — Credentials page and docs
 
@@ -544,6 +546,9 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 - M4: an unknown or expired flow still answers 400 (only another user's flow is 404); client
   routes answer 404 for unknown/disabled providers and 400 for static or dynamic ones; completion
   keeps the stored refresh token when the provider returns none.
+- M5: the ownership helper is `access.owns_session` (not `api._owned`), because `api.py` imports
+  `proxy.py`; unknown sessions now answer the same `{"error": "session not found"}` as foreign ones,
+  so a 404 doesn't reveal that a session exists.
 
 ## Risks
 
