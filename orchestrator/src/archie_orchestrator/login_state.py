@@ -123,7 +123,8 @@ class DeviceGrant:
 class PendingEnrolment:
     """A TOTP enrolment shown to the user and waiting for its first code.
 
-    ``setup`` enrolments carry the new admin's username and password hash; ``login``
+    ``setup`` enrolments carry the new admin's username and password hash, and on a fresh
+    install the reference of the confirmed credentials key (plan 101); ``login``
     enrolments carry the ID of a user whose ``totp_secret`` is NULL.
     """
 
@@ -134,6 +135,7 @@ class PendingEnrolment:
     password_hash: str = ""
     user_id: str = ""
     next_url: str = "/"
+    key_ref: str = ""
 
 
 @dataclass
@@ -143,12 +145,15 @@ class PendingKey:
     Attributes:
         key: The key bytes.
         expires_at: When the key can no longer be confirmed (10 minutes after it is shown).
-        user_id: The admin it was shown to; only they can confirm it.
+        user_id: The admin it was shown to; only they can confirm it. Empty for a key
+            shown during fresh-install setup, before any user exists.
+        confirmed: Whether it has been pasted back (setup: the admin step needs this).
     """
 
     key: bytes
     expires_at: datetime
     user_id: str = ""
+    confirmed: bool = False
 
 
 @dataclass
@@ -209,9 +214,11 @@ class LoginState:
         return hmac.compare_digest(current.encode("utf-8"), token.encode("utf-8"))
 
     def close_setup(self) -> None:
-        """Invalidate the setup token and every pending setup enrolment."""
+        """Invalidate the setup token, every pending setup enrolment and setup key."""
         self.setup_token = None
         self.enrolments = {k: v for k, v in self.enrolments.items() if v.kind != "setup"}
+        # Setup keys are shown before any user exists, so they belong to no user.
+        self.pending_keys = {k: v for k, v in self.pending_keys.items() if v.user_id}
 
     # -- enrolments ----------------------------------------------------------
 
@@ -260,6 +267,13 @@ class LoginState:
         if pending is None or not hmac.compare_digest(pending.user_id, user_id):
             return None
         return pending
+
+    def confirm_pending_key(self, key_ref: str) -> None:
+        """Mark a pending key pasted back, with another 10 minutes for the steps after it."""
+        pending = self.pending_keys.get(key_ref)
+        if pending is not None:
+            pending.confirmed = True
+            pending.expires_at = self.now() + KEY_TTL
 
     def drop_pending_key(self, key_ref: str) -> None:
         """Forget a pending key; a missing one is fine."""

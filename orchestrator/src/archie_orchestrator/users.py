@@ -39,6 +39,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 from archie_orchestrator import crypto
+from archie_orchestrator.credential_store import write_key_check
 from archie_orchestrator.crypto import DecryptError, SecretBox, is_encrypted, totp_aad
 from archie_orchestrator.store import connect
 
@@ -277,7 +278,14 @@ class UserStore:
         return self._user(row) if row is not None else None
 
     def create_first_admin(
-        self, username: str, password_hash: str, totp_secret: str, *, now: datetime | None = None
+        self,
+        username: str,
+        password_hash: str,
+        totp_secret: str,
+        *,
+        now: datetime | None = None,
+        key: bytes | None = None,
+        on_create: Callable[[sqlite3.Connection, str], None] | None = None,
     ) -> User:
         """Create the first ``ACTIVE`` ``ADMIN`` and make it the owner of unowned sessions.
 
@@ -286,10 +294,24 @@ class UserStore:
         stored encrypted when a key is loaded (plan 101); the returned user holds it in
         plaintext.
 
+        Args:
+            username: The admin's username.
+            password_hash: The argon2id hash of the admin's password.
+            totp_secret: The admin's base32 TOTP secret.
+            now: The creation time; defaults to the current time.
+            key: A new credentials key set up with the admin (fresh-install setup, plan 101
+                D10): its key check value is written in the same transaction and the TOTP
+                secret is encrypted with it instead of the loaded key. The holder isn't
+                changed; the caller loads the key after this returns.
+            on_create: Called with the connection and the new user's ID inside the
+                transaction, after the insert; an exception rolls everything back.
+
         Raises:
             SetupClosedError: If an active admin already exists.
+            KeyExistsError: If ``key`` is given and a key has already been set up.
             sqlite3.IntegrityError: If a user with that username exists.
         """
+        box = SecretBox(key) if key is not None else self._box_source()
         user = User(
             user_id=uuid.uuid4().hex,
             username=username,
@@ -305,13 +327,20 @@ class UserStore:
             try:
                 if _has_active_admin(conn):
                     raise SetupClosedError("an active admin already exists")
+                if key is not None:
+                    write_key_check(conn, box)
+                stored_secret = (
+                    box.encrypt(totp_secret, totp_aad(user.user_id))
+                    if box is not None
+                    else totp_secret
+                )
                 conn.execute(
                     f"INSERT INTO users ({_USER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (
                         user.user_id,
                         user.username,
                         user.password_hash,
-                        self._seal(user.user_id, totp_secret),
+                        stored_secret,
                         user.role,
                         user.state,
                         user.created_at,
@@ -320,6 +349,8 @@ class UserStore:
                 conn.execute(
                     "UPDATE sessions SET owner_id = ? WHERE owner_id IS NULL", (user.user_id,)
                 )
+                if on_create is not None:
+                    on_create(conn, user.user_id)
             except BaseException:
                 conn.execute("ROLLBACK")
                 raise
