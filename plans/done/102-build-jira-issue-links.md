@@ -254,8 +254,8 @@ PLAT-2109 (link 58060) created, read correctly from both issues, and returned wi
 `created: false` on a re-run. Not verified: `unlink_issues` against live Jira; the full test
 suite (out of the check set at the user's request).
 
-PR: pending
-CI: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/52
+CI: none (no checks configured on the repository)
 
 ## Follow-ups
 
