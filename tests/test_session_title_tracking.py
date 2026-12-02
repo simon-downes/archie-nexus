@@ -10,6 +10,7 @@ from archie_orchestrator.app import app
 from archie_orchestrator.tracker import TITLE_CONCURRENCY, title_due
 from httpx import ASGITransport, AsyncClient
 
+from tests.credential_fakes import TEST_ADMIN_ID
 from tests.session_fakes import (
     PORT,
     SID,
@@ -78,6 +79,32 @@ async def test_the_first_prompt_titles_the_session(log):
     assert session_id == SID
     assert (title_input.workspace, title_input.current_title) == ("proj", None)
     assert title_input.first_request == "add a workspace api"
+    await tracker.close()
+
+
+async def test_titles_are_generated_for_the_sessions_owner(log):
+    """Plan 101 D28: the tracker passes the owner, so Kiro titles use the owner's key."""
+    titler = FakeTitler("First", "Second")
+    tracker = _tracker(titler)  # make_tracker's rows are owned by the test admin
+    await tracker._on_frame(SID, user_frame(turn=1))
+    await idle(tracker)
+    tracker._owners.clear()  # as after a restart
+    with tracker.store._conn() as conn:
+        conn.execute("UPDATE sessions SET owner_id = 'alice' WHERE session_id = ?", (SID,))
+    await tracker._on_frame(SID, turn_frame("complete", turn=3))
+    await idle(tracker)
+    assert titler.owners == [TEST_ADMIN_ID, "alice"]
+    await tracker.close()
+
+
+async def test_an_unowned_sessions_title_has_no_owner(log):
+    titler = FakeTitler("Workspaces API")
+    tracker = _tracker(titler)
+    with tracker.store._conn() as conn:
+        conn.execute("UPDATE sessions SET owner_id = NULL")
+    await tracker._on_frame(SID, user_frame(turn=1))
+    await idle(tracker)
+    assert titler.owners == [None]
     await tracker.close()
 
 

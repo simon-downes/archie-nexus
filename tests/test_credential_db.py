@@ -1,24 +1,33 @@
-"""Migration 6, the ``archie.db`` mode, the key check value and ``reset_key`` (plan 101)."""
+"""Migration 6, the ``archie.db`` mode, the key check value, ``reset_key``, the credential
+store and the ``credentials.yaml`` import (plan 101)."""
 
 from __future__ import annotations
 
 import sqlite3
 import stat
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from archie_orchestrator import store as store_module
 from archie_orchestrator.credential_store import (
     KEY_CHECK_META,
     KEY_ID_META,
+    CredentialsLocked,
+    CredentialStore,
     KeyExistsError,
+    LegacyImportError,
+    NoOwnerError,
     encrypt_totp_secrets,
+    import_legacy,
     key_state,
+    legacy_file,
+    remove_legacy_file,
     reset_key,
     verify_key,
     write_key_check,
 )
-from archie_orchestrator.crypto import SecretBox, key_id, totp_aad
+from archie_orchestrator.crypto import DecryptError, SecretBox, key_id, totp_aad
 from archie_orchestrator.store import SessionStore, db_path, migrate
 
 from tests.session_fakes import SID, record
@@ -252,3 +261,245 @@ def test_reset_key_deletes_every_secret_and_the_check_value(tmp_path):
     assert key_state(db) == "none"
     # Users and their logins stay; they re-enrol TOTP at the next login.
     assert _query(db, "SELECT COUNT(*) FROM user_sessions") == [(1,)]
+
+
+# ---------------------------------------------------------------------------
+# CredentialStore (M3)
+# ---------------------------------------------------------------------------
+
+
+def _store(tmp_path, key: bytes | None = KEY) -> CredentialStore:
+    box = SecretBox(key) if key is not None else None
+    return CredentialStore(db_path(tmp_path), box_source=lambda: box)
+
+
+def _rows(tmp_path):
+    with closing(sqlite3.connect(db_path(tmp_path))) as conn:
+        conn.row_factory = sqlite3.Row
+        return [
+            dict(row)
+            for row in conn.execute("SELECT * FROM credentials ORDER BY scope, owner_id, provider")
+        ]
+
+
+def test_system_and_user_providers_go_to_their_rows(tmp_path):
+    store = _store(tmp_path)
+    store.put("bedrock", "alice", {"aws_access_key_id": "AKIA-SYS"})
+    store.put("jira", "alice", {"email": "a@example.com", "api_token": "alice-token"})
+    store.put("jira", "bob", {"email": "b@example.com", "api_token": "bob-token"})
+
+    places = [(r["scope"], r["owner_id"], r["provider"], r["kind"]) for r in _rows(tmp_path)]
+    assert places == [
+        ("SYSTEM", "", "bedrock", "static"),
+        ("USER", "alice", "jira", "static"),
+        ("USER", "bob", "jira", "static"),
+    ]
+    # The system row is the same for every owner; user rows are each owner's own.
+    assert store.get("bedrock", "bob") == {"aws_access_key_id": "AKIA-SYS"}
+    assert store.get("bedrock", None) == {"aws_access_key_id": "AKIA-SYS"}
+    assert store.get("jira", "alice")["api_token"] == "alice-token"
+    assert store.get("jira", "bob")["api_token"] == "bob-token"
+    assert store.get("jira", "carol") is None
+    assert store.get("jira", None) is None
+
+
+def test_secrets_are_encrypted_and_hold_no_field_value(tmp_path):
+    _store(tmp_path).put("jira", "alice", {"email": "a@example.com", "api_token": "tok-123"})
+    [row] = _rows(tmp_path)
+    assert row["secret"].startswith("v1.")
+    assert "tok-123" not in row["secret"] and "a@example.com" not in row["secret"]
+    raw = db_path(tmp_path).read_bytes()
+    assert b"tok-123" not in raw
+
+
+def test_a_user_provider_needs_an_owner_to_be_written(tmp_path):
+    with pytest.raises(NoOwnerError):
+        _store(tmp_path).put("jira", None, {"api_token": "x"})
+
+
+def test_without_a_key_reads_and_writes_are_locked(tmp_path):
+    _store(tmp_path).put("jira", "alice", {"api_token": "x"})
+    locked = _store(tmp_path, key=None)
+    with pytest.raises(CredentialsLocked, match="credentials key not set up"):
+        locked.get("jira", "alice")
+    with pytest.raises(CredentialsLocked):
+        locked.put("jira", "alice", {"api_token": "y"})
+    with pytest.raises(CredentialsLocked):
+        locked.refreshable(datetime.now(UTC))
+
+
+def test_another_key_or_a_moved_secret_does_not_decrypt(tmp_path):
+    _store(tmp_path).put("jira", "alice", {"api_token": "alice-token"})
+    with pytest.raises(DecryptError):
+        _store(tmp_path, key=OTHER_KEY).get("jira", "alice")
+    # Copy alice's ciphertext into bob's row: the associated data names alice.
+    with closing(sqlite3.connect(db_path(tmp_path))) as conn, conn:
+        conn.execute(
+            "INSERT INTO credentials (scope, owner_id, provider, kind, secret, updated_at) "
+            "SELECT scope, 'bob', provider, kind, secret, updated_at FROM credentials"
+        )
+    with pytest.raises(DecryptError):
+        _store(tmp_path).get("jira", "bob")
+
+
+def test_merge_reads_the_current_row_and_none_deletes_it(tmp_path):
+    store = _store(tmp_path)
+    store.put("notion", "alice", {"client_id": "c1", "access_token": "old"})
+    seen = []
+
+    def update(current):
+        seen.append(current)
+        return {**current, "access_token": "new"}
+
+    assert store.merge("notion", "alice", update) == {"client_id": "c1", "access_token": "new"}
+    assert seen == [{"client_id": "c1", "access_token": "old"}]
+    assert store.get("notion", "alice")["access_token"] == "new"
+    store.merge("notion", "alice", lambda current: None)
+    assert store.get("notion", "alice") is None
+
+
+def test_oauth_rows_record_expiry_and_refresh_token_for_refreshable(tmp_path):
+    store = _store(tmp_path)
+    now = datetime(2026, 7, 1, 12, tzinfo=UTC)
+    soon = (now + timedelta(minutes=1)).isoformat()
+    later = (now + timedelta(hours=2)).isoformat()
+    store.put("google", "alice", {"access_token": "a", "refresh_token": "r", "expires_at": soon})
+    store.put("google", "bob", {"access_token": "b", "refresh_token": "r", "expires_at": later})
+    store.put("slack", "alice", {"access_token": "s", "expires_at": soon})  # no refresh token
+    store.put("notion", "bob", {"access_token": "n", "refresh_token": "r", "expires_at": "bad"})
+    store.put("jira", "alice", {"api_token": "t", "expires_at": soon})  # static: never
+
+    rows = {(r["provider"], r["owner_id"]): r for r in _rows(tmp_path)}
+    assert (rows["google", "alice"]["expires_at"], rows["google", "alice"]["has_refresh"]) == (
+        soon,
+        1,
+    )
+    assert rows["slack", "alice"]["has_refresh"] == 0
+    assert rows["jira", "alice"]["expires_at"] is None
+    assert store.refreshable(now + timedelta(minutes=5)) == [
+        ("google", "alice"),
+        ("notion", "bob"),  # an unparseable expiry fails safe
+    ]
+
+
+# ---------------------------------------------------------------------------
+# import_legacy and remove_legacy_file (D19)
+# ---------------------------------------------------------------------------
+
+LEGACY = """\
+bedrock:
+  aws_access_key_id: AKIA-LEGACY
+  aws_secret_access_key: bedrock-secret
+openai:
+  api_key: sk-legacy
+jira:
+  email: admin@example.com
+  api_token: jira-legacy
+google:
+  access_token: g-access
+  refresh_token: g-refresh
+  client_id: g-client
+  client_secret: g-client-secret
+  expires_at: 2026-07-01T12:00:00+00:00
+mystery:
+  key: value
+  count: 3
+"""
+
+
+def _import(tmp_path, text: str, owner_id: str = "admin-1") -> int:
+    (tmp_path / "credentials.yaml").write_text(text)
+    (tmp_path / "credentials.yaml").chmod(0o600)
+    migrate(db_path(tmp_path))
+    with closing(sqlite3.connect(db_path(tmp_path))) as conn, conn:
+        return import_legacy(conn, SecretBox(KEY), owner_id, None)
+
+
+def test_import_maps_system_user_and_unknown_providers(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    assert _import(tmp_path, LEGACY) == 5
+
+    rows = {r["provider"]: r for r in _rows(tmp_path)}
+    assert {p: (r["scope"], r["owner_id"], r["kind"]) for p, r in rows.items()} == {
+        "bedrock": ("SYSTEM", "", "static"),
+        "openai": ("SYSTEM", "", "static"),
+        "jira": ("USER", "admin-1", "static"),
+        "google": ("USER", "admin-1", "oauth"),
+        "mystery": ("USER", "admin-1", "static"),
+    }
+    # YAML reads the unquoted timestamp as a datetime; it is stored as ISO text.
+    assert (rows["google"]["expires_at"], rows["google"]["has_refresh"]) == (
+        "2026-07-01T12:00:00+00:00",
+        1,
+    )
+    assert (rows["mystery"]["expires_at"], rows["mystery"]["has_refresh"]) == (None, 0)
+    store = _store(tmp_path)
+    assert store.get("bedrock", None)["aws_secret_access_key"] == "bedrock-secret"
+    assert store.get("mystery", "admin-1") == {"key": "value", "count": 3}
+    # This milestone keeps google's client fields in the user row (M4 splits them out).
+    assert store.get("google", "admin-1")["client_secret"] == "g-client-secret"
+    assert all("legacy" not in row["secret"] for row in rows.values())
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["bedrock: {aws_access_key_id: x\n", "- not\n- a mapping\n", "jira: just-a-string\n"],
+    ids=["invalid-yaml", "not-a-mapping", "entry-not-a-mapping"],
+)
+def test_an_unimportable_file_raises_without_quoting_it(tmp_path, monkeypatch, text):
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    with pytest.raises(LegacyImportError) as caught:
+        _import(tmp_path, text)
+    assert "just-a-string" not in str(caught.value)
+    assert "aws_access_key_id" not in str(caught.value)
+
+
+def test_without_a_file_nothing_is_imported(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    migrate(db_path(tmp_path))
+    with closing(sqlite3.connect(db_path(tmp_path))) as conn, conn:
+        assert import_legacy(conn, SecretBox(KEY), "admin-1") == 0
+    assert legacy_file() is None
+
+
+def test_remove_legacy_file_deletes_the_file_and_its_lock(tmp_path, monkeypatch):
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    (tmp_path / "credentials.yaml").write_text("{}\n")
+    (tmp_path / "credentials.yaml.lock").write_text("")
+    assert legacy_file() == tmp_path / "credentials.yaml"
+    assert remove_legacy_file() is None
+    assert not (tmp_path / "credentials.yaml").exists()
+    assert not (tmp_path / "credentials.yaml.lock").exists()
+
+
+def test_remove_legacy_file_reports_what_it_could_not_delete(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    (tmp_path / "credentials.yaml").write_text("{}\n")
+
+    def refuse(self, missing_ok=False):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    message = remove_legacy_file()
+    assert message is not None and "credentials.yaml" in message
+
+
+def test_a_leftover_file_is_warned_about_only_once_a_key_exists(tmp_path, monkeypatch, caplog):
+    """D30: after the import the file is never read again; the lifespan names it."""
+    import logging
+
+    from archie_orchestrator.app import _warn_legacy_credentials
+
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    db = db_path(tmp_path)
+    migrate(db)
+    (tmp_path / "credentials.yaml").write_text("{}\n")
+    caplog.set_level(logging.WARNING, logger="archie_orchestrator.app")
+    _warn_legacy_credentials(db)  # no key yet: /admin/key will import it
+    assert caplog.records == []
+    _write_check(db)
+    _warn_legacy_credentials(db)
+    [record] = caplog.records
+    assert "credentials.yaml is no longer read" in record.getMessage()

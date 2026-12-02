@@ -179,6 +179,7 @@ EXPECTED_PROVIDERS = {
         },
         set_env=False,
         login="aws_chain",
+        scope="system",
     ),
     "aws": StaticProvider(
         name="aws",
@@ -220,7 +221,9 @@ EXPECTED_PROVIDERS = {
     "kiro": StaticProvider(name="kiro", fields=["api_key"], env={"api_key": "KIRO_API_KEY"}),
     "notion": OAuthProvider(name="notion", server_url="https://mcp.notion.com"),
     # Plan 071: API key for the direct OpenAI backend; not exported into containers.
-    "openai": StaticProvider(name="openai", fields=["api_key"], env={"api_key": "OPENAI_API_KEY"}),
+    "openai": StaticProvider(
+        name="openai", fields=["api_key"], env={"api_key": "OPENAI_API_KEY"}, scope="system"
+    ),
     # D9: hostname/account moved to plugins.scalr.settings (env-projected).
     "scalr": StaticProvider(
         name="scalr", fields=["token"], env={"token": "SCALR_TOKEN"}, set_env=True
@@ -245,6 +248,15 @@ def test_generated_providers_match_previous_registry_exactly():
         assert type(actual) is type(expected), name
         for field in expected.__struct_fields__:
             assert getattr(actual, field) == getattr(expected, field), f"{name}.{field}"
+
+
+def test_only_bedrock_and_openai_are_system_providers():
+    """Plan 101 D14: every other provider's credential is per user."""
+    from archie_shared.credentials.providers import is_system
+
+    assert {name for name, p in PROVIDERS.items() if p.scope == "system"} == {"bedrock", "openai"}
+    assert is_system("bedrock") and is_system("openai")
+    assert not is_system("github") and not is_system("no-such-provider")
 
 
 def test_only_bedrock_is_hand_written():

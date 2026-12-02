@@ -14,11 +14,12 @@ The orchestrator may not import the agent's LLM clients (host/container boundary
 the one-shot calls here follow ``agent/.../llm/bedrock_openai.py`` for endpoints. Unlike
 the agent, they never fall back to the default AWS chain: on the host that is the user's
 own profiles, which may point at any account. Bedrock title models need the stored
-``bedrock`` credential.
+``bedrock`` credential; OpenAI ones the ``openai`` key (both system credentials, plan 101).
 
 ``title_model: kiro`` is not a catalogue key: it titles with Kiro on the ``light`` subagent
 tier's model (``agent.subagents.kiro.light``) through :mod:`archie_orchestrator.kiro_titles`,
-priced from Kiro credits at ``kiro.credits`` rates (plan 099).
+priced from Kiro credits at ``kiro.credits`` rates (plan 099), with the session owner's
+``kiro`` key (plan 101 D28).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from archie_shared.config import home_dir
 from archie_shared.kiro import credit_cost, kiro_model_key
 from archie_shared.models import (
     BedrockOpenAIProvider,
@@ -47,6 +49,8 @@ from archie_shared.models import (
 from archie_shared.schemas import NexusConfig
 
 from archie_orchestrator import kiro_titles
+from archie_orchestrator.credential_store import CredentialStore
+from archie_orchestrator.store import db_path
 
 log = logging.getLogger(__name__)
 
@@ -265,21 +269,20 @@ class TitleResult:
     credits: float | None = None
 
 
-def _bedrock_keys():
+def _bedrock_keys(credentials: CredentialStore):
     """The stored ``bedrock`` credential with both keys.
 
     Raises:
         RuntimeError: There is none. The host's default AWS chain is never used.
+        CredentialsLocked: No credentials key is loaded.
     """
-    from archie_shared.credentials import get_credential
-
-    credential = get_credential("bedrock")
+    credential = credentials.typed("bedrock", None)
     if not (credential and credential.aws_access_key_id and credential.aws_secret_access_key):
         raise RuntimeError(_NO_BEDROCK_CREDENTIAL)
     return credential
 
 
-def _stored_bedrock_credentials():
+def _stored_bedrock_credentials(credentials: CredentialStore):
     """A botocore credential provider reading only the stored ``bedrock`` credential.
 
     Built on demand so botocore is only imported when a Bedrock title model is used.
@@ -290,7 +293,7 @@ def _stored_bedrock_credentials():
         METHOD = "archie"
 
         def load(self) -> Credentials:
-            credential = _bedrock_keys()
+            credential = _bedrock_keys(credentials)
             return Credentials(
                 credential.aws_access_key_id,
                 credential.aws_secret_access_key,
@@ -337,16 +340,18 @@ def _responses_call(client, model_id: str, system: str, user: str) -> Completion
     )
 
 
-def _bedrock_openai(model_id: str, region: str, system: str, user: str) -> Completion:
+def _bedrock_openai(
+    model_id: str, region: str, system: str, user: str, credentials: CredentialStore
+) -> Completion:
     from aws_bedrock_token_generator import provide_token
     from openai import BedrockOpenAI
 
-    _bedrock_keys()  # fail before building a client when there is no stored credential
+    _bedrock_keys(credentials)  # fail before building a client when none is stored
     client = BedrockOpenAI(
         aws_region=region,
         base_url=_bedrock_runtime_url(region),
         bedrock_token_provider=lambda: provide_token(
-            region=region, aws_credentials_provider=_stored_bedrock_credentials()
+            region=region, aws_credentials_provider=_stored_bedrock_credentials(credentials)
         ),
         max_retries=1,
         timeout=REQUEST_TIMEOUT,
@@ -354,16 +359,15 @@ def _bedrock_openai(model_id: str, region: str, system: str, user: str) -> Compl
     return _responses_call(client, model_id, system, user)
 
 
-def _openai(model_id: str, system: str, user: str) -> Completion:
+def _openai(model_id: str, system: str, user: str, credentials: CredentialStore) -> Completion:
     """The public OpenAI Responses API with the stored ``openai`` key or ``OPENAI_API_KEY``.
 
     As ``agent/.../llm/openai_api.py`` ``_api_key``, with the base URL pinned (not taken
     from ``OPENAI_BASE_URL``); these requests leave AWS.
     """
-    from archie_shared.credentials import get_credential
     from openai import OpenAI
 
-    credential = get_credential("openai")
+    credential = credentials.typed("openai", None)
     api_key = getattr(credential, "api_key", None) if credential else None
     api_key = api_key or os.environ.get("OPENAI_API_KEY")
     if not api_key:
@@ -374,7 +378,9 @@ def _openai(model_id: str, system: str, user: str) -> Completion:
     return _responses_call(client, model_id, system, user)
 
 
-def _converse(model_id: str, region: str, system: str, user: str) -> Completion:
+def _converse(
+    model_id: str, region: str, system: str, user: str, credentials: CredentialStore
+) -> Completion:
     """One Bedrock Converse request with the stored ``bedrock`` keys.
 
     As ``agent/.../llm/bedrock.py`` ``_create_client``, but with no default-chain
@@ -383,7 +389,7 @@ def _converse(model_id: str, region: str, system: str, user: str) -> Completion:
     import boto3
     from botocore.config import Config
 
-    credential = _bedrock_keys()
+    credential = _bedrock_keys(credentials)
     kwargs: dict = {
         "region_name": region,
         "config": Config(
@@ -414,8 +420,16 @@ def _converse(model_id: str, region: str, system: str, user: str) -> Completion:
     )
 
 
-def _complete(model: ModelEntry, default_region: str, system: str, user: str) -> Completion:
+def _complete(
+    model: ModelEntry,
+    default_region: str,
+    system: str,
+    user: str,
+    credentials: CredentialStore,
+) -> Completion:
     """Send one title request to ``model`` (region: the provider's, else the default).
+
+    Keys come from the system ``bedrock`` and ``openai`` credentials in ``credentials``.
 
     Raises:
         ValueError: The provider isn't supported for titles.
@@ -423,11 +437,11 @@ def _complete(model: ModelEntry, default_region: str, system: str, user: str) ->
     """
     match model.provider:
         case BedrockOpenAIProvider(model_id=model_id, region=region):
-            return _bedrock_openai(model_id, region or default_region, system, user)
+            return _bedrock_openai(model_id, region or default_region, system, user, credentials)
         case BedrockProvider(model_id=model_id, region=region):
-            return _converse(model_id, region or default_region, system, user)
+            return _converse(model_id, region or default_region, system, user, credentials)
         case OpenAIProvider(model_id=model_id):
-            return _openai(model_id, system, user)
+            return _openai(model_id, system, user, credentials)
         case _:
             raise ValueError(f"Unsupported title model provider: {provider_name(model.provider)}")
 
@@ -444,6 +458,9 @@ class Titler:
         config: Returns the config to use; the lifespan passes ``config_source.latest``
             so an invalid file doesn't stop titles (D10).
         catalog: The model catalogue (the built-in one by default).
+        credentials: Where model keys are read: the system ``bedrock`` and ``openai`` rows
+            and the session owner's ``kiro`` row (plan 101 D28). Defaults to ``archie.db``
+            in the Archie home.
     """
 
     def __init__(
@@ -451,9 +468,13 @@ class Titler:
         config: Callable[[], NexusConfig],
         *,
         catalog: dict[str, ModelEntry] | None = None,
+        credentials: CredentialStore | None = None,
     ) -> None:
         self._config = config
         self._catalog = catalog if catalog is not None else load_models()
+        self._credentials = (
+            credentials if credentials is not None else CredentialStore(db_path(home_dir()))
+        )
 
     def enabled(self) -> bool:
         """True when ``orchestrator.title_model`` is set (and the config can be read)."""
@@ -463,13 +484,16 @@ class Titler:
             log.warning("Session titles disabled: cannot read config: %s", exc)
             return False
 
-    def generate(self, session_id: str, title_input: TitleInput) -> TitleResult:
+    def generate(
+        self, session_id: str, title_input: TitleInput, *, owner_id: str | None = None
+    ) -> TitleResult:
         """Ask the title model for a title and log the call; never raises.
 
         The config is read once, for the model key and ``global.region`` (or, for
         ``kiro``, the light tier's model and ``kiro.credits``). A reply of ``KEEP`` keeps
         the current title; with no current title it is rejected, as are replies
-        :func:`clean_title` refuses.
+        :func:`clean_title` refuses. ``owner_id`` is the session's owner, whose ``kiro``
+        key titles with Kiro; an unowned session has none.
         """
         model_key: str | None = None
         usage: dict = {}
@@ -479,7 +503,7 @@ class Titler:
             if configured is None:
                 raise ValueError("orchestrator.title_model is not set")
             if configured == kiro_titles.KIRO_TITLE_MODEL:
-                text, usage = self._kiro(config, title_input)
+                text, usage = self._kiro(config, title_input, owner_id)
                 model_key = usage["model_key"]
             else:
                 model_key = configured
@@ -505,7 +529,11 @@ class Titler:
         """One call to a catalogue model: the reply and its token usage and cost."""
         model = get_model(self._catalog, model_key)
         completion = _complete(
-            model, config.global_.region, SYSTEM_PROMPT, render_input(title_input)
+            model,
+            config.global_.region,
+            SYSTEM_PROMPT,
+            render_input(title_input),
+            self._credentials,
         )
         return completion.text, {
             "model_key": model_key,
@@ -522,8 +550,20 @@ class Titler:
             ),
         }
 
-    @staticmethod
-    def _kiro(config: NexusConfig, title_input: TitleInput) -> tuple[str, dict]:
+    def _kiro_key(self, owner_id: str | None) -> str | None:
+        """The owner's stored ``kiro.api_key``, else ``KIRO_API_KEY``; as the agent's
+        ``resolve_api_key``. An unreadable credential is logged and treated as none."""
+        try:
+            credential = self._credentials.typed("kiro", owner_id)
+        except (KeyError, ValueError) as exc:
+            log.warning("Cannot read the kiro credential: %s", exc)
+            credential = None
+        key = getattr(credential, "api_key", None) if credential is not None else None
+        return key or os.environ.get(kiro_titles.KEY_ENV) or None
+
+    def _kiro(
+        self, config: NexusConfig, title_input: TitleInput, owner_id: str | None
+    ) -> tuple[str, dict]:
         """One Kiro call on the light tier's model: the reply and its credits and cost.
 
         Credits are priced at ``kiro.credits`` rates as if inside the allowance; they are
@@ -543,7 +583,8 @@ class Titler:
             }
 
         try:
-            reply = kiro_titles.complete(light, SYSTEM_PROMPT, render_input(title_input))
+            api_key = self._kiro_key(owner_id)
+            reply = kiro_titles.complete(light, SYSTEM_PROMPT, render_input(title_input), api_key)
         except Exception as exc:  # noqa: BLE001 — re-raised with the call's usage
             credits = exc.credits if isinstance(exc, kiro_titles.KiroTitleError) else 0.0
             raise _KiroCallError(exc, usage(credits)) from exc

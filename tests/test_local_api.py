@@ -8,8 +8,9 @@ import pytest
 from archie_agent import host_config, local_api
 from archie_agent.local_api import LocalApiError
 from archie_shared.config import home_dir
-from archie_shared.credentials.store import replace_credential
 from starlette.testclient import TestClient
+
+from tests.credential_fakes import seed_credential
 
 
 async def test_serves_credentials_and_settings_over_the_socket(monkeypatch):
@@ -18,7 +19,7 @@ async def test_serves_credentials_and_settings_over_the_socket(monkeypatch):
     (home_dir() / "config.yaml").write_text(
         "plugins:\n  github:\n    settings:\n      work_orgs: [tillo]\n"
     )
-    replace_credential("datadog", {"api_key": "a", "app_key": "b"})
+    seed_credential("datadog", {"api_key": "a", "app_key": "b"})
     path = local_api.socket_path()
     async with local_api.serve_local() as served:
         assert served == path
@@ -40,10 +41,10 @@ async def test_serves_credentials_and_settings_over_the_socket(monkeypatch):
 async def test_reads_go_through_the_cache(monkeypatch):
     import asyncio
 
-    replace_credential("datadog", {"api_key": "first", "app_key": "b"})
+    seed_credential("datadog", {"api_key": "first", "app_key": "b"})
     async with local_api.serve_local():
         first = await asyncio.to_thread(local_api.get_credential, "datadog")
-        replace_credential("datadog", {"api_key": "second", "app_key": "b"})
+        seed_credential("datadog", {"api_key": "second", "app_key": "b"})
         held = await asyncio.to_thread(local_api.get_credential, "datadog")
         await asyncio.to_thread(host_config.current().sync)
         synced = await asyncio.to_thread(local_api.get_credential, "datadog")

@@ -17,12 +17,13 @@ are relative to the mount:
   GET    /workspaces                      — workspaces and their git repos
   GET    /workspaces/{name}               — one workspace and its git repos
   GET    /auth/providers                  — provider definitions
-  GET    /auth/status                     — redacted credential status
+  GET    /auth/status                     — redacted credential status, the caller's
   GET    /auth/flow/{flow_id}             — OAuth flow status
   POST   /auth/login/{provider}           — start OAuth login
   POST   /auth/refresh/{provider}         — refresh OAuth credentials
-  PUT    /auth/credential/{provider}      — replace a static credential
-  DELETE /auth/credential/{provider}      — remove a credential
+  PUT    /auth/credential/{provider}      — replace a static credential (the caller's;
+                                            system providers need an admin)
+  DELETE /auth/credential/{provider}      — remove a credential (likewise)
   POST   /device/code                     — start a device login (public; :mod:`.device`)
   POST   /device/token                    — poll a device login for its token (public)
   POST   /logout                          — log out: delete the caller's user session
@@ -52,6 +53,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from archie_orchestrator import access, agent_api, device, store, workspaces
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.config_source import config_source
+from archie_orchestrator.credential_store import LOCKED_MESSAGE, CredentialsLocked
 from archie_orchestrator.docker import DockerError
 from archie_orchestrator.lifecycle import BACKENDS
 from archie_orchestrator.proxy import proxy_events, proxy_stream
@@ -537,40 +539,79 @@ async def workspace_get(request: Request) -> Response:
 
 
 # ---------------------------------------------------------------------------
-# Auth
+# Auth — every route acts for the caller (plan 101 D27): system providers are shared and
+# only admins write them; any other provider is the caller's own credential.
 # ---------------------------------------------------------------------------
+
+
+def _locked() -> JSONResponse:
+    """The answer to a credential route while no credentials key is loaded (D12)."""
+    return JSONResponse({"error": LOCKED_MESSAGE}, status_code=503)
+
+
+def _system_write_refused(request: Request, provider: str) -> Response | None:
+    """403 for a non-admin writing a system provider, else None."""
+    if not request.app.state.auth_service.is_system(provider):
+        return None
+    return access.require_admin(request)
 
 
 async def auth_providers(request: Request) -> Response:
     service = request.app.state.auth_service
-    return Response(msgspec.json.encode(service.providers()), media_type="application/json")
+    user = access.current_user(request)
+    try:
+        result = await asyncio.to_thread(service.providers, user)
+    except CredentialsLocked:
+        return _locked()
+    return Response(msgspec.json.encode(result), media_type="application/json")
 
 
 async def auth_status(request: Request) -> Response:
     service = request.app.state.auth_service
-    result = [service.status(name) for name in service.provider_names()]
+    user = access.current_user(request)
+
+    def statuses():
+        return [service.status(name, user) for name in service.provider_names()]
+
+    try:
+        result = await asyncio.to_thread(statuses)
+    except CredentialsLocked:
+        return _locked()
     return Response(msgspec.json.encode(result), media_type="application/json")
 
 
 async def auth_credential_put(request: Request) -> Response:
     service = request.app.state.auth_service
     name = request.path_params["provider"]
+    if (refused := _system_write_refused(request, name)) is not None:
+        return refused
+    body = await request.body()
     try:
-        status = service.replace_static(name, await request.body())
+        status = await asyncio.to_thread(
+            service.replace_static, name, body, access.current_user(request)
+        )
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except CredentialsLocked:
+        return _locked()
     return Response(msgspec.json.encode(status), media_type="application/json")
 
 
 async def auth_login(request: Request) -> Response:
     service = request.app.state.auth_service
     provider = request.path_params["provider"]
+    if (refused := _system_write_refused(request, provider)) is not None:
+        return refused
     origin = f"{request.url.scheme}://{request.url.netloc}"
     try:
         redirect_uri = service.redirect_uri(origin, provider)
-        flow, authorization_url = await service.start_login(provider, redirect_uri)
+        flow, authorization_url = await service.start_login(
+            provider, redirect_uri, access.current_user(request)
+        )
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except CredentialsLocked:
+        return _locked()
     except (httpx.HTTPError, ValueError, TypeError):
         return JSONResponse({"error": "OAuth provider unavailable"}, status_code=502)
     from archie_shared.credentials.api import OAuthLoginResponse
@@ -582,10 +623,17 @@ async def auth_login(request: Request) -> Response:
 
 
 async def auth_refresh(request: Request) -> Response:
+    service = request.app.state.auth_service
+    provider = request.path_params["provider"]
+    if (refused := _system_write_refused(request, provider)) is not None:
+        return refused
+    user = access.current_user(request)
     try:
-        result = await request.app.state.auth_service.refresh(request.path_params["provider"])
+        result = await service.refresh(provider, user.user_id if user is not None else None)
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except CredentialsLocked:
+        return _locked()
     except (httpx.HTTPError, ValueError, TypeError):
         return JSONResponse({"error": "OAuth provider unavailable"}, status_code=502)
     return Response(msgspec.json.encode(result), media_type="application/json")
@@ -601,10 +649,15 @@ async def auth_flow(request: Request) -> Response:
 
 async def auth_credential_delete(request: Request) -> Response:
     service = request.app.state.auth_service
+    name = request.path_params["provider"]
+    if (refused := _system_write_refused(request, name)) is not None:
+        return refused
     try:
-        status = service.delete(request.path_params["provider"])
+        status = await asyncio.to_thread(service.delete, name, access.current_user(request))
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except CredentialsLocked:
+        return _locked()
     return Response(msgspec.json.encode(status), media_type="application/json")
 
 

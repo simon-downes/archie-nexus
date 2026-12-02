@@ -36,6 +36,15 @@ from archie_orchestrator.users import (
 
 from tests.session_fakes import SID, record
 
+
+@pytest.fixture(autouse=True)
+def _no_credentials_key():
+    """These tests start from the no-key state (plan 101): no key loaded."""
+    from archie_orchestrator import crypto
+
+    crypto.set_key(None)
+
+
 NOW = datetime(2026, 7, 1, 12, 0, 0, tzinfo=UTC)
 SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 

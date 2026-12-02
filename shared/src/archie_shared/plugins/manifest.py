@@ -37,6 +37,9 @@ class CredentialSpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
     """Credential provider declaration (provider id == plugin name)."""
 
     kind: Literal["static", "oauth"]
+    # ``system``: one credential for the whole deployment, written by admins; ``user``: one
+    # per user (plan 101 D14).
+    scope: Literal["user", "system"] = "user"
     # static
     fields: list[str] = []
     env: dict[str, str] = {}

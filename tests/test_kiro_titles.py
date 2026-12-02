@@ -29,6 +29,8 @@ from archie_shared.schemas import (
     SubagentsConfig,
 )
 
+from tests.credential_fakes import seed_credential
+
 FIXTURES = Path(__file__).parent / "fixtures" / "kiro"
 OK_STREAM = (FIXTURES / "title_ok.jsonl").read_text()
 ERROR_STREAM = (FIXTURES / "title_run_error.jsonl").read_text()
@@ -291,28 +293,30 @@ def test_no_key_fails_before_docker_runs(docker, monkeypatch, caplog):
 
 
 @pytest.mark.title_calls
-def test_the_stored_key_wins_over_the_environment(docker, monkeypatch):
-    from types import SimpleNamespace
-
-    import archie_shared.credentials as credentials
-
-    monkeypatch.setattr(
-        credentials, "get_credential", lambda name: SimpleNamespace(api_key="stored-key")
-    )
-    Titler(lambda: _config()).generate(SID, UNTITLED)
-    assert docker.calls[0]["env"]["KIRO_API_KEY"] == "stored-key"
+def test_the_owners_stored_key_wins_over_the_environment(docker):
+    """Plan 101 D28: the session owner's ``kiro`` key, not another user's."""
+    seed_credential("kiro", {"api_key": "alice-key"}, "alice")
+    seed_credential("kiro", {"api_key": "bob-key"}, "bob")
+    Titler(lambda: _config()).generate(SID, UNTITLED, owner_id="alice")
+    Titler(lambda: _config()).generate(SID, UNTITLED, owner_id="bob")
+    assert [call["env"]["KIRO_API_KEY"] for call in docker.calls] == ["alice-key", "bob-key"]
 
 
 @pytest.mark.title_calls
-def test_an_unreadable_stored_key_falls_back_to_the_environment(docker, monkeypatch, caplog):
-    import archie_shared.credentials as credentials
+def test_without_an_owner_key_another_users_key_is_never_used(docker, monkeypatch):
+    monkeypatch.delenv("KIRO_API_KEY")
+    seed_credential("kiro", {"api_key": "bob-key"}, "bob")
+    for owner_id in ("alice", None):
+        result = Titler(lambda: _config()).generate(SID, UNTITLED, owner_id=owner_id)
+        assert result.error == "KiroTitleError: No Kiro API key: run `archie auth login kiro`"
+    assert docker.calls == []
 
-    def broken(name):
-        raise ValueError("api_key: expected str")
 
-    monkeypatch.setattr(credentials, "get_credential", broken)
-    caplog.set_level(logging.WARNING, logger="archie_orchestrator.kiro_titles")
-    Titler(lambda: _config()).generate(SID, UNTITLED)
+@pytest.mark.title_calls
+def test_an_unreadable_stored_key_falls_back_to_the_environment(docker, caplog):
+    seed_credential("kiro", {"api_key": "k", "stale_field": "x"}, "alice")
+    caplog.set_level(logging.WARNING, logger="archie_orchestrator.titles")
+    Titler(lambda: _config()).generate(SID, UNTITLED, owner_id="alice")
     assert docker.calls[0]["env"]["KIRO_API_KEY"] == KEY
     assert "Cannot read the kiro credential" in caplog.text
 

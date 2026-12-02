@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 from archie_shared.config import HostFileAccessError
 from archie_shared.credentials.runtime import runtime_environment
-from archie_shared.credentials.store import get_credential, load_store, set_credential, store_path
+from archie_shared.credentials.store import load_store, store_path
 from archie_shared.schemas import NexusConfig, load_nexus_config
 
 REPO = Path(__file__).resolve().parents[1]
-FORBIDDEN = {"load_nexus_config", "get_credential", "load_store", "store_path"}
+FORBIDDEN = {"load_nexus_config", "load_store", "store_path"}
 HOST_FILES = ("config.yaml", "credentials.yaml")
 
 
@@ -43,23 +43,18 @@ def test_the_default_config_read_raises(in_container):
 
 @pytest.mark.parametrize(
     "read",
-    [
-        store_path,
-        load_store,
-        lambda: get_credential("github"),
-        lambda: set_credential("github", {"personal_token": "x"}),
-    ],
-    ids=["store_path", "load_store", "get_credential", "set_credential"],
+    [store_path, load_store],
+    ids=["store_path", "load_store"],
 )
 def test_credential_store_access_raises(in_container, read):
     with _raises_from_here("store_path"):
         read()
 
 
-def test_runtime_environment_without_a_lookup_raises(in_container):
-    """The transitive default: shared code reading the store on the agent's behalf."""
-    with _raises_from_here("store_path"):
-        runtime_environment(NexusConfig())
+def test_runtime_environment_reads_only_through_its_lookup(in_container):
+    """It has no default reader of the host's store (plan 101): the lookup is required."""
+    with pytest.raises(TypeError):
+        runtime_environment(NexusConfig())  # type: ignore[call-arg]
     assert isinstance(runtime_environment(NexusConfig(), lookup=lambda name, kind: None), dict)
 
 
@@ -137,11 +132,11 @@ def test_container_scripts_never_name_the_host_files():
 @pytest.mark.parametrize(
     "source",
     [
-        "from archie_shared.credentials import get_credential\n",
+        "from archie_shared.credentials import load_store\n",
         "from archie_shared.credentials.store import (\n    load_store,\n)\n",
         "from archie_shared.schemas import load_nexus_config as load\n",
         "import archie_shared.credentials.store\narchie_shared.credentials.store.store_path()\n",
-        "from archie_shared import credentials\ncredentials.get_credential('x')\n",
+        "from archie_shared import credentials\ncredentials.store_path()\n",
     ],
 )
 def test_the_scanner_catches_each_form(source):

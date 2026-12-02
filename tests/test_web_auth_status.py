@@ -14,7 +14,7 @@ def _app_state():
     app.state.start_time = datetime.now(UTC)
     app.state.auth_service = SimpleNamespace(
         provider_names=lambda: ["google", "github"],
-        status=lambda name: CredentialStatus(
+        status=lambda name, user: CredentialStatus(
             provider=name,
             auth_type="oauth" if name == "google" else "static",
             configured=name == "google",
@@ -42,6 +42,25 @@ async def test_auth_status_browser_renders_html_and_actions():
     assert 'href="/auth"' in response.text
     assert "fetch(`/api/auth/${action}/" in response.text
     assert "/ui/" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_the_page_shows_the_callers_own_credentials(monkeypatch):
+    """Plan 101: statuses are read for the logged-in user (the page itself is M6)."""
+    from archie_orchestrator.auth import AuthService
+
+    from tests.credential_fakes import seed_credential
+
+    monkeypatch.setattr(app.state, "auth_service", AuthService(NexusConfig()))
+    seed_credential("github", {"personal_token": "gh-secret-p", "work_token": "gh-secret-w"})
+    seed_credential("jira", {"email": "e", "token": "other-secret", "cloud_id": "c"}, "other")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/auth")
+    assert response.status_code == 200
+    github = response.text[response.text.index(">github<") :][:600]
+    jira = response.text[response.text.index(">jira<") :][:600]
+    assert "configured" in github and "missing" in jira
+    assert "secret" not in response.text
 
 
 @pytest.mark.asyncio

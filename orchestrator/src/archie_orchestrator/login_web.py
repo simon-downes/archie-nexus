@@ -46,7 +46,14 @@ from starlette.routing import Route
 
 from archie_orchestrator import access, crypto
 from archie_orchestrator.config_source import config_source
-from archie_orchestrator.credential_store import KeyExistsError, key_state
+from archie_orchestrator.credential_store import (
+    KeyExistsError,
+    LegacyImportError,
+    import_legacy,
+    key_state,
+    legacy_file,
+    remove_legacy_file,
+)
 from archie_orchestrator.login_state import (
     DeviceGrant,
     LoginState,
@@ -343,11 +350,23 @@ async def setup_post(request: Request) -> Response:
     )
 
 
+def _importer(key: bytes):
+    """``create_first_admin``'s ``on_create``: import ``credentials.yaml`` for the new admin."""
+    box = crypto.SecretBox(key)
+    config = config_source.latest()
+
+    def on_create(conn: sqlite3.Connection, user_id: str) -> None:
+        import_legacy(conn, box, user_id, config)
+
+    return on_create
+
+
 async def setup_enrol(request: Request) -> Response:
     """POST /setup/enrol — check the first code, create the admin, load the key, log in.
 
-    On a fresh install the key check value and the admin (with its TOTP secret encrypted
-    under the new key) are written in one transaction; only then is the key loaded.
+    On a fresh install the key check value, the admin (with its TOTP secret encrypted
+    under the new key) and the import of ``credentials.yaml`` are written in one
+    transaction; only then is the file deleted and the key loaded.
     """
     form = await _form(request)
     if form is None:
@@ -378,6 +397,11 @@ async def setup_enrol(request: Request) -> Response:
             error=CODE_FAILED,
             status_code=400,
         )
+    on_create = None
+    had_file = False
+    if key is not None:
+        on_create = _importer(key)
+        had_file = await asyncio.to_thread(legacy_file) is not None
     try:
         user = await asyncio.to_thread(
             state.users.create_first_admin,
@@ -386,6 +410,19 @@ async def setup_enrol(request: Request) -> Response:
             pending.totp_secret,
             now=state.now(),
             key=key,
+            on_create=on_create,
+        )
+    except LegacyImportError as exc:
+        # Nothing was stored and the file is kept; the same code can be entered again.
+        return _enrol_page(
+            request,
+            action="/setup/enrol",
+            enrolment_id=enrolment_id,
+            pending=pending,
+            username=pending.username,
+            key_ref=pending.key_ref,
+            error=str(exc),
+            status_code=500,
         )
     except SetupClosedError:
         state.drop_enrolment(enrolment_id)
@@ -411,6 +448,9 @@ async def setup_enrol(request: Request) -> Response:
         )
     if key is not None:
         crypto.set_key(key)
+    if had_file:
+        # A failure is logged; the leftover file is never read again (D30).
+        await asyncio.to_thread(remove_legacy_file)
     state.drop_pending_key(pending.key_ref)
     state.accept_step(user.user_id, step)
     state.close_setup()

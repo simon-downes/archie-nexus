@@ -40,6 +40,7 @@ def provider_from_manifest(loaded: LoadedPlugin) -> StaticProvider | OAuthProvid
             env=dict(spec.env),
             set_env=spec.set_env,
             login=spec.login,
+            scope=spec.scope,
         )
     return OAuthProvider(
         name=loaded.name,
@@ -52,6 +53,7 @@ def provider_from_manifest(loaded: LoadedPlugin) -> StaticProvider | OAuthProvid
         refresh_token_path=spec.refresh_token_path,
         expires_in_path=spec.expires_in_path,
         extra_params=None if spec.extra_params is None else dict(spec.extra_params),
+        scope=spec.scope,
     )
 
 

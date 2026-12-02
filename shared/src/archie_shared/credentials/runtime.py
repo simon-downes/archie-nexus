@@ -12,7 +12,6 @@ if TYPE_CHECKING:
 from archie_shared.credentials.api import provider_override
 from archie_shared.credentials.models import CREDENTIAL_TYPES
 from archie_shared.credentials.providers import PROVIDERS, StaticProvider, effective_provider
-from archie_shared.credentials.store import get_credential
 from archie_shared.plugins.config import enabled_plugins, is_enabled, resolved_settings
 from archie_shared.plugins.manifest import load_manifests
 
@@ -28,13 +27,11 @@ def _claim(owners: dict[str, str], env_name: str, owner: str) -> None:
     owners[env_name] = owner
 
 
-def runtime_environment(
-    config: NexusConfig, lookup: Callable[[str, type], Any] | None = None
-) -> dict[str, str]:
+def runtime_environment(config: NexusConfig, lookup: Callable[[str, type], Any]) -> dict[str, str]:
     """Return env vars for an agent shell command or exec run (see ``_runtime_env``).
 
-    ``lookup(name, type)`` returns a provider's typed credential or None. The default
-    reads the host credential store; the agent passes its ``host_config`` cache.
+    ``lookup(name, type)`` returns a provider's typed credential or None; the agent passes
+    its ``host_config`` cache.
 
     Static credentials are projected for providers with ``set_env`` enabled;
     missing or partial credentials are skipped (field validation is the API's
@@ -42,7 +39,6 @@ def runtime_environment(
     enforced at manifest load) are projected when their resolved value is not
     None. Disabled plugins project nothing.
     """
-    get = get_credential if lookup is None else lookup
     result: dict[str, str] = {}
     owners: dict[str, str] = {}
     for name in PROVIDERS:
@@ -57,7 +53,7 @@ def runtime_environment(
             if not _ENV_NAME.fullmatch(env_name):
                 raise ValueError(f"Provider '{name}' has invalid environment name '{env_name}'")
             _claim(owners, env_name, name)
-        credential = get(name, CREDENTIAL_TYPES[name])
+        credential = lookup(name, CREDENTIAL_TYPES[name])
         if credential is None:
             continue
         values = {field: getattr(credential, field) for field in credential.__struct_fields__}

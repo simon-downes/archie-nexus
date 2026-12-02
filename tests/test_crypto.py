@@ -19,6 +19,15 @@ from archie_orchestrator.crypto import (
     totp_aad,
 )
 
+
+@pytest.fixture(autouse=True)
+def _no_credentials_key():
+    """These tests start from the no-key state (plan 101): no key loaded."""
+    from archie_orchestrator import crypto
+
+    crypto.set_key(None)
+
+
 KEY = bytes(range(32))
 OTHER_KEY = bytes(range(1, 33))
 AAD = credential_aad("USER", "alice", "jira")

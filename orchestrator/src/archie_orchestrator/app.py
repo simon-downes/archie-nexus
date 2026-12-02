@@ -28,6 +28,7 @@ from archie_orchestrator import access, api, configure_logging, pages
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_refresh import credential_refresh_loop
+from archie_orchestrator.credential_store import CredentialStore, key_state, legacy_file
 from archie_orchestrator.login_state import LoginState, login_state
 from archie_orchestrator.metrics import MetricsIndex, default_index
 from archie_orchestrator.proxy import get_active_ws_connections
@@ -89,6 +90,19 @@ async def _user_session_purge_loop(state: LoginState) -> None:
         await asyncio.sleep(USER_SESSION_PURGE_INTERVAL)
 
 
+def _warn_legacy_credentials(db: Path) -> None:
+    """Warn about a ``credentials.yaml`` left after a key was set up (plan 101 D30).
+
+    It is never read again (a second import could overwrite newer rows), so the user
+    should delete it. Before a key exists, ``/admin/key`` imports it.
+    """
+    path = legacy_file()
+    if path is not None and key_state(db) == "present":
+        log.warning(
+            "%s is no longer read: credentials are stored in %s. Delete the file.", path, db.name
+        )
+
+
 # ---------------------------------------------------------------------------
 # Lifespan — validate config at startup; it is re-read on use afterwards
 # ---------------------------------------------------------------------------
@@ -102,22 +116,25 @@ async def lifespan(app: Starlette):
     # Fail fast on an invalid config at startup; later reads go through
     # config_source so edits apply without restarting the orchestrator.
     config_source.get()
-    app.state.auth_service = AuthService(config_source.latest)
+    db = db_path(home_dir())
+    credentials = CredentialStore(db)
+    app.state.auth_service = AuthService(config_source.latest, credentials)
     # Migrate archie.db, reconcile with Docker and follow running sessions before the
     # metrics loop takes its lock (D13). Tests inject a fake runtime (D16).
     runtime = getattr(app.state, "runtime", None) or DockerRuntime(config_source.latest)
     # Titles read the last valid config, so an invalid edit doesn't stop them (083 D10);
     # so does the workspace root that session locations are read under (084 D29).
     tracker = SessionTracker(
-        SessionStore(db_path(home_dir())),
+        SessionStore(db),
         runtime,
-        titler=Titler(config_source.latest),
+        titler=Titler(config_source.latest, credentials=credentials),
         workspace_root=lambda: expand_workspace_root(config_source.latest()),
         scratch_workspace=lambda: config_source.latest().global_.scratch_workspace,
     )
     await tracker.start()
     app.state.tracker = tracker
     log.info("Discovered %d running sessions", len(tracker.live_ids()))
+    await asyncio.to_thread(_warn_legacy_credentials, db)
 
     # With no active admin, print the setup URL to the console, never to a log (D27).
     state = login_state(app)

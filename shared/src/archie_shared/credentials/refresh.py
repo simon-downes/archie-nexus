@@ -1,13 +1,13 @@
-"""Credential refresh engine — expiry checks and refresh orchestration.
+"""Credential refresh helpers — expiry checks and token response parsing.
 
 This module is imported by the agent container, so it must NOT import
-oauth.py at module level (httpx is CLI-only). OAuth imports are lazy,
-inside the functions that need them.
+oauth.py (httpx is CLI-only). The orchestrator refreshes stored OAuth
+credentials itself (``archie_orchestrator.credential_refresh``).
 """
 
 from datetime import UTC, datetime, timedelta
 
-from archie_shared.credentials.providers import PROVIDERS, OAuthProvider
+from archie_shared.credentials.providers import PROVIDERS
 
 
 class InteractiveReauthRequired(Exception):  # noqa: N818
@@ -56,74 +56,6 @@ def can_refresh_noninteractive(service: str) -> bool:
     if provider is None:
         return False
     return provider.can_refresh_noninteractive
-
-
-def refresh_credential(service: str) -> None:
-    """Attempt non-interactive credential refresh for a service.
-
-    For OAuth services: uses the stored refresh_token to obtain new tokens.
-    For static/bedrock services: raises InteractiveReauthRequired.
-
-    Raises:
-        InteractiveReauthRequired: If the service cannot be refreshed
-            non-interactively (user must re-authenticate on host).
-        ValueError: If required refresh state is missing.
-    """
-    if not can_refresh_noninteractive(service):
-        raise InteractiveReauthRequired(
-            f"'{service}' credentials cannot be refreshed non-interactively. "
-            f"Run 'archie auth login {service}' on the host to re-authenticate."
-        )
-
-    provider = PROVIDERS.get(service)
-    if not isinstance(provider, OAuthProvider):
-        raise InteractiveReauthRequired(f"'{service}' is not an OAuth provider — cannot refresh.")
-
-    # Lazy import of oauth to avoid httpx dependency at module level
-    from archie_shared.credentials.oauth import refresh_token as oauth_refresh
-    from archie_shared.credentials.store import get_credential, set_credential
-
-    cred = get_credential(service)
-    if cred is None:
-        raise ValueError(f"No stored credentials for '{service}'")
-
-    if not hasattr(cred, "refresh_token") or cred.refresh_token is None:
-        raise InteractiveReauthRequired(
-            f"No refresh token for '{service}'. Run 'archie auth login {service}' on the host."
-        )
-
-    # Resolve token endpoint and client_id
-    token_endpoint = getattr(cred, "token_endpoint", None) or provider.token_endpoint
-    client_id = getattr(cred, "client_id", None)
-    client_secret = getattr(cred, "client_secret", None)
-
-    if not token_endpoint:
-        raise ValueError(f"No token_endpoint configured for '{service}'")
-    if not client_id:
-        raise ValueError(f"No client_id stored for '{service}'")
-
-    # Perform the refresh
-    tokens = oauth_refresh(
-        token_endpoint, client_id, cred.refresh_token, client_secret=client_secret
-    )
-
-    # Store updated tokens
-    fields: dict[str, str | None] = {}
-    access = extract_nested(tokens, provider.token_path)
-    if access:
-        fields["access_token"] = access
-
-    refresh = extract_nested(tokens, provider.refresh_token_path)
-    if refresh:
-        fields["refresh_token"] = refresh
-
-    expires_in = tokens.get("expires_in")
-    if expires_in:
-        expires_at = datetime.now(UTC) + timedelta(seconds=int(expires_in))
-        fields["expires_at"] = expires_at.isoformat()
-
-    if fields:
-        set_credential(service, fields)
 
 
 def extract_nested(data: dict, path: str) -> str | None:

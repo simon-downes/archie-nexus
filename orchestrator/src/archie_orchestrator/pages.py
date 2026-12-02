@@ -31,6 +31,7 @@ from starlette.routing import Route
 
 from archie_orchestrator import admin_web, brain_web, insights_web, login_web
 from archie_orchestrator.auth import AuthError
+from archie_orchestrator.credential_store import CredentialsLocked
 from archie_orchestrator.web import (
     auth_status_page,
     session_detail_page,
@@ -81,6 +82,15 @@ async def auth_callback(request: Request) -> Response:
         return Response(
             f"<h1>Authentication failed</h1><p>{html.escape(str(exc))}</p>",
             status_code=exc.status_code,
+            media_type="text/html",
+        )
+    except CredentialsLocked as exc:
+        flow.status = "failed"
+        flow.error = str(exc)
+        flow.expires_at = datetime.now(UTC) + service.flows.retention
+        return Response(
+            "<h1>Authentication failed</h1><p>The credentials key is not set up.</p>",
+            status_code=503,
             media_type="text/html",
         )
     except (httpx.HTTPError, ValueError, TypeError):

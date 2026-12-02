@@ -20,6 +20,8 @@ from typing import TYPE_CHECKING
 import msgspec
 import websockets
 from archie_shared import __version__
+from archie_shared.credentials.api import CredentialStatus
+from archie_shared.credentials.providers import StaticProvider
 from archie_shared.events import ErrorNotice, Handshake, SessionStatus, decode_event
 from archie_shared.session.accounting import UsageTotals
 from archie_shared.transcript import (
@@ -40,6 +42,7 @@ from starlette.templating import Jinja2Templates
 
 from archie_orchestrator import access
 from archie_orchestrator import transcript as transcript_html
+from archie_orchestrator.credential_store import LOCKED_MESSAGE, CredentialsLocked
 from archie_orchestrator.proxy import AgentEndpoint, resolve_session
 from archie_orchestrator.session_index import (
     SessionIndex,
@@ -128,10 +131,19 @@ def _auth_expiry(value: str | None) -> tuple[str, str]:
 
 
 def _auth_status_data(request: Request) -> dict[str, list[dict]]:
+    """Each provider's status for the caller: system rows and the caller's own (plan 101)."""
     service = request.app.state.auth_service
+    user = access.current_user(request)
     grouped: dict[str, list[dict]] = {"oauth": [], "static": []}
     for name in service.provider_names():
-        status = service.status(name)
+        try:
+            status = service.status(name, user)
+        except CredentialsLocked:
+            provider = service.provider(name)
+            auth_type = "static" if isinstance(provider, StaticProvider) else "oauth"
+            status = CredentialStatus(
+                name, auth_type, False, "unavailable", error=LOCKED_MESSAGE, scope=provider.scope
+            )
         item = {
             "provider": status.provider,
             "state": status.state,
