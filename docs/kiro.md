@@ -14,8 +14,9 @@ unchanged. The backend is chosen per session.
   orchestrator answers `POST /api/sessions` with 200 once it has started a session, perhaps
   a native one; `archie start` takes that 200 as the sign of an older orchestrator, stops the
   session it names and fails, asking you to restart `archie serve`.
-- A Kiro API key at `kiro.api_key` in `credentials.yaml`. Store it with
-  `KIRO_API_KEY=... archie auth login kiro` (see `plugins/kiro/README.md`). The agent passes the
+- A Kiro API key: your own `kiro` credential (`api_key`), set on the orchestrator's
+  credentials page (`/auth`) or with `KIRO_API_KEY=... archie auth login kiro` (see
+  `plugins/kiro/README.md`). Each user has their own key, and a session uses its owner's. The agent passes the
   key only to the `kiro-cli` process, never into the agent environment, tool commands or logs.
 - The `kiro:` section of `config.yaml` (see [config.md](config.md#kiro-backend)), which
   holds the model allowlist, the default model, effort and credit pricing.
@@ -169,8 +170,8 @@ Kiro, on the light tier's model (`agent.subagents.kiro.light`). The orchestrator
 host, where there is no `kiro-cli`, so each title is one `docker run --rm -i --pull never
 archie:latest` container running `kiro-cli chat --v3 --no-interactive --agent archie-title
 --output-format stream-json`. `archie-title` is written inside the container: the title
-prompt, `tools: []`, the light model. The key is the stored `kiro.api_key` (else the
-orchestrator's `KIRO_API_KEY`). A title costs about 0.03 credits on `gpt-5.6-luna`; Kiro
+prompt, `tools: []`, the light model. The key is the session owner's stored `kiro`
+credential; a session with no owner, or an owner with no key, keeps its name. A title costs about 0.03 credits on `gpt-5.6-luna`; Kiro
 still counts about 5k tokens of built-in tool definitions in its context. The orchestrator log
 line shows `model=kiro/<id>` and `credits=`, and errors (a missing image, Docker, Kiro's
 `runError` message, a timeout after 20 s) leave the session's name as it was. See

@@ -100,6 +100,12 @@ loopback (`127.0.0.0/8`, `::1`, `localhost`) and `public_url` isn't an `https://
 front of it. Clients refuse to send a login token to a non-loopback `http://` URL. See
 [User login](login.md#https-deployment).
 
+`ARCHIE_CREDENTIALS_KEY` supplies the credentials key to `archie serve` once one has been set
+up (on a terminal, `serve` prompts for it instead). `serve` removes it from its environment
+before anything else runs, refuses to start with a wrong key, and ignores it with a warning
+while no key exists. Keep it out of `config.yaml`: the key is never stored next to
+`archie.db`. See [The credentials key](auth-credentials.md#the-credentials-key).
+
 `ARCHIE_HOST` overrides profile selection for CLI commands. It accepts `host`, `host:port`
 (port 7600 when omitted) or an `https://` URL, which becomes a profile with that `public_url`.
 A non-loopback `host[:port]` can no longer carry a login token; use the `https://` form to

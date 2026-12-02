@@ -1,7 +1,8 @@
 """Web console route handlers for the orchestrator.
 
-Provides read-only HTML views of orchestrator state: running sessions at GET /,
-credential status at /auth, and the session log viewer under /sessions. Every page
+Provides read-only HTML views of orchestrator state: running sessions at GET / and the
+session log viewer under /sessions (the /auth credentials page is in
+:mod:`archie_orchestrator.credentials_web`). Every page
 needs a logged-in user (see :mod:`archie_orchestrator.access`); page helpers pass it to
 their template as ``user`` so the layouts can show the username and a logout button.
 Read-only: no session control actions.
@@ -20,8 +21,6 @@ from typing import TYPE_CHECKING
 import msgspec
 import websockets
 from archie_shared import __version__
-from archie_shared.credentials.api import CredentialStatus
-from archie_shared.credentials.providers import StaticProvider
 from archie_shared.events import ErrorNotice, Handshake, SessionStatus, decode_event
 from archie_shared.session.accounting import UsageTotals
 from archie_shared.transcript import (
@@ -42,7 +41,6 @@ from starlette.templating import Jinja2Templates
 
 from archie_orchestrator import access
 from archie_orchestrator import transcript as transcript_html
-from archie_orchestrator.credential_store import LOCKED_MESSAGE, CredentialsLocked
 from archie_orchestrator.proxy import AgentEndpoint, resolve_session
 from archie_orchestrator.session_index import (
     SessionIndex,
@@ -100,78 +98,6 @@ def _uptime(start_time: datetime) -> str:
 def _get_version() -> str:
     """Return the shared Archie product version."""
     return __version__
-
-
-def _auth_expiry(value: str | None) -> tuple[str, str]:
-    if not value:
-        return "—", "—"
-    try:
-        expiry = datetime.fromisoformat(value)
-        if expiry.tzinfo is None:
-            expiry = expiry.replace(tzinfo=UTC)
-        expiry = expiry.astimezone(UTC)
-    except (TypeError, ValueError):
-        return value, "unknown"
-    delta = expiry - datetime.now(UTC)
-    seconds = int(abs(delta.total_seconds()))
-    days, remainder = divmod(seconds, 86400)
-    hours, remainder = divmod(remainder, 3600)
-    minutes, _ = divmod(remainder, 60)
-    parts = []
-    if days:
-        parts.append(f"{days}d")
-    if hours and len(parts) < 2:
-        parts.append(f"{hours}h")
-    if minutes and len(parts) < 2:
-        parts.append(f"{minutes}m")
-    relative = " ".join(parts) or "<1m"
-    return expiry.strftime("%Y-%m-%d %H:%M:%S UTC"), (
-        f"in {relative}" if delta.total_seconds() >= 0 else f"{relative} ago"
-    )
-
-
-def _auth_status_data(request: Request) -> dict[str, list[dict]]:
-    """Each provider's status for the caller: system rows and the caller's own (plan 101)."""
-    service = request.app.state.auth_service
-    user = access.current_user(request)
-    grouped: dict[str, list[dict]] = {"oauth": [], "static": []}
-    for name in service.provider_names():
-        try:
-            status = service.status(name, user)
-        except CredentialsLocked:
-            provider = service.provider(name)
-            auth_type = "static" if isinstance(provider, StaticProvider) else "oauth"
-            status = CredentialStatus(
-                name, auth_type, False, "unavailable", error=LOCKED_MESSAGE, scope=provider.scope
-            )
-        item = {
-            "provider": status.provider,
-            "state": status.state,
-            "configured": status.configured,
-            "error": status.error,
-        }
-        if status.auth_type == "oauth":
-            item["expires"], item["relative"] = _auth_expiry(status.expires_at)
-            item["can_refresh"] = status.configured
-        grouped[status.auth_type].append(item)
-    for items in grouped.values():
-        items.sort(key=lambda item: item["provider"].lower())
-    return grouped
-
-
-async def auth_status_page(request: Request) -> HTMLResponse:
-    """GET /auth — render redacted credential status."""
-    grouped = _auth_status_data(request)
-    return templates.TemplateResponse(
-        request,
-        "auth_status.html",
-        {
-            "grouped": grouped,
-            "uptime": _uptime(request.app.state.start_time),
-            "version": _get_version(),
-            "user": access.current_user(request),
-        },
-    )
 
 
 def _fmt_activity(value: str | None) -> str:

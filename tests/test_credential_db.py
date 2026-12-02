@@ -602,8 +602,9 @@ def test_a_leftover_file_is_warned_about_only_once_a_key_exists(tmp_path, monkey
     (tmp_path / "credentials.yaml").write_text("{}\n")
     caplog.set_level(logging.WARNING, logger="archie_orchestrator.app")
     _warn_legacy_credentials(db)  # no key yet: /admin/key will import it
-    assert caplog.records == []
+    # Only this logger's records: an earlier test may have left others at INFO.
+    assert [r for r in caplog.records if r.name == "archie_orchestrator.app"] == []
     _write_check(db)
     _warn_legacy_credentials(db)
-    [record] = caplog.records
+    [record] = [r for r in caplog.records if r.name == "archie_orchestrator.app"]
     assert "credentials.yaml is no longer read" in record.getMessage()

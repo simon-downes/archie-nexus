@@ -1,6 +1,6 @@
 # 101 — Encrypted, per-user credential store in archie.db
 
-Status: building
+Status: reviewing
 Branch: build-it/101-credentials-store (base: main @ 77c3f66)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/101-credentials-store
 
@@ -521,7 +521,7 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   feed (`tracker.list/subscribe_feed(owner_id=)`, `SessionStore.owned_by`), admin/member log viewer,
   admin-only insights. M4 and M5 test files together: 689 passed; ruff clean.
 
-### [ ] M6 — Credentials page and docs
+### [x] M6 — Credentials page and docs
 
 - **Approach:** rewrite `templates/auth_status.html` and `web.auth_status_page` per D26; page
   routes `POST /auth/credentials/{provider}`, `POST /auth/credentials/{provider}/delete`,
@@ -535,7 +535,11 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider
   tests/test_web_auth_status.py tests/test_kiro_harness.py` passes; the Docs `rg` matches only what
   the Docs AC allows; browser check of `/auth` as admin.
-- **Outcome:**
+- **Outcome:** credentials page in new `credentials_web.py` with the four POST routes,
+  Credentials nav link, Insights link hidden for members, Kiro no-key message, docs and
+  docstrings. Focused files: 241 passed; the full suite exposed four tests broken by M5's
+  ownership rules (unowned fixtures and the old not-found text), fixed here: 31 passed. Browser
+  check is done in review.
 
 ## Deviations
 
@@ -549,6 +553,9 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 - M5: the ownership helper is `access.owns_session` (not `api._owned`), because `api.py` imports
   `proxy.py`; unknown sessions now answer the same `{"error": "session not found"}` as foreign ones,
   so a 404 doesn't reveal that a session exists.
+- M6: the page handlers live in a new `credentials_web.py` rather than `web.py`; saving a static
+  credential needs every field (stored values are never pre-filled); the 303 notice is
+  `?ok=|error=<code>&provider=<p>` rendered from fixed texts.
 
 ## Risks
 

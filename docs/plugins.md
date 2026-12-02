@@ -72,6 +72,12 @@ errors, and every error names the plugin directory.
 
 `kind` is `static` or `oauth`. The provider id is the plugin id.
 
+`scope` is `user` (the default: one credential per user, used only by that user's sessions)
+or `system` (one credential for the deployment, used by every session; only admins can set
+it). Only `openai` sets `scope: system` (`bedrock`, defined in code, is the other system
+provider); any other value is a load error. See
+[Scope](auth-credentials.md#scope).
+
 Static fields:
 
 | Key | Default | Meaning |
@@ -95,7 +101,7 @@ OAuth fields:
 
 A static credential may not set OAuth fields, and an OAuth credential may not set `fields`,
 `env`, `set_env` or `login`. See [Authentication and credentials](auth-credentials.md) for
-the login flows and storage.
+the login flows and the encrypted storage in `archie.db`.
 
 ### `policy`
 
