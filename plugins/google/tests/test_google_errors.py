@@ -122,6 +122,30 @@ async def test_google_transport_errors_include_safe_exception_context(monkeypatc
         await _google_get("https://www.googleapis.com/drive/v3/files", "token")
 
 
+async def test_bounded_response_decodes_gzip_once(monkeypatch):
+    import gzip
+
+    body = b'{"data": "aGVsbG8", "size": 5}'
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            headers={"content-encoding": "gzip", "content-type": "application/json"},
+            content=gzip.compress(body),
+        )
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    result = await common.google_json(
+        "https://gmail.googleapis.com/x", "token", max_response_bytes=1024
+    )
+    assert result == {"data": "aGVsbG8", "size": 5}
+
+
 async def test_meet_not_ready_includes_user_visible_message(monkeypatch):
 
     async def fake_request(operation, payload, token):

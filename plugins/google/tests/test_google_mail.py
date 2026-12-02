@@ -50,22 +50,25 @@ async def test_mail_surface_uses_bulk_mutation_names():
     assert "mail.modify_labels" not in tools
 
 
-def _attachment_message(*, attachment_id="a1", filename="report.txt", size=5):
+def _attachment_message(*, attachment_id="a1", filename="report.txt", size=5, part_id="0.0"):
     return {
         "id": "m1",
         "payload": {
+            "partId": "",
             "parts": [
                 {
+                    "partId": "0",
                     "mimeType": "multipart/mixed",
                     "parts": [
                         {
+                            "partId": part_id,
                             "filename": filename,
                             "mimeType": "text/plain",
                             "body": {"attachmentId": attachment_id, "size": size},
                         }
                     ],
                 }
-            ]
+            ],
         },
     }
 
@@ -74,12 +77,39 @@ async def test_message_normalizes_nested_attachment_metadata():
     result = mail._message(_attachment_message())
     assert result["attachments"] == [
         {
-            "attachment_id": "a1",
+            "attachment_id": "0.0",
             "filename": "report.txt",
             "mime_type": "text/plain",
             "size": 5,
         }
     ]
+
+
+async def test_message_lists_attachments_with_long_provider_ids():
+    # Real Gmail attachment IDs are 400+ characters; they must not be dropped.
+    result = mail._message(_attachment_message(attachment_id="A" * 426))
+    assert [item["attachment_id"] for item in result["attachments"]] == ["0.0"]
+
+
+async def test_download_attachment_uses_provider_id_from_fresh_read(
+    monkeypatch, google_context_installed
+):
+    import base64
+
+    # Gmail returns a different attachmentId on every read; the part ID is stable.
+    (google_context_installed / "downloads").mkdir()
+    first = _attachment_message(attachment_id="X" * 404)
+    second = _attachment_message(attachment_id="Y" * 404)
+    monkeypatch.setattr(mail, "gmail_request", AsyncMock(return_value=first))
+    listed = (await mail.read("m1"))["attachments"][0]["attachment_id"]
+    calls = AsyncMock(side_effect=[second, {"data": base64.urlsafe_b64encode(b"hello").decode()}])
+    monkeypatch.setattr(mail, "gmail_request", calls)
+    result = await mail.download_attachment("m1", listed, "downloads")
+    assert result["attachment_id"] == "0.0"
+    assert calls.await_args_list[1].args[:2] == (
+        "attachment",
+        {"message_id": "m1", "attachment_id": "Y" * 404},
+    )
 
 
 async def test_message_bounds_deep_mime_traversal():
@@ -106,10 +136,10 @@ async def test_download_attachment_writes_exact_bytes(monkeypatch, google_contex
         ]
     )
     monkeypatch.setattr(mail, "gmail_request", calls)
-    result = await mail.download_attachment("m1", "a1", "downloads")
+    result = await mail.download_attachment("m1", "0.0", "downloads")
     assert result == {
         "message_id": "m1",
-        "attachment_id": "a1",
+        "attachment_id": "0.0",
         "path": "downloads/report.txt",
         "filename": "report.txt",
         "mime_type": "text/plain",
@@ -137,7 +167,7 @@ async def test_download_attachment_accepts_explicit_filename_for_unsafe_provider
         ]
     )
     monkeypatch.setattr(mail, "gmail_request", calls)
-    result = await mail.download_attachment("m1", "a1", "downloads", "saved.txt")
+    result = await mail.download_attachment("m1", "0.0", "downloads", "saved.txt")
     assert result["filename"] == "saved.txt"
     assert (directory / "saved.txt").read_bytes() == b"hello"
 
@@ -148,7 +178,7 @@ async def test_download_attachment_validates_filename_before_provider(
     calls = AsyncMock()
     monkeypatch.setattr(mail, "gmail_request", calls)
     with pytest.raises(GoogleValidationError):
-        await mail.download_attachment("m1", "a1", str(google_context_installed), "bad/name")
+        await mail.download_attachment("m1", "0.0", str(google_context_installed), "bad/name")
     assert calls.await_count == 0
 
 
@@ -160,7 +190,7 @@ async def test_download_attachment_requires_read_policy(
     monkeypatch.setattr(mail, "gmail_request", calls)
     policy({"google": {"read": {"enabled": False}}})
     with pytest.raises(GoogleAuthorizationError):
-        await mail.download_attachment("m1", "a1", "downloads")
+        await mail.download_attachment("m1", "0.0", "downloads")
     assert calls.await_count == 0
 
 
@@ -169,7 +199,7 @@ async def test_download_attachment_requires_workspace(monkeypatch, google_contex
     calls = AsyncMock()
     monkeypatch.setattr(mail, "gmail_request", calls)
     with pytest.raises(GoogleAttachmentError):
-        await mail.download_attachment("m1", "a1", ".")
+        await mail.download_attachment("m1", "0.0", ".")
     assert calls.await_count == 0
 
 
@@ -191,7 +221,7 @@ async def test_download_attachment_rejects_declared_oversize_before_attachment_r
     calls = AsyncMock(return_value=_attachment_message(size=10 * 1024 * 1024 + 1))
     monkeypatch.setattr(mail, "gmail_request", calls)
     with pytest.raises(GoogleAttachmentError, match="10 MiB"):
-        await mail.download_attachment("m1", "a1", "downloads")
+        await mail.download_attachment("m1", "0.0", "downloads")
     assert calls.await_count == 1
 
 
@@ -209,7 +239,7 @@ async def test_download_attachment_rejects_oversized_attachment_response(
     )
     monkeypatch.setattr(mail, "gmail_request", calls)
     with pytest.raises(GoogleAttachmentError, match="10 MiB"):
-        await mail.download_attachment("m1", "a1", "downloads")
+        await mail.download_attachment("m1", "0.0", "downloads")
     assert not (google_context_installed / "downloads" / "report.txt").exists()
 
 
@@ -220,7 +250,7 @@ async def test_download_attachment_rejects_invalid_data_without_file(
     calls = AsyncMock(side_effect=[_attachment_message(size=2), {"data": "%%%"}])
     monkeypatch.setattr(mail, "gmail_request", calls)
     with pytest.raises(GoogleTransportError):
-        await mail.download_attachment("m1", "a1", "downloads")
+        await mail.download_attachment("m1", "0.0", "downloads")
     assert not (google_context_installed / "downloads" / "report.txt").exists()
 
 
@@ -241,7 +271,7 @@ async def test_download_attachment_rejects_malformed_attachment_envelopes(
         calls = AsyncMock(side_effect=[_attachment_message(), response])
         monkeypatch.setattr(mail, "gmail_request", calls)
         with pytest.raises(GoogleTransportError):
-            await mail.download_attachment("m1", "a1", str(directory))
+            await mail.download_attachment("m1", "0.0", str(directory))
         assert not (directory / "report.txt").exists()
 
 
@@ -262,7 +292,7 @@ async def test_download_attachment_refuses_existing_destination(
     )
     monkeypatch.setattr(mail, "gmail_request", calls)
     with pytest.raises(GoogleAttachmentError, match="already exists"):
-        await mail.download_attachment("m1", "a1", "downloads")
+        await mail.download_attachment("m1", "0.0", "downloads")
     assert destination.read_bytes() == b"original"
 
 
@@ -273,12 +303,12 @@ async def test_download_attachment_rejects_outside_or_symlinked_directory(
     monkeypatch.setattr(mail, "gmail_request", calls)
     outside = google_context_installed.parent
     with pytest.raises(GoogleAttachmentError):
-        await mail.download_attachment("m1", "a1", str(outside))
+        await mail.download_attachment("m1", "0.0", str(outside))
     target = google_context_installed / "downloads"
     target.mkdir()
     (google_context_installed / "link").symlink_to(target, target_is_directory=True)
     with pytest.raises(GoogleAttachmentError):
-        await mail.download_attachment("m1", "a1", "link")
+        await mail.download_attachment("m1", "0.0", "link")
     assert calls.await_count == 0
 
 
@@ -319,7 +349,7 @@ async def test_download_attachment_removes_partial_file_on_write_failure(
 
     monkeypatch.setattr(mail.os, "fdopen", fail_write)
     with pytest.raises(GoogleAttachmentError, match="could not be written"):
-        await mail.download_attachment("m1", "a1", "downloads")
+        await mail.download_attachment("m1", "0.0", "downloads")
     assert not (directory / "report.txt").exists()
 
 

@@ -92,7 +92,7 @@ Fields may be `null` where the provider has no safe value. Discovery never retur
   "label_ids": ["INBOX", "UNREAD"],
   "attachments": [
     {
-      "attachment_id": "provider-attachment-id",
+      "attachment_id": "1",
       "filename": "report.pdf",
       "mime_type": "application/pdf",
       "size": 1234
@@ -101,7 +101,8 @@ Fields may be `null` where the provider has no safe value. Discovery never retur
 }
 ```
 
-`attachments` is capped at 50 entries. Each entry has a provider attachment ID, a safe provider
+`attachments` is capped at 50 entries. Each entry has an `attachment_id` (the MIME part ID, such
+as `1` or `0.2`, which stays the same between reads), a safe provider
 filename or `null`, a MIME type or `null`, and a non-negative byte size or `null`. It never
 contains attachment bytes or raw MIME parts.
 
