@@ -214,8 +214,8 @@ then reads back to find the new link id and confirm its direction. Issue detail 
 ## Risks
 
 - The POST mapping rests on one live run on one site; the read-back check covers a change.
-- The live link on PLAT-2110/PLAT-2109 is real and stays; the user named the relationship.
-- `unlink_issues` is not run live: it would remove the real link the user asked for.
+- After delivery the user asked for a live unlink test of link 58060; they will re-add the
+  link separately.
 
 ## Review
 
@@ -251,8 +251,10 @@ plugins/jira` 202 passed (144 at baseline); `scripts/dev test -q -p no:cacheprov
 tests/test_plugin_layout.py` 61 passed; `scripts/dev ruff check plugins/jira` and
 `ruff format --check plugins/jira` clean. Live on Jira Cloud: PLAT-2110 "is blocked by"
 PLAT-2109 (link 58060) created, read correctly from both issues, and returned with
-`created: false` on a re-run. Not verified: `unlink_issues` against live Jira; the full test
-suite (out of the check set at the user's request).
+`created: false` on a re-run. After delivery, at the user's request, `unlink_issues("58060")`
+ran live: it returned `{"id": "58060", "type": "Blocks", "issues": ["PLAT-2109",
+"PLAT-2110"]}`, and both issues' `links` were then empty. Not verified: the full test suite
+(out of the check set at the user's request).
 
 PR: https://github.com/simon-downes/archie-nexus/pull/52
 CI: none (no checks configured on the repository)
