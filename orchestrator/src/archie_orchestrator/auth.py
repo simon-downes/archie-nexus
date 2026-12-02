@@ -19,6 +19,8 @@ import msgspec
 from archie_shared.config import home_dir
 from archie_shared.credentials.api import (
     CredentialStatus,
+    OAuthClientRequest,
+    OAuthClientResponse,
     OAuthFlowStatus,
     OAuthProviderResponse,
     StaticProviderResponse,
@@ -36,7 +38,11 @@ from archie_shared.credentials.providers import (
 from archie_shared.plugins.config import PluginAuthConfig, is_enabled
 from archie_shared.schemas import NexusConfig
 
-from archie_orchestrator.credential_store import CredentialStore
+from archie_orchestrator.credential_store import (
+    TOKEN_FIELDS,
+    CredentialStore,
+    uses_admin_client,
+)
 from archie_orchestrator.crypto import DecryptError
 from archie_orchestrator.store import db_path
 from archie_orchestrator.users import User
@@ -56,6 +62,12 @@ class CredentialValidationError(AuthError):
 
 class ProviderUnavailableError(AuthError):
     status_code = 502
+
+
+class FlowNotFoundError(AuthError):
+    """Another user's OAuth flow: answered as if it didn't exist (D27)."""
+
+    status_code = 404
 
 
 def _oauth_error(response: httpx.Response, operation: str) -> str:
@@ -232,17 +244,28 @@ class AuthService:
         access = _nested(tokens, provider.token_path)
         if not access:
             raise AuthError("OAuth provider returned no access token")
-        update = {"access_token": access, "client_id": flow.client_id}
+        admin_client = uses_admin_client(provider)
+        # An admin-client provider's row holds only its tokens (D15); a dynamic one keeps
+        # the client it registered.
+        update = {"access_token": access}
+        if not admin_client:
+            update["client_id"] = flow.client_id
         refresh = _nested(tokens, provider.refresh_token_path)
         if refresh:
             update["refresh_token"] = refresh
         expires = _nested(tokens, provider.expires_in_path)
         if expires is not None:
             update["expires_at"] = (datetime.now(UTC) + timedelta(seconds=int(expires))).isoformat()
+
+        def merged(current: dict | None) -> dict:
+            if not admin_client:
+                return {**(current or {}), **update}
+            # A provider may omit the refresh token on a repeat consent: keep the stored one.
+            stored = (current or {}).get("refresh_token")
+            return {**({"refresh_token": stored} if stored else {}), **update}
+
         # Merged into the row of the user who started the flow, re-read now (D20, D27).
-        self.credentials.merge(
-            flow.provider, flow.user_id, lambda current: {**(current or {}), **update}
-        )
+        self.credentials.merge(flow.provider, flow.user_id, merged)
         return self.status_for(flow.provider, flow.user_id)
 
     async def refresh(self, provider_name: str, owner_id: str | None) -> CredentialStatus:
@@ -260,13 +283,20 @@ class AuthService:
         refresh = getattr(credential, "refresh_token", None) if credential else None
         if not refresh:
             raise AuthError(f"Provider '{provider_name}' requires reauthentication")
-        override = provider_override(self.config, provider_name) or PluginAuthConfig()
-        client_id = override.client_id or getattr(credential, "client_id", None)
-        token_endpoint = (
-            override.token_endpoint
-            or getattr(credential, "token_endpoint", None)
-            or provider.token_endpoint
-        )
+        admin_client = uses_admin_client(provider)
+        if admin_client:
+            # The admin-managed client (D15, D16); the row holds only tokens.
+            client_id, client_secret = self._admin_client(provider_name)
+            token_endpoint = provider.token_endpoint
+        else:
+            override = provider_override(self.config, provider_name) or PluginAuthConfig()
+            client_id = override.client_id or getattr(credential, "client_id", None)
+            client_secret = getattr(credential, "client_secret", None)
+            token_endpoint = (
+                override.token_endpoint
+                or getattr(credential, "token_endpoint", None)
+                or provider.token_endpoint
+            )
         if not client_id or not token_endpoint:
             raise AuthError(f"Provider '{provider_name}' requires reauthentication")
         try:
@@ -277,11 +307,7 @@ class AuthService:
                     "grant_type": "refresh_token",
                     "refresh_token": refresh,
                     "client_id": client_id,
-                    **(
-                        {"client_secret": credential.client_secret}
-                        if getattr(credential, "client_secret", None)
-                        else {}
-                    ),
+                    **({"client_secret": client_secret} if client_secret else {}),
                 },
             )
         except httpx.HTTPError as exc:
@@ -313,23 +339,107 @@ class AuthService:
             raise ProviderUnavailableError(
                 "OAuth token refresh returned an invalid response"
             ) from exc
-        # A row deleted during the token call stays deleted.
-        self.credentials.merge(
-            provider_name,
-            owner_id,
-            lambda current: None if current is None else {**current, **fields},
-        )
+
+        # A row deleted during the token call stays deleted; an admin-client provider's
+        # row keeps only its tokens (D15).
+        def merged(current: dict | None) -> dict | None:
+            if current is None:
+                return None
+            if admin_client:
+                current = {key: current[key] for key in TOKEN_FIELDS if key in current}
+            return {**current, **fields}
+
+        self.credentials.merge(provider_name, owner_id, merged)
         return self.status_for(provider_name, owner_id)
 
     async def start_login(
         self, provider_name: str, redirect_uri: str, user: User | None
     ) -> tuple[AuthFlow, str]:
-        """Start an OAuth login for ``user``; discovered endpoints and a dynamic
-        registration are stored in that user's row (D15)."""
+        """Start an OAuth login for ``user``.
+
+        A provider without ``server_url`` (google, slack) uses its admin-managed client
+        (D15, D16) and reads nothing from the user's row; one with ``server_url`` (notion)
+        stores its discovered endpoints and dynamic registration in the user's row.
+
+        Raises:
+            AuthError: Not an OAuth provider, incomplete endpoints, or no client (for an
+                admin-client provider: "an admin must configure the OAuth client for <p>").
+        """
         provider = self.provider(provider_name)
         if not isinstance(provider, OAuthProvider):
             raise AuthError(f"Provider '{provider_name}' is not an OAuth provider")
         owner_id = _owner(user)
+        if uses_admin_client(provider):
+            if not provider.authorization_endpoint or not provider.token_endpoint:
+                raise AuthError(
+                    f"OAuth provider '{provider_name}' has incomplete endpoint configuration"
+                )
+            client_id, client_secret = self._admin_client(provider_name)
+            authorization_endpoint = provider.authorization_endpoint
+            token_endpoint = provider.token_endpoint
+        else:
+            (
+                authorization_endpoint,
+                token_endpoint,
+                client_id,
+                client_secret,
+            ) = await self._dynamic_client(provider_name, provider, redirect_uri, owner_id)
+        verifier, challenge = generate_pkce()
+        flow = self.flows.add(
+            provider_name,
+            verifier,
+            redirect_uri,
+            client_id,
+            token_endpoint,
+            client_secret,
+            user_id=owner_id,
+        )
+        return flow, build_auth_url(
+            authorization_endpoint,
+            client_id,
+            redirect_uri,
+            flow.state,
+            challenge,
+            scopes=provider.scopes,
+            extra_params=provider.extra_params,
+        )
+
+    def _admin_client(self, provider_name: str) -> tuple[str, str | None]:
+        """``(client_id, client_secret)`` of an admin-client provider (D16).
+
+        The ``oauth_clients`` row wins; without one, ``plugins.<id>.auth.client_id`` from
+        config with no secret.
+
+        Raises:
+            AuthError: Neither is configured (400), or the stored secret can't be read.
+        """
+        try:
+            client = self.credentials.oauth_client(provider_name)
+        except DecryptError as exc:
+            raise AuthError(
+                f"The OAuth client for {provider_name} can't be read; "
+                "an admin must configure it again"
+            ) from exc
+        if client is not None:
+            return client.client_id, client.client_secret
+        override = provider_override(self.config, provider_name) or PluginAuthConfig()
+        if override.client_id:
+            return override.client_id, None
+        raise AuthError(f"an admin must configure the OAuth client for {provider_name}")
+
+    async def _dynamic_client(
+        self,
+        provider_name: str,
+        provider: OAuthProvider,
+        redirect_uri: str,
+        owner_id: str | None,
+    ) -> tuple[str, str, str, str | None]:
+        """Endpoints and client of a ``server_url`` provider, from the owner's row,
+        discovery and dynamic registration; what is found is merged into that row.
+
+        Returns:
+            ``(authorization_endpoint, token_endpoint, client_id, client_secret)``.
+        """
         try:
             credential = self.credentials.typed(provider_name, owner_id)
         except (DecryptError, ValueError):
@@ -392,24 +502,11 @@ class AuthService:
             )
         if not client_id:
             raise AuthError(f"OAuth provider '{provider_name}' requires a configured client_id")
-        verifier, challenge = generate_pkce()
-        flow = self.flows.add(
-            provider_name,
-            verifier,
-            redirect_uri,
-            client_id,
-            endpoints["token_endpoint"],
-            client_secret,
-            user_id=owner_id,
-        )
-        return flow, build_auth_url(
+        return (
             endpoints["authorization_endpoint"],
+            endpoints["token_endpoint"],
             client_id,
-            redirect_uri,
-            flow.state,
-            challenge,
-            scopes=provider.scopes,
-            extra_params=provider.extra_params,
+            client_secret,
         )
 
     def _merge_metadata(self, provider_name: str, owner_id: str | None, metadata: dict) -> None:
@@ -418,11 +515,19 @@ class AuthService:
             provider_name, owner_id, lambda current: {**(current or {}), **metadata}
         )
 
-    def flow_status(self, flow_id: str) -> OAuthFlowStatus:
+    def flow_status(self, flow_id: str, user: User | None) -> OAuthFlowStatus:
+        """The status of ``user``'s flow ``flow_id`` (D27).
+
+        Raises:
+            AuthError: No such flow, or it expired (400).
+            FlowNotFoundError: The flow belongs to another user (404).
+        """
         self.flows.purge()
         flow = self.flows.flows.get(flow_id)
         if flow is None:
             raise AuthError("Unknown or expired OAuth flow")
+        if flow.user_id != _owner(user):
+            raise FlowNotFoundError("Unknown or expired OAuth flow")
         return OAuthFlowStatus(
             flow_id,
             flow.provider,
@@ -474,23 +579,33 @@ class AuthService:
                 )
             else:
                 override = provider_override(self.config, name) or PluginAuthConfig()
-                try:
-                    credential = self.credentials.typed(name, owner_id)
-                except (DecryptError, ValueError):
-                    credential = None
-                persisted = (
-                    {
-                        key: getattr(credential, key, None)
-                        for key in (
-                            "authorization_endpoint",
-                            "token_endpoint",
-                            "registration_endpoint",
-                            "client_id",
-                        )
-                    }
-                    if credential
-                    else {}
-                )
+                if uses_admin_client(provider):
+                    # The row holds only tokens; the client is the admin-managed one (D16).
+                    try:
+                        client = self.credentials.oauth_client(name)
+                    except DecryptError:
+                        client = None
+                    persisted = {}
+                    client_id = (client.client_id if client else None) or override.client_id
+                else:
+                    try:
+                        credential = self.credentials.typed(name, owner_id)
+                    except (DecryptError, ValueError):
+                        credential = None
+                    persisted = (
+                        {
+                            key: getattr(credential, key, None)
+                            for key in (
+                                "authorization_endpoint",
+                                "token_endpoint",
+                                "registration_endpoint",
+                                "client_id",
+                            )
+                        }
+                        if credential
+                        else {}
+                    )
+                    client_id = override.client_id or persisted.get("client_id")
                 result.append(
                     OAuthProviderResponse(
                         name=name,
@@ -506,7 +621,7 @@ class AuthService:
                         expires_in_path=provider.expires_in_path,
                         extra_params=provider.extra_params or {},
                         can_refresh_noninteractive=provider.can_refresh_noninteractive,
-                        client_id=override.client_id or persisted.get("client_id"),
+                        client_id=client_id,
                         redirect_uri=redirect_uri,
                     )
                 )
@@ -577,6 +692,65 @@ class AuthService:
         self.provider(name)
         self.credentials.delete(name, _owner(user))
         return self.status(name, user)
+
+    # -- Admin-managed OAuth clients (D15, D16, D27); the caller checks for ADMIN --
+
+    def _client_provider(self, name: str) -> OAuthProvider:
+        """The provider ``name`` if it takes an admin-managed OAuth client.
+
+        Raises:
+            UnknownProviderError: Unknown or disabled provider (404).
+            AuthError: A static provider, or one with ``server_url`` whose client is
+                registered per user (400).
+        """
+        provider = self.provider(name)
+        if not isinstance(provider, OAuthProvider):
+            raise AuthError(f"Provider '{name}' is not an OAuth provider")
+        if not uses_admin_client(provider):
+            raise AuthError(
+                f"OAuth provider '{name}' registers its client per user; "
+                "it has no admin-managed client"
+            )
+        return provider
+
+    def oauth_clients(self) -> list[OAuthClientResponse]:
+        """Every stored OAuth client, without its secret."""
+        return [
+            OAuthClientResponse(item.provider, item.client_id, item.has_secret)
+            for item in self.credentials.oauth_clients()
+        ]
+
+    def put_oauth_client(self, name: str, body: bytes) -> OAuthClientResponse:
+        """Replace ``name``'s OAuth client from a ``{client_id, client_secret?}`` body.
+
+        An omitted, null or empty ``client_secret`` stores a public client.
+
+        Raises:
+            UnknownProviderError: See :meth:`_client_provider`.
+            AuthError: See :meth:`_client_provider`.
+            CredentialValidationError: The body isn't valid.
+        """
+        self._client_provider(name)
+        try:
+            request = msgspec.json.decode(body, type=OAuthClientRequest)
+        except (msgspec.DecodeError, msgspec.ValidationError) as exc:
+            raise CredentialValidationError("Invalid OAuth client fields") from exc
+        client_id = request.client_id.strip()
+        if not client_id:
+            raise CredentialValidationError("Missing required fields: client_id")
+        secret = request.client_secret or None
+        self.credentials.put_oauth_client(name, client_id, secret)
+        return OAuthClientResponse(name, client_id, secret is not None)
+
+    def delete_oauth_client(self, name: str) -> bool:
+        """Delete ``name``'s OAuth client; returns whether there was one.
+
+        Raises:
+            UnknownProviderError: See :meth:`_client_provider`.
+            AuthError: See :meth:`_client_provider`.
+        """
+        self._client_provider(name)
+        return self.credentials.delete_oauth_client(name)
 
 
 def _nested(data: dict, path: str):

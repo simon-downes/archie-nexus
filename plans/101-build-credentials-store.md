@@ -468,7 +468,7 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   suite run by the implementor: 6391 passed; the `rg` finds only `_reset_credentials_key`
   (a name, not store use); `ruff check .` clean.
 
-### [ ] M4 — Admin-managed OAuth clients, token-only user rows
+### [x] M4 — Admin-managed OAuth clients, token-only user rows
 
 - **Approach:** `start_login` and `refresh` take `client_id`/`client_secret` per D15/D16 from
   `oauth_clients` for providers without `server_url`; `complete` and `refresh` write only token
@@ -486,7 +486,9 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider
   tests/test_orchestrator_auth_oauth.py tests/test_orchestrator_auth_discovery.py
   tests/test_credential_refresh.py tests/test_orchestrator_routes.py` passes.
-- **Outcome:**
+- **Outcome:** `oauth_clients` store methods, admin client routes (`GET/PUT/DELETE /api/auth/clients`),
+  admin client used for google/slack login and refresh, token-only user rows, import split, 404
+  for another user's flow. M4 and M5 test files together: 689 passed; ruff clean.
 
 ### [ ] M5 — Session ownership and admin-only insights
 
@@ -539,6 +541,9 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   `credential_store.py`; `PendingKey` records the admin it was shown to, so another admin can't
   confirm it; key creation turns on `secure_delete` and checkpoints the WAL so old plaintext TOTP
   pages don't linger; an undecryptable TOTP secret fails the code check instead of raising.
+- M4: an unknown or expired flow still answers 400 (only another user's flow is 404); client
+  routes answer 404 for unknown/disabled providers and 400 for static or dynamic ones; completion
+  keeps the stored refresh token when the provider returns none.
 
 ## Risks
 

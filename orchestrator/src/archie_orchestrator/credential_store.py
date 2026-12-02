@@ -25,10 +25,16 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple
 
+from archie_shared.credentials.api import provider_override
 from archie_shared.credentials.models import to_credential
-from archie_shared.credentials.providers import PROVIDERS, OAuthProvider, is_system
+from archie_shared.credentials.providers import (
+    PROVIDERS,
+    OAuthProvider,
+    effective_provider,
+    is_system,
+)
 
 from archie_orchestrator import crypto
 from archie_orchestrator.crypto import DecryptError, SecretBox
@@ -453,6 +459,119 @@ class CredentialStore:
             raise NoOwnerError(f"the '{provider}' credential belongs to a user; none was given")
         return place
 
+    # -- OAuth clients (D15) ------------------------------------------------
+
+    def oauth_client(self, provider: str) -> OAuthClient | None:
+        """The admin-managed OAuth client of ``provider``, its secret decrypted.
+
+        Returns:
+            The client, or None when no admin has configured one.
+
+        Raises:
+            CredentialsLocked: No key is loaded.
+            DecryptError: The client secret can't be decrypted.
+        """
+        box = self.box()
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT client_id, secret FROM oauth_clients WHERE provider = ?", (provider,)
+            ).fetchone()
+        if row is None:
+            return None
+        client_id, secret = row
+        client_secret = (
+            None if secret is None else box.decrypt(secret, crypto.oauth_client_aad(provider))
+        )
+        return OAuthClient(provider, client_id, client_secret)
+
+    def oauth_clients(self) -> list[OAuthClientInfo]:
+        """Every configured OAuth client, without decrypting secrets, ordered by provider.
+
+        Raises:
+            CredentialsLocked: No key is loaded.
+        """
+        self.box()
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT provider, client_id, secret IS NOT NULL FROM oauth_clients "
+                "ORDER BY provider"
+            ).fetchall()
+        return [
+            OAuthClientInfo(provider, client_id, bool(has)) for provider, client_id, has in rows
+        ]
+
+    def put_oauth_client(self, provider: str, client_id: str, client_secret: str | None) -> None:
+        """Replace ``provider``'s OAuth client; ``client_secret`` None stores a public client.
+
+        Raises:
+            CredentialsLocked: No key is loaded.
+        """
+        box = self.box()
+        secret = (
+            None
+            if client_secret is None
+            else box.encrypt(client_secret, crypto.oauth_client_aad(provider))
+        )
+        with self._transaction() as conn:
+            _write_client(conn, provider, client_id, secret)
+
+    def delete_oauth_client(self, provider: str) -> bool:
+        """Delete ``provider``'s OAuth client.
+
+        Returns:
+            Whether there was one.
+
+        Raises:
+            CredentialsLocked: No key is loaded (like every credential write, D12).
+        """
+        self.box()
+        with self._transaction() as conn:
+            cursor = conn.execute("DELETE FROM oauth_clients WHERE provider = ?", (provider,))
+            return cursor.rowcount > 0
+
+
+class OAuthClient(NamedTuple):
+    """An admin-managed OAuth app registration (D15), its secret decrypted."""
+
+    provider: str
+    client_id: str
+    client_secret: str | None
+
+
+class OAuthClientInfo(NamedTuple):
+    """An OAuth client as listed to admins: never the secret, only whether there is one."""
+
+    provider: str
+    client_id: str
+    has_secret: bool
+
+
+_CLIENT_UPSERT_SQL: Final = (
+    "INSERT INTO oauth_clients (provider, client_id, secret, updated_at) VALUES (?, ?, ?, ?) "
+    "ON CONFLICT (provider) DO UPDATE SET client_id = excluded.client_id, "
+    "secret = excluded.secret, updated_at = excluded.updated_at"
+)
+
+
+def _write_client(
+    conn: sqlite3.Connection, provider: str, client_id: str, secret: str | None
+) -> None:
+    """Insert or replace one ``oauth_clients`` row; ``secret`` is already encrypted."""
+    conn.execute(_CLIENT_UPSERT_SQL, (provider, client_id, secret, datetime.now(UTC).isoformat()))
+
+
+TOKEN_FIELDS: Final = ("access_token", "refresh_token", "expires_at")
+"""The only fields a user row of an admin-client OAuth provider holds (D15)."""
+
+
+def uses_admin_client(provider: object) -> bool:
+    """Whether an OAuth provider takes its client from ``oauth_clients`` (D15, D16).
+
+    OAuth providers without ``server_url`` (google, slack) share one admin-managed app
+    registration; providers with one (notion) register dynamically per user.
+    """
+    return isinstance(provider, OAuthProvider) and not provider.server_url
+
 
 # ---------------------------------------------------------------------------
 # Importing the legacy credentials.yaml (D19)
@@ -481,15 +600,19 @@ def import_legacy(
     ``bedrock`` and ``openai`` become SYSTEM rows; every other provider, unknown ones
     included (``kind`` ``static``, so no ``expires_at`` or ``has_refresh``), becomes a
     USER row of ``owner_id`` with its fields as they are, so nothing is lost when the
-    file is deleted. Existing rows for those places are replaced. The caller deletes the
-    file after its transaction commits (:func:`remove_legacy_file`).
+    file is deleted. OAuth providers with an admin-managed client (google, slack:
+    :func:`uses_admin_client`) are split: the ``oauth_clients`` row gets the client_id
+    (the config's ``plugins.<id>.auth.client_id``, else the stored one) and the stored
+    ``client_secret``, and the user row keeps only :data:`TOKEN_FIELDS`; with no
+    client_id at all no client row is written. Existing rows for those places are
+    replaced. The caller deletes the file after its transaction commits
+    (:func:`remove_legacy_file`).
 
     Args:
         conn: A connection inside the caller's transaction.
         box: The new key's box.
         owner_id: The importing admin.
-        config: The config, for OAuth client overrides (used once OAuth clients are
-            split out of user rows).
+        config: The config, for ``client_id`` overrides and provider ``server_url``.
 
     Returns:
         How many providers were imported (0 without a file).
@@ -498,7 +621,6 @@ def import_legacy(
         LegacyImportError: The file isn't a YAML mapping of mappings, or holds a value
             that can't be stored; the caller's transaction must roll back.
     """
-    del config
     from archie_shared.credentials.store import load_store, store_path
 
     path = store_path()
@@ -519,9 +641,41 @@ def import_legacy(
             ) from None
         scope = provider_scope(provider)
         place: tuple[Scope, str] = (scope, "" if scope == "SYSTEM" else owner_id)
+        if _import_splits_client(provider, config):
+            normalised = _import_client(conn, box, provider, normalised, config)
         _write_row(conn, box, provider, place, normalised)
     log.info("Imported %d credentials from %s", len(data), path)
     return len(data)
+
+
+def _import_splits_client(provider: str, config: NexusConfig | None) -> bool:
+    """Whether ``provider``'s imported record is split into a client and tokens (D19)."""
+    if provider not in PROVIDERS:
+        return False
+    override = provider_override(config, provider) if config is not None else None
+    return uses_admin_client(effective_provider(provider, override))
+
+
+def _import_client(
+    conn: sqlite3.Connection,
+    box: SecretBox,
+    provider: str,
+    fields: dict[str, Any],
+    config: NexusConfig | None,
+) -> dict[str, Any]:
+    """Write ``provider``'s ``oauth_clients`` row from an imported record; returns the
+    record's token fields, which are all its user row keeps (D15, D19)."""
+    override = provider_override(config, provider) if config is not None else None
+    client_id = (override.client_id if override is not None else None) or fields.get("client_id")
+    client_secret = fields.get("client_secret")
+    if isinstance(client_id, str) and client_id:
+        secret = (
+            box.encrypt(client_secret, crypto.oauth_client_aad(provider))
+            if isinstance(client_secret, str) and client_secret
+            else None
+        )
+        _write_client(conn, provider, client_id, secret)
+    return {key: fields[key] for key in TOKEN_FIELDS if fields.get(key) is not None}
 
 
 def remove_legacy_file() -> str | None:
