@@ -11,7 +11,7 @@ One namespace, `jira`. The model learns the functions from `skills/jira/SKILL.md
 - Read (`policy.read`): `jira.list_projects`, `jira.get_project`, `jira.list_issues`,
   `jira.get_issue`, `jira.search_users`, `jira.list_link_types`.
 - Write (`policy.write`): `jira.create_issue`, `jira.update_issue`, `jira.transition_issue`,
-  `jira.add_comment`, `jira.link_issues`, `jira.attach_file`.
+  `jira.add_comment`, `jira.link_issues`, `jira.unlink_issues`, `jira.attach_file`.
 
 ## Credential
 
@@ -91,6 +91,8 @@ Safety rules enforced in code:
   rejected), POSTs, and reads the issue back. A new link that reads the wrong way round is
   deleted and reported as `JiraResponseError`, in case Jira's behaviour changes to match its
   docs.
+- `unlink_issues` reads the link (`GET /issueLink/{id}`) and needs both issues' projects in
+  the write scope before it sends the DELETE.
 
 No cache and no startup hook.
 

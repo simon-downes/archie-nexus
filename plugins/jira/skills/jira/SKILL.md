@@ -224,6 +224,16 @@ Returns the link as seen from `issue_key`, in the issue-detail `links` shape, pl
 
 If the same link already exists, it is returned with `created: false` and nothing is written. If the opposite link exists (asking for "is blocked by" when `issue_key` already blocks `other_key`), the call is rejected with the existing link's id; remove that link first if it is wrong. After creating, the tool reads `issue_key` back to confirm the direction.
 
+### `jira.unlink_issues(link_id)`
+
+Removes one link. `link_id` is the numeric `id` from an issue's `links` or from `link_issues`. Both linked issues' projects must be in the write scope. Returns:
+
+```json
+{"id": "10500", "type": "Blocks", "issues": ["PLAT-1", "PLAT-2"]}
+```
+
+`issues` is sorted and says nothing about direction. The link disappears from both issues. A transport failure after the request was sent is indeterminate; check the issue's `links` with `get_issue` before repeating.
+
 ### `jira.attach_file(issue_key, path)`
 
 Uploads one file under `/workspace`. Relative paths are workspace-relative; absolute paths must still be under `/workspace`.

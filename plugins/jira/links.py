@@ -15,10 +15,10 @@ from typing import Any
 from archie_agent.exec.plugin import tool
 
 from .client import JiraResponseError, JiraTransportError, jira_client
-from .formatting import link
+from .formatting import link, text
 from .issues import JiraInputError, JiraMutationIndeterminateError
+from .policy import JiraValidationError, require_read, require_write
 from .policy import issue_key as validate_issue_key
-from .policy import require_read, require_write
 
 _MAX_RELATION = 200
 _LINK_ID = re.compile(r"^[1-9][0-9]{0,18}$")
@@ -167,3 +167,35 @@ async def link_issues(issue_key: str, relation: str, other_key: str) -> dict:
                 ) from exc
             raise JiraResponseError("Jira stored the link reversed; it was removed")
     raise JiraMutationIndeterminateError(unverified)
+
+
+@tool(namespace="jira")
+async def unlink_issues(link_id: str) -> dict:
+    """Remove one issue link by the id shown in an issue's ``links``."""
+    if isinstance(link_id, int) and not isinstance(link_id, bool):
+        link_id = str(link_id)
+    if not isinstance(link_id, str) or not _LINK_ID.fullmatch(link_id):
+        raise JiraInputError("link_id must be a numeric Jira issue link id")
+    require_write()
+    async with jira_client() as client:
+        data = await client.request("GET", f"/issueLink/{link_id}")
+        if not isinstance(data, dict) or not isinstance(data.get("type"), dict):
+            raise JiraResponseError("Jira returned a malformed issue link")
+        try:
+            keys = sorted(
+                validate_issue_key((data.get(side) or {}).get("key"))
+                for side in ("inwardIssue", "outwardIssue")
+            )
+        except JiraValidationError as exc:
+            raise JiraResponseError("Jira returned a malformed issue link") from exc
+        for key in keys:
+            require_write(_project(key))
+        try:
+            await client.request("DELETE", f"/issueLink/{link_id}")
+        except JiraTransportError as exc:
+            if exc.transmitted:
+                raise JiraMutationIndeterminateError(
+                    f"Removing link {link_id} may have succeeded; verify with jira.get_issue"
+                ) from exc
+            raise
+    return {"id": link_id, "type": text(data["type"].get("name")), "issues": keys}

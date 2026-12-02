@@ -1,6 +1,6 @@
 # 102 — Jira issue links
 
-Status: building
+Status: reviewing
 Branch: build-it/102-jira-issue-links (base: main @ 77c3f66)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/102-jira-issue-links
 
@@ -187,7 +187,7 @@ then reads back to find the new link id and confirm its direction. Issue detail 
   `created: true`, and PLAT-2109's only link reads `blocks PLAT-2110` (so the reversed link
   was gone). Deviation: D5 reversed.
 
-### [ ] M2 — Remove a link
+### [x] M2 — Remove a link
 
 - **Approach:** `unlink_issues(link_id)` in `links.py`: validate id `^[1-9][0-9]{0,18}$`,
   `require_write()`, `GET /issueLink/{id}`, `require_write` for both issues' projects,
@@ -196,7 +196,9 @@ then reads back to find the new link id and confirm its direction. Issue detail 
 - **Deliverable:** `jira.unlink_issues` removes a link.
 - **Verify:** `scripts/dev test -q -p no:cacheprovider plugins/jira`,
   `scripts/dev ruff check plugins/jira` and `scripts/dev ruff format --check plugins/jira` pass.
-- **Outcome:**
+- **Outcome:** `unlink_issues` in `links.py` (accepts a numeric string or int id), export,
+  SKILL.md and README entries, 16 new tests. `scripts/dev test -q -p no:cacheprovider
+  plugins/jira`: 195 passed; ruff check and format clean. Not run live (Risks).
 
 ## Deviations
 

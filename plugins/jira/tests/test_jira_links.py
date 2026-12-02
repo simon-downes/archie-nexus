@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from archie_plugins.jira.client import (
+    JiraNotFoundError,
     JiraPolicyError,
     JiraResponseError,
     JiraTransportError,
@@ -13,7 +14,7 @@ from archie_plugins.jira.issues import (
     JiraMutationIndeterminateError,
     get_issue,
 )
-from archie_plugins.jira.links import link_issues, list_link_types
+from archie_plugins.jira.links import link_issues, list_link_types, unlink_issues
 from archie_plugins.jira.policy import JiraValidationError, JiraWritePolicyError
 
 WRITE = {"jira": {"write": {"enabled": True, "scope": ["PLAT"]}}}
@@ -310,3 +311,75 @@ async def test_detail_drops_links_outside_the_read_scope_then_caps(policy):
 async def test_detail_without_readable_links_is_empty(issuelinks):
     result = await _run(_client(_issue(issuelinks)), lambda: get_issue("PLAT-1"))
     assert result["links"] == []
+
+
+# --- unlink_issues ----------------------------------------------------------------------------
+
+
+def _link(link_id="58060", inward="PLAT-2110", outward="PLAT-2109"):
+    return {
+        "id": link_id,
+        "type": BLOCKS,
+        "inwardIssue": {"key": inward},
+        "outwardIssue": {"key": outward},
+    }
+
+
+@pytest.mark.parametrize("link_id", ["58060", 58060])
+async def test_unlink_reads_the_link_then_deletes_it(policy, link_id):
+    policy(WRITE)
+    client = _client(_link(), None)
+    result = await _run(client, lambda: unlink_issues(link_id))
+    assert _calls(client) == [("GET", "/issueLink/58060"), ("DELETE", "/issueLink/58060")]
+    assert result == {"id": "58060", "type": "Blocks", "issues": ["PLAT-2109", "PLAT-2110"]}
+
+
+@pytest.mark.parametrize("link_id", ["0", "12/3", "abc", "", True, None, "1" * 20])
+async def test_unlink_rejects_malformed_ids_without_a_request(policy, link_id):
+    policy(WRITE)
+    with patch("archie_plugins.jira.links.jira_client") as factory:
+        with pytest.raises(JiraInputError):
+            await unlink_issues(link_id)
+        factory.assert_not_called()
+
+
+async def test_unlink_needs_writes(policy):
+    policy({})
+    with patch("archie_plugins.jira.links.jira_client") as factory:
+        with pytest.raises(JiraWritePolicyError):
+            await unlink_issues("1")
+        factory.assert_not_called()
+
+
+async def test_unlink_needs_both_projects_in_the_write_scope(policy):
+    policy(WRITE)
+    client = _client(_link(outward="OPS-1"))
+    with pytest.raises(JiraWritePolicyError):
+        await _run(client, lambda: unlink_issues("58060"))
+    assert _calls(client) == [("GET", "/issueLink/58060")]
+
+
+async def test_unlink_of_a_missing_link_does_not_delete(policy):
+    policy(WRITE)
+    client = _client(JiraNotFoundError("Jira resource was not found"))
+    with pytest.raises(JiraNotFoundError):
+        await _run(client, lambda: unlink_issues("58060"))
+    assert _calls(client) == [("GET", "/issueLink/58060")]
+
+
+@pytest.mark.parametrize(
+    "body", [[], {"type": BLOCKS, "inwardIssue": {"key": "PLAT-1"}}, {"id": "1"}]
+)
+async def test_unlink_of_a_malformed_link_does_not_delete(policy, body):
+    policy(WRITE)
+    client = _client(body)
+    with pytest.raises(JiraResponseError):
+        await _run(client, lambda: unlink_issues("58060"))
+    assert _calls(client) == [("GET", "/issueLink/58060")]
+
+
+async def test_unlink_transport_failure_after_sending_is_indeterminate(policy):
+    policy(WRITE)
+    client = _client(_link(), JiraTransportError("x", transmitted=True))
+    with pytest.raises(JiraMutationIndeterminateError, match="link 58060"):
+        await _run(client, lambda: unlink_issues("58060"))

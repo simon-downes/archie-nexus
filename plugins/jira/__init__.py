@@ -9,7 +9,7 @@ from .issues import (
     transition_issue,
     update_issue,
 )
-from .links import link_issues, list_link_types
+from .links import link_issues, list_link_types, unlink_issues
 from .search import list_issues
 from .tools import get_project, list_projects
 
@@ -25,5 +25,6 @@ __all__ = [
     "list_projects",
     "search_users",
     "transition_issue",
+    "unlink_issues",
     "update_issue",
 ]
