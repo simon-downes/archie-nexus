@@ -1,6 +1,6 @@
 # 101 — Encrypted, per-user credential store in archie.db
 
-Status: planning
+Status: building
 Branch: build-it/101-credentials-store (base: main @ 77c3f66)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/101-credentials-store
 
@@ -371,8 +371,8 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 
 - **Approach:** add `cryptography` to `orchestrator/pyproject.toml` and lock. Write `crypto.py`
   and the key-check/reset parts of `credential_store.py`; `_migration_6` (both tables) and the
-  chmod in `store.py` (follow `_migration_5`). `serve` loads and verifies the key per D8 and
-  (follow the TTY check in `cli/src/archie_cli/auth.py:96-121`). `UserStore`
+  chmod in `store.py` (follow `_migration_5`). `serve` loads and verifies the key per D8, using
+  the TTY check pattern in `cli/src/archie_cli/auth.py:96-121`. `UserStore`
   encrypts/decrypts TOTP via `crypto.box()`. New `admin_web.py` with `GET/POST /admin/key` and
   `templates/login/setup_key.html` (follow `login_web._page`); completion runs
   `write_key_check` + `encrypt_totp_secrets` in one `BEGIN IMMEDIATE` transaction. Add
@@ -404,7 +404,9 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   `on_create`). `--reset-key` in `serve` per D13, using `reset_key(db)` after `store.migrate`.
 - **Test seam:** ASGI requests to `/setup*` (`real_auth`, helpers in `tests/test_login_web.py`);
   `archie serve --reset-key` via `CliRunner`.
-- **Edge cases:** wrong pasted key -> 400, same key shown again; missing or expired `key_ref` at
+- **Edge cases:** wrong pasted key -> 400, same key shown again; every `setup.html` and
+  `enrol.html` render in the flow, including the 400 and username-taken re-renders
+  (`login_web.py:213-219`, `268-278`), carries `key_ref`; missing or expired `key_ref` at
   `/setup` or `/setup/enrol` -> 303 `/setup`; abandoned flow -> no `meta` row.
 - **Deliverable:** a fresh install sets the key during setup and never stores plaintext TOTP;
   `--reset-key` recovers from a lost key.
@@ -413,22 +415,34 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   tests/test_credential_db.py` passes.
 - **Outcome:**
 
-### [ ] M3 — Credentials in the database, scoped per user (static providers and sync)
+### [ ] M3 — Credentials in the database, scoped per user
 
-- **Approach:** `CredentialStore` get/put/merge/delete; `CredentialSpec.scope` and provider
-  `scope`; `import_legacy` per D19, called by `/admin/key` (M1) and `create_first_admin` (M2),
-  then the file deletion; `AuthService` takes the store and the caller for status, providers,
-  `replace_static` and `delete`; `api.py` auth handlers pass `access.current_user`, check
-  `require_admin` for system writes and map `CredentialsLocked` to 503; `CredentialStatus.scope`;
-  `agent_api` owner-aware sync (D21); titles per D28; remove the shared YAML write functions and
+- **Approach:** `CredentialStore` get/put/merge/delete/refreshable, plus
+  `typed(provider, owner_id)` returning the struct via `models.to_credential` for callers that
+  used `get_credential`'s typed result (`titles.py`, `kiro_titles.py`, `auth.py`);
+  `CredentialSpec.scope` and provider `scope`; `import_legacy` per D19, called by `/admin/key`
+  (M1) and `create_first_admin` (M2) through `on_create`, then the file deletion; in this
+  milestone google/slack records import whole into the user row (M4 splits out the client).
+  `AuthService(source, credentials)` moves every path onto the store, acting for an owner:
+  `status(name, user)`, `providers(user)`, `replace_static`, `delete`, `start_login(name,
+  redirect_uri, user)` with `AuthFlow.user_id`, `complete` merging into the flow user's row,
+  discovery/registration merges into the caller's row, `refresh(name, owner_id)`;
+  `credential_refresh` iterates `refreshable`. `api.py` auth handlers pass
+  `access.current_user`, check `require_admin` for system writes and map `CredentialsLocked` to
+  503; `web._auth_status_data` passes `access.current_user(request)` (the page itself is M6);
+  `CredentialStatus.scope`; `agent_api` owner-aware sync (D21). Owner lookup for titles and sync:
+  `SessionStore.owner_of`, tracker `_owners` (filled in `create` and `start`) and
+  `tracker.owner_of` (D24), reused by M5; titles per D28; remove the shared YAML write functions and
   `refresh.py`'s `refresh_credential`, and the `__init__.py` exports; D30 warning; the D12
   redirect in `access.py`. Move test seeding to `seed_credential`; test-key fixture in
   `tests/conftest.py`; `make_tracker` owners; `FileSource` per Code structure.
 - **Test seam:** `/api/auth/*` and `/api/agent/sync` over ASGI; `CredentialStore`; `Titler`.
-- **Edge cases:** unknown provider in the file -> imported as USER raw; invalid YAML -> import
+- **Edge cases:** unknown provider in the file -> imported as a USER row with its raw fields,
+  `kind` `static`, `expires_at` NULL, `has_refresh` 0; invalid YAML -> import
   fails, nothing stored, file kept; decrypt failure -> `needs_reauthentication`.
-- **Deliverable:** static credentials are stored encrypted per user or system, sessions get only
-  their owner's, and the import moves an existing `credentials.yaml` into the database.
+- **Deliverable:** every credential is stored encrypted per user or system, OAuth logins and
+  refresh act for their user, sessions get only their owner's, and the import moves an existing
+  `credentials.yaml` into the database.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider
   tests/test_credential_store.py tests/test_orchestrator_credentials.py
   tests/test_agent_sync_api.py tests/test_session_titles.py tests/test_kiro_titles.py
@@ -436,24 +450,28 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   tests/test_plugin_manifest.py tests/test_providers.py tests/test_plugin_credentials.py
   tests/test_credentials_runtime.py tests/test_plugin_enabled.py tests/test_runtime_env_live.py
   tests/test_host_file_guard.py tests/test_openai_api.py tests/test_kiro_credits.py
-  tests/test_orchestrator_config_reload.py tests/test_login_web.py` passes, and `rg` from the
-  Credentials requirement finds no store use.
+  tests/test_orchestrator_config_reload.py tests/test_login_web.py
+  tests/test_orchestrator_auth_oauth.py tests/test_orchestrator_auth_discovery.py
+  tests/test_orchestrator_routes.py tests/test_credential_refresh.py tests/test_kiro_harness.py
+  tests/test_web_auth_status.py` passes, and `rg` from the Credentials requirement finds no store
+  use.
 - **Outcome:**
 
-### [ ] M4 — Per-user OAuth with admin-managed OAuth clients
+### [ ] M4 — Admin-managed OAuth clients, token-only user rows
 
-- **Approach:** `AuthFlow.user_id`; `start_login(name, redirect_uri, user)` takes client data per
-  D15/D16; `complete` merges token fields into the flow user's row (D20); `refresh(name,
-  owner_id)`; `flow_status` checks the user; `credential_refresh` iterates `refreshable`; oauth
-  client routes in `api.py` (admin). Notion's discovery and registration `merge` into the user row.
+- **Approach:** `start_login` and `refresh` take `client_id`/`client_secret` per D15/D16 from
+  `oauth_clients` for providers without `server_url`; `complete` and `refresh` write only token
+  fields to the user row for those providers; `import_legacy` splits google/slack per D19;
+  `flow_status` returns 404 for another user's flow; oauth client routes in `api.py` (admin).
+  Notion keeps its discovery and registration in the user row (already so from M3).
 - **Test seam:** `/api/auth/login|flow|refresh|clients` and `/auth/callback/{p}` over ASGI with an
   `httpx.MockTransport` token endpoint (follow `tests/test_orchestrator_auth_oauth.py`);
   `refresh_expiring_credentials`.
 - **Edge cases:** no client configured -> 400 message (D16); callback for a flow whose user was
   disabled -> tokens still stored for that user (flow already authorised); refresh with no
   refresh token -> skipped.
-- **Deliverable:** each user connects their own Google/Slack/Notion; admins set the OAuth clients;
-  refresh runs per user.
+- **Deliverable:** admins set the OAuth clients once; each user's Google/Slack row holds only their
+  tokens; one user can't see another's login flow.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider
   tests/test_orchestrator_auth_oauth.py tests/test_orchestrator_auth_discovery.py
   tests/test_credential_refresh.py tests/test_orchestrator_routes.py` passes.
@@ -461,8 +479,8 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 
 ### [ ] M5 — Session ownership and admin-only insights
 
-- **Approach:** `SessionStore.owner_of`; tracker `_owners` (filled in `create` and `start`),
-  `owner_of`, `list(owner_id=)`, `subscribe_feed(owner_id=)`; one helper
+- **Approach:** reuse M3's `tracker.owner_of`; add `list(owner_id=)`, `subscribe_feed(owner_id=)`;
+  one helper
   `_owned(request, session_id) -> bool` in `api.py` reused by `proxy.py` and `web.py`. Apply D22
   to these routes:
   - owner-only: `api.session_get`, `api.session_patch`, `api.session_delete`
@@ -500,8 +518,8 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 - **Test seam:** ASGI page requests (`tests/test_web_auth_status.py`).
 - **Deliverable:** users and admins manage credentials in the web client.
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider
-  tests/test_web_auth_status.py tests/test_kiro_harness.py` passes; the Docs `rg` finds only the
-  import and warning; browser check of `/auth` as admin.
+  tests/test_web_auth_status.py tests/test_kiro_harness.py` passes; the Docs `rg` matches only what
+  the Docs AC allows; browser check of `/auth` as admin.
 - **Outcome:**
 
 ## Deviations
@@ -527,6 +545,13 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   marked; migration tests in new `test_credential_db.py`; `on_create` callback supplies config to
   the import; `runtime_environment` lookup required and `__init__` exports listed;
   `_is_secret_field`; `FileSource` spelt out; docs AC file list widened.
+- Plan review pass 2: 1 ❌, 4 ⚠️, 3 ℹ️, all accepted and fixed. ❌ M3 removed store functions that
+  OAuth paths still used: all `AuthService` paths, flow `user_id`, per-owner refresh and
+  `refreshable` moved into M3; M4 now covers only OAuth clients and token-only rows. ⚠️ M3 Verify
+  lists the OAuth, routes, refresh, Kiro harness and auth page tests; `/auth` passes the caller from
+  M3. ⚠️ owner lookup moved to M3. ⚠️ unknown-provider row columns stated. ⚠️ `key_ref` on every
+  setup render. ℹ️ `typed()` conversion named; M1 wording; M6 Verify wording. Stopped after two
+  passes.
 
 ## Outcome
 
