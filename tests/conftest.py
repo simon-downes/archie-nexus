@@ -50,6 +50,20 @@ TEST_ADMIN_ID = "test-admin"
 
 
 @pytest.fixture(autouse=True)
+def _no_credentials_key():
+    """Start and end every test with no credentials key loaded (plan 101 D9).
+
+    ``archie serve`` and ``/admin/key`` load the key into a process-wide holder; clearing
+    it after each test keeps one test's key out of the next.
+    """
+    from archie_orchestrator import crypto
+
+    crypto.set_key(None)
+    yield
+    crypto.set_key(None)
+
+
+@pytest.fixture(autouse=True)
 def _login_bypass(request, monkeypatch, per_test_dirs):
     """Let every request through the orchestrator's access middleware as a test admin.
 

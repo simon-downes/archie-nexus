@@ -2,9 +2,10 @@
 
 :class:`LoginState` holds the access policy (built on first use by
 :func:`archie_orchestrator.access.policy`), the one-time setup token, pending TOTP
-enrolments, device grants (D23, D24, D38) and the last accepted TOTP step per user (D19).
-None of it survives a restart: a restart prints a new setup token and drops pending
-enrolments and device grants.
+enrolments, device grants (D23, D24, D38), the last accepted TOTP step per user (D19) and
+generated credentials keys waiting to be confirmed (plan 101). None of it survives a
+restart: a restart prints a new setup token and drops pending enrolments, device grants
+and keys.
 
 It is created lazily by :func:`login_state` rather than in the lifespan, so tests that
 drive the app without its lifespan still work.
@@ -33,6 +34,8 @@ if TYPE_CHECKING:
     from archie_orchestrator.access import AccessPolicy
 
 ENROLMENT_TTL = timedelta(minutes=10)
+KEY_TTL = timedelta(minutes=10)
+"""How long a generated credentials key can be confirmed (plan 101)."""
 
 DEVICE_TTL = timedelta(seconds=600)
 """How long a device grant can be approved and polled (D23)."""
@@ -134,6 +137,21 @@ class PendingEnrolment:
 
 
 @dataclass
+class PendingKey:
+    """A generated credentials key shown to the user and waiting to be pasted back (plan 101).
+
+    Attributes:
+        key: The key bytes.
+        expires_at: When the key can no longer be confirmed (10 minutes after it is shown).
+        user_id: The admin it was shown to; only they can confirm it.
+    """
+
+    key: bytes
+    expires_at: datetime
+    user_id: str = ""
+
+
+@dataclass
 class LoginState:
     """In-memory login state for one orchestrator process.
 
@@ -145,6 +163,7 @@ class LoginState:
         setup_token: The current setup token, or None before one is generated and
             after setup completes.
         device_grants: Device flow grants keyed by the SHA-256 of their device code.
+        pending_keys: Generated credentials keys waiting to be confirmed, by reference.
     """
 
     db: Path | None = None
@@ -154,6 +173,7 @@ class LoginState:
     enrolments: dict[str, PendingEnrolment] = field(default_factory=dict)
     device_grants: dict[str, DeviceGrant] = field(default_factory=dict)
     last_steps: dict[str, int] = field(default_factory=dict)
+    pending_keys: dict[str, PendingKey] = field(default_factory=dict)
 
     @property
     def users(self) -> UserStore:
@@ -221,6 +241,33 @@ class LoginState:
     def _purge(self) -> None:
         now = self.now()
         self.enrolments = {k: v for k, v in self.enrolments.items() if v.expires_at > now}
+
+    # -- pending credentials keys (plan 101) ---------------------------------
+
+    def add_pending_key(self, key: bytes, user_id: str = "") -> str:
+        """Hold a generated key for 10 minutes and return its reference."""
+        self._purge_pending_keys()
+        key_ref = secrets.token_urlsafe(32)
+        self.pending_keys[key_ref] = PendingKey(
+            key=key, expires_at=self.now() + KEY_TTL, user_id=user_id
+        )
+        return key_ref
+
+    def pending_key(self, key_ref: str, user_id: str = "") -> PendingKey | None:
+        """The unexpired pending key with this reference shown to ``user_id``, or None."""
+        self._purge_pending_keys()
+        pending = self.pending_keys.get(key_ref)
+        if pending is None or not hmac.compare_digest(pending.user_id, user_id):
+            return None
+        return pending
+
+    def drop_pending_key(self, key_ref: str) -> None:
+        """Forget a pending key; a missing one is fine."""
+        self.pending_keys.pop(key_ref, None)
+
+    def _purge_pending_keys(self) -> None:
+        now = self.now()
+        self.pending_keys = {k: v for k, v in self.pending_keys.items() if v.expires_at > now}
 
     # -- device grants (D23, D24, D38) ---------------------------------------
 

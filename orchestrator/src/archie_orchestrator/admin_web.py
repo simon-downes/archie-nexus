@@ -1,0 +1,148 @@
+"""Admin pages (plan 101): setting up the credentials key on an existing install (D11).
+
+  GET  /admin/key — generate a key and show it once, with a form to paste it back
+  POST /admin/key — check the pasted key; on a match, write the key check value and
+                    encrypt every plaintext TOTP secret in one transaction, then load
+                    the key
+
+Both need an ``ADMIN`` (members get 403). Once a key exists both answer 409. The key is
+never put in a URL; pages send ``Cache-Control: no-store`` (``login_web._page``). The
+form POST needs an ``Origin``, like every cookie-authenticated write (``access``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+from contextlib import closing
+from pathlib import Path
+
+from starlette.requests import Request
+from starlette.responses import Response
+from starlette.routing import Route
+
+from archie_orchestrator import access, crypto
+from archie_orchestrator.credential_store import (
+    KeyExistsError,
+    encrypt_totp_secrets,
+    key_state,
+    write_key_check,
+)
+from archie_orchestrator.login_state import LoginState, login_state
+from archie_orchestrator.login_web import _bad_form, _form, _page
+from archie_orchestrator.store import connect
+
+KEY_ACTION = "/admin/key"
+KEY_MISMATCH = "That isn't the key shown above. Paste the key exactly as shown."
+KEY_EXPIRED = "That key expired before it was confirmed. Here is a new one."
+
+
+def create_key(db: Path, key: bytes) -> int:
+    """Set up ``key`` on an existing install in one ``BEGIN IMMEDIATE`` transaction.
+
+    Writes the key check value and encrypts every plaintext TOTP secret. Freed bytes are
+    overwritten (``secure_delete``) and the WAL is checkpointed and truncated afterwards
+    (best effort: a busy reader can delay it), so the old plaintext doesn't linger in the
+    files.
+
+    Returns:
+        How many TOTP secrets were encrypted.
+
+    Raises:
+        KeyExistsError: If a key has already been set up (nothing is changed).
+    """
+    box = crypto.SecretBox(key)
+    with closing(connect(db)) as conn:
+        conn.isolation_level = None  # explicit transaction below
+        conn.execute("PRAGMA secure_delete = ON")
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            write_key_check(conn, box)
+            count = encrypt_totp_secrets(conn, box)
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        conn.execute("COMMIT")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    return count
+
+
+def _db(state: LoginState) -> Path:
+    return state.users.db
+
+
+def _exists(request: Request) -> Response:
+    return _page(request, "setup_key.html", {"exists": True}, status_code=409)
+
+
+def _key_page(
+    request: Request,
+    state: LoginState,
+    user_id: str,
+    *,
+    key_ref: str | None = None,
+    error: str | None = None,
+    status_code: int = 200,
+) -> Response:
+    """Show the pending key ``key_ref``, or a newly generated one."""
+    pending = state.pending_key(key_ref, user_id) if key_ref else None
+    if pending is None:
+        key_ref = state.add_pending_key(crypto.parse_key(crypto.generate_key()), user_id)
+        pending = state.pending_keys[key_ref]
+    context = {
+        "action": KEY_ACTION,
+        "key": crypto.format_key(pending.key),
+        "key_ref": key_ref,
+        "error": error,
+    }
+    return _page(request, "setup_key.html", context, status_code=status_code)
+
+
+async def key_page(request: Request) -> Response:
+    """GET /admin/key — generate a key and show it with the confirmation form."""
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    state = login_state(request.app)
+    if await asyncio.to_thread(key_state, _db(state)) == "present":
+        return _exists(request)
+    return _key_page(request, state, access.current_user(request).user_id)
+
+
+async def key_post(request: Request) -> Response:
+    """POST /admin/key — check the pasted key, then set it up and load it."""
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    form = await _form(request)
+    if form is None:
+        return _bad_form()
+    state = login_state(request.app)
+    db = _db(state)
+    if await asyncio.to_thread(key_state, db) == "present":
+        return _exists(request)
+    user_id = access.current_user(request).user_id
+    key_ref = form.get("key_ref", "")
+    pending = state.pending_key(key_ref, user_id) if key_ref else None
+    if pending is None:
+        return _key_page(request, state, user_id, error=KEY_EXPIRED, status_code=400)
+    try:
+        pasted = crypto.parse_key(form.get("key", ""))
+    except crypto.KeyFormatError:
+        pasted = b""
+    if not hmac.compare_digest(pasted, pending.key):
+        return _key_page(
+            request, state, user_id, key_ref=key_ref, error=KEY_MISMATCH, status_code=400
+        )
+    try:
+        await asyncio.to_thread(create_key, db, pending.key)
+    except KeyExistsError:
+        state.drop_pending_key(key_ref)
+        return _exists(request)
+    crypto.set_key(pending.key)
+    state.drop_pending_key(key_ref)
+    return _page(request, "setup_key.html", {"done": True})
+
+
+routes = [
+    Route(KEY_ACTION, key_page, methods=["GET"]),
+    Route(KEY_ACTION, key_post, methods=["POST"]),
+]

@@ -18,6 +18,7 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET|POST /login, POST /login/enrol    — login and TOTP enrolment (login_web)
   POST /logout                          — log out (login_web)
   GET|POST /device[?code=]              — approve or deny a device login (login_web)
+  GET|POST /admin/key                   — set up the credentials key; admins (admin_web)
 """
 
 import html
@@ -28,7 +29,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from archie_orchestrator import brain_web, insights_web, login_web
+from archie_orchestrator import admin_web, brain_web, insights_web, login_web
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.web import (
     auth_status_page,
@@ -116,4 +117,5 @@ routes = [
     Route("/auth", auth_status_page, methods=["GET"]),
     Route("/auth/callback/{provider}", auth_callback, methods=["GET"]),
     *login_web.routes,
+    *admin_web.routes,
 ]

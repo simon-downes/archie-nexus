@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pyotp
 import pytest
 from archie_orchestrator import app as app_module
+from archie_orchestrator import crypto
 from archie_orchestrator.app import CallbackAccessFilter, app, lifespan
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.login_state import LoginState, login_state
@@ -557,6 +558,66 @@ async def test_a_user_without_a_secret_still_needs_the_password(admin):
     _rows_write("UPDATE users SET totp_secret = NULL")
     response = await _login(password="wrong password!!", code="")
     assert response.status_code == 400 and LOGIN_FAILED in response.text
+
+
+# ---------------------------------------------------------------------------
+# TOTP secrets and the credentials key (plan 101)
+# ---------------------------------------------------------------------------
+
+KEY = bytes(range(32))
+
+
+async def _enrol_by_login() -> str:
+    """Enrol alice (whose secret is NULL) through /login and return the new secret."""
+    enrol = await _login(code="")
+    secret = _secret(enrol.text)
+    done = await _post(
+        "/login/enrol", {"enrolment": _field(enrol.text, "enrolment"), "code": _code(secret)}
+    )
+    assert done.status_code == 303
+    return secret
+
+
+async def test_without_a_key_enrolment_stores_plaintext_and_login_works(admin):
+    _rows_write("UPDATE users SET totp_secret = NULL")
+    secret = await _enrol_by_login()
+    assert _rows("SELECT totp_secret FROM users") == [(secret,)]
+
+    app.state.login_state.clock.advance(seconds=30)
+    when = NOW + timedelta(seconds=30)
+    assert (await _login(code=_code(secret, when))).status_code == 303
+
+
+async def test_with_a_key_enrolment_stores_ciphertext_and_login_works(admin):
+    crypto.set_key(KEY)
+    _rows_write("UPDATE users SET totp_secret = NULL")
+    secret = await _enrol_by_login()
+
+    [(stored,)] = _rows("SELECT totp_secret FROM users")
+    assert stored.startswith(f"v1.{crypto.key_id(KEY)}.") and secret not in stored
+    app.state.login_state.clock.advance(seconds=30)
+    when = NOW + timedelta(seconds=30)
+    assert (await _login(code=_code(secret, when))).status_code == 303
+
+
+async def test_a_plaintext_secret_still_logs_in_after_a_key_is_loaded(admin):
+    assert _rows("SELECT totp_secret FROM users") == [(SECRET,)]
+    crypto.set_key(KEY)
+    assert (await _login()).status_code == 303
+
+
+async def test_an_undecryptable_secret_fails_login_closed(admin, users):
+    crypto.set_key(KEY)
+    _rows_write("UPDATE users SET totp_secret = NULL")
+    users.set_totp_secret(admin.user_id, SECRET)
+    token = _token_for(users, admin.user_id)
+    crypto.set_key(None)  # the key isn't loaded: the stored value can't be read
+
+    response = await _login()
+    assert response.status_code == 400 and LOGIN_FAILED in response.text
+    # A login token doesn't use the secret, so it keeps working.
+    page = await _get("/api/sessions", headers={"Authorization": f"Bearer {token}"})
+    assert page.status_code == 200
 
 
 async def test_an_expired_login_enrolment_returns_to_login(admin):

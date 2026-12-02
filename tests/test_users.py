@@ -9,7 +9,9 @@ from datetime import UTC, datetime, timedelta
 
 import pyotp
 import pytest
+from archie_orchestrator import crypto
 from archie_orchestrator import store as store_module
+from archie_orchestrator.crypto import SecretBox, totp_aad
 from archie_orchestrator.store import SessionStore, db_path, migrate
 from archie_orchestrator.users import (
     SetupClosedError,
@@ -65,7 +67,7 @@ def _query(db, sql, params=()):
 
 def test_migration_5_on_a_fresh_database_creates_the_tables(tmp_path):
     db = db_path(tmp_path)
-    assert migrate(db) == 5
+    assert migrate(db) == 6
     users = [(r[1], r[2], r[3], r[5]) for r in _query(db, "PRAGMA table_info(users)")]
     assert users == [
         ("user_id", "TEXT", 0, 1),
@@ -98,7 +100,7 @@ def test_migration_5_upgrades_a_version_4_database(tmp_path, monkeypatch):
     SessionStore(db).save(record(SID))
     monkeypatch.undo()
 
-    assert migrate(db) == 5
+    assert migrate(db) == 6
 
     assert _query(db, "SELECT owner_id FROM sessions") == [(None,)]
     assert SessionStore(db).get(SID) == record(SID)
@@ -232,6 +234,78 @@ def test_set_totp_secret(db, users):
     assert users.get("u1").totp_secret is None
     users.set_totp_secret("u1", SECRET)
     assert users.get("u1").totp_secret == SECRET
+
+
+# ---------------------------------------------------------------------------
+# TOTP secrets and the credentials key (plan 101)
+# ---------------------------------------------------------------------------
+
+KEY = bytes(range(32))
+
+
+def _stored_secret(db, user_id):
+    return _query(db, "SELECT totp_secret FROM users WHERE user_id = ?", (user_id,))[0][0]
+
+
+def test_without_a_key_set_totp_secret_stores_plaintext(db, users):
+    _insert_user(db, "u1", "alice", secret=None)
+    users.set_totp_secret("u1", SECRET)
+    assert _stored_secret(db, "u1") == SECRET
+
+
+def test_with_a_key_create_first_admin_stores_ciphertext(db):
+    crypto.set_key(KEY)
+    users = UserStore(db)
+    admin = users.create_first_admin("alice", "hash", SECRET, now=NOW)
+
+    stored = _stored_secret(db, admin.user_id)
+    assert stored.startswith(f"v1.{crypto.key_id(KEY)}.") and SECRET not in stored
+    assert SecretBox(KEY).decrypt(stored, totp_aad(admin.user_id)) == SECRET
+    assert admin.totp_secret == SECRET
+    assert users.get(admin.user_id).totp_secret == SECRET
+    assert users.get_by_username("alice").totp_secret == SECRET
+
+
+def test_with_a_key_set_totp_secret_stores_ciphertext(db):
+    crypto.set_key(KEY)
+    users = UserStore(db)
+    _insert_user(db, "u1", "alice", secret=None)
+    users.set_totp_secret("u1", SECRET)
+
+    stored = _stored_secret(db, "u1")
+    assert stored.startswith("v1.") and SECRET not in stored
+    assert users.get("u1").totp_secret == SECRET
+    token = users.create_session("u1", None, 30, now=NOW)
+    assert users.user_for_token(token, now=NOW)[0].totp_secret == SECRET
+
+
+def test_a_plaintext_secret_is_read_unchanged_with_a_key(db, users):
+    _insert_user(db, "u1", "alice")  # plaintext, from before the key existed
+    crypto.set_key(KEY)
+    assert users.get("u1").totp_secret == SECRET
+    assert totp_step(users.get("u1").totp_secret, pyotp.TOTP(SECRET).at(NOW), NOW) is not None
+
+
+def test_box_source_is_injectable(db):
+    users = UserStore(db, box_source=lambda: SecretBox(KEY))
+    _insert_user(db, "u1", "alice", secret=None)
+    users.set_totp_secret("u1", SECRET)
+    assert _stored_secret(db, "u1").startswith("v1.")
+    assert crypto.box() is None  # the holder wasn't touched
+
+
+@pytest.mark.parametrize("loaded", [None, bytes(range(1, 33))])
+def test_an_unreadable_secret_fails_totp_but_not_token_lookup(db, loaded):
+    _insert_user(db, "u1", "alice", secret=None)
+    UserStore(db, box_source=lambda: SecretBox(KEY)).set_totp_secret("u1", SECRET)
+    crypto.set_key(loaded)  # no key, or another key
+    users = UserStore(db)
+
+    user = users.get("u1")
+    assert user.totp_secret is not None and user.totp_secret.startswith("v1.")
+    assert totp_step(user.totp_secret, pyotp.TOTP(SECRET).at(NOW), NOW) is None
+    token = users.create_session("u1", None, 30, now=NOW)
+    assert users.user_for_token(token, now=NOW) is not None
 
 
 def test_session_round_trip_stores_only_the_hash(db, users):

@@ -367,7 +367,7 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 
 ## Milestones
 
-### [ ] M1 — Key lifecycle on an existing install, with encrypted TOTP secrets
+### [x] M1 — Key lifecycle on an existing install, with encrypted TOTP secrets
 
 - **Approach:** add `cryptography` to `orchestrator/pyproject.toml` and lock. Write `crypto.py`
   and the key-check/reset parts of `credential_store.py`; `_migration_6` (both tables) and the
@@ -391,7 +391,10 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 - **Verify:** `env -u ARCHIE_BACKEND scripts/dev test -q -p no:cacheprovider tests/test_crypto.py
   tests/test_credential_db.py tests/test_admin_key.py tests/test_users.py
   tests/test_login_web.py tests/test_access.py tests/test_orchestrator_cli.py` passes (the M1 ACs).
-- **Outcome:**
+- **Outcome:** `crypto.py`, key-check functions in `credential_store.py`, migration 6 with
+  0600, `serve` key loading (`_load_credentials_key` in `cli.py`), encrypted TOTP in `UserStore`,
+  `/admin/key` in new `admin_web.py`, `require_admin`. Verify files plus `test_session_store.py`:
+  326 passed; `ruff check .` clean.
 
 ### [ ] M2 — Key step in fresh-install setup, and `--reset-key`
 
@@ -523,6 +526,11 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
 - **Outcome:**
 
 ## Deviations
+
+- M1: the key-creation transaction (`create_key`) lives in `admin_web.py`, not
+  `credential_store.py`; `PendingKey` records the admin it was shown to, so another admin can't
+  confirm it; key creation turns on `secure_delete` and checkpoints the WAL so old plaintext TOTP
+  pages don't linger; an undecryptable TOTP secret fails the code check instead of raising.
 
 ## Risks
 
