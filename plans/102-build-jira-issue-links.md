@@ -1,6 +1,6 @@
 # 102 — Jira issue links
 
-Status: planning
+Status: building
 Branch: build-it/102-jira-issue-links (base: main @ 77c3f66)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/102-jira-issue-links
 
@@ -17,7 +17,7 @@ unambiguous direction, and see an issue's links in its detail.
 - Plugin: `plugins/jira/` (`issues.py` holds issue reads and mutations, `policy.py` the
   read/write gates, `formatting.py` the provider-to-model shapes, `skills/jira/SKILL.md` the
   model-facing contract, `README.md` the maintainer doc). Tests mock `jira_client()` with an
-  `AsyncMock` whose `request.side_effect` lists responses (`tests/test_jira_users.py`).
+  `AsyncMock` whose `request.side_effect` lists responses (`plugins/jira/tests/test_jira_users.py`).
 - Jira Cloud REST v3: `GET /issueLinkType` lists types (`id`, `name`, `inward`, `outward`);
   `POST /issueLink` with `type`, `inwardIssue`, `outwardIssue` returns 201 with no body and
   reports a duplicate as created; `GET /issue/{key}` returns `fields.issuelinks`, each entry
@@ -59,13 +59,15 @@ unambiguous direction, and see an issue's links in its detail.
 | D8 | Write scope for links | Both issues' projects must be in the write scope (link and unlink) | only `issue_key`'s project | A link shows on, and adds history to, both issues; this keeps every write gated by the project it touches | self |
 | D9 | Links in issue detail | `links` list, links whose other issue is outside the read scope are dropped, at most 100 | show all; omit from detail | `list_projects` already hides out-of-scope projects; the agent needs links visible to verify and to find `unlink_issues` ids | self |
 | D10 | Where code lives | New `plugins/jira/links.py` for the three tools; `formatting.link()` for the entry shape | add to `issues.py` | `issues.py` is already 435 lines; attachments set the one-module-per-feature precedent | self |
-| D11 | `unlink_issues` result | `{"id", "type", "issues": [key, key]}` | a direction phrase | `GET /issueLink/{id}` direction wording is as unsettled as POST, and removal doesn't need it | self |
+| D11 | `unlink_issues` result | `{"id", "type": <type name>, "issues": [the two keys, sorted]}` | a direction phrase | `GET /issueLink/{id}` direction wording is as unsettled as POST, and removal doesn't need it | self |
+| D12 | The opposite link already exists on a non-symmetric type (asked "A is blocked by B", Jira has "A blocks B") | Raise `JiraInputError` naming the existing link id and `jira.unlink_issues`; no POST | create the contradictory link | Two-way blocking is almost always a mistake, and the model gets the id to remove the old link if it really is reversed | self |
+| D13 | When `links` lands in issue detail | In M1, with link creation | a later milestone | The indeterminate errors say "verify with jira.get_issue", which only works once detail shows links | self |
 
 ## Requirements
 
 - MUST add `jira.list_link_types()` (read-gated, not project-scoped) returning `[{"id", "name", "outward", "inward"}]` from `GET /issueLinkType`.
   - AC: a mocked response maps to that shape; malformed data raises `JiraResponseError`; reads disabled raises `JiraPolicyError` with no request.
-- MUST add `jira.link_issues(issue_key, relation, other_key)` that creates the link "issue_key <relation> other_key" and returns the link as seen from `issue_key` plus `created`.
+- MUST add `jira.link_issues(issue_key, relation, other_key)` that creates the link "issue_key <relation> other_key" and returns the `formatting.link()` shape (`id`, `type`, `relation`, `key`, `summary`, `status`) as seen from `issue_key`, plus `created`.
   - AC: `relation="is blocked by"` on Blocks (`inward: is blocked by`, `outward: blocks`) sends `{"type": {"id": ...}, "outwardIssue": {"key": other}, "inwardIssue": {"key": issue}}`; `"blocks"` and `"Blocks"` send the swap.
   - AC: matching is case-insensitive and exact; no match raises `JiraInputError` naming `jira.list_link_types`; a relation matching more than one type raises `JiraInputError` before any POST.
   - AC: the same key on both sides, a malformed key, or a relation that is empty or over 200 characters raises before any request.
@@ -73,16 +75,18 @@ unambiguous direction, and see an issue's links in its detail.
   - AC: write disabled, or either project out of scope, raises `JiraWritePolicyError` with no request.
 - MUST return an identical existing link with `created: false` and send no POST.
   - AC: a pre-read showing the link in the requested direction makes no POST call.
+- MUST reject a request whose opposite link already exists on a non-symmetric type (D12).
+  - AC: a pre-read showing "issue_key blocks other_key" for a requested "is blocked by" raises `JiraInputError` naming the link id, with no POST.
 - MUST verify the new link by reading `issue_key` back; reversed means delete it and raise; not found or failed read-back means `JiraMutationIndeterminateError`.
   - AC: a read-back with the new link reversed sends `DELETE /issueLink/{id}` and raises `JiraResponseError` saying it was removed; a failing DELETE raises `JiraMutationIndeterminateError` naming the link id; a missing link or a failing read-back raises `JiraMutationIndeterminateError`; a transmitted transport error on POST raises `JiraMutationIndeterminateError`.
 - MUST create PLAT-2110 "is blocked by" PLAT-2109 live with the new code, and Jira MUST show it that way.
-  - AC: the live run returns `created: true` (or `false` if it already exists) with `relation: "is blocked by"`, `key: "PLAT-2109"`, and the reverse view from PLAT-2109 reads "blocks PLAT-2110".
-- MUST add `links` to every issue detail: `[{"id", "type", "relation", "key", "summary", "status"}]`, `relation` read from the detail issue's side, dropping links whose other issue's project is outside the read scope, at most 100.
+  - AC: the live run returns `created: true` (or `false` if it already exists) with `relation: "is blocked by"`, `key: "PLAT-2109"`, and PLAT-2109's detail lists `relation: "blocks"`, `key: "PLAT-2110"`.
+- MUST add `links` to every issue detail: `[{"id", "type", "relation", "key", "summary", "status"}]`, `relation` read from the detail issue's side, dropping links whose other issue's project is outside the read scope, then keeping the first 100 in Jira's order.
   - AC: an `outwardIssue` entry reads `type.outward`, an `inwardIssue` entry reads `type.inward`; an out-of-scope other issue is dropped; a missing or malformed `issuelinks` gives `[]`.
 - MUST add `jira.unlink_issues(link_id)` that reads the link, requires both issues' projects in the write scope, deletes it and returns `{"id", "type", "issues"}`.
-  - AC: a non-numeric id raises `JiraInputError` with no request; an out-of-scope issue raises `JiraWritePolicyError` with no DELETE; a transmitted transport error on DELETE raises `JiraMutationIndeterminateError`.
+  - AC: success sends `GET /issueLink/{id}` then `DELETE /issueLink/{id}` and returns `{"id": id, "type": "Blocks", "issues": [sorted keys]}`; a GET 404 surfaces `JiraNotFoundError` with no DELETE; a non-numeric id raises `JiraInputError` with no request; an out-of-scope issue raises `JiraWritePolicyError` with no DELETE; a transmitted transport error on DELETE raises `JiraMutationIndeterminateError`.
 - MUST document the three tools and the `links` field in `skills/jira/SKILL.md` (and its description) and `README.md`.
-  - AC: `tests/test_jira_skill.py` asserts the skill names `jira.link_issues`, `jira.unlink_issues`, `jira.list_link_types` and the `links` field.
+  - AC: `plugins/jira/tests/test_jira_skill.py` asserts the skill names `jira.link_issues`, `jira.unlink_issues`, `jira.list_link_types` and the `links` field.
 
 Out of scope: remote/web links, linking at `create_issue` time, comments on links, creating link types, epic/parent links (already `parent`).
 
@@ -91,16 +95,16 @@ Out of scope: remote/web links, linking at `create_issue` time, comments on link
 ### Overview
 
 A new `links.py` resolves the relation against `GET /issueLinkType`, gates both projects with
-`require_write`, pre-reads `issue_key`'s links to spot an identical link, POSTs, then reads
-back to find the new link id and confirm its direction. Issue detail gains a `links` list
-built by `formatting.link()`.
+`require_write`, pre-reads `issue_key`'s links to spot an identical or opposite link, POSTs,
+then reads back to find the new link id and confirm its direction. Issue detail gains a
+`links` list built by `formatting.link()`.
 
 ### Code structure
 
 - `plugins/jira/links.py` (new): `list_link_types`, `link_issues`, `unlink_issues`, and
-  private helpers `_link_types(client)`, `_resolve(types, relation)` returning `(type, direction)`
-  with direction `"outward" | "inward"`, `_issue_links(client, key)` reading
-  `GET /issue/{key}?fields=issuelinks`. Follow `issues.py` for validation, error classes
+  private helpers for the type list, relation resolution (returning the type and a direction,
+  `"outward"` or `"inward"`) and reading one issue's raw `issuelinks`
+  (`GET /issue/{key}?fields=issuelinks`). Follow `issues.py` for validation, error classes
   (`JiraInputError`, `JiraMutationIndeterminateError` imported from `issues.py`) and the
   transmitted-transport pattern in `add_comment`.
 - `plugins/jira/formatting.py`: `link(entry) -> dict | None` returning the link as seen from
@@ -108,69 +112,82 @@ built by `formatting.link()`.
 - `plugins/jira/issues.py`: `_detail()` adds `links`, filtered by the read scope from
   `policy.policies()`.
 - `plugins/jira/__init__.py`: export the three tools.
-- `plugins/jira/tests/test_jira_links.py` (new); `tests/test_jira_skill.py` extended.
+- `plugins/jira/tests/test_jira_links.py` (new); `plugins/jira/tests/test_jira_skill.py` extended.
+- `plugins/jira/README.md`: function lists (read: `list_link_types`; write: `link_issues`,
+  `unlink_issues`), and "Safety rules enforced in code": `list_link_types` read-gated, not
+  project-scoped; link and unlink need both projects in the write scope; detail drops links
+  to issues outside the read scope; the reversed-link safety net.
+- `plugins/jira/skills/jira/SKILL.md`: description, Issue detail schema, the three
+  functions, and in "Errors and retry policy" that a reversed link is removed and raises
+  `JiraResponseError`, which must not be retried automatically.
 
 ### Data flow: `link_issues`
 
-1. Validate keys (distinct), relation (1-200 chars); `require_write` for both projects.
-2. `GET /issueLinkType`, resolve relation → `(type, direction)`. Symmetric types
-   (`inward` equals `outward`, case-insensitive) always use `outward` and match either end on read.
-3. `GET /issue/{issue_key}?fields=issuelinks`; if an entry of that type id reads in the
-   requested direction to `other_key`, return it with `created: false`.
-4. `POST /issueLink` (`outwardIssue` = the from issue per D5). Transmitted transport error →
+1. Validate keys (distinct) and relation (1-200 chars); `require_write` for both projects.
+2. `GET /issueLinkType`, resolve relation to (type, direction). Symmetric types (`inward`
+   equals `outward`, case-insensitive) always use `outward` and match either end on read, so
+   the reversed branch in step 5 never fires for them.
+3. `GET /issue/{issue_key}?fields=issuelinks`. An entry of that type id reading in the
+   requested direction to `other_key` is returned with `created: false`. One reading the
+   opposite way (non-symmetric type) raises `JiraInputError` (D12).
+4. `POST /issueLink` (`outwardIssue` = the from issue per D5). Transmitted transport error
+   means indeterminate.
+5. Read back; new entries are that type, other key `other_key`, id not seen in step 3. One in
+   the requested direction is returned with `created: true`. Only reversed: `DELETE` it and
+   raise `JiraResponseError("Jira stored the link reversed; it was removed")`. Otherwise
    indeterminate.
-5. Read back; new entries = that type, other key `other_key`, id not in step 3. One in the
-   requested direction → return it with `created: true`. Only reversed → `DELETE` it, raise
-   `JiraResponseError("Jira stored the link reversed; it was removed")`. Otherwise → indeterminate.
 
 ### Error handling
 
 | Failure | Response |
 |---|---|
-| POST 400/404 | client's typed error surfaces (no link created) |
+| `GET /issueLinkType` or the step-3 pre-read fails or is malformed | the client's typed error or `JiraResponseError` surfaces; nothing was sent |
+| POST 400/404 | the client's typed error surfaces (no link created) |
 | POST transport, transmitted | `JiraMutationIndeterminateError` ("verify with jira.get_issue") |
 | Read-back fails or link not found | `JiraMutationIndeterminateError` |
 | Reversed and DELETE fails | `JiraMutationIndeterminateError` naming the link id |
-| DELETE transport, transmitted (unlink) | `JiraMutationIndeterminateError` |
+| unlink: `GET /issueLink/{id}` fails | typed error surfaces (404 is `JiraNotFoundError`); no DELETE |
+| unlink: DELETE 4xx | typed error surfaces |
+| unlink: DELETE transport, transmitted | `JiraMutationIndeterminateError` |
 
 ## Milestones
 
-### [ ] M1 — Create a link with a verified direction
+### [ ] M1 — Create a link with a verified direction, and show links in detail
 
-- **Approach:** `formatting.link()`, `links.py` with `list_link_types` and `link_issues`,
-  exports, SKILL.md and README entries for both. Tests mock `archie_plugins.jira.links.jira_client`
-  with the `_client(*responses)` pattern from `tests/test_jira_users.py`. Then the live run: a
-  throwaway script outside the worktree installs the worktree's `plugins/` as
-  `archie_plugins`, builds a Jira context with the session's `CredentialSource("jira")` and a
-  write policy scoped to `PLAT`, and calls `link_issues("PLAT-2110", "is blocked by", "PLAT-2109")`,
-  then reads PLAT-2109's links. ⚠️ If D5 is wrong, the safety net deletes the link; swap the
-  mapping, log a deviation and rerun.
-- **Test seam:** `link_issues` / `list_link_types` called directly with a mocked client.
-- **Edge cases:** symmetric type → either end matches; name equal to another type's phrase →
-  ambiguous; malformed type list → `JiraResponseError`.
-- **Deliverable:** PLAT-2110 shows "is blocked by PLAT-2109" in Jira.
-- **Verify:** `scripts/dev test -q -p no:cacheprovider plugins/jira` passes; the live script
-  prints `relation: is blocked by` for PLAT-2110 and `blocks PLAT-2110` from PLAT-2109.
+- **Approach:** `formatting.link()`; `_detail()` in `issues.py` adds `links`, filtered by
+  `policies()[0]["scope"]` on the other key's project, then the first 100; `links.py` with
+  `list_link_types` and `link_issues`; exports; SKILL.md and README per Code structure. Tests
+  mock `archie_plugins.jira.links.jira_client` with the `_client(*responses)` pattern from
+  `plugins/jira/tests/test_jira_users.py`.
+  Live run: a throwaway script in `/tmp`, run with the worktree's environment
+  (`scripts/dev run python /tmp/<script>.py`). It calls
+  `archie_agent.exec.plugin_loader.install_package(<worktree>/plugins)` (as the repo-root
+  `conftest.py` does), builds a context with `archie_agent.exec.plugin.build_context(...)`
+  using `CredentialSource("jira")` (the session's agent socket) and a policy snapshot with
+  write enabled and scoped to `PLAT`, installs it with `install_context`, calls
+  `link_issues("PLAT-2110", "is blocked by", "PLAT-2109")`, then `get_issue("PLAT-2109")`.
+  ⚠️ If D5 is wrong, the safety net deletes the link; swap the mapping, log a deviation
+  and rerun. If the socket credential source can't be used from a script, record the live
+  check as not verified rather than reading credentials another way.
+- **Test seam:** `link_issues`, `list_link_types` and `get_issue` called directly with a
+  mocked client.
+- **Edge cases:** symmetric type: either end matches; name equal to another type's phrase:
+  ambiguous; malformed type list: `JiraResponseError`; opposite link exists: D12.
+- **Deliverable:** PLAT-2110 shows "is blocked by PLAT-2109" in Jira, and `get_issue` shows it.
+- **Verify:** `scripts/dev test -q -p no:cacheprovider plugins/jira`,
+  `scripts/dev ruff check plugins/jira` and `scripts/dev ruff format --check plugins/jira`
+  pass; the live script shows PLAT-2110 `relation: is blocked by`, `key: PLAT-2109`, and
+  PLAT-2109's links include `relation: blocks`, `key: PLAT-2110`.
 - **Outcome:**
 
-### [ ] M2 — Show links in issue detail
-
-- **Approach:** `_detail()` in `issues.py` adds `links` via `formatting.link()`, filtered by
-  `policies()[0]["scope"]` on the other key's project, capped at 100. Update the SKILL.md
-  Issue detail schema.
-- **Test seam:** `get_issue` with a mocked client.
-- **Deliverable:** `jira.get_issue` returns `links`.
-- **Verify:** `scripts/dev test -q -p no:cacheprovider plugins/jira` passes.
-- **Outcome:**
-
-### [ ] M3 — Remove a link
+### [ ] M2 — Remove a link
 
 - **Approach:** `unlink_issues(link_id)` in `links.py`: validate id `^[1-9][0-9]{0,18}$`,
   `require_write()`, `GET /issueLink/{id}`, `require_write` for both issues' projects,
   `DELETE /issueLink/{id}`. SKILL.md and README entries.
 - **Test seam:** `unlink_issues` with a mocked client.
 - **Deliverable:** `jira.unlink_issues` removes a link.
-- **Verify:** `scripts/dev test -q -p no:cacheprovider plugins/jira` passes;
+- **Verify:** `scripts/dev test -q -p no:cacheprovider plugins/jira`,
   `scripts/dev ruff check plugins/jira` and `scripts/dev ruff format --check plugins/jira` pass.
 - **Outcome:**
 
@@ -180,8 +197,15 @@ built by `formatting.link()`.
 
 - D5 may be wrong; M1's live run settles it before M2.
 - The live link on PLAT-2110/PLAT-2109 is real and stays; the user named the relationship.
+- `unlink_issues` is not run live: it would remove the real link the user asked for.
 
 ## Review
+
+- Plan review: 1 pass, no ❌. Fixed: ruff added to every Verify; unlink success, 404 and
+  DELETE-error ACs; `link_issues` return shape named; D11 type and order fixed; D12 (opposite
+  link) added; links cap order defined; test paths corrected; live-run mechanism named;
+  pre-write failures named in Error handling; symmetric-type note; links in detail moved into
+  M1 (D13) so "verify with jira.get_issue" works; README and SKILL sections named.
 
 ## Outcome
 
