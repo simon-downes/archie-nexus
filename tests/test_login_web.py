@@ -28,7 +28,15 @@ from httpx import ASGITransport, AsyncClient
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from tests.credential_fakes import TEST_KEY
 from tests.session_fakes import SID, FakeRuntime, record, serve, use_runtime
+
+
+@pytest.fixture(autouse=True)
+def _no_credentials_key():
+    """These tests start from the no-key state of a fresh install (plan 101)."""
+    crypto.set_key(None)
+
 
 pytestmark = pytest.mark.real_auth
 
@@ -375,6 +383,60 @@ async def test_setup_creates_the_admin_owns_sessions_and_logs_in(tracker):
     # A later login with the TOTP code works through the encrypted secret.
     app.state.login_state.clock.advance(seconds=30)
     assert (await _login(code=_code(secret, NOW + timedelta(seconds=30)))).status_code == 303
+
+
+LEGACY = """\
+openai:
+  api_key: sk-legacy-openai
+github:
+  personal_token: gh-legacy-personal
+  work_token: gh-legacy-work
+"""
+
+
+async def test_setup_imports_credentials_yaml_for_the_new_admin_and_deletes_it(tracker):
+    """Plan 101 D10, D19: the import joins the setup transaction."""
+    from archie_orchestrator.credential_store import CredentialStore
+
+    path = home_dir() / "credentials.yaml"
+    path.write_text(LEGACY)
+    path.chmod(0o600)
+    token = _setup_token()
+    page = await _show_key(token)
+    key = crypto.parse_key(_shown_key(page.text))
+    key_ref = _field(page.text, "key_ref")
+    await _paste_key(token, key_ref, _shown_key(page.text))
+    enrol = await _start_setup(token, key_ref=key_ref)
+
+    done = await _finish_setup(enrol)
+
+    assert done.status_code == 303
+    [(user_id,)] = _rows("SELECT user_id FROM users")
+    assert _rows("SELECT scope, owner_id, provider FROM credentials ORDER BY provider") == [
+        ("USER", user_id, "github"),
+        ("SYSTEM", "", "openai"),
+    ]
+    store = CredentialStore(db_path(home_dir()), box_source=lambda: crypto.SecretBox(key))
+    assert store.get("github", user_id)["work_token"] == "gh-legacy-work"
+    assert store.get("openai", None) == {"api_key": "sk-legacy-openai"}
+    assert not path.exists()
+
+
+async def test_an_unimportable_file_fails_setup_and_stores_nothing(tracker):
+    path = home_dir() / "credentials.yaml"
+    path.write_text("github: [not, a, mapping\n")
+    enrol = await _start_setup(_setup_token())
+
+    failed = await _finish_setup(enrol)
+
+    assert failed.status_code == 500 and "credentials.yaml" in failed.text
+    assert _rows("SELECT COUNT(*) FROM users") == [(0,)]
+    assert _meta_rows() == [] and _rows("SELECT COUNT(*) FROM credentials") == [(0,)]
+    assert path.exists() and crypto.box() is None
+    # Fixed, the same enrolment completes.
+    path.write_text(LEGACY)
+    done = await _finish_setup(failed)
+    assert done.status_code == 303 and not path.exists()
 
 
 async def test_get_setup_shows_a_generated_key_once_per_page(tracker):
@@ -881,6 +943,7 @@ async def test_an_oversized_form_is_refused(admin):
 
 
 async def test_a_valid_cookie_opens_pages_and_the_api(admin, users):
+    crypto.set_key(TEST_KEY)  # without a key an admin's pages go to /admin/key
     token = _token_for(users, admin.user_id)
     cookie = {"Cookie": f"{COOKIE}={token}"}
     assert (await _get("/", headers=cookie)).status_code == 200

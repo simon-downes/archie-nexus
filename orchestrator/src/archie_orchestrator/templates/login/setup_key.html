@@ -9,6 +9,9 @@
 <p><a href="/">Back to sessions</a></p>
 {% elif done %}
 <p>The credentials key is set up, and stored secrets are now encrypted with it.</p>
+{% if imported %}<p>The credentials from <code>credentials.yaml</code> were imported
+{%- if not removal_error %}, and the file was deleted{% endif %}.</p>{% endif %}
+{% if removal_error %}<p class="err" role="alert">{{ removal_error }}</p>{% endif %}
 <p>Each time you start <code>archie serve</code>, supply the key with the
 <code>ARCHIE_CREDENTIALS_KEY</code> environment variable or at the prompt. Without it Archie
 won't start, and a lost key can only be replaced by deleting every stored secret.</p>

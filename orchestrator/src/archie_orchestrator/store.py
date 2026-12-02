@@ -512,13 +512,34 @@ class SessionStore:
                     (owner_id, record.session_id),
                 )
 
-    def session_for_token_hash(self, agent_token_hash: str) -> str | None:
-        """The ID of the session whose agent token has this hash, or None."""
+    def session_for_token_hash(self, agent_token_hash: str) -> tuple[str, str | None] | None:
+        """``(session_id, owner_id)`` of the session whose agent token has this hash, or None.
+
+        ``owner_id`` is None for a session no user owns (plan 101 D21).
+        """
         with self._conn() as conn:
             row = conn.execute(
-                "SELECT session_id FROM sessions WHERE agent_token_hash = ?", (agent_token_hash,)
+                "SELECT session_id, owner_id FROM sessions WHERE agent_token_hash = ?",
+                (agent_token_hash,),
             ).fetchone()
-        return row["session_id"] if row is not None else None
+        return (row["session_id"], row["owner_id"]) if row is not None else None
+
+    def owner_of(self, session_id: str) -> str | None:
+        """The ID of the user who owns the session; None when unowned or there is no row."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT owner_id FROM sessions WHERE session_id = ?", (session_id,)
+            ).fetchone()
+        return row["owner_id"] if row is not None else None
+
+    def owners(self) -> dict[str, str]:
+        """The owner of every owned session that hasn't ended, by session ID (plan 101 D24)."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT session_id, owner_id FROM sessions "
+                f"WHERE owner_id IS NOT NULL AND status NOT IN {_ENDED_SQL}"
+            ).fetchall()
+        return {row["session_id"]: row["owner_id"] for row in rows}
 
     def save(self, record: SessionDescriptor) -> None:
         """Write a whole record, inserting it if it has no row yet."""

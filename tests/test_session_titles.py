@@ -26,6 +26,8 @@ from archie_shared.models import (
 )
 from archie_shared.schemas import GlobalConfig, NexusConfig, OrchestratorConfig
 
+from tests.credential_fakes import seed_credential
+
 SID = "proj-01kx77jkz8"
 LUNA = "bedrock-openai-gpt-5-6-luna"
 
@@ -201,7 +203,7 @@ TITLED = TitleInput("proj", "Workspaces API", "add a workspace api")
 def _fake_complete(monkeypatch, reply: str = "Workspaces API", **usage):
     calls = []
 
-    def complete(model, region, system, user):
+    def complete(model, region, system, user, credentials):
         calls.append((model, region, system, user))
         return Completion(text=reply, **({"input_tokens": 1000, "output_tokens": 10} | usage))
 
@@ -337,17 +339,13 @@ class _FakeClient:
         _FakeClient.instances.append(self)
 
 
-BEDROCK_KEYS = SimpleNamespace(
-    aws_access_key_id="AKIA", aws_secret_access_key="secret", aws_session_token="tok"
-)
+BEDROCK_KEYS = {"aws_access_key_id": "AKIA", "aws_secret_access_key": "secret"}
 
 
 @pytest.fixture
-def bedrock_keys(monkeypatch):
-    monkeypatch.setattr(
-        "archie_shared.credentials.get_credential",
-        lambda name: BEDROCK_KEYS if name == "bedrock" else None,
-    )
+def bedrock_keys():
+    """The system ``bedrock`` credential (plan 101 D28)."""
+    seed_credential("bedrock", {**BEDROCK_KEYS, "aws_session_token": "tok"}, None)
 
 
 @pytest.fixture
@@ -421,7 +419,6 @@ def test_bedrock_models_never_use_the_default_aws_chain(monkeypatch, model):
 
     monkeypatch.setattr(openai, "BedrockOpenAI", no_client)
     monkeypatch.setattr(boto3, "client", no_client)
-    monkeypatch.setattr("archie_shared.credentials.get_credential", lambda name: None)
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIA-AMBIENT")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "ambient")
 
@@ -451,10 +448,7 @@ def test_openai_uses_the_stored_key(fake_bedrock_openai, monkeypatch):
     import openai
 
     monkeypatch.setattr(openai, "OpenAI", _FakeClient)
-    monkeypatch.setattr(
-        "archie_shared.credentials.get_credential",
-        lambda name: SimpleNamespace(api_key="sk-test") if name == "openai" else None,
-    )
+    seed_credential("openai", {"api_key": "sk-test"}, None)
     monkeypatch.setenv("OPENAI_BASE_URL", "http://elsewhere.invalid/v1")
     model = "openai-gpt-6-luna"
     assert model in load_models()
@@ -474,8 +468,23 @@ def test_openai_uses_the_stored_key(fake_bedrock_openai, monkeypatch):
 
 
 @pytest.mark.title_calls
+def test_bedrock_titles_use_the_system_row_whoever_owns_the_session(fake_bedrock_openai):
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, owner_id="someone-else")
+    assert result.title == "Workspaces API"
+
+
+@pytest.mark.title_calls
+def test_without_a_credentials_key_titles_fail_as_no_key(fake_bedrock_openai):
+    from archie_orchestrator import crypto
+
+    crypto.set_key(None)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    assert result.error == "CredentialsLocked: credentials key not set up"
+    assert fake_bedrock_openai.instances == []
+
+
+@pytest.mark.title_calls
 def test_openai_without_a_key_is_a_logged_error(monkeypatch):
-    monkeypatch.setattr("archie_shared.credentials.get_credential", lambda name: None)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     result = Titler(lambda: _config(model="openai-gpt-6-luna")).generate(SID, UNTITLED)
@@ -507,12 +516,7 @@ def test_bedrock_converse_sends_one_request(monkeypatch):
 
     fake = _FakeBedrockRuntime()
     monkeypatch.setattr(boto3, "client", fake.client)
-    monkeypatch.setattr(
-        "archie_shared.credentials.get_credential",
-        lambda name: SimpleNamespace(
-            aws_access_key_id="AKIA", aws_secret_access_key="secret", aws_session_token=None
-        ),
-    )
+    seed_credential("bedrock", BEDROCK_KEYS, None)
     model = "bedrock-claude-haiku-4-5"
 
     result = Titler(lambda: _config(model=model, region="eu-west-2")).generate(SID, UNTITLED)

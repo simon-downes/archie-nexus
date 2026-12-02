@@ -17,11 +17,11 @@ from archie_shared.agent_sync import SyncItem, SyncResponse, token_hash, version
 from archie_shared.config import ConfigError, home_dir
 from archie_shared.credentials.models import OAuthCredential
 from archie_shared.credentials.runtime import runtime_environment
-from archie_shared.credentials.store import replace_credential
 from archie_shared.plugins.config import PluginConfig
 from archie_shared.schemas import NexusConfig
 from starlette.testclient import TestClient
 
+from tests.credential_fakes import seed_credential
 from tests.session_fakes import record, serve
 
 TOKEN = "agent-token-for-tests"
@@ -230,7 +230,7 @@ class CountingSource:
         if self.fail_after is not None and len(self.requests) >= self.fail_after:
             raise HostConfigError("orchestrator down")
         self.requests.append(request)
-        return answer_sync(request, load_config=NexusConfig, load_store=lambda: self.store)
+        return answer_sync(request, load_config=NexusConfig, lookup=self.store.get)
 
     def asked_for(self, name):
         return [r for r in self.requests if name in r.credentials]
@@ -382,7 +382,7 @@ def test_refresh_syncs_the_named_credential(monkeypatch):
 
 
 def test_runtime_environment_reads_through_the_lookup():
-    replace_credential("scalr", {"token": "from-the-file"})
+    seed_credential("scalr", {"token": "from-the-store"})
     source = CountingSource({"scalr": {"token": "from-the-orchestrator"}})
     host = _started(source)
     config = NexusConfig(

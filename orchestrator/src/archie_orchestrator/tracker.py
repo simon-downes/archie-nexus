@@ -125,7 +125,9 @@ class SessionTitler(Protocol):
 
     def enabled(self) -> bool: ...
 
-    def generate(self, session_id: str, title_input: TitleInput) -> TitleResult: ...
+    def generate(
+        self, session_id: str, title_input: TitleInput, *, owner_id: str | None
+    ) -> TitleResult: ...
 
 
 def locate_session(
@@ -361,6 +363,8 @@ class SessionTracker:
         self.clock = clock
         # Every record that hasn't ended, plus ended ones whose terminal write is pending.
         self._records: dict[str, SessionDescriptor] = {}
+        # Session owners known without a store read (plan 101 D24); see ``owner_of``.
+        self._owners: dict[str, str] = {}
         self._ports: dict[str, int] = {}
         self._runners: dict[str, asyncio.Task] = {}
         self._background: set[asyncio.Task] = set()
@@ -409,6 +413,7 @@ class SessionTracker:
         await asyncio.to_thread(self.store.migrate)
         for record in await asyncio.to_thread(self.store.list, False):
             self._records[record.session_id] = record
+        self._owners.update(await asyncio.to_thread(self.store.owners))
         self._unreconciled = set(self._records)
         if not await self._reconcile() or self._portless:
             self._run_in_background(self._retry_reconcile())
@@ -687,9 +692,27 @@ class SessionTracker:
             owner_id=owner_id,
         )
         self._records[session_id] = record
+        if owner_id is not None:
+            self._owners[session_id] = owner_id
         self._publish(record)
         self._spawn(session_id, self._start(prepared))
         return record
+
+    async def owner_of(self, session_id: str) -> str | None:
+        """The ID of the user who owns the session, or None (plan 101 D24).
+
+        Known owners come from memory; others are read from the store. An unowned session
+        isn't remembered, since the first admin's setup gives unowned sessions an owner.
+
+        Raises:
+            sqlite3.Error: The store can't be read.
+        """
+        owner = self._owners.get(session_id)
+        if owner is None:
+            owner = await asyncio.to_thread(self.store.owner_of, session_id)
+            if owner is not None:
+                self._owners[session_id] = owner
+        return owner
 
     async def _start(self, prepared: PreparedStart) -> None:
         session_id = prepared.session_id
@@ -1001,8 +1024,12 @@ class SessionTracker:
             return
         if title_input is None:
             return
+        # Kiro titles use the owner's key (plan 101 D28).
+        owner_id = await self.owner_of(session_id)
         async with self._title_slots:
-            result = await asyncio.to_thread(titler.generate, session_id, title_input)
+            result = await asyncio.to_thread(
+                titler.generate, session_id, title_input, owner_id=owner_id
+            )
         if result.title is None:
             if not result.keep and current is None:
                 self._title_failed_at[session_id] = self.clock()

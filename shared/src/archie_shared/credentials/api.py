@@ -45,6 +45,8 @@ class CredentialStatus(msgspec.Struct, forbid_unknown_fields=True):
     state: str
     expires_at: str | None = None
     error: str | None = None
+    scope: str = "user"
+    """``system`` or ``user`` (plan 101 D14, D27)."""
 
 
 class OAuthFlowStatus(msgspec.Struct, forbid_unknown_fields=True):

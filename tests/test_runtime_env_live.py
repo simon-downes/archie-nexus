@@ -8,7 +8,8 @@ from archie_agent.exec.tool import run_exec
 from archie_agent.exec.tools import _runtime_env
 from archie_agent.exec.tools._subprocess import run_shell
 from archie_shared.config import home_dir
-from archie_shared.credentials.store import replace_credential
+
+from tests.credential_fakes import TEST_ADMIN_ID, credential_store, seed_credential
 
 SCALR = "plugins:\n  scalr:\n    settings: {hostname: %s, account: acct}\n"
 
@@ -30,12 +31,12 @@ def _write_config(text: str) -> None:
 
 async def test_shell_sees_login_and_settings_changes_without_restart():
     _write_config(SCALR % "one.example")
-    replace_credential("scalr", {"token": "first"})
+    seed_credential("scalr", {"token": "first"})
     result = await run_shell('printf "%s %s" "$SCALR_TOKEN" "$SCALR_HOSTNAME"')
     assert result.stdout == "first one.example"
 
     _write_config(SCALR % "two.example")
-    replace_credential("scalr", {"token": "second"})
+    seed_credential("scalr", {"token": "second"})
     host_config.current().sync()  # what the periodic sync does (plan 090)
     result = await run_shell('printf "%s %s" "$SCALR_TOKEN" "$SCALR_HOSTNAME"')
     assert result.stdout == "second two.example"
@@ -75,7 +76,7 @@ async def test_broken_config_runs_command_with_warning():
 
 async def test_broken_config_keeps_last_good_values():
     _write_config(SCALR % "one.example")
-    replace_credential("scalr", {"token": "kept"})
+    seed_credential("scalr", {"token": "kept"})
     await run_shell("true")
     _write_config("plugins: [unclosed\n")
     host_config.current().sync()
@@ -109,8 +110,14 @@ def test_an_unexpected_error_is_named_by_type_only(monkeypatch):
 
 
 async def test_store_error_warning_does_not_quote_the_store():
-    (home_dir() / "credentials.yaml").write_text("scalr: {token: s3cret\n")
-    (home_dir() / "credentials.yaml").chmod(0o600)
+    from archie_orchestrator.credential_store import CredentialStore
+    from archie_orchestrator.crypto import SecretBox
+
+    _write_config(SCALR % "one.example")
+    other = SecretBox(bytes(range(1, 33)))  # a row the orchestrator's key can't decrypt
+    CredentialStore(credential_store().db, box_source=lambda: other).put(
+        "scalr", TEST_ADMIN_ID, {"token": "s3cret"}
+    )
     result = await run_shell("true")
     assert "[archie warning:" in result.stderr
     assert "s3cret" not in result.stderr
@@ -118,7 +125,7 @@ async def test_store_error_warning_does_not_quote_the_store():
 
 async def test_exec_runner_sees_current_credentials(tmp_path):
     _write_config(SCALR % "one.example")
-    replace_credential("scalr", {"token": "exec-token"})
+    seed_credential("scalr", {"token": "exec-token"})
     source = "import os\nasync def main():\n    return os.environ.get('SCALR_TOKEN')\n"
     envelope = await run_exec(source, run_root=tmp_path, python=_python())
     assert envelope.ok, envelope.error
@@ -134,7 +141,7 @@ def _python() -> str:
 async def test_shells_inside_exec_inherit_the_runners_environment(tmp_path):
     """The runner has no host config of its own; its shells reuse what the agent passed."""
     _write_config(SCALR % "one.example")
-    replace_credential("scalr", {"token": "inherited"})
+    seed_credential("scalr", {"token": "inherited"})
     source = (
         "async def main():\n    out = await shell('printf %s \"$SCALR_TOKEN\"')\n    return out\n"
     )
@@ -145,19 +152,23 @@ async def test_shells_inside_exec_inherit_the_runners_environment(tmp_path):
 
 
 class _FlakyOrchestrator:
-    """Answers from the temp home files, except while ``down``."""
+    """Answers from the temp home, except while ``down``."""
 
     def __init__(self):
         self.down = False
 
     def sync(self, request):
         from archie_orchestrator.agent_api import answer_sync
-        from archie_shared.credentials.store import load_store
         from archie_shared.schemas import load_nexus_config
 
         if self.down and request.credentials:
             raise host_config.HostConfigError("orchestrator down")
-        return answer_sync(request, load_config=load_nexus_config, load_store=load_store)
+        store = credential_store()
+        return answer_sync(
+            request,
+            load_config=load_nexus_config,
+            lookup=lambda provider: store.get(provider, TEST_ADMIN_ID),
+        )
 
 
 def _flaky_host(monkeypatch) -> _FlakyOrchestrator:
@@ -172,7 +183,7 @@ def test_a_failed_first_compute_is_retried(monkeypatch):
     now = [1000.0]
     monkeypatch.setattr(_runtime_env, "_clock", lambda: now[0])
     _write_config(SCALR % "one.example")
-    replace_credential("scalr", {"token": "after-recovery"})
+    seed_credential("scalr", {"token": "after-recovery"})
     source = _flaky_host(monkeypatch)
     source.down = True
     env, warning = _runtime_env.runtime_env()

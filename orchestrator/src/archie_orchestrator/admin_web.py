@@ -1,9 +1,9 @@
 """Admin pages (plan 101): setting up the credentials key on an existing install (D11).
 
   GET  /admin/key — generate a key and show it once, with a form to paste it back
-  POST /admin/key — check the pasted key; on a match, write the key check value and
-                    encrypt every plaintext TOTP secret in one transaction, then load
-                    the key
+  POST /admin/key — check the pasted key; on a match, write the key check value,
+                    encrypt every plaintext TOTP secret and import ``credentials.yaml``
+                    in one transaction, then delete the file and load the key
 
 Both need an ``ADMIN`` (members get 403). Once a key exists both answer 409. The key is
 never put in a URL; pages send ``Cache-Control: no-store`` (``login_web._page``). The
@@ -16,38 +16,51 @@ import asyncio
 import hmac
 from contextlib import closing
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
 from archie_orchestrator import access, crypto
+from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import (
     KeyExistsError,
+    LegacyImportError,
     encrypt_totp_secrets,
+    import_legacy,
     key_state,
+    legacy_file,
+    remove_legacy_file,
     write_key_check,
 )
 from archie_orchestrator.login_state import LoginState, login_state
 from archie_orchestrator.login_web import KEY_EXPIRED, KEY_MISMATCH, _bad_form, _form, _page
 from archie_orchestrator.store import connect
 
+if TYPE_CHECKING:
+    from archie_shared.schemas import NexusConfig
+
 KEY_ACTION = "/admin/key"
 
 
-def create_key(db: Path, key: bytes) -> int:
+def create_key(
+    db: Path, key: bytes, *, owner_id: str | None = None, config: NexusConfig | None = None
+) -> int:
     """Set up ``key`` on an existing install in one ``BEGIN IMMEDIATE`` transaction.
 
-    Writes the key check value and encrypts every plaintext TOTP secret. Freed bytes are
-    overwritten (``secure_delete``) and the WAL is checkpointed and truncated afterwards
-    (best effort: a busy reader can delay it), so the old plaintext doesn't linger in the
-    files.
+    Writes the key check value, encrypts every plaintext TOTP secret and, given the
+    importing admin's ``owner_id``, imports ``credentials.yaml`` (D11, D19; the caller
+    deletes the file afterwards). Freed bytes are overwritten (``secure_delete``) and the
+    WAL is checkpointed and truncated afterwards (best effort: a busy reader can delay
+    it), so the old plaintext doesn't linger in the files.
 
     Returns:
         How many TOTP secrets were encrypted.
 
     Raises:
         KeyExistsError: If a key has already been set up (nothing is changed).
+        LegacyImportError: If ``credentials.yaml`` can't be imported (nothing is changed).
     """
     box = crypto.SecretBox(key)
     with closing(connect(db)) as conn:
@@ -57,6 +70,8 @@ def create_key(db: Path, key: bytes) -> int:
         try:
             write_key_check(conn, box)
             count = encrypt_totp_secrets(conn, box)
+            if owner_id is not None:
+                import_legacy(conn, box, owner_id, config)
         except BaseException:
             conn.execute("ROLLBACK")
             raise
@@ -130,14 +145,22 @@ async def key_post(request: Request) -> Response:
         return _key_page(
             request, state, user_id, key_ref=key_ref, error=KEY_MISMATCH, status_code=400
         )
+    had_file = await asyncio.to_thread(legacy_file) is not None
     try:
-        await asyncio.to_thread(create_key, db, pending.key)
+        await asyncio.to_thread(
+            create_key, db, pending.key, owner_id=user_id, config=config_source.latest()
+        )
     except KeyExistsError:
         state.drop_pending_key(key_ref)
         return _exists(request)
+    except LegacyImportError as exc:
+        # Nothing was stored; the file is kept. The same key can be confirmed again.
+        return _key_page(request, state, user_id, key_ref=key_ref, error=str(exc), status_code=500)
     crypto.set_key(pending.key)
     state.drop_pending_key(key_ref)
-    return _page(request, "setup_key.html", {"done": True})
+    removal_error = await asyncio.to_thread(remove_legacy_file) if had_file else None
+    context = {"done": True, "imported": had_file, "removal_error": removal_error}
+    return _page(request, "setup_key.html", context)
 
 
 routes = [

@@ -9,6 +9,15 @@ from archie_cli.cli import ls_cmd, main
 from archie_shared.session import SessionDescriptor, split_id
 from click.testing import CliRunner
 
+
+@pytest.fixture(autouse=True)
+def _no_credentials_key():
+    """These tests start from the no-key state (plan 101): no key loaded."""
+    from archie_orchestrator import crypto
+
+    crypto.set_key(None)
+
+
 # --- Helpers ---
 
 

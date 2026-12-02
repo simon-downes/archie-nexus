@@ -422,7 +422,7 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   `create_first_admin(key=, on_create=)`, `reset_key` and `serve --reset-key`. Verify files plus
   admin key, access, device flow, logout and crypto tests: 403 passed; `ruff check .` clean.
 
-### [ ] M3 — Credentials in the database, scoped per user
+### [x] M3 — Credentials in the database, scoped per user
 
 - **Approach:** `CredentialStore` get/put/merge/delete/refreshable, plus
   `typed(provider, owner_id)` returning the struct via `models.to_credential` for callers that
@@ -462,7 +462,11 @@ import, API/page writes and OAuth completion; replaced in place; deleted by DELE
   tests/test_orchestrator_routes.py tests/test_credential_refresh.py tests/test_kiro_harness.py
   tests/test_web_auth_status.py` passes, and `rg` from the Credentials requirement finds no store
   use.
-- **Outcome:**
+- **Outcome:** `CredentialStore` and `import_legacy` in `credential_store.py`; provider `scope`;
+  `AuthService`, refresh loop, owner-scoped sync, titles and the D12 redirect/503 on the store;
+  shared YAML writers removed. Verify list: 618 passed (1 pre-existing hang deselected); full
+  suite run by the implementor: 6391 passed; the `rg` finds only `_reset_credentials_key`
+  (a name, not store use); `ruff check .` clean.
 
 ### [ ] M4 — Admin-managed OAuth clients, token-only user rows
 

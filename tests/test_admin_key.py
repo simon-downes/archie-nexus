@@ -22,6 +22,15 @@ from httpx import ASGITransport, AsyncClient
 
 from tests.session_fakes import serve
 
+
+@pytest.fixture(autouse=True)
+def _no_credentials_key():
+    """These tests start from the no-key state (plan 101): no key loaded."""
+    from archie_orchestrator import crypto
+
+    crypto.set_key(None)
+
+
 pytestmark = pytest.mark.real_auth
 
 NOW = datetime(2026, 7, 1, 12, 0, 0, tzinfo=UTC)
@@ -311,3 +320,121 @@ async def test_a_completion_racing_another_gets_409(users, admin, monkeypatch):
     assert late.status_code == 409
     assert verify_key(_db(), crypto.parse_key(_shown_key(first.text)))
     assert crypto.box() is None
+
+
+# ---------------------------------------------------------------------------
+# Importing credentials.yaml, and the no-key state (plan 101 M3)
+# ---------------------------------------------------------------------------
+
+LEGACY = """\
+bedrock:
+  aws_access_key_id: AKIA-LEGACY
+  aws_secret_access_key: bedrock-legacy-secret
+  aws_session_token: bedrock-legacy-token
+jira:
+  email: alice@example.com
+  token: jira-legacy-token
+  cloud_id: c1
+mystery:
+  key: mystery-legacy-value
+"""
+
+
+def _legacy_file(text: str = LEGACY):
+    path = home_dir() / "credentials.yaml"
+    path.write_text(text)
+    path.chmod(0o600)
+    path.with_name("credentials.yaml.lock").write_text("")
+    return path
+
+
+async def _complete(cookie: dict[str, str]):
+    page = await _get("/admin/key", headers=cookie)
+    key = _shown_key(page.text)
+    done = await _post("/admin/key", {"key_ref": _key_ref(page.text), "key": key}, headers=cookie)
+    return done, crypto.parse_key(key)
+
+
+@pytest.fixture
+def auth_service(monkeypatch):
+    from archie_orchestrator.auth import AuthService
+    from archie_shared.schemas import NexusConfig
+
+    monkeypatch.setattr(app.state, "auth_service", AuthService(NexusConfig()), raising=False)
+
+
+async def test_completion_imports_credentials_yaml_and_deletes_it(users, admin):
+    from archie_orchestrator.credential_store import CredentialStore
+
+    path = _legacy_file()
+    done, key = await _complete(_cookie(users, admin.user_id))
+
+    assert done.status_code == 200, done.text
+    assert "were imported, and the file was deleted" in done.text
+    assert not path.exists() and not path.with_name("credentials.yaml.lock").exists()
+    rows = _rows("SELECT scope, owner_id, provider, kind, secret FROM credentials ORDER BY 3")
+    assert [row[:4] for row in rows] == [
+        ("SYSTEM", "", "bedrock", "static"),
+        ("USER", admin.user_id, "jira", "static"),
+        ("USER", admin.user_id, "mystery", "static"),
+    ]
+    assert all(row[4].startswith("v1.") and "legacy" not in row[4] for row in rows)
+    store = CredentialStore(_db(), box_source=lambda: crypto.SecretBox(key))
+    assert store.get("jira", admin.user_id)["token"] == "jira-legacy-token"
+    assert store.get("bedrock", None)["aws_secret_access_key"] == "bedrock-legacy-secret"
+    assert store.get("mystery", admin.user_id) == {"key": "mystery-legacy-value"}
+    _checkpoint()
+    assert b"jira-legacy-token" not in _db_bytes()
+
+
+async def test_an_unimportable_file_stores_nothing_and_is_kept(users, admin):
+    path = _legacy_file("jira: {token: [unclosed\n")
+    cookie = _cookie(users, admin.user_id)
+    page = await _get("/admin/key", headers=cookie)
+    key, key_ref = _shown_key(page.text), _key_ref(page.text)
+
+    failed = await _post("/admin/key", {"key_ref": key_ref, "key": key}, headers=cookie)
+
+    assert failed.status_code == 500
+    assert "credentials.yaml" in failed.text and "unclosed" not in failed.text
+    assert _shown_key(failed.text) == key  # the same key can be confirmed after a fix
+    assert path.exists()
+    assert _meta_count() == 0 and _rows("SELECT COUNT(*) FROM credentials") == [(0,)]
+    assert _rows("SELECT totp_secret FROM users") == [(SECRET,)]  # rolled back too
+    assert crypto.box() is None
+
+    _legacy_file()  # fixed: the same key now completes and imports
+    done = await _post("/admin/key", {"key_ref": key_ref, "key": key}, headers=cookie)
+    assert done.status_code == 200 and not path.exists()
+
+
+async def test_without_a_key_admin_pages_go_to_the_key_page(users, admin, auth_service):
+    cookie = _cookie(users, admin.user_id)
+
+    page = await _get("/", headers=cookie)
+    htmx = await _get("/sessions", headers={**cookie, "HX-Request": "true"})
+    auth_page = await _get("/auth", headers=cookie)
+    key_page = await _get("/admin/key", headers=cookie)
+    api = await _get("/api/auth/status", headers=cookie)
+
+    assert (page.status_code, page.headers["location"]) == (303, "/admin/key")
+    assert htmx.headers["hx-redirect"] == "/admin/key"
+    assert auth_page.status_code == 303
+    assert key_page.status_code == 200
+    assert (api.status_code, api.json()) == (503, {"error": "credentials key not set up"})
+    assert (await _get("/api/sessions", headers=cookie)).status_code == 200
+    logout = await _post("/logout", {}, headers=cookie)
+    assert logout.status_code == 303 and logout.headers["location"] != "/admin/key"
+
+
+async def test_without_a_key_members_are_not_sent_to_the_key_page(users, member, auth_service):
+    response = await _get("/", headers=_cookie(users, member.user_id))
+    assert response.status_code == 200
+
+
+async def test_once_the_key_is_set_up_pages_open_again(users, admin, auth_service):
+    cookie = _cookie(users, admin.user_id)
+    done, _ = await _complete(cookie)
+    assert done.status_code == 200
+    assert (await _get("/", headers=cookie)).status_code == 200
+    assert (await _get("/api/auth/status", headers=cookie)).status_code == 200

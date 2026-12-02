@@ -27,6 +27,8 @@ from archie_orchestrator.tracker import Runtime, SessionTracker
 from archie_shared.config import home_dir
 from archie_shared.session import SessionDescriptor, container_name, split_id
 
+from tests.credential_fakes import TEST_ADMIN_ID
+
 SID = "proj-01abc12345"
 PORT = 32771
 
@@ -234,6 +236,7 @@ class FakeTitler:
         self.is_enabled = enabled
         self.gate = gate
         self.calls: list[tuple[str, TitleInput]] = []
+        self.owners: list[str | None] = []
         self.active = 0
         self.max_active = 0
         self._lock = threading.Lock()
@@ -241,9 +244,12 @@ class FakeTitler:
     def enabled(self) -> bool:
         return self.is_enabled
 
-    def generate(self, session_id: str, title_input: TitleInput) -> TitleResult:
+    def generate(
+        self, session_id: str, title_input: TitleInput, *, owner_id: str | None = None
+    ) -> TitleResult:
         with self._lock:
             self.calls.append((session_id, title_input))
+            self.owners.append(owner_id)
             self.active += 1
             self.max_active = max(self.max_active, self.active)
             result = self.results.pop(0) if self.results else "Default title"
@@ -332,6 +338,9 @@ def make_tracker(
 ) -> SessionTracker:
     """A tracker over a migrated store, with records already in place.
 
+    Every row it writes is owned by :data:`TEST_ADMIN_ID`, the user the test login
+    bypass acts as.
+
     Args:
         live: Running sessions (``idle``) and their agent ports (None: no port yet).
         records: Extra records written to the store; ones that haven't ended are live.
@@ -352,7 +361,18 @@ def make_tracker(
         tracker._records[session_id] = item
         if port is not None:
             tracker._ports[session_id] = port
+    _own_rows(store.db)
     return tracker
+
+
+def _own_rows(db: Path, owner_id: str = TEST_ADMIN_ID) -> None:
+    """Give every unowned ``sessions`` row an owner."""
+    conn = sqlite3.connect(db)
+    try:
+        with conn:
+            conn.execute("UPDATE sessions SET owner_id = ? WHERE owner_id IS NULL", (owner_id,))
+    finally:
+        conn.close()
 
 
 @contextmanager
