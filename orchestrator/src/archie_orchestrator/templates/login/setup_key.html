@@ -1,0 +1,33 @@
+{% extends "login/base.html" %}
+{% block title %}Credentials key{% endblock %}
+{% block brand %}credentials key{% endblock %}
+{% block content %}
+<h1>Credentials key</h1>
+{% if exists %}
+<p>A credentials key already exists for this Archie. Supply it with
+<code>ARCHIE_CREDENTIALS_KEY</code> or at the prompt when you start <code>archie serve</code>.</p>
+<p><a href="/">Back to sessions</a></p>
+{% elif done %}
+<p>The credentials key is set up, and stored secrets are now encrypted with it.</p>
+<p>Each time you start <code>archie serve</code>, supply the key with the
+<code>ARCHIE_CREDENTIALS_KEY</code> environment variable or at the prompt. Without it Archie
+won't start, and a lost key can only be replaced by deleting every stored secret.</p>
+<p><a href="/">Continue</a></p>
+{% else %}
+<p>Archie encrypts stored secrets with this key. It is shown only once and is never stored
+by Archie: save it in your password manager now.</p>
+<p>Key: <code>{{ key }}</code></p>
+<p>You'll supply it each time you start <code>archie serve</code>, with the
+<code>ARCHIE_CREDENTIALS_KEY</code> environment variable or at the prompt.</p>
+<form method="post" action="{{ action }}" autocomplete="off">
+    <input type="hidden" name="key_ref" value="{{ key_ref }}">
+    {% if token %}<input type="hidden" name="token" value="{{ token }}">{% endif %}
+    <p>
+        <label for="key">Paste the key from your password manager to confirm you saved it</label>
+        <input id="key" name="key" type="password" required maxlength="200"
+               autocomplete="off" autocapitalize="none" spellcheck="false">
+    </p>
+    <button type="submit">Continue</button>
+</form>
+{% endif %}
+{% endblock %}

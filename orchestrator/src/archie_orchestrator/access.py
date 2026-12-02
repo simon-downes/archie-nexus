@@ -294,6 +294,24 @@ def current_user(request: Request) -> User | None:
     return getattr(request.state, "user", None)
 
 
+def require_admin(request: Request) -> Response | None:
+    """None when the caller is an ``ADMIN``, else the 403 response to return (plan 101 D25).
+
+    API requests get ``{"error": "admin required"}``; pages get a 403 page.
+    """
+    user = current_user(request)
+    if user is not None and user.role == "ADMIN":
+        return None
+    if _is_api(request.url.path):
+        return JSONResponse({"error": "admin required"}, status_code=403)
+    # Imported here: ``web`` imports this module.
+    from archie_orchestrator.web import _viewer_response
+
+    response = _viewer_response(request, "login/forbidden.html", {}, status_code=403)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 def current_user_session_id(request: Request) -> str | None:
     """The ID of the user session whose token the request carried, or None."""
     return getattr(request.state, "user_session_id", None)

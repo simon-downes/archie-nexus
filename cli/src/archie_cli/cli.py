@@ -568,6 +568,52 @@ async def _serve_servers(
         await gateway.close()
 
 
+KEY_NO_TERMINAL = "ARCHIE_CREDENTIALS_KEY is not set and there is no terminal to prompt on"
+KEY_MISMATCH = "the credentials key does not match this database"
+
+
+def _stdin_is_terminal() -> bool:
+    return sys.stdin.isatty()
+
+
+def _load_credentials_key() -> None:
+    """Load the credentials key into the orchestrator's holder (plan 101 D8, D9).
+
+    ``ARCHIE_CREDENTIALS_KEY`` is always removed from the environment, so no child process
+    inherits it. When the database holds a key check value the key is required: from the
+    variable, else a hidden prompt on a terminal. One attempt; a malformed key or one that
+    fails the check value stops ``serve``. With no check value there is no key yet, and a
+    set variable is ignored with a warning.
+    """
+    from archie_orchestrator import crypto
+    from archie_orchestrator.credential_store import key_state, verify_key
+    from archie_orchestrator.store import db_path
+    from archie_shared.config import home_dir
+
+    supplied = os.environ.pop(crypto.KEY_ENV, None)
+    db = db_path(home_dir())
+    if key_state(db) == "none":
+        if supplied is not None:
+            click.echo(
+                f"Warning: ignoring {crypto.KEY_ENV}: no credentials key has been set up yet "
+                "(an admin sets one up at /admin/key).",
+                err=True,
+            )
+        crypto.set_key(None)
+        return
+    if supplied is None:
+        if not _stdin_is_terminal():
+            raise click.ClickException(KEY_NO_TERMINAL)
+        supplied = click.prompt("Credentials key", hide_input=True, err=True)
+    try:
+        key = crypto.parse_key(supplied)
+    except crypto.KeyFormatError:
+        raise click.ClickException(KEY_MISMATCH) from None
+    if not verify_key(db, key):
+        raise click.ClickException(KEY_MISMATCH)
+    crypto.set_key(key)
+
+
 @main.command()
 def serve():
     """Start the archie orchestrator and its agent gateway.
@@ -575,7 +621,8 @@ def serve():
     The operator-facing server binds to 127.0.0.1:7600 by default. Agents use the
     adjacent gateway port, 7601, which exposes only health and /api/agent/* routes.
     A non-loopback bind needs an https:// ``public_url`` (a TLS front end), and
-    ``public_url`` may not have a path.
+    ``public_url`` may not have a path. Once a credentials key has been set up, it must be
+    supplied in ``ARCHIE_CREDENTIALS_KEY`` or at the prompt.
     """
     from archie_orchestrator.agent_gateway import gateway_port
     from archie_shared.schemas import get_profile, load_nexus_config
@@ -590,6 +637,7 @@ def serve():
         agent_port = gateway_port(port)
     except ValueError as exc:
         raise click.ClickException(str(exc)) from None
+    _load_credentials_key()
     # Check the main socket first so an occupied operator port fails without requiring
     # Docker bridge discovery. Neither server starts until both sockets are available.
     upstream_host = _upstream_host(host)
