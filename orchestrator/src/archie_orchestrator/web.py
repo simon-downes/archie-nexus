@@ -190,11 +190,15 @@ def _fmt_activity(value: str | None) -> str:
 async def sessions_page(request: Request) -> HTMLResponse:
     """GET / — render the session list as HTML.
 
-    Lists every session that has not ended with its name (unless it is only the ID),
-    workspace, status and last activity, from the tracker's records (no Docker call).
-    Auto-refreshes every 5 seconds via <meta http-equiv="refresh">.
+    Lists every session of the caller's that has not ended (plan 101 D22: admins too)
+    with its name (unless it is only the ID), workspace, status and last activity, from
+    the tracker's records (no Docker call). Auto-refreshes every 5 seconds via
+    <meta http-equiv="refresh">.
     """
-    records = await request.app.state.tracker.list()
+    user = access.current_user(request)
+    records = await request.app.state.tracker.list(
+        owner_id=user.user_id if user is not None else ""
+    )
     session_data = [
         {
             "session_id": r.session_id,
@@ -247,6 +251,20 @@ def _session_index(request: Request) -> SessionIndex:
     return index
 
 
+def _is_admin(user: User | None) -> bool:
+    return user is not None and user.role == "ADMIN"
+
+
+async def _visible_ids(request: Request) -> set[str] | None:
+    """Log IDs the caller may read: None (all) for admins, else the ones they own (D22)."""
+    user = access.current_user(request)
+    if _is_admin(user):
+        return None
+    if user is None:
+        return set()
+    return await asyncio.to_thread(request.app.state.tracker.store.owned_by, user.user_id)
+
+
 def _active_ids(tracker: SessionTracker) -> set[str]:
     """Return the IDs of sessions that have not ended (from memory, no Docker call)."""
     return tracker.live_ids()
@@ -277,13 +295,18 @@ def _row(summary: SessionSummary, active: set[str]) -> dict:
 async def session_list_page(request: Request) -> HTMLResponse:
     """GET /sessions — persisted session logs, newest first, filtered by ``q``.
 
-    An htmx request (``HX-Request``) gets only the ``#results`` fragment; htmx
-    history restores (``HX-History-Restore-Request``) get the full page.
+    Admins see every log, including logs with no session row; members see only their
+    own sessions' logs (plan 101 D22). An htmx request (``HX-Request``) gets only the
+    ``#results`` fragment; htmx history restores (``HX-History-Restore-Request``) get the
+    full page.
     """
     q = request.query_params.get("q", "")
     query = parse_query(q)
     index = _session_index(request)
     summaries = await asyncio.to_thread(index.summaries, sessions_dir())
+    visible = await _visible_ids(request)
+    if visible is not None:
+        summaries = [s for s in summaries if s.session_id in visible]
     active = _active_ids(request.app.state.tracker)
     notices = list(query.notices)
     matched = [s for s in summaries if matches(s, query)]
@@ -354,16 +377,23 @@ async def session_detail_page(request: Request) -> HTMLResponse:
     Markdown, highlighting and template rendering of a large log take a few
     hundred milliseconds, so the whole render runs off the event loop. Opening a
     session that still has only its ID titles it in the background (plan 083 D4).
+
+    Owners and admins may read a log; anyone else gets 404 (plan 101 D22). An admin
+    reading another user's session (or an unowned one) gets no live follow and
+    triggers no title.
     """
     session_id = request.path_params["session_id"]
     path = session_log_path(session_id)
     if path is None:
         return _not_found(request, session_id)
-    request.app.state.tracker.title_if_untitled(session_id)
-    active = session_id in _active_ids(request.app.state.tracker)
-    body = await asyncio.to_thread(
-        _render_detail, session_id, path, active, access.current_user(request)
-    )
+    user = access.current_user(request)
+    owned = await access.owns_session(request, session_id)
+    if not owned and not _is_admin(user):
+        return _not_found(request, session_id)
+    if owned:
+        request.app.state.tracker.title_if_untitled(session_id)
+    active = owned and session_id in _active_ids(request.app.state.tracker)
+    body = await asyncio.to_thread(_render_detail, session_id, path, active, user)
     return HTMLResponse(body, headers={"Content-Security-Policy": VIEWER_CSP})
 
 
@@ -531,10 +561,13 @@ async def _live_events(
 
 
 async def session_live(request: Request):
-    """GET /sessions/{session_id}/live — server-sent transcript fragments."""
+    """GET /sessions/{session_id}/live — server-sent transcript fragments.
+
+    Owner-only: 404 for another user's session, admins included (plan 101 D22).
+    """
     session_id = request.path_params["session_id"]
     path = session_log_path(session_id)
-    if path is None:
+    if path is None or not await access.owns_session(request, session_id):
         return _not_found(request, session_id)
     cursor = request.headers.get("last-event-id") or request.query_params.get("after") or None
     return StreamingResponse(

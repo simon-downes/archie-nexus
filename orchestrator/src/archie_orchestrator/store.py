@@ -541,6 +541,14 @@ class SessionStore:
             ).fetchall()
         return {row["session_id"]: row["owner_id"] for row in rows}
 
+    def owned_by(self, owner_id: str) -> set[str]:
+        """The IDs of every session ``owner_id`` owns, ended ones included (plan 101 D22)."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT session_id FROM sessions WHERE owner_id = ?", (owner_id,)
+            ).fetchall()
+        return {row["session_id"] for row in rows}
+
     def save(self, record: SessionDescriptor) -> None:
         """Write a whole record, inserting it if it has no row yet."""
         with self._conn() as conn:

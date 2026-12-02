@@ -212,8 +212,9 @@ class FeedSubscription:
     to a fresh snapshot.
     """
 
-    def __init__(self, tracker: SessionTracker, maxsize: int) -> None:
+    def __init__(self, tracker: SessionTracker, maxsize: int, owner_id: str | None = None) -> None:
         self._tracker = tracker
+        self._owner_id = owner_id
         self._queue: asyncio.Queue[SessionDescriptor | None] = asyncio.Queue(maxsize=maxsize)
         self.dropped = False
 
@@ -224,8 +225,22 @@ class FeedSubscription:
         self.close()
 
     async def get(self) -> SessionDescriptor | None:
-        """The next published record, or None once the subscriber has been dropped."""
-        return await self._queue.get()
+        """The next published record, or None once the subscriber has been dropped.
+
+        With an owner filter, records of sessions someone else owns (or no one owns) are
+        skipped; a store error during the owner lookup skips the record too.
+        """
+        while True:
+            record = await self._queue.get()
+            if record is None or self._owner_id is None:
+                return record
+            try:
+                owner = await self._tracker.owner_of(record.session_id)
+            except sqlite3.Error as exc:
+                log.error("Sessions feed: owner lookup failed for %s: %s", record.session_id, exc)
+                continue
+            if owner == self._owner_id:
+                return record
 
     def close(self) -> None:
         """Stop receiving records. Safe to call more than once."""
@@ -597,13 +612,29 @@ class SessionTracker:
             return record
         return await asyncio.to_thread(self.store.get, session_id)
 
-    async def list(self, include_ended: bool = False) -> list[SessionDescriptor]:
-        """Records newest first: live ones from memory, ended ones from the store."""
+    async def list(
+        self, include_ended: bool = False, *, owner_id: str | None = None
+    ) -> list[SessionDescriptor]:
+        """Records newest first: live ones from memory, ended ones from the store.
+
+        Args:
+            include_ended: Include sessions that have ended.
+            owner_id: Only sessions this user owns (plan 101 D22); None lists every one.
+
+        Raises:
+            sqlite3.Error: The store can't be read.
+        """
         if not include_ended:
-            return _newest_first(r for r in self._records.values() if not r.ended)
-        merged = {r.session_id: r for r in await asyncio.to_thread(self.store.list, True)}
-        merged.update(self._records)
-        return _newest_first(merged.values())
+            records = _newest_first(r for r in self._records.values() if not r.ended)
+        else:
+            merged = {r.session_id: r for r in await asyncio.to_thread(self.store.list, True)}
+            merged.update(self._records)
+            records = _newest_first(merged.values())
+        if owner_id is None:
+            return records
+        owned = await asyncio.to_thread(self.store.owned_by, owner_id)
+        owned.update(sid for sid, owner in self._owners.items() if owner == owner_id)
+        return [r for r in records if r.session_id in owned]
 
     async def last_started_by_workspace(self) -> dict[str, str]:
         """The newest ``started_at`` per workspace, over stored and in-memory records.
@@ -627,13 +658,16 @@ class SessionTracker:
         if listener in self._listeners:
             self._listeners.remove(listener)
 
-    def subscribe_feed(self, maxsize: int = FEED_QUEUE_SIZE) -> FeedSubscription:
+    def subscribe_feed(
+        self, maxsize: int = FEED_QUEUE_SIZE, *, owner_id: str | None = None
+    ) -> FeedSubscription:
         """Start queueing every published record for one feed client (D20).
 
         Subscribe before reading the snapshot: a change made while the snapshot is read
         is then queued as well, so none is lost (a client may see a record twice).
+        With ``owner_id``, the client receives only that user's sessions (plan 101 D22).
         """
-        subscription = FeedSubscription(self, maxsize)
+        subscription = FeedSubscription(self, maxsize, owner_id)
         self.add_listener(subscription._offer)
         return subscription
 

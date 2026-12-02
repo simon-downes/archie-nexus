@@ -18,12 +18,16 @@ are relative to the mount:
   GET    /workspaces/{name}               — one workspace and its git repos
   GET    /auth/providers                  — provider definitions
   GET    /auth/status                     — redacted credential status, the caller's
-  GET    /auth/flow/{flow_id}             — OAuth flow status
+  GET    /auth/flow/{flow_id}             — OAuth flow status (the caller's flows only)
   POST   /auth/login/{provider}           — start OAuth login
   POST   /auth/refresh/{provider}         — refresh OAuth credentials
   PUT    /auth/credential/{provider}      — replace a static credential (the caller's;
                                             system providers need an admin)
   DELETE /auth/credential/{provider}      — remove a credential (likewise)
+  GET    /auth/clients                    — admin-managed OAuth clients, no secrets (admin)
+  PUT    /auth/clients/{provider}         — set an OAuth client {client_id, client_secret?}
+                                            (admin)
+  DELETE /auth/clients/{provider}         — remove an OAuth client (admin)
   POST   /device/code                     — start a device login (public; :mod:`.device`)
   POST   /device/token                    — poll a device login for its token (public)
   POST   /logout                          — log out: delete the caller's user session
@@ -76,6 +80,17 @@ _INVALID_NAME = (
 )
 
 
+def _not_found() -> JSONResponse:
+    """The 404 for a session that doesn't exist or isn't the caller's (plan 101 D22)."""
+    return JSONResponse({"error": "session not found"}, status_code=404)
+
+
+def _caller_id(request: Request) -> str:
+    """The caller's user ID for owner filters; empty (matching no session) without one."""
+    user = access.current_user(request)
+    return user.user_id if user is not None else ""
+
+
 def _json(value: object, status_code: int = 200) -> Response:
     return Response(
         msgspec.json.encode(value), status_code=status_code, media_type="application/json"
@@ -101,16 +116,19 @@ def _valid_name(value: object) -> str | None:
 
 
 async def sessions_get(request: Request) -> Response:
-    """Return session records as a JSON array of SessionDescriptors, newest first.
+    """Return the caller's session records as a JSON array of SessionDescriptors, newest first.
 
     Sessions that have not ended by default; ``?include=ended`` returns every record.
-    Served from the tracker's memory (and the store for ended ones), never Docker.
+    Only sessions the caller owns are listed, for admins too (plan 101 D22). Served from
+    the tracker's memory and the store, never Docker.
     """
     include = request.query_params.get("include")
     if include not in (None, "ended"):
         return JSONResponse({"error": "Invalid 'include': expected 'ended'"}, status_code=400)
     try:
-        records = await request.app.state.tracker.list(include_ended=include == "ended")
+        records = await request.app.state.tracker.list(
+            include_ended=include == "ended", owner_id=_caller_id(request)
+        )
     except sqlite3.Error as exc:
         log.error("Session store read failed: %s", exc)
         return JSONResponse({"error": "Session store unavailable"}, status_code=500)
@@ -125,7 +143,8 @@ async def sessions_feed(request: Request) -> Response:
     tracker publishes (D11) is one ``session`` event with the full SessionDescriptor,
     whatever the filter, so a client sees a session's final terminal record. A ``: ping``
     comment is sent after :data:`FEED_PING_INTERVAL` seconds without an event. The stream
-    ends if the client falls too far behind; it reconnects to a fresh snapshot.
+    ends if the client falls too far behind; it reconnects to a fresh snapshot. Snapshot
+    and changes cover only the caller's own sessions, for admins too (plan 101 D22).
 
     Returns:
         200 ``text/event-stream``; 400 for an ``include`` other than ``ended``; 500 if
@@ -136,9 +155,10 @@ async def sessions_feed(request: Request) -> Response:
         return JSONResponse({"error": "Invalid 'include': expected 'ended'"}, status_code=400)
     tracker = request.app.state.tracker
     # Subscribe first, so a change made while the snapshot is read isn't lost (D20).
-    subscription = tracker.subscribe_feed()
+    owner_id = _caller_id(request)
+    subscription = tracker.subscribe_feed(owner_id=owner_id)
     try:
-        records = await tracker.list(include_ended=include == "ended")
+        records = await tracker.list(include_ended=include == "ended", owner_id=owner_id)
     except sqlite3.Error as exc:
         subscription.close()
         log.error("Session store read failed: %s", exc)
@@ -176,15 +196,17 @@ async def _feed_events(
 
 
 async def session_get(request: Request) -> Response:
-    """Return one session record, or 404 for an unknown ID."""
+    """Return one session record; 404 for an unknown ID or another user's session."""
     session_id = request.path_params["session_id"]
+    if not await access.owns_session(request, session_id):
+        return _not_found()
     try:
         record = await request.app.state.tracker.get(session_id)
     except sqlite3.Error as exc:
         log.error("Session store read failed: %s", exc)
         return JSONResponse({"error": "Session store unavailable"}, status_code=500)
     if record is None:
-        return JSONResponse({"error": f"No session with ID '{session_id}'"}, status_code=404)
+        return _not_found()
     return _json(record)
 
 
@@ -264,10 +286,12 @@ async def session_patch(request: Request) -> Response:
         200 + the updated SessionDescriptor.
         400 for a body that isn't such an object (unknown keys, no keys, an invalid name,
         ``unseen`` other than false).
-        404 for an unknown ID.
+        404 for an unknown ID or another user's session (plan 101 D22).
         500 if the change could not be written.
     """
     session_id = request.path_params["session_id"]
+    if not await access.owns_session(request, session_id):
+        return _not_found()
     try:
         data = msgspec.json.decode(await request.body(), type=dict)
     except Exception:
@@ -300,7 +324,7 @@ async def session_patch(request: Request) -> Response:
     try:
         record = await request.app.state.tracker.patch(session_id, **changes)
     except KeyError:
-        return JSONResponse({"error": f"No session with ID '{session_id}'"}, status_code=404)
+        return _not_found()
     except sqlite3.Error as exc:
         log.error("Session store write failed: %s", exc)
         return JSONResponse({"error": "Session store unavailable"}, status_code=500)
@@ -313,15 +337,17 @@ async def session_delete(request: Request) -> Response:
     Returns:
         200 + the ``stopped`` SessionDescriptor. A session that never received a prompt
         leaves no record afterwards (D19a).
-        404 for an unknown ID.
+        404 for an unknown ID or another user's session (plan 101 D22).
         409 for a session that is ``starting``, ``stopping`` or has ended.
         500 if the container could not be stopped (its previous status is restored).
     """
     session_id = request.path_params["session_id"]
+    if not await access.owns_session(request, session_id):
+        return _not_found()
     try:
         record = await request.app.state.tracker.stop(session_id)
     except KeyError:
-        return JSONResponse({"error": f"No session with ID '{session_id}'"}, status_code=404)
+        return _not_found()
     except SessionConflictError as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     except (DockerError, RuntimeError, OSError) as exc:
@@ -460,9 +486,12 @@ async def get_metrics(request: Request) -> Response:
 async def get_session_metrics(request: Request) -> Response:
     """GET /api/sessions/{session_id}/metrics — metrics for a single session.
 
-    Returns 404 if no metrics have been recorded for that session.
+    Returns 404 for another user's session (plan 101 D22) or if no metrics have been
+    recorded for that session.
     """
     session_id = request.path_params["session_id"]
+    if not await access.owns_session(request, session_id):
+        return _not_found()
     try:
         result = await asyncio.to_thread(
             _query_metrics, store.db_path(home_dir()), session_id=session_id
@@ -640,8 +669,11 @@ async def auth_refresh(request: Request) -> Response:
 
 
 async def auth_flow(request: Request) -> Response:
+    """The caller's OAuth flow; another user's flow is 404 (D27)."""
     try:
-        result = request.app.state.auth_service.flow_status(request.path_params["flow_id"])
+        result = request.app.state.auth_service.flow_status(
+            request.path_params["flow_id"], access.current_user(request)
+        )
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
     return Response(msgspec.json.encode(result), media_type="application/json")
@@ -659,6 +691,53 @@ async def auth_credential_delete(request: Request) -> Response:
     except CredentialsLocked:
         return _locked()
     return Response(msgspec.json.encode(status), media_type="application/json")
+
+
+# Admin-managed OAuth clients (D15, D27). Only providers that take one (OAuth without
+# server_url: google, slack) have a client: an unknown or disabled provider is 404; a static
+# provider, or one with server_url that registers per user (notion), is 400. No response
+# ever holds a client_secret, only has_secret.
+
+
+async def auth_clients_get(request: Request) -> Response:
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    try:
+        result = await asyncio.to_thread(request.app.state.auth_service.oauth_clients)
+    except CredentialsLocked:
+        return _locked()
+    return Response(msgspec.json.encode(result), media_type="application/json")
+
+
+async def auth_client_put(request: Request) -> Response:
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    service = request.app.state.auth_service
+    body = await request.body()
+    try:
+        result = await asyncio.to_thread(
+            service.put_oauth_client, request.path_params["provider"], body
+        )
+    except AuthError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except CredentialsLocked:
+        return _locked()
+    return Response(msgspec.json.encode(result), media_type="application/json")
+
+
+async def auth_client_delete(request: Request) -> Response:
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    provider = request.path_params["provider"]
+    try:
+        deleted = await asyncio.to_thread(
+            request.app.state.auth_service.delete_oauth_client, provider
+        )
+    except AuthError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except CredentialsLocked:
+        return _locked()
+    return JSONResponse({"provider": provider, "deleted": deleted})
 
 
 routes = [
@@ -681,6 +760,9 @@ routes = [
     Route("/auth/refresh/{provider}", auth_refresh, methods=["POST"]),
     Route("/auth/credential/{provider}", auth_credential_put, methods=["PUT"]),
     Route("/auth/credential/{provider}", auth_credential_delete, methods=["DELETE"]),
+    Route("/auth/clients", auth_clients_get, methods=["GET"]),
+    Route("/auth/clients/{provider}", auth_client_put, methods=["PUT"]),
+    Route("/auth/clients/{provider}", auth_client_delete, methods=["DELETE"]),
     *device.routes,
     Mount("/agent", routes=agent_api.routes),
 ]

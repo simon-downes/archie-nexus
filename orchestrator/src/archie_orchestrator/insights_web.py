@@ -4,7 +4,8 @@ Each page syncs the metrics index (without waiting if another sync holds the
 lock), runs one :mod:`archie_orchestrator.insights` query, and renders it
 with the session log viewer's base template and Content-Security-Policy.
 Chart data is embedded as ``<script type="application/json">`` blocks that
-``static/insights/insights.js`` draws with the vendored Chart.js.
+``static/insights/insights.js`` draws with the vendored Chart.js. Every page is
+admin-only (plan 101 D23): the queries aggregate every user's sessions.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from collections.abc import Callable
 from urllib.parse import urlencode
 
 from starlette.requests import Request
-from starlette.responses import HTMLResponse
+from starlette.responses import HTMLResponse, Response
 
 from archie_orchestrator import access, insights
 from archie_orchestrator.metrics import connect, default_index, is_current
@@ -100,7 +101,10 @@ async def _page(
     *,
     extra_notices: list[str] = (),
     **context,
-) -> HTMLResponse:
+) -> Response:
+    """Render one filtered insights view; 403 for a caller who isn't an admin (plan 101 D23)."""
+    if (refused := access.require_admin(request)) is not None:
+        return refused
     filters, raw, notices = _parse(request)
     notices.extend(extra_notices)
 
@@ -154,6 +158,8 @@ async def sessions_page(request: Request) -> HTMLResponse:
 
 async def session_page(request: Request) -> HTMLResponse:
     """GET /insights/sessions/{session_id} — one session's turns, tools and subagents."""
+    if (refused := access.require_admin(request)) is not None:
+        return refused
     session_id = request.path_params["session_id"]
     if not _SESSION_ID.match(session_id):
         return _not_found(request, session_id)
