@@ -13,6 +13,7 @@ This document describes the implementation currently in the repository. Code and
 - [Event specification](event-spec.md) — canonical event catalog, delivery class, and replay rules
 - [Logs, accounting, and metrics](#logs-accounting-and-metrics)
 - [Configuration, security, and ownership](#configuration-security-and-ownership)
+- [User login](login.md) — users, setup and login, cookies and tokens, the device flow, Host/Origin checks, HTTPS deployment
 - [Change impact guide](#change-impact-guide)
 
 ## System shape
@@ -158,7 +159,16 @@ Pages:
 | `GET` | `/brain?q=<terms>` | brain browser: the brain's file tree beside a landing pane, or `brain_search` results for `q` (`HX-Request` gets the `#brain-main` fragment) |
 | `GET` | `/brain/{path}` | brain browser: one file (Markdown rendered, other text highlighted) or directory listing; 404 for dot-names, symlinks, the root `index.yaml` or a missing path |
 | `GET` | `/auth` | credential status web page |
-| `GET` | `/auth/callback/{provider}` | complete browser OAuth callback (registered as the provider redirect URI) |
+| `GET` | `/auth/callback/{provider}` | complete browser OAuth callback (registered as the provider redirect URI); public |
+| `GET` | `/setup?token=<t>` | first-admin form; public, 403 without the current setup token or once an admin exists |
+| `POST` | `/setup` | check the setup token, username and password; shows the TOTP enrolment; public |
+| `POST` | `/setup/enrol` | check the first TOTP code, create the first admin, set the login cookie, 303 `/`; public |
+| `GET` | `/login?next=<path>` | login form (303 `/setup` while there is no active admin); public |
+| `POST` | `/login` | username, password and TOTP code; sets the login cookie and 303 `next`; shows the enrolment when the user has no TOTP secret; public |
+| `POST` | `/login/enrol` | check the first TOTP code of a user with no secret, store it and log in; public |
+| `POST` | `/logout` | delete the caller's user session, clear the cookie, 303 `/login` |
+| `GET` | `/device[?code=<user code>]` | device login: the code form, or the code and client label with Approve and Deny buttons |
+| `POST` | `/device` | approve or deny a device login (`user_code`, `action`) |
 
 JSON API:
 
@@ -183,18 +193,23 @@ JSON API:
 | `POST` | `/api/auth/login/{provider}` | start orchestrator-owned OAuth |
 | `GET` | `/api/auth/flow/{flow_id}` | query redacted OAuth flow status |
 | `POST` | `/api/auth/refresh/{provider}` | refresh OAuth credentials |
-| `POST` | `/api/agent/sync` | agent config and credential sync; bearer `ARCHIE_AGENT_TOKEN` of a live session, else 401 (see [Agent config and credentials](#agent-config-and-credentials)) |
+| `POST` | `/api/agent/sync` | agent config and credential sync; bearer `ARCHIE_AGENT_TOKEN` of a live session, else 401 (see [Agent config and credentials](#agent-config-and-credentials)); needs no user login |
+| `POST` | `/api/device/code` | start a device login; body `{"label"}`; returns `device_code`, `user_code`, `verification_uri`, `verification_uri_complete`, `expires_in` (600) and `interval` (5); public |
+| `POST` | `/api/device/token` | poll with `{"device_code"}`; 200 `{access_token, token_type: "Bearer", expires_at}` once, else 400 `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `invalid_grant` or `invalid_request`; public |
+| `POST` | `/api/logout` | delete the caller's user session (the bearer token stops working); 204 |
+
+Every route in these tables needs a logged-in user, except those marked public (and `/health` and `/static/*` below). Unauthenticated API calls get 401 `{"error": "login required"}`, or `{"error": "setup required"}` before the first admin exists. See [User login](login.md).
 
 Other root routes:
 
 | Method | Route | Role |
 | --- | --- | --- |
-| `GET` | `/health` | orchestrator liveness (`{"status":"ok"}`) |
-| `GET` | `/static/*` | static assets for the web pages (vendored nimble.css, htmx and Chart.js under `/static/vendor/`) |
+| `GET` | `/health` | orchestrator liveness (`{"status":"ok"}`); public |
+| `GET` | `/static/*` | static assets for the web pages (vendored nimble.css, htmx and Chart.js under `/static/vendor/`); public |
 
 The agent service itself listens on port 8080 and provides `/status`, `/events`, and `/stream`; its local API for subprocesses is on a Unix socket instead. The orchestrator’s session routes are the normal client-facing interface; it does not proxy the agent's `/status`, since the session record carries the status, model and pending question. Ended-session history from `/api/sessions/{id}/events` has the agent's format: the same NDJSON lines and the same 409 `{"error": "cursor_not_found", "cursor": ...}` for an unknown cursor.
 
-The session log viewer reads `<ARCHIE_HOME_DIR>/sessions/*.jsonl` directly, so stopped sessions remain browsable. Usage totals come from `llm_request` events. For an active session, `/sessions/{id}/live` opens the agent `/stream` WebSocket and never sends on it. The insights pages read only `archie.db` (the metrics tables joined to the session records); each request first syncs it without waiting (if another sync holds the lock, the page renders from the current index with an "Index is updating" notice). The brain browser (`brain_web.py`) reads the brain root as the host resolves it (`archie_shared.brain.brain_root`). Its tree and file views only read, never create the root, and leave out dot-names, symlinks and the root `index.yaml`. Its search calls `archie_shared.brain.search(q, 50, refresh_index=False)`, the function behind the agent's `brain_search` tool, so results and order are the tool's. With `refresh_index=False` a stale index is rebuilt in memory only: the host never takes the brain lock or writes `index.yaml`, because its file locks and symlink resolution may differ from the container's. Without `rg` on the host's `PATH`, `search` scans the indexed entries' bodies in Python instead, skipping hidden paths and symlinks as `rg` does; it doesn't apply `.gitignore` rules. The viewer, insights and brain pages send a restrictive `Content-Security-Policy`; like the other web pages, they have no authentication and assume the trusted local deployment model.
+The session log viewer reads `<ARCHIE_HOME_DIR>/sessions/*.jsonl` directly, so stopped sessions remain browsable. Usage totals come from `llm_request` events. For an active session, `/sessions/{id}/live` opens the agent `/stream` WebSocket and never sends on it. The insights pages read only `archie.db` (the metrics tables joined to the session records); each request first syncs it without waiting (if another sync holds the lock, the page renders from the current index with an "Index is updating" notice). The brain browser (`brain_web.py`) reads the brain root as the host resolves it (`archie_shared.brain.brain_root`). Its tree and file views only read, never create the root, and leave out dot-names, symlinks and the root `index.yaml`. Its search calls `archie_shared.brain.search(q, 50, refresh_index=False)`, the function behind the agent's `brain_search` tool, so results and order are the tool's. With `refresh_index=False` a stale index is rebuilt in memory only: the host never takes the brain lock or writes `index.yaml`, because its file locks and symlink resolution may differ from the container's. Without `rg` on the host's `PATH`, `search` scans the indexed entries' bodies in Python instead, skipping hidden paths and symlinks as `rg` does; it doesn't apply `.gitignore` rules. The viewer, insights and brain pages send a restrictive `Content-Security-Policy`; like every other page, they need a logged-in user (see [Login and access control](#login-and-access-control)).
 
 ### Workspaces
 
@@ -204,7 +219,14 @@ Everything is read from the filesystem on each request and nothing is stored; on
 
 ### Authentication API security
 
-The orchestrator owns provider-scoped static credential updates and OAuth callbacks while retaining the shared `<ARCHIE_HOME_DIR>/credentials.yaml` store. Responses and logs are redacted; the store uses atomic writes and restrictive permissions. These routes have no client authentication and remain intended only for the trusted local deployment model. `bedrock` and `aws` are separate provider entries. See [Authentication and credentials](auth-credentials.md) for the complete provider, storage, CLI, OAuth, and agent-access contract.
+The orchestrator owns provider-scoped static credential updates and OAuth callbacks while retaining the shared `<ARCHIE_HOME_DIR>/credentials.yaml` store. Responses and logs are redacted; the store uses atomic writes and restrictive permissions. These routes need a logged-in user like the rest of the orchestrator, apart from the public OAuth callback (see [Login and access control](#login-and-access-control)). `bedrock` and `aws` are separate provider entries. See [Authentication and credentials](auth-credentials.md) for the complete provider, storage, CLI, OAuth, and agent-access contract.
+
+### Login and access control
+
+`AccessMiddleware` (`orchestrator/src/archie_orchestrator/access.py`) is the only middleware. It runs in front of every HTTP and WebSocket route, so a new route needs a logged-in user unless it is added to the public list. In order it rejects a path with a dot segment (400), a `Host` that doesn't name this orchestrator (400), and an `Origin` that isn't the orchestrator's (403); lets the public paths through (`/health`, `/setup`, `/setup/enrol`, `/login`, `/login/enrol`, `/api/device/code`, `/api/device/token`, `/static/*`, `/api/agent/*`, `/auth/callback/*`); and otherwise resolves the `ACTIVE` user from the login token, which is the `archie_login_<port>` cookie or an `Authorization: Bearer` header on API and WebSocket requests. A request with no user gets a redirect to `/setup` or `/login` (pages), 401 (API, htmx, `EventSource`) or a close before accept (WebSocket).
+
+Users and logins are rows in `archie.db` (`users`, `user_sessions`; see [Orchestrator datastore](#orchestrator-datastore)). Login is a password plus a TOTP code; the first admin is created on `/setup` with a one-time token printed to the `archie serve` console. The CLI and TUI log in through an RFC 8628 device flow approved on `/device`. `archie serve` refuses a non-loopback bind unless `public_url` is an `https://` URL: the orchestrator never terminates TLS. The agent's own port (8080, published on host loopback) has no user login. The full contract, including cookie attributes, CSRF rules and known limits, is in [User login](login.md).
+
 ## Turn and data flow
 
 A user message follows this path:
@@ -235,7 +257,7 @@ The orchestrator WebSocket proxy is intended to be transparent: it forwards clie
 
 ## Terminal UI
 
-The TUI (`cli/src/archie_cli/tui/`) is one window per orchestrator profile. `archie` builds an `HttpOrchestrator` for the default profile's URL and a `ProfileInfo` (sidebar label, web link, and `local`: true only for the default profile with no `ARCHIE_HOST`), and runs `ArchieApp` without a forced session. `archie start` builds the same client and focuses the newly created session.
+The TUI (`cli/src/archie_cli/tui/`) is one window per orchestrator profile. `archie` builds an `HttpOrchestrator` for the default profile's base URL (its `public_url`, else `http://host:port`), sending the stored login token as a bearer header; with no token stored it first runs the device login in the terminal, and a 401 from the orchestrator stops the window and exits with ``Not logged in to <url>: run `archie login` ``. It also builds a `ProfileInfo` (sidebar label, web link, and `local`: true only for the default profile with no `ARCHIE_HOST`), and runs `ArchieApp` without a forced session. `archie start` builds the same client and focuses the newly created session.
 
 - **`OrchestratorClient`** (`client.py`) is the only way the window reaches the orchestrator: the sessions feed (`GET /api/sessions/feed`, parsed from server-sent events), `GET /events` (a 409 raises `CursorNotFound`), the session WebSocket, `GET`/`PATCH`/`DELETE /api/sessions/{id}`, `POST /api/sessions` and `GET /api/workspaces`. `HttpOrchestrator` implements it over HTTP; tests use a fake (`tests/tui_fakes.py`). A feed that sends no byte for 40 s (the server pings after 15 s of silence) counts as dead.
 - **`ArchieApp`** (`app.py`) follows the feed, which alone drives the sidebar: workspace bands sorted by name, sessions oldest first, each row with its status glyph, name, age and `location` (repo and branch). Ended sessions are hidden unless on screen. The feed reconnects forever with a 0.5 → 8 s back-off; each snapshot replaces every record and re-syncs the controllers, and an on-screen session missing from it is fetched on its own (a 404 shows it as ended). A `session` event for a session that isn't on screen may post a notice (it ended or failed to start, asks a question, failed a turn, or has a new reply); the on-screen session's `unseen` is cleared with `PATCH`. The app keeps a `SessionController` per visited session, at most five, evicting the least recently shown one that has no `!` command running and no answer being sent. Switches run one at a time under a lock, and a switch overtaken by a newer one does nothing.
@@ -321,10 +343,11 @@ At startup, an existing file is moved to the matching `.1` path (one backup gene
 
 `<ARCHIE_HOME_DIR>/archie.db` (`orchestrator/src/archie_orchestrator/store.py`) is the orchestrator's datastore. It holds canonical tables, which are never rebuilt, and the rebuildable metrics tables described below. The canonical tables are:
 
-- `sessions`: one row per session with the `SessionDescriptor` fields except the computed `container_name` (`unseen` as 0/1, `question` as JSON, and `name` and `name_source` together as one `name` column holding `<source>:<name>`: `id:proj-01kx77jkz8`, `user:Review PR 26`, `llm:Workspaces API`; schema version 2 introduced the prefix and dropped `name_fixed`; `location` as JSON, added by schema version 3), indexed on `status` and `started_at`. A row stops changing once its session ends, apart from `PATCH`, so it is also the historical record. Only the session tracker writes it.
+- `sessions`: one row per session with the `SessionDescriptor` fields except the computed `container_name` (`unseen` as 0/1, `question` as JSON, and `name` and `name_source` together as one `name` column holding `<source>:<name>`: `id:proj-01kx77jkz8`, `user:Review PR 26`, `llm:Workspaces API`; schema version 2 introduced the prefix and dropped `name_fixed`; `location` as JSON, added by schema version 3), indexed on `status` and `started_at`. A row stops changing once its session ends, apart from `PATCH`, so it is also the historical record. Only the session tracker writes it, apart from the `owner_id` backfill when the first admin is created.
 - `meta`: key/value rows; `metrics_version` holds the metrics schema version.
+- `users` and `user_sessions`, added by migration 5 (see [User login](login.md#data-model)): `users` has one row per person (`username` unique ignoring case, an argon2id `password_hash`, a nullable base32 `totp_secret`, `role` `ADMIN`/`MEMBER`, `state` `ACTIVE`/`DISABLED`); `user_sessions` has one row per login (`token_hash` is the SHA-256 of the token, `label`, `created_at`, a fixed `expires_at`), indexed on `user_id`. Migration 5 also adds the nullable `sessions.owner_id`. Neither new table has foreign keys, so deleting a user never deletes sessions. `sessions.owner_id` is store-only (not in `SessionDescriptor`): `POST /api/sessions` sets it to the caller, and creating the first admin sets it on rows that have none.
 
-The canonical schema is versioned by `PRAGMA user_version` and changed only by the ordered migrations in `store.MIGRATIONS`, each in its own transaction under an exclusive `flock` on `archie.db.lock`. A database newer than the code is refused. Migration 1 creates both tables and imports every log already in `<ARCHIE_HOME_DIR>/sessions` once, as a `stopped` row whose `name` is the session ID: `started_at` is the `session_started` time, else the ID's ULID time, else the log's mtime; `last_activity_at` and `ended_at` are the log's mtime; `model_key` is the last root request's model, else the `session_started` model; `backend` is `kiro` for a `kiro/` model. Whichever process opens the database first (the orchestrator, `archie stats` or `archie migrate-sessions`) runs it. After that, a session gets its row from the tracker when it is created or when reconcile adopts its running container. Migration 2 prefixes each `name` with its source and drops `name_fixed`; migration 3 adds the nullable `location` column, leaving existing rows null (they aren't backfilled).
+The canonical schema is versioned by `PRAGMA user_version` and changed only by the ordered migrations in `store.MIGRATIONS`, each in its own transaction under an exclusive `flock` on `archie.db.lock`. A database newer than the code is refused. Migration 1 creates both tables and imports every log already in `<ARCHIE_HOME_DIR>/sessions` once, as a `stopped` row whose `name` is the session ID: `started_at` is the `session_started` time, else the ID's ULID time, else the log's mtime; `last_activity_at` and `ended_at` are the log's mtime; `model_key` is the last root request's model, else the `session_started` model; `backend` is `kiro` for a `kiro/` model. Whichever process opens the database first (the orchestrator, `archie stats` or `archie migrate-sessions`) runs it. After that, a session gets its row from the tracker when it is created or when reconcile adopts its running container. Migration 2 prefixes each `name` with its source and drops `name_fixed`; migration 3 adds the nullable `location` column, leaving existing rows null (they aren't backfilled); migration 4 adds `sessions.agent_token_hash`; migration 5 creates `users` and `user_sessions` and adds `sessions.owner_id`, leaving existing rows with no owner until the first admin is created. `archie stats` runs migration 5 too, so it can upgrade a database an older orchestrator can then no longer open.
 
 Access is synchronous `sqlite3` with one short-lived connection per call (WAL, 5 s busy timeout); the orchestrator calls it through `asyncio.to_thread`, and the API reads live records from the tracker's memory, so requests don't wait on the SQLite lock.
 
@@ -349,7 +372,7 @@ The orchestrator syncs every 15 seconds; `/insights` pages and `archie stats` sy
 
 ## Configuration, security, and ownership
 
-`shared/config.py` resolves `ARCHIE_HOME_DIR` (default `~/.nexus`), `ARCHIE_PERSONA_DIR` (host repository `persona`, container `/opt/archie/persona`), and `ARCHIE_PLUGINS_DIR` (host repository `plugins`, container `/opt/archie/plugins`). `ARCHIE_BRAIN_DIR` defaults to `<ARCHIE_HOME_DIR>/brain`; a relative override is resolved beneath the home directory, while an absolute override is used as-is. An absolute brain override must also be available inside the container through the runtime environment/mount configuration. `ARCHIE_HOST` is a CLI-only `host[:port]` override for targeting an orchestrator and defaults to port 7600 when no port is supplied.
+`shared/config.py` resolves `ARCHIE_HOME_DIR` (default `~/.nexus`), `ARCHIE_PERSONA_DIR` (host repository `persona`, container `/opt/archie/persona`), and `ARCHIE_PLUGINS_DIR` (host repository `plugins`, container `/opt/archie/plugins`). `ARCHIE_BRAIN_DIR` defaults to `<ARCHIE_HOME_DIR>/brain`; a relative override is resolved beneath the home directory, while an absolute override is used as-is. An absolute brain override must also be available inside the container through the runtime environment/mount configuration. `ARCHIE_HOST` is a CLI-only override for targeting an orchestrator: `host[:port]` (port 7600 when none is given) or an `https://` URL, which becomes a profile with that `public_url`. A non-loopback `host[:port]` can't carry a login token.
 
 `shared/schemas.py` loads `config.yaml` with defaults:
 
@@ -369,14 +392,15 @@ orchestrator:
       host: 127.0.0.1
       port: 7600
   title_model: bedrock-openai-gpt-5-6-luna
+  user_session_days: 30
 plugins: {}
 ```
 
 `plugins.<id>` configures each plugin and is validated against its manifest; see [Configuration](config.md#plugins).
 
-Use `profile/value` CLI arguments to select a named orchestrator profile for workspace or session commands. `archie serve` binds to the configured default profile. Profiles with non-loopback hosts and these unauthenticated auth endpoints require private-network controls.
+Use `profile/value` CLI arguments to select a named orchestrator profile for workspace or session commands. `archie serve` binds to the configured default profile. `archie serve` refuses a non-loopback host unless the profile's `public_url` is an `https://` URL (an HTTPS front end terminates TLS), and a `public_url` with a path; see [User login](login.md#https-deployment). A profile's `public_url`, when set, is also the base URL clients use for that orchestrator. Every client call needs a login: `archie login [PROFILE]` stores a token per base URL in `$XDG_CONFIG_HOME/archie/tokens.json`, and the CLI and TUI send it as a bearer token.
 
-The agent owns the session process, provider requests, tool execution, and canonical log. The orchestrator owns Docker/session lifecycle, the session records and the metrics index. The CLI owns presentation and user commands; it must consume server-provided accounting rather than reconstructing prices. Containers receive read-write access to the selected workspace, the configured home directory, and persona content, so agent code and tools can modify those host-backed locations. The agent gets config and credentials from the orchestrator rather than from the home directory's files (see [Agent config and credentials](#agent-config-and-credentials)).
+The agent owns the session process, provider requests, tool execution, and canonical log. The orchestrator owns Docker/session lifecycle, the session records and the metrics index. The CLI owns presentation and user commands; it must consume server-provided accounting rather than reconstructing prices. Containers receive read-write access to the selected workspace, the configured home directory, and persona content, so agent code and tools can modify those host-backed locations. That includes `archie.db`, so a container can write `user_sessions` rows and act as a user until the home mount is removed (see [User login](login.md#known-limits)). The agent gets config and credentials from the orchestrator rather than from the home directory's files (see [Agent config and credentials](#agent-config-and-credentials)).
 
 ## Change impact guide
 
@@ -384,6 +408,7 @@ The agent owns the session process, provider requests, tool execution, and canon
 - **Changing `shared/commands.py`** affects client commands, agent WebSocket dispatch, and protocol versioning.
 - **Changing mounts, ports, or lifecycle** affects `Dockerfile`, orchestrator lifecycle, readiness checks, security assumptions, and local setup instructions.
 - **Changing the `sessions` table or `SessionDescriptor`** affects the API, the feed, the CLI and existing databases: add a migration to `store.MIGRATIONS` (never edit an applied one) and update this document. Changing a `metrics_*` table needs a `METRICS_VERSION` bump, which rebuilds the metrics tables from the logs.
+- **Changing auth (the access middleware, public paths, users, cookies or the device flow)** affects every route and every client. A new page or API route is behind login by default; add it to `access.PUBLIC_PATHS` or `PUBLIC_PREFIXES` only when it must work with no user, and give it its own check. Keep GET handlers free of side effects (`SameSite=Lax` sends the cookie on cross-site navigations), and update the route tables above and [login.md](login.md). Changing `users` or `user_sessions` needs a new migration (never edit an applied one). Cover access changes with tests in `tests/test_access.py`, `tests/test_login_web.py` and `tests/test_device_flow.py`; client changes also touch `cli/src/archie_cli/login.py`.
 - **Changing accounting** requires tests for model switches, interruptions/errors, duplicate ingestion, and nested scopes.
 - **Changing `persona/`** changes runtime prompts or capabilities without changing package APIs; review the resulting agent behavior and relevant skill/agent metadata.
 - **Changing `plugins/<id>/`** changes one integration; `plugin.yaml` changes also affect host-side credential providers and `config.yaml` validation. Follow [Plugins](plugins.md) and run the contract tests in `tests/test_plugin_layout.py`.

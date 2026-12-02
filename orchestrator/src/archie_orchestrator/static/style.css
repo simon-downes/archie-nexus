@@ -63,6 +63,23 @@ header .meta {
     font-size: var(--font-size-sm);
 }
 
+header .logout {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    margin-top: var(--space-xs);
+    font-size: var(--font-size-sm);
+}
+
+header .logout .username {
+    font-weight: 600;
+}
+
+header .logout button {
+    padding: var(--space-xs) var(--space-sm);
+    font-size: var(--font-size-sm);
+}
+
 table {
     width: 100%;
     border-collapse: collapse;

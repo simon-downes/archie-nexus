@@ -3,7 +3,8 @@
 Two route modules make up the table: the JSON API in :mod:`archie_orchestrator.api`,
 mounted at ``API_PREFIX`` (``/api``), and the pages in :mod:`archie_orchestrator.pages`,
 served at the root. The root also has ``/health`` (liveness probe) and ``/static/*``
-(CSS, JS and vendored assets).
+(CSS, JS and vendored assets). :class:`archie_orchestrator.access.AccessMiddleware` runs in
+front of every route: apart from a short public list, requests need a logged-in user.
 """
 
 import asyncio
@@ -17,15 +18,17 @@ from archie_shared.config import home_dir
 from archie_shared.protocol import API_PREFIX
 from archie_shared.schemas import expand_workspace_root
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from archie_orchestrator import api, configure_logging, pages
+from archie_orchestrator import access, api, configure_logging, pages
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_refresh import credential_refresh_loop
+from archie_orchestrator.login_state import LoginState, login_state
 from archie_orchestrator.metrics import MetricsIndex, default_index
 from archie_orchestrator.proxy import get_active_ws_connections
 from archie_orchestrator.store import SessionStore, db_path
@@ -37,19 +40,33 @@ _STATIC_DIR = Path(__file__).parent / "static"
 log = logging.getLogger(__name__)
 
 
+# Request targets whose query strings carry secrets: the OAuth callback's code and state,
+# and the setup token (plan 100 D27). Matched after the method in an access-log line.
+_HIDDEN_ACCESS_TARGETS = (" /auth/callback/", " /setup")
+
+
 class CallbackAccessFilter(logging.Filter):
-    """Prevent OAuth callback query parameters from entering access logs."""
+    """Keep OAuth callback and ``/setup`` requests out of the uvicorn access log.
+
+    uvicorn logs a format string with the request target in ``args``, so the filter
+    matches the formatted message, not ``record.msg``.
+    """
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if "/auth/callback/" in str(record.msg):
-            return record.name != "uvicorn.access"
-        return True
+        if record.name != "uvicorn.access":
+            return True
+        try:
+            message = record.getMessage()
+        except (TypeError, ValueError):
+            return False  # can't tell what it holds: drop it
+        return not any(target in message for target in _HIDDEN_ACCESS_TARGETS)
 
 
 log.addFilter(CallbackAccessFilter())
 logging.getLogger("uvicorn.access").addFilter(CallbackAccessFilter())
 
 METRICS_SYNC_INTERVAL = 15.0
+USER_SESSION_PURGE_INTERVAL = 3600.0
 
 
 async def _metrics_sync_loop(index: MetricsIndex) -> None:
@@ -60,6 +77,16 @@ async def _metrics_sync_loop(index: MetricsIndex) -> None:
         except Exception as exc:  # noqa: BLE001 — the loop must survive a bad sync
             log.warning("Metrics index sync failed: %s", exc)
         await asyncio.sleep(METRICS_SYNC_INTERVAL)
+
+
+async def _user_session_purge_loop(state: LoginState) -> None:
+    """Delete expired user sessions every USER_SESSION_PURGE_INTERVAL seconds."""
+    while True:
+        try:
+            await asyncio.to_thread(state.users.delete_expired)
+        except Exception as exc:  # noqa: BLE001 — the loop must survive a failed purge
+            log.warning("Deleting expired user sessions failed: %s", type(exc).__name__)
+        await asyncio.sleep(USER_SESSION_PURGE_INTERVAL)
 
 
 # ---------------------------------------------------------------------------
@@ -92,6 +119,10 @@ async def lifespan(app: Starlette):
     app.state.tracker = tracker
     log.info("Discovered %d running sessions", len(tracker.live_ids()))
 
+    # With no active admin, print the setup URL to the console, never to a log (D27).
+    state = login_state(app)
+    await asyncio.to_thread(state.announce_setup, access.policy(app).startup_origin)
+
     # Keep the metrics index in step with the session logs.
     metrics_task = asyncio.create_task(_metrics_sync_loop(default_index()))
 
@@ -107,11 +138,15 @@ async def lifespan(app: Starlette):
     refresh_task = asyncio.create_task(credential_refresh_loop(app.state.auth_service))
     refresh_task.add_done_callback(_log_metrics_task_done)
 
+    purge_task = asyncio.create_task(_user_session_purge_loop(state))
+    purge_task.add_done_callback(_log_metrics_task_done)
+
     yield
 
-    for task in (metrics_task, refresh_task):
+    tasks = (metrics_task, refresh_task, purge_task)
+    for task in tasks:
         task.cancel()
-    for task in (metrics_task, refresh_task):
+    for task in tasks:
         try:
             await task
         except asyncio.CancelledError:
@@ -161,5 +196,6 @@ app = Starlette(
         Mount(API_PREFIX, routes=api.routes),
         Mount("/static", app=StaticFiles(directory=str(_STATIC_DIR)), name="static"),
     ],
+    middleware=[Middleware(access.AccessMiddleware)],
     exception_handlers={Exception: unhandled_exception_handler},
 )

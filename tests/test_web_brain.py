@@ -212,8 +212,6 @@ async def test_relative_markdown_links_resolve_under_brain(brain):
     [
         "/brain/missing.md",
         "/brain/.git/config",
-        "/brain/a/%2e%2e/%2e%2e/etc/passwd",
-        "/brain/a/%2E%2E/c.md",
         "/brain/index.yaml",
         "/brain/link/secret.md",
         "/brain/filelink.md",
@@ -239,6 +237,16 @@ async def test_paths_that_cannot_be_shown_are_404(brain, tmp_path, path):
     assert "top secret" not in resp.text
     assert "[core]" not in resp.text
     assert resp.headers["content-security-policy"] == VIEWER_CSP
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/brain/a/%2e%2e/%2e%2e/etc/passwd", "/brain/a/%2E%2E/c.md"])
+async def test_dot_segments_are_refused_before_the_brain(brain, path):
+    # The access middleware answers 400 for any dot segment (plan 100 D16).
+    _write(brain, "c.md", "c")
+    resp = await _get(path)
+    assert resp.status_code == 400
+    assert resp.json() == {"error": "bad request"}
 
 
 @pytest.mark.asyncio

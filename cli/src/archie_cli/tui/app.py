@@ -15,6 +15,9 @@ compared with its previous record and may post one notice in the sidebar; the
 on-screen session's ``unseen`` is cleared with a PATCH. Each controller asks the app
 whether its record is live, so its reconnects stop once the feed says it ended.
 
+Login (plan 100 D33): a 401 from the feed or an app action (``NotLoggedInError``) stops
+the feed and exits the app; ``run()`` returns the error and the CLI prints its message.
+
 Actions (D3, D14, D22-D24): the palette (``commands.SessionCommands``) and keys open
 dialogs (``dialogs``) and act through the orchestrator client: a new session is created
 and shown at once (its pane says "Starting…" until the record leaves ``starting``);
@@ -59,7 +62,13 @@ from textual.worker import Worker
 
 from archie_cli.tui import theme
 from archie_cli.tui.animation import AnimationClock
-from archie_cli.tui.client import FeedEvent, OrchestratorClient, OrchestratorError, ProfileInfo
+from archie_cli.tui.client import (
+    FeedEvent,
+    NotLoggedInError,
+    OrchestratorClient,
+    OrchestratorError,
+    ProfileInfo,
+)
 from archie_cli.tui.commands import MODEL_PLACEHOLDER, ModelCommands, SessionCommands
 from archie_cli.tui.dialogs import (
     KeysDialog,
@@ -245,6 +254,7 @@ class ArchieApp(App):
         self._snapshot_seen = False
         self._shutting_down = False
         self._feed_worker: Worker | None = None
+        self.not_logged_in: NotLoggedInError | None = None
         self._fetching: set[str] = set()  # sessions being fetched (missing from a snapshot)
         self._seen_inflight: set[str] = set()  # sessions with an ``unseen`` PATCH running
         self._seen_sent: dict[str, SessionDescriptor] = {}  # the record each was sent for
@@ -307,6 +317,9 @@ class ArchieApp(App):
                     await self._on_feed(event)
             except asyncio.CancelledError:
                 raise
+            except NotLoggedInError as exc:
+                self._logged_out(exc)
+                return
             except Exception as exc:  # noqa: BLE001 — any failure means reconnect
                 log.warning("Sessions feed lost: %s", exc)
             if self._shutting_down:
@@ -314,6 +327,18 @@ class ArchieApp(App):
             delay = FEED_RETRY_DELAYS[min(attempt, len(FEED_RETRY_DELAYS) - 1)]
             attempt += 1
             await asyncio.sleep(delay)
+
+    def _logged_out(self, exc: NotLoggedInError) -> None:
+        """The orchestrator refused the login (plan 100 D33): stop and exit with it.
+
+        ``run()`` returns the error, so the CLI prints its message after the app closes;
+        unmounting stops the feed and closes the controllers.
+        """
+        if self.not_logged_in is not None:
+            return
+        log.warning("Not logged in: %s", exc)
+        self.not_logged_in = exc
+        self.exit(exc, return_code=1)
 
     async def _on_feed(self, event: FeedEvent) -> None:
         if event[0] == "snapshot":
@@ -391,6 +416,9 @@ class ArchieApp(App):
         try:
             try:
                 record = await self._client.session(session_id)
+            except NotLoggedInError as exc:
+                self._logged_out(exc)
+                return
             except OrchestratorError as exc:
                 if exc.status_code != 404 or before is None:
                     log.warning("Could not fetch session %s: %s", session_id, exc)
@@ -739,6 +767,9 @@ class ArchieApp(App):
     async def _new_session(self) -> None:
         try:
             workspaces = await self._client.workspaces()
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return
         except OrchestratorError as exc:
             self.notice("Could not list workspaces", str(exc), "error")
             return
@@ -762,6 +793,9 @@ class ArchieApp(App):
         """
         try:
             record = await self._client.create(workspace, backend)
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return
         except OrchestratorError as exc:
             self.notice("Session not started", str(exc), "error")
             return
@@ -785,6 +819,9 @@ class ArchieApp(App):
             return
         try:
             updated = await self._client.patch(session_id, {"name": result.name})
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return
         except OrchestratorError as exc:
             self._session_error(session_id, f"Rename failed: {exc}")
             return
@@ -802,6 +839,9 @@ class ArchieApp(App):
             return
         try:
             stopped = await self._client.delete(session_id)
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return
         except OrchestratorError as exc:
             self._session_error(session_id, f"Could not stop the session: {exc}")
             return

@@ -36,6 +36,7 @@ orchestrator:
       host: 127.0.0.1
       port: 7600
   title_model: bedrock-openai-gpt-5-6-luna
+  user_session_days: 30
 plugins: {}
 ```
 
@@ -58,7 +59,13 @@ restarting it:
   profile's `public_url` on each use. If the file becomes invalid, these keep using the
   last valid config and the orchestrator logs one warning per invalid version.
 - `orchestrator.profiles` host and port are read once by `archie serve` when it binds;
-  changing them needs an orchestrator restart.
+  changing them needs an orchestrator restart. The default profile's `public_url` and the
+  allowed Host and Origin values built from it are also fixed until a restart (see
+  [User login](login.md#host-origin-and-csrf)).
+- `orchestrator.user_session_days` (an integer of at least 1, default 30) is how many days a
+  login lasts, for browsers and for the CLI and TUI alike. Each login reads it when it
+  creates its session, so a change applies to new logins; the expiry of an existing login
+  is fixed and doesn't slide. See [User login](login.md#bearer-tokens).
 - `orchestrator.title_model` is the catalogue model that titles sessions the user hasn't
   named (see [Session titles](architecture.md#session-titles)); `null` turns titles off.
   Each title call reads it, with `global.region` for models whose catalogue entry has no
@@ -70,6 +77,33 @@ restarting it:
   environment). See [kiro.md](kiro.md#session-titles).
 
 The file is parsed again only when its modification time, size or inode changes.
+
+### Orchestrator profiles and the client base URL
+
+A profile has `host`, `port` and an optional `public_url`. Clients reach an orchestrator at
+the profile's `public_url` (a trailing `/` is dropped) when it is set, and at
+`http://<host>:<port>` otherwise. That URL also keys the login token `archie login` stores,
+so changing it needs a new login. A client profile for a remote orchestrator can be just
+`public_url`:
+
+```yaml
+orchestrator:
+  profiles:
+    work:
+      public_url: https://archie.example
+```
+
+On the server, the default profile's `public_url` is also the origin in setup, device and
+OAuth callback URLs. `archie serve` exits with an error, before binding, when the host isn't
+loopback (`127.0.0.0/8`, `::1`, `localhost`) and `public_url` isn't an `https://` URL, or when
+`public_url` has a path. The orchestrator doesn't terminate TLS; put an HTTPS front end in
+front of it. Clients refuse to send a login token to a non-loopback `http://` URL. See
+[User login](login.md#https-deployment).
+
+`ARCHIE_HOST` overrides profile selection for CLI commands. It accepts `host`, `host:port`
+(port 7600 when omitted) or an `https://` URL, which becomes a profile with that `public_url`.
+A non-loopback `host[:port]` can no longer carry a login token; use the `https://` form to
+reach a remote orchestrator. Other URL schemes, such as `http://`, are refused.
 
 ## Scratch workspace
 

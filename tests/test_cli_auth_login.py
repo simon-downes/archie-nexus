@@ -67,6 +67,7 @@ def test_github_login_reads_both_tokens_from_json_stdin(monkeypatch):
     put.assert_called_once_with(
         "http://127.0.0.1:7600/api/auth/credential/github",
         json={"personal_token": "p-secret", "work_token": "w-secret"},
+        headers={},
         timeout=10,
     )
 
@@ -209,7 +210,7 @@ def test_aws_chain_providers_store_chain_credentials_in_field_order(service, exp
     ):
         _set_static_from_login(service)
     put.assert_called_once_with(
-        f"http://test/api/auth/credential/{service}", json=expected, timeout=10
+        f"http://test/api/auth/credential/{service}", json=expected, headers={}, timeout=10
     )
 
 

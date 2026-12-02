@@ -642,7 +642,13 @@ class SessionTracker:
     # -- create --------------------------------------------------------------
 
     async def create(
-        self, workspace: str, *, backend: str, name: str | None, config: NexusConfig
+        self,
+        workspace: str,
+        *,
+        backend: str,
+        name: str | None,
+        config: NexusConfig,
+        owner_id: str | None = None,
     ) -> SessionDescriptor:
         """Record a new ``starting`` session and start its container in the background.
 
@@ -651,6 +657,8 @@ class SessionTracker:
             backend: ``native`` or ``kiro``.
             name: User-chosen name (already validated and trimmed), or None.
             config: Config as of the request.
+            owner_id: ID of the user who started the session, stored on its row (plan 100
+                D28); None leaves the row unowned.
 
         Returns:
             The ``starting`` record.
@@ -673,7 +681,10 @@ class SessionTracker:
         )
         token = prepared.agent_token
         await asyncio.to_thread(
-            self.store.insert, record, agent_token_hash=token_hash(token) if token else None
+            self.store.insert,
+            record,
+            agent_token_hash=token_hash(token) if token else None,
+            owner_id=owner_id,
         )
         self._records[session_id] = record
         self._publish(record)

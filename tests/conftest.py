@@ -55,6 +55,58 @@ def _no_title_model_calls(request, monkeypatch):
     monkeypatch.setattr("archie_orchestrator.kiro_titles._run_docker", _blocked)
 
 
+TEST_ADMIN_ID = "test-admin"
+
+
+@pytest.fixture(autouse=True)
+def _login_bypass(request, monkeypatch, tmp_path_factory):
+    """Let every request through the orchestrator's access middleware as a test admin.
+
+    The suite tests behaviour behind login (plan 100 D34): ``access.resolve_user`` (the
+    setup gate and token lookup) returns a test admin authenticated as if by a bearer
+    token, and the Host and Origin checks pass. On the client side
+    ``archie_cli.login.auth_headers`` returns no headers and ``ensure_login`` and
+    ``check_unauthorized`` do nothing. Modules marked ``real_auth`` keep the real checks;
+    for them the app's ``LoginState`` is reset before and after each test so no policy,
+    setup token or pending enrolment leaks between tests. Every test gets its own
+    ``XDG_CONFIG_HOME``, so none reads or writes the real CLI token store.
+    """
+    from archie_cli import login
+    from archie_orchestrator import access
+    from archie_orchestrator.app import app
+    from archie_orchestrator.users import User
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("xdg-config")))
+    if request.node.get_closest_marker("real_auth") is not None:
+        app.state.login_state = None
+        yield
+        app.state.login_state = None
+        return
+
+    admin = User(
+        user_id=TEST_ADMIN_ID,
+        username="test-admin",
+        password_hash="",
+        totp_secret=None,
+        role="ADMIN",
+        state="ACTIVE",
+        created_at="2026-01-01T00:00:00+00:00",
+    )
+
+    async def _resolve_user(scope, policy):
+        # As if a bearer authenticated, so writes without an Origin pass the CSRF rule.
+        scope.setdefault("state", {})["login_via"] = "bearer"
+        return admin
+
+    monkeypatch.setattr(access, "resolve_user", _resolve_user)
+    monkeypatch.setattr(access, "host_allowed", lambda policy, host: True)
+    monkeypatch.setattr(access, "origin_allowed", lambda policy, origin: True)
+    monkeypatch.setattr(login, "auth_headers", lambda url: {})
+    monkeypatch.setattr(login, "ensure_login", lambda url: None)
+    monkeypatch.setattr(login, "check_unauthorized", lambda response, url: None)
+    yield
+
+
 @pytest.fixture
 def make_llm_request() -> Callable[..., LLMRequest]:
     """Factory for `LLMRequest` events with defaults.

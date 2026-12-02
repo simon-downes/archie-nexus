@@ -3,8 +3,9 @@
 ``OrchestratorClient`` is the seam the app and the session controllers talk through, so
 tests can swap in a fake (``tests/tui_fakes.py``). ``HttpOrchestrator`` implements it
 over the orchestrator's HTTP API, its server-sent sessions feed and the WebSocket
-stream, for one orchestrator base URL. ``ProfileInfo`` describes that orchestrator to
-the app (084 D19, D20, D34).
+stream, for one orchestrator base URL, sending the login's ``Authorization`` header on
+every request (plan 100). ``ProfileInfo`` describes that orchestrator to the app (084
+D19, D20, D34).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from archie_shared.protocol import API_PREFIX
 from archie_shared.session import SessionBackend, SessionDescriptor
 from archie_shared.workspaces import Workspace
 
+from archie_cli import login
 from archie_cli.ws_client import WSClient
 
 log = logging.getLogger(__name__)
@@ -91,6 +93,14 @@ class OrchestratorError(Exception):
     def __init__(self, message: str, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+class NotLoggedInError(OrchestratorError):
+    """The orchestrator refused the login token (HTTP 401); the stored token is deleted.
+
+    The message is ``Not logged in to <url>: run `archie login``` (plan 100 D33). Nothing
+    works without a login, so the app stops when it sees this.
+    """
 
 
 class RequestRefused(OrchestratorError):  # noqa: N818 — names the condition, as HTTP 4xx does
@@ -177,15 +187,27 @@ class OrchestratorClient(Protocol):
 class HttpOrchestrator:
     """``OrchestratorClient`` over one orchestrator's HTTP API and WebSocket stream."""
 
-    def __init__(self, base_url: str, *, feed_read_timeout: float = FEED_READ_TIMEOUT) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        headers: dict[str, str] | None = None,
+        *,
+        feed_read_timeout: float = FEED_READ_TIMEOUT,
+    ) -> None:
         """Create a client for the orchestrator at ``base_url`` (e.g. ``http://host:7600``).
 
         Args:
             base_url: The orchestrator's base URL.
+            headers: Sent on every request and the WebSocket handshake (the login's
+                ``Authorization`` header).
             feed_read_timeout: Seconds of feed silence that count as a dead feed.
         """
         self.base_url = base_url.rstrip("/")
+        self.headers = dict(headers or {})
         self.feed_read_timeout = feed_read_timeout
+
+    def _client(self, **kwargs) -> httpx.AsyncClient:
+        return httpx.AsyncClient(headers=self.headers, **kwargs)
 
     def session_url(self, session_id: str) -> str:
         """The HTTP URL of one session's record."""
@@ -203,9 +225,10 @@ class HttpOrchestrator:
         timeout = httpx.Timeout(FEED_CONNECT_TIMEOUT, read=self.feed_read_timeout)
         try:
             async with (
-                httpx.AsyncClient(timeout=timeout) as client,
+                self._client(timeout=timeout) as client,
                 client.stream("GET", url) as response,
             ):
+                _unauthorized(response, self.base_url)
                 if response.status_code != 200:
                     raise OrchestratorError(
                         f"sessions feed failed: {response.status_code}", response.status_code
@@ -221,10 +244,11 @@ class HttpOrchestrator:
         if after:
             url += f"?after={after}"
         try:
-            async with httpx.AsyncClient() as client:
+            async with self._client() as client:
                 response = await client.get(url, timeout=EVENTS_TIMEOUT)
         except httpx.HTTPError as exc:
             raise OrchestratorError(str(exc)) from exc
+        _unauthorized(response, self.base_url)
         if response.status_code == 409:
             raise CursorNotFound(f"event {after} is not in the session log", 409)
         if response.status_code != 200:
@@ -236,17 +260,17 @@ class HttpOrchestrator:
     async def stream(self, session_id: str) -> WSClient:
         """Connect a new ``WSClient`` to the session's stream."""
         ws = WSClient()
-        await ws.connect(self.stream_url(session_id))
+        await ws.connect(self.stream_url(session_id), headers=self.headers or None)
         return ws
 
     async def delete(self, session_id: str) -> SessionDescriptor:
         """Send ``DELETE /api/sessions/{id}`` and return the stopped record."""
         try:
-            async with httpx.AsyncClient() as client:
+            async with self._client() as client:
                 response = await client.delete(self.session_url(session_id), timeout=DELETE_TIMEOUT)
         except httpx.HTTPError as exc:
             raise OrchestratorError(str(exc)) from exc
-        _check(response, "stopping the session")
+        _check(response, "stopping the session", self.base_url)
         return _decode_record(response)
 
     async def create(self, workspace: str, backend: SessionBackend) -> SessionDescriptor:
@@ -254,22 +278,22 @@ class HttpOrchestrator:
         url = f"{self.base_url}{API_PREFIX}/sessions"
         body = {"workspace": workspace, "backend": backend}
         try:
-            async with httpx.AsyncClient() as client:
+            async with self._client() as client:
                 response = await client.post(url, json=body, timeout=CREATE_TIMEOUT)
         except httpx.HTTPError as exc:
             raise OrchestratorError(str(exc)) from exc
-        _check(response, "starting a session", ok=(200, 201, 202))
+        _check(response, "starting a session", self.base_url, ok=(200, 201, 202))
         return _decode_record(response)
 
     async def workspaces(self) -> list[Workspace]:
         """Send ``GET /api/workspaces`` and return the workspaces."""
         url = f"{self.base_url}{API_PREFIX}/workspaces"
         try:
-            async with httpx.AsyncClient() as client:
+            async with self._client() as client:
                 response = await client.get(url, timeout=WORKSPACES_TIMEOUT)
         except httpx.HTTPError as exc:
             raise OrchestratorError(str(exc)) from exc
-        _check(response, "listing workspaces")
+        _check(response, "listing workspaces", self.base_url)
         try:
             return msgspec.json.decode(response.content, type=list[Workspace])
         except (msgspec.DecodeError, msgspec.ValidationError) as exc:
@@ -278,32 +302,44 @@ class HttpOrchestrator:
     async def patch(self, session_id: str, body: dict[str, object]) -> SessionDescriptor:
         """Send ``PATCH /api/sessions/{id}`` and return the updated record."""
         try:
-            async with httpx.AsyncClient() as client:
+            async with self._client() as client:
                 response = await client.patch(
                     self.session_url(session_id), json=body, timeout=PATCH_TIMEOUT
                 )
         except httpx.HTTPError as exc:
             raise OrchestratorError(str(exc)) from exc
-        _check(response, "session update")
+        _check(response, "session update", self.base_url)
         return _decode_record(response)
 
     async def session(self, session_id: str) -> SessionDescriptor:
         """Send ``GET /api/sessions/{id}`` and return the record."""
         try:
-            async with httpx.AsyncClient() as client:
+            async with self._client() as client:
                 response = await client.get(self.session_url(session_id), timeout=SESSION_TIMEOUT)
         except httpx.HTTPError as exc:
             raise OrchestratorError(str(exc)) from exc
-        _check(response, "session request")
+        _check(response, "session request", self.base_url)
         return _decode_record(response)
 
 
-def _check(response: httpx.Response, what: str, *, ok: tuple[int, ...] = (200,)) -> None:
-    """Raise for a status outside ``ok``: ``RequestRefused`` with the server's ``error``
-    text for a 4xx, else ``OrchestratorError``."""
+def _unauthorized(response: httpx.Response, base_url: str) -> None:
+    """On a 401, delete the stored token for ``base_url`` and raise ``NotLoggedInError``
+    (plan 100 D33)."""
+    if response.status_code == 401:
+        login.delete_token(base_url)
+        raise NotLoggedInError(login.not_logged_in_message(base_url), 401)
+
+
+def _check(
+    response: httpx.Response, what: str, base_url: str, *, ok: tuple[int, ...] = (200,)
+) -> None:
+    """Raise for a status outside ``ok``: ``NotLoggedInError`` for a 401 (the token for
+    ``base_url`` is deleted), ``RequestRefused`` with the server's ``error`` text for
+    another 4xx, else ``OrchestratorError``."""
     status = response.status_code
     if status in ok:
         return
+    _unauthorized(response, base_url)
     message = _server_error(response) or f"{what} failed: {status}"
     if 400 <= status < 500:
         raise RequestRefused(message, status)

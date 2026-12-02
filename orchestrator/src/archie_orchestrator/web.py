@@ -1,8 +1,10 @@
 """Web console route handlers for the orchestrator.
 
 Provides read-only HTML views of orchestrator state: running sessions at GET /,
-credential status at /auth, and the session log viewer under /sessions.
-Localhost-only, no auth, no session control actions.
+credential status at /auth, and the session log viewer under /sessions. Every page
+needs a logged-in user (see :mod:`archie_orchestrator.access`); page helpers pass it to
+their template as ``user`` so the layouts can show the username and a logout button.
+Read-only: no session control actions.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, StreamingResponse
 from starlette.templating import Jinja2Templates
 
+from archie_orchestrator import access
 from archie_orchestrator import transcript as transcript_html
 from archie_orchestrator.proxy import AgentEndpoint, resolve_session
 from archie_orchestrator.session_index import (
@@ -49,6 +52,7 @@ from archie_orchestrator.session_search import matches, parse_query
 
 if TYPE_CHECKING:
     from archie_orchestrator.tracker import SessionTracker
+    from archie_orchestrator.users import User
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
@@ -153,6 +157,7 @@ async def auth_status_page(request: Request) -> HTMLResponse:
             "grouped": grouped,
             "uptime": _uptime(request.app.state.start_time),
             "version": _get_version(),
+            "user": access.current_user(request),
         },
     )
 
@@ -196,6 +201,7 @@ async def sessions_page(request: Request) -> HTMLResponse:
             "sessions": session_data,
             "uptime": _uptime(request.app.state.start_time),
             "version": _get_version(),
+            "user": access.current_user(request),
         },
     )
 
@@ -270,7 +276,13 @@ async def session_list_page(request: Request) -> HTMLResponse:
     notices = list(query.notices)
     matched = [s for s in summaries if matches(s, query)]
     rows = [_row(s, active) for s in matched[:MAX_ROWS]]
-    context = {"q": q, "rows": rows, "total": len(matched), "notices": notices}
+    context = {
+        "q": q,
+        "rows": rows,
+        "total": len(matched),
+        "notices": notices,
+        "user": access.current_user(request),
+    }
     partial = (
         request.headers.get("hx-request") == "true"
         and request.headers.get("hx-history-restore-request") != "true"
@@ -294,11 +306,14 @@ def session_log_path(session_id: str) -> Path | None:
 
 def _not_found(request: Request, session_id: str) -> HTMLResponse:
     return _viewer_response(
-        request, "viewer/not_found.html", {"session_id": session_id}, status_code=404
+        request,
+        "viewer/not_found.html",
+        {"session_id": session_id, "user": access.current_user(request)},
+        status_code=404,
     )
 
 
-def _render_detail(session_id: str, path: Path, active: bool) -> str:
+def _render_detail(session_id: str, path: Path, active: bool, user: User | None) -> str:
     """Read, build and render one transcript page. Runs in a worker thread."""
     events, error = read_events(path)
     builder = build(events)
@@ -316,6 +331,7 @@ def _render_detail(session_id: str, path: Path, active: bool) -> str:
             "last_event_id": builder.last_persisted_id,
             "active": active,
             "error": error,
+            "user": user,
         },
     )
 
@@ -333,7 +349,9 @@ async def session_detail_page(request: Request) -> HTMLResponse:
         return _not_found(request, session_id)
     request.app.state.tracker.title_if_untitled(session_id)
     active = session_id in _active_ids(request.app.state.tracker)
-    body = await asyncio.to_thread(_render_detail, session_id, path, active)
+    body = await asyncio.to_thread(
+        _render_detail, session_id, path, active, access.current_user(request)
+    )
     return HTMLResponse(body, headers={"Content-Security-Policy": VIEWER_CSP})
 
 

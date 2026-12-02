@@ -19,6 +19,10 @@ from archie_shared.protocol import API_PREFIX
 from rich.console import Console
 from rich.table import Table
 
+# Aliased: ``login`` is the ``archie auth login`` command below. Called as
+# ``user_login.<name>(...)`` so tests can patch the module (plan 100 D34).
+from archie_cli import login as user_login
+
 
 @click.group()
 def auth():
@@ -26,10 +30,10 @@ def auth():
 
 
 def _orchestrator_url() -> str:
+    """The default profile's orchestrator base URL (plan 100 D29)."""
     from archie_shared.schemas import get_profile, load_nexus_config
 
-    profile = get_profile(load_nexus_config().orchestrator)
-    return f"http://{profile.host}:{profile.port}"
+    return user_login.base_url(get_profile(load_nexus_config().orchestrator))
 
 
 def _is_secret_field(field: str) -> bool:
@@ -62,11 +66,17 @@ def _set_static_from_login(service: str) -> None:
     if provider.login == "aws_chain":
         _set_aws_from_chain(service, provider)
         return
+    url = _orchestrator_url()
+    headers = user_login.auth_headers(url)  # fail before prompting when not logged in
     fields = _static_fields(service, provider)
     try:
         response = httpx.put(
-            f"{_orchestrator_url()}{API_PREFIX}/auth/credential/{service}", json=fields, timeout=10
+            f"{url}{API_PREFIX}/auth/credential/{service}",
+            json=fields,
+            headers=headers,
+            timeout=10,
         )
+        user_login.check_unauthorized(response, url)
         response.raise_for_status()
     except httpx.HTTPError as exc:
         raise click.ClickException("Could not set credentials through orchestrator") from exc
@@ -189,6 +199,8 @@ def _set_aws_from_chain(service: str, provider: StaticProvider) -> None:
             f"{service} uses aws_chain login but does not declare exactly three fields"
         )
     access_key_field, secret_key_field, session_token_field = provider.fields
+    url = _orchestrator_url()
+    headers = user_login.auth_headers(url)
     try:
         import boto3
         import botocore.exceptions
@@ -211,8 +223,12 @@ def _set_aws_from_chain(service: str, provider: StaticProvider) -> None:
         raise click.ClickException("AWS credentials could not be validated") from exc
     try:
         response = httpx.put(
-            f"{_orchestrator_url()}{API_PREFIX}/auth/credential/{service}", json=fields, timeout=10
+            f"{url}{API_PREFIX}/auth/credential/{service}",
+            json=fields,
+            headers=headers,
+            timeout=10,
         )
+        user_login.check_unauthorized(response, url)
         response.raise_for_status()
     except httpx.HTTPError as exc:
         raise click.ClickException("Could not set credentials through orchestrator") from exc
@@ -238,8 +254,13 @@ def login(service: str):
 
 
 def _oauth_login(service: str) -> None:
+    url = _orchestrator_url()
+    headers = user_login.auth_headers(url)
     try:
-        response = httpx.post(f"{_orchestrator_url()}{API_PREFIX}/auth/login/{service}", timeout=10)
+        response = httpx.post(
+            f"{url}{API_PREFIX}/auth/login/{service}", headers=headers, timeout=10
+        )
+        user_login.check_unauthorized(response, url)
         response.raise_for_status()
         data = response.json()
     except httpx.HTTPStatusError as exc:
@@ -266,9 +287,9 @@ def _oauth_login(service: str) -> None:
 
         time.sleep(1)
         try:
-            status = httpx.get(
-                f"{_orchestrator_url()}{API_PREFIX}/auth/flow/{flow_id}", timeout=10
-            ).json()
+            flow = httpx.get(f"{url}{API_PREFIX}/auth/flow/{flow_id}", headers=headers, timeout=10)
+            user_login.check_unauthorized(flow, url)
+            status = flow.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise click.ClickException("Could not query orchestrator OAuth flow") from exc
         if status["status"] == "succeeded":
@@ -283,10 +304,13 @@ def _oauth_login(service: str) -> None:
 @click.argument("service")
 def refresh(service: str):
     """Refresh OAuth tokens through the local orchestrator."""
+    url = _orchestrator_url()
+    headers = user_login.auth_headers(url)
     try:
         response = httpx.post(
-            f"{_orchestrator_url()}{API_PREFIX}/auth/refresh/{service}", timeout=10
+            f"{url}{API_PREFIX}/auth/refresh/{service}", headers=headers, timeout=10
         )
+        user_login.check_unauthorized(response, url)
         response.raise_for_status()
     except httpx.HTTPError as exc:
         raise click.ClickException("Could not refresh credentials through orchestrator") from exc
@@ -360,8 +384,11 @@ def _status_table(title: str, statuses: list[dict], *, oauth: bool) -> Table:
 @auth.command()
 def status():
     """Show redacted credential status from the local orchestrator."""
+    url = _orchestrator_url()
+    headers = user_login.auth_headers(url)
     try:
-        response = httpx.get(f"{_orchestrator_url()}{API_PREFIX}/auth/status", timeout=10)
+        response = httpx.get(f"{url}{API_PREFIX}/auth/status", headers=headers, timeout=10)
+        user_login.check_unauthorized(response, url)
         response.raise_for_status()
         statuses = response.json()
     except httpx.HTTPError as exc:

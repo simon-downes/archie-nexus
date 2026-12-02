@@ -7,6 +7,7 @@ archie-nexus is Archie’s current host/container implementation: a Python 3.13 
 - [Architecture](docs/architecture.md) — components, lifecycle, data flows, HTTP/WebSocket routes, event layers, logs, accounting, and security boundaries.
 - [Configuration](docs/config.md) — application settings and host bind mounts, including wildcard Git and SSH mounts.
 - [Authentication and credentials](docs/auth-credentials.md) — provider configuration, credential storage, CLI workflows, OAuth, and agent access.
+- [User login](docs/login.md) — first-run setup, password and TOTP login, `archie login`, cookies and tokens, Host/Origin checks, and HTTPS deployment.
 - [Plugins](docs/plugins.md) — integration layout, `plugin.yaml` reference, plugin SDK, and testing.
 - [System prompt](docs/system-prompt.md) — prompt sections and order, how the prompt is built, what varies for subagents, and how to add a tool.
 - [Contributing](CONTRIBUTING.md) — development workflow, checks, and invariants for changing the system.
@@ -34,9 +35,23 @@ Requirements: Python 3.13, `uv`, a running Docker daemon, and credentials for th
 uv sync
 archie build
 archie serve                  # keep this process running
+```
+
+The first time, `archie serve` has no users and prints a line to its console:
+
+```text
+Setup required: open http://127.0.0.1:7600/setup?token=<token>
+```
+
+Open that URL, choose a username and a password (12 characters or more), scan the QR code with an authenticator app and enter the code. That creates the first admin and logs the browser in. Every page and API route needs a login from then on. Log the CLI in from a second terminal; it prints a URL and a code to approve in the browser (see [User login](docs/login.md)):
+
+```bash
+archie login
 archie                         # open the TUI
 archie start                  # start a session explicitly, then open the TUI
 ```
+
+Running `archie` with no stored login starts the same device login first. `archie logout` ends it.
 
 `archie start` creates a container only after the image exists and the orchestrator is reachable. Without `--detach`, it opens the [TUI](#terminal-ui) on the new session. Run tests and lint before submitting changes; the authoritative commands are in [Contributing](CONTRIBUTING.md).
 
@@ -47,7 +62,7 @@ archie start --detach <workspace>
 archie start <profile>/<workspace>
 ```
 
-Usage insights come from the local metrics index and work without the orchestrator running. `archie stats` prints the overview; the subcommands are `sessions`, `session <id>`, `models`, `tools`, `subagents` and `errors`. Every view takes `--since` (`7d`, `all` or `YYYY-MM-DD`; default `30d`), `--until`, `--workspace`, `--model`, `--scope` (`all`, `root`, `subagent`) and `--json`. The same views, with charts and filters, are at `http://127.0.0.1:7600/insights` while `archie serve` runs. `http://127.0.0.1:7600/brain` browses the brain: a file tree, rendered Markdown with highlighted code, and a search ranked as the agent's `brain_search` ranks it.
+Usage insights come from the local metrics index and work without the orchestrator running. `archie stats` prints the overview; the subcommands are `sessions`, `session <id>`, `models`, `tools`, `subagents` and `errors`. Every view takes `--since` (`7d`, `all` or `YYYY-MM-DD`; default `30d`), `--until`, `--workspace`, `--model`, `--scope` (`all`, `root`, `subagent`) and `--json`. The same views, with charts and filters, are at `http://127.0.0.1:7600/insights` while `archie serve` runs (log in in the browser first). `http://127.0.0.1:7600/brain` browses the brain: a file tree, rendered Markdown with highlighted code, and a search ranked as the agent's `brain_search` ranks it.
 
 ```bash
 archie stats --since 7d
@@ -73,9 +88,9 @@ Build the image again after changing Dockerfile or dependency layers. Source for
 
 The default user-data directory is `~/.nexus`, overridable with `ARCHIE_HOME_DIR`. Configuration is `~/.nexus/config.yaml`; an absent file uses defaults. Important settings are `global.model`, `global.region`, `global.workspace_root`, `agent.subagents.max_concurrent`, `agent.turn_cost_limit` (per-turn USD budget, default `50.0`), named `orchestrator.profiles`, per-integration `plugins.<id>` sections, and top-level `mounts` for host bind mounts. See [Configuration](docs/config.md) for the complete schema and mount examples.
 
-Session event logs are stored under `~/.nexus/sessions/<session-id>.jsonl`; `~/.nexus/archie.db` holds the orchestrator's session records plus a metadata index built from those logs (rebuildable at any time); an old `~/.nexus/metrics.db` is no longer used and can be deleted. Credentials default to `~/.nexus/credentials.yaml`, and brain data defaults to `~/.nexus/brain`. `ARCHIE_BRAIN_DIR` can override the brain location, while `ARCHIE_PERSONA_DIR` overrides the persona directory and `ARCHIE_PLUGINS_DIR` the plugins directory. See [Architecture](docs/architecture.md#configuration-and-ownership) before changing persisted or wire formats.
+Session event logs are stored under `~/.nexus/sessions/<session-id>.jsonl`; `~/.nexus/archie.db` holds the orchestrator's session records plus a metadata index built from those logs (rebuildable at any time); an old `~/.nexus/metrics.db` is no longer used and can be deleted. Credentials default to `~/.nexus/credentials.yaml`, and brain data defaults to `~/.nexus/brain`. `ARCHIE_BRAIN_DIR` can override the brain location, while `ARCHIE_PERSONA_DIR` overrides the persona directory and `ARCHIE_PLUGINS_DIR` the plugins directory. See [Architecture](docs/architecture.md#configuration-security-and-ownership) before changing persisted or wire formats.
 
-For multiple orchestrators, define named profiles under `orchestrator.profiles` and use `profile/value` arguments. `ARCHIE_HOST=host[:port]` overrides profile selection for CLI commands; the default port is 7600. The `serve` command binds to the configured default profile, so binding it to a non-loopback host exposes the orchestrator to that network.
+For multiple orchestrators, define named profiles under `orchestrator.profiles` and use `profile/value` arguments. `ARCHIE_HOST=host[:port]` overrides profile selection for CLI commands; the default port is 7600. `ARCHIE_HOST=https://host` targets a remote orchestrator by URL. The `serve` command binds to the configured default profile; a non-loopback host needs an `https://` `public_url` (the orchestrator doesn't terminate TLS, so use an HTTPS front end), and clients send login tokens only to `https://` or loopback URLs. See [User login](docs/login.md#https-deployment).
 
 ## Scope
 
