@@ -579,10 +579,10 @@ def _locked() -> JSONResponse:
 
 
 def _system_write_refused(request: Request, provider: str) -> Response | None:
-    """403 for a non-admin writing a system provider, else None."""
-    if not request.app.state.auth_service.is_system(provider):
+    """The JSON 403 for a caller who may not write ``provider`` (a system one), else None."""
+    if access.may_write_provider(request, provider):
         return None
-    return access.require_admin(request)
+    return JSONResponse({"error": "admin required"}, status_code=403)
 
 
 async def auth_providers(request: Request) -> Response:

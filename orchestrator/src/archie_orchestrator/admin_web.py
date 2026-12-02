@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -45,7 +46,12 @@ KEY_ACTION = "/admin/key"
 
 
 def create_key(
-    db: Path, key: bytes, *, owner_id: str | None = None, config: NexusConfig | None = None
+    db: Path,
+    key: bytes,
+    *,
+    owner_id: str | None = None,
+    config: NexusConfig | None = None,
+    on_commit: Callable[[], None] | None = None,
 ) -> int:
     """Set up ``key`` on an existing install in one ``BEGIN IMMEDIATE`` transaction.
 
@@ -54,6 +60,15 @@ def create_key(
     deletes the file afterwards). Freed bytes are overwritten (``secure_delete``) and the
     WAL is checkpointed and truncated afterwards (best effort: a busy reader can delay
     it), so the old plaintext doesn't linger in the files.
+
+    Args:
+        db: The ``archie.db`` path.
+        key: The new key.
+        owner_id: The importing admin; None imports nothing.
+        config: The config, for the import.
+        on_commit: Called right after the commit, before the checkpoint: the caller loads
+            the key here, so the window in which a key exists but isn't loaded (and TOTP
+            enrolment refuses, ``UserStore.set_totp_secret``) is as short as it can be.
 
     Returns:
         How many TOTP secrets were encrypted.
@@ -76,6 +91,8 @@ def create_key(
             conn.execute("ROLLBACK")
             raise
         conn.execute("COMMIT")
+        if on_commit is not None:
+            on_commit()
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     return count
 
@@ -148,7 +165,12 @@ async def key_post(request: Request) -> Response:
     had_file = await asyncio.to_thread(legacy_file) is not None
     try:
         await asyncio.to_thread(
-            create_key, db, pending.key, owner_id=user_id, config=config_source.latest()
+            create_key,
+            db,
+            pending.key,
+            owner_id=user_id,
+            config=config_source.latest(),
+            on_commit=lambda: crypto.set_key(pending.key),
         )
     except KeyExistsError:
         state.drop_pending_key(key_ref)
@@ -156,7 +178,6 @@ async def key_post(request: Request) -> Response:
     except LegacyImportError as exc:
         # Nothing was stored; the file is kept. The same key can be confirmed again.
         return _key_page(request, state, user_id, key_ref=key_ref, error=str(exc), status_code=500)
-    crypto.set_key(pending.key)
     state.drop_pending_key(key_ref)
     removal_error = await asyncio.to_thread(remove_legacy_file) if had_file else None
     context = {"done": True, "imported": had_file, "removal_error": removal_error}

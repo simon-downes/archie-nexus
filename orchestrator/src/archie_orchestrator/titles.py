@@ -49,7 +49,8 @@ from archie_shared.models import (
 from archie_shared.schemas import NexusConfig
 
 from archie_orchestrator import kiro_titles
-from archie_orchestrator.credential_store import CredentialStore
+from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
+from archie_orchestrator.crypto import DecryptError
 from archie_orchestrator.store import db_path
 
 log = logging.getLogger(__name__)
@@ -552,10 +553,14 @@ class Titler:
 
     def _kiro_key(self, owner_id: str | None) -> str | None:
         """The owner's stored ``kiro.api_key``, else ``KIRO_API_KEY``; as the agent's
-        ``resolve_api_key``. An unreadable credential is logged and treated as none."""
+        ``resolve_api_key``.
+
+        A credential that can't be read (no key loaded, a row that doesn't decrypt, or
+        fields that don't fit) is logged and treated as none, so the environment is used.
+        """
         try:
             credential = self._credentials.typed("kiro", owner_id)
-        except (KeyError, ValueError) as exc:
+        except (CredentialsLocked, DecryptError, KeyError, ValueError) as exc:
             log.warning("Cannot read the kiro credential: %s", exc)
             credential = None
         key = getattr(credential, "api_key", None) if credential is not None else None

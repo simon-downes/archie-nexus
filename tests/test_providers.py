@@ -1,6 +1,12 @@
 """Tests for the provider registry (providers.py)."""
 
-from archie_shared.credentials.providers import PROVIDERS, OAuthProvider, StaticProvider
+import pytest
+from archie_shared.credentials.providers import (
+    PROVIDERS,
+    OAuthProvider,
+    StaticProvider,
+    is_secret_field,
+)
 
 
 def test_all_services_present():
@@ -274,3 +280,18 @@ def test_aws_chain_login_providers():
         "aws",
         "bedrock",
     }
+
+
+@pytest.mark.parametrize(
+    ("name", "secret"),
+    [
+        ("api_token", True),
+        ("client_secret", True),
+        ("Password", True),
+        ("aws_access_key_id", True),
+        ("email", False),
+        ("cloud_id", False),
+    ],
+)
+def test_is_secret_field(name, secret):
+    assert is_secret_field(name) is secret

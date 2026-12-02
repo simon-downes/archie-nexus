@@ -13,6 +13,7 @@ from archie_orchestrator import crypto
 from archie_orchestrator import store as store_module
 from archie_orchestrator.credential_store import (
     KEY_ID_META,
+    CredentialsLocked,
     KeyExistsError,
     verify_key,
     write_key_check,
@@ -279,6 +280,17 @@ def test_with_a_key_create_first_admin_stores_ciphertext(db):
     assert admin.totp_secret == SECRET
     assert users.get(admin.user_id).totp_secret == SECRET
     assert users.get_by_username("alice").totp_secret == SECRET
+
+
+def test_a_key_set_up_but_not_loaded_refuses_a_plaintext_secret(db, users):
+    """A key being set up (check value written, holder not loaded yet) must not get a
+    plaintext secret after it encrypted the existing ones."""
+    _insert_user(db, "u1", "alice", secret=None)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        write_key_check(conn, SecretBox(KEY))
+    with pytest.raises(CredentialsLocked):
+        users.set_totp_secret("u1", SECRET)
+    assert _stored_secret(db, "u1") is None
 
 
 def test_with_a_key_set_totp_secret_stores_ciphertext(db):

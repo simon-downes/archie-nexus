@@ -38,7 +38,7 @@ from archie_shared.credentials.providers import (
 
 from archie_orchestrator import crypto
 from archie_orchestrator.crypto import DecryptError, SecretBox
-from archie_orchestrator.store import connect, migrate
+from archie_orchestrator.store import MIGRATIONS, connect, migrate, schema_version
 
 if TYPE_CHECKING:
     from archie_shared.schemas import NexusConfig
@@ -286,7 +286,8 @@ class CredentialStore:
     """Reads and writes ``credentials`` rows, encrypted with the loaded key (D17-D20).
 
     Each call opens and closes its own connection, so one store can be used from worker
-    threads. The database is migrated on first use. ``owner_id`` arguments name the user
+    threads. The database is migrated on first use when its schema isn't current (a current
+    schema skips ``migrate`` and its ``archie.db.lock`` flock). ``owner_id`` arguments name the user
     a per-user provider is read or written for; system providers ignore it.
 
     Args:
@@ -313,7 +314,8 @@ class CredentialStore:
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
         if not self._migrated:
-            migrate(self.db)
+            if schema_version(self.db) != len(MIGRATIONS):
+                migrate(self.db)
             self._migrated = True
         with closing(connect(self.db)) as conn:
             yield conn
@@ -414,7 +416,12 @@ class CredentialStore:
         return fields
 
     def delete(self, provider: str, owner_id: str | None) -> None:
-        """Delete the provider's row; a missing row (or a user provider with no owner) is fine."""
+        """Delete the provider's row; a missing row (or a user provider with no owner) is fine.
+
+        Raises:
+            CredentialsLocked: No key is loaded (like every credential write, D12).
+        """
+        self.box()
         place = _place(provider, owner_id)
         if place is None:
             return
@@ -514,6 +521,28 @@ class CredentialStore:
         )
         with self._transaction() as conn:
             _write_client(conn, provider, client_id, secret)
+
+    def set_oauth_client_id(self, provider: str, client_id: str) -> bool:
+        """Set ``provider``'s client_id and keep its stored secret (a new client is public).
+
+        Returns:
+            Whether the client has a secret.
+
+        Raises:
+            CredentialsLocked: No key is loaded (like every credential write, D12).
+        """
+        self.box()
+        with self._transaction() as conn:
+            conn.execute(
+                "INSERT INTO oauth_clients (provider, client_id, secret, updated_at) "
+                "VALUES (?, ?, NULL, ?) ON CONFLICT (provider) DO UPDATE SET "
+                "client_id = excluded.client_id, updated_at = excluded.updated_at",
+                (provider, client_id, datetime.now(UTC).isoformat()),
+            )
+            row = conn.execute(
+                "SELECT secret IS NOT NULL FROM oauth_clients WHERE provider = ?", (provider,)
+            ).fetchone()
+        return bool(row[0])
 
     def delete_oauth_client(self, provider: str) -> bool:
         """Delete ``provider``'s OAuth client.

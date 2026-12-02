@@ -836,6 +836,32 @@ async def test_without_a_key_enrolment_stores_plaintext_and_login_works(admin):
     assert (await _login(code=_code(secret, when))).status_code == 303
 
 
+async def test_enrolment_while_a_key_is_being_set_up_is_a_retryable_error(admin):
+    _rows_write("UPDATE users SET totp_secret = NULL")
+    with closing(sqlite3.connect(db_path(home_dir()))) as conn, conn:
+        write_key_check(conn, crypto.SecretBox(KEY))  # the key exists; not loaded yet
+    enrol = await _login(code="")
+    enrolment = _field(enrol.text, "enrolment")
+    secret = _secret(enrol.text)
+
+    refused = await _post("/login/enrol", {"enrolment": enrolment, "code": _code(secret)})
+
+    assert refused.status_code == 503
+    assert "credentials key is being set up" in refused.text
+    assert _rows("SELECT totp_secret FROM users") == [(None,)]
+    assert _session_count() == 0
+    # Once the key is loaded the same enrolment completes with the next code.
+    crypto.set_key(KEY)
+    app.state.login_state.clock.advance(seconds=30)
+    done = await _post(
+        "/login/enrol",
+        {"enrolment": enrolment, "code": _code(secret, NOW + timedelta(seconds=30))},
+    )
+    assert done.status_code == 303
+    [(stored,)] = _rows("SELECT totp_secret FROM users")
+    assert stored.startswith("v1.")
+
+
 async def test_with_a_key_enrolment_stores_ciphertext_and_login_works(admin):
     crypto.set_key(KEY)
     _rows_write("UPDATE users SET totp_secret = NULL")

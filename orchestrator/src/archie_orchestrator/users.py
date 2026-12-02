@@ -39,7 +39,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
 from archie_orchestrator import crypto
-from archie_orchestrator.credential_store import write_key_check
+from archie_orchestrator.credential_store import KEY_CHECK_META, CredentialsLocked, write_key_check
 from archie_orchestrator.crypto import DecryptError, SecretBox, is_encrypted, totp_aad
 from archie_orchestrator.store import connect
 
@@ -209,7 +209,8 @@ class UserStore:
 
     TOTP secrets go through the box from ``box_source`` (plan 101): while a key is loaded
     they are written encrypted; while none exists they are written as plaintext, which key
-    creation encrypts. Reads decrypt ``v1.`` values and return legacy plaintext unchanged.
+    creation encrypts. Once a key exists but isn't loaded (it is being set up), a secret
+    can't be written at all. Reads decrypt ``v1.`` values and return legacy plaintext unchanged.
     """
 
     def __init__(self, db: Path, box_source: BoxSource = crypto.box) -> None:
@@ -220,11 +221,6 @@ class UserStore:
     def _conn(self) -> Iterator[sqlite3.Connection]:
         with closing(connect(self.db)) as conn, conn:
             yield conn
-
-    def _seal(self, user_id: str, secret: str) -> str:
-        """The stored form of a TOTP secret: encrypted when a key is loaded."""
-        box = self._box_source()
-        return box.encrypt(secret, totp_aad(user_id)) if box is not None else secret
 
     def _open(self, user_id: str, stored: str | None) -> str | None:
         """The TOTP secret from its stored form.
@@ -358,10 +354,36 @@ class UserStore:
         return user
 
     def set_totp_secret(self, user_id: str, secret: str) -> None:
-        """Store a user's TOTP secret (enrolment): encrypted when a key is loaded."""
-        stored = self._seal(user_id, secret)
-        with self._conn() as conn:
-            conn.execute("UPDATE users SET totp_secret = ? WHERE user_id = ?", (stored, user_id))
+        """Store a user's TOTP secret (enrolment): encrypted when a key is loaded.
+
+        Without a loaded key the secret is stored as plaintext only while no key has been
+        set up. The check and the write share one ``BEGIN IMMEDIATE`` transaction, so a
+        key set up concurrently (``admin_web.create_key``, which encrypts the plaintext
+        secrets it finds) either sees this secret or makes this write refuse.
+
+        Raises:
+            CredentialsLocked: A key check value exists but no key is loaded yet; the
+                caller can retry once the key is loaded.
+        """
+        box = self._box_source()
+        with closing(connect(self.db)) as conn:
+            conn.isolation_level = None  # explicit transaction below
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if box is None:
+                    keyed = conn.execute(
+                        "SELECT 1 FROM meta WHERE key = ?", (KEY_CHECK_META,)
+                    ).fetchone()
+                    if keyed is not None:
+                        raise CredentialsLocked()
+                stored = box.encrypt(secret, totp_aad(user_id)) if box is not None else secret
+                conn.execute(
+                    "UPDATE users SET totp_secret = ? WHERE user_id = ?", (stored, user_id)
+                )
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            conn.execute("COMMIT")
 
     def create_session(
         self, user_id: str, label: str | None, days: int, *, now: datetime | None = None

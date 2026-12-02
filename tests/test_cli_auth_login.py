@@ -261,3 +261,59 @@ def test_refresh_uses_api_path():
         result = CliRunner().invoke(refresh, ["slack"])
     assert result.exit_code == 0, result.output
     assert post.call_args.args[0] == "http://test/api/auth/refresh/slack"
+
+
+def _error_response(method, path, status, error):
+    request = httpx.Request(method, f"http://test{path}")
+    return httpx.Response(status, request=request, json={"error": error})
+
+
+def test_static_login_shows_server_error_body(monkeypatch):
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "cf-secret")
+    response = _error_response(
+        "PUT", "/api/auth/credential/cloudflare", 503, "credentials key not set up"
+    )
+    with (
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch("archie_cli.auth.httpx.put", return_value=response),
+    ):
+        result = CliRunner().invoke(login, ["cloudflare"])
+    assert result.exit_code != 0
+    assert "Could not set credentials through orchestrator" in result.output
+    assert "credentials key not set up" in result.output
+
+
+def test_aws_chain_login_shows_server_error_body():
+    boto3 = pytest.importorskip("boto3")
+    response = _error_response("PUT", "/api/auth/credential/aws", 403, "admin required")
+    with (
+        patch.object(boto3, "Session", return_value=_chain_session()),
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch("archie_cli.auth.httpx.put", return_value=response),
+    ):
+        result = CliRunner().invoke(login, ["aws"])
+    assert result.exit_code != 0
+    assert "admin required" in result.output
+
+
+def test_refresh_shows_server_error_body():
+    response = _error_response("POST", "/api/auth/refresh/slack", 503, "credentials key not set up")
+    with (
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch("archie_cli.auth.httpx.post", return_value=response),
+    ):
+        result = CliRunner().invoke(refresh, ["slack"])
+    assert result.exit_code != 0
+    assert "Could not refresh credentials through orchestrator" in result.output
+    assert "credentials key not set up" in result.output
+
+
+def test_refresh_connection_error_keeps_generic_message():
+    request = httpx.Request("POST", "http://test/api/auth/refresh/slack")
+    with (
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch("archie_cli.auth.httpx.post", side_effect=httpx.ConnectError("x", request=request)),
+    ):
+        result = CliRunner().invoke(refresh, ["slack"])
+    assert result.exit_code != 0
+    assert "Could not refresh credentials through orchestrator\n" in result.output

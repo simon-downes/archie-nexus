@@ -207,6 +207,27 @@ def test_without_a_key_the_sync_reports_each_credential(two_users):
     assert body.config is not None  # the config still syncs
 
 
+def test_syncs_reuse_one_credential_store(two_users, monkeypatch):
+    from archie_orchestrator import agent_api
+
+    built = []
+    real = agent_api.CredentialStore
+
+    def counting(*args, **kwargs):
+        built.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(agent_api, "CredentialStore", counting)
+    monkeypatch.delattr(app.state, "sync_credentials", raising=False)
+    monkeypatch.delattr(app.state, "auth_service", raising=False)
+    with serve(app) as tracker:
+        _with_token(tracker, LIVE, TOKEN, owner_id="alice")
+        for _ in range(3):
+            response = _post({"Authorization": f"Bearer {TOKEN}"}, WANTED)
+            assert response.status_code == 200
+    assert len(built) == 1
+
+
 @pytest.mark.parametrize(
     "headers",
     [

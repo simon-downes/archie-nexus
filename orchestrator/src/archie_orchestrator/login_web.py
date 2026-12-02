@@ -47,6 +47,7 @@ from starlette.routing import Route
 from archie_orchestrator import access, crypto
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import (
+    CredentialsLocked,
     KeyExistsError,
     LegacyImportError,
     import_legacy,
@@ -83,6 +84,10 @@ DEVICE_CODE_USED = "That code has already been approved or denied."
 DEVICE_CHOOSE = "Choose Approve or Deny."
 KEY_MISMATCH = "That isn't the key shown above. Paste the key exactly as shown."
 KEY_EXPIRED = "That key expired before it was confirmed. Here is a new one."
+ENROL_LOCKED = (
+    "The credentials key is being set up, so the code couldn't be saved. "
+    "Wait a moment, then enter the next code from your authenticator app."
+)
 SETUP_KEY_ACTION = "/setup/key"
 FORM_MAX_BYTES = 16 * 1024
 _FORM_MAX_FIELDS = 20
@@ -533,7 +538,19 @@ async def login_enrol(request: Request) -> Response:
             error=CODE_FAILED,
             status_code=400,
         )
-    await asyncio.to_thread(state.users.set_totp_secret, user.user_id, pending.totp_secret)
+    try:
+        await asyncio.to_thread(state.users.set_totp_secret, user.user_id, pending.totp_secret)
+    except CredentialsLocked:
+        # A key is being set up and isn't loaded yet; the enrolment stays open.
+        return _enrol_page(
+            request,
+            action="/login/enrol",
+            enrolment_id=enrolment_id,
+            pending=pending,
+            username=user.username,
+            error=ENROL_LOCKED,
+            status_code=503,
+        )
     state.drop_enrolment(enrolment_id)
     return await _logged_in(request, state, user.user_id, pending.next_url)
 

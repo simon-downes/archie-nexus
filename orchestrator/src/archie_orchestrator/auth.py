@@ -720,10 +720,14 @@ class AuthService:
             for item in self.credentials.oauth_clients()
         ]
 
-    def put_oauth_client(self, name: str, body: bytes) -> OAuthClientResponse:
+    def put_oauth_client(
+        self, name: str, body: bytes, *, keep_secret: bool = False
+    ) -> OAuthClientResponse:
         """Replace ``name``'s OAuth client from a ``{client_id, client_secret?}`` body.
 
-        An omitted, null or empty ``client_secret`` stores a public client.
+        An omitted, null or empty ``client_secret`` stores a public client, or, with
+        ``keep_secret`` (the ``/auth`` page form), keeps the stored secret and changes only
+        the client_id.
 
         Raises:
             UnknownProviderError: See :meth:`_client_provider`.
@@ -739,6 +743,9 @@ class AuthService:
         if not client_id:
             raise CredentialValidationError("Missing required fields: client_id")
         secret = request.client_secret or None
+        if secret is None and keep_secret:
+            has_secret = self.credentials.set_oauth_client_id(name, client_id)
+            return OAuthClientResponse(name, client_id, has_secret)
         self.credentials.put_oauth_client(name, client_id, secret)
         return OAuthClientResponse(name, client_id, secret is not None)
 

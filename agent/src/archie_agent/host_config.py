@@ -208,7 +208,7 @@ class HostConfig:
         return held[1]
 
     def get_credential[T](self, name: str, credential_type: type[T] | None = None) -> T | None:
-        """A provider's credential as its typed struct, like the store's ``get_credential``.
+        """A provider's held credential as its typed struct, or None when none is stored.
 
         Raises:
             KeyError: If ``name`` isn't a known provider and no type is given.
@@ -341,7 +341,8 @@ def get_config() -> NexusConfig:
 def get_credential[T](service: str, credential_type: type[T] | None = None) -> T | None:
     """A provider's credential from this process's :class:`HostConfig`.
 
-    The agent-process replacement for the store's ``get_credential`` (plan 090).
+    The agent's only way to read a credential: agents never read the credential store
+    and get credentials through the orchestrator sync (plans 090, 101).
     """
     return current().get_credential(service, credential_type)
 
