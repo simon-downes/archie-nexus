@@ -381,8 +381,8 @@ browser check of `/auth` as a member and as an admin on a throwaway home (Docker
 stubbed). Not verified: a real OAuth round trip (mock token endpoints only) and the import
 against a real `credentials.yaml`.
 
-PR: pending
-CI: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/64
+CI: none (no checks configured on the repository)
 
 ## Follow-ups
 
