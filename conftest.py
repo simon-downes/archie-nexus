@@ -62,10 +62,22 @@ def pytest_collect_directory(path, parent):
     return None
 
 
+@pytest.fixture(scope="session")
+def per_test_dirs(tmp_path_factory) -> Path:
+    """One base directory for the fresh directories that autouse fixtures make per test.
+
+    ``tmp_path_factory.mktemp`` scans the whole base temp directory on every call, so
+    calling it from autouse fixtures cost seconds per thousand tests (plan 103). Make them
+    with ``tempfile.mkdtemp(dir=per_test_dirs)`` instead; they stay under pytest's base
+    temp directory and its retention rules.
+    """
+    return tmp_path_factory.mktemp("per-test")
+
+
 @pytest.fixture(autouse=True)
-def _isolated_nexus_home(tmp_path_factory, monkeypatch):
+def _isolated_nexus_home(per_test_dirs, monkeypatch):
     """Point ARCHIE_HOME_DIR at a fresh temp dir so tests never read ~/.nexus (D20)."""
-    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path_factory.mktemp("nexus-home")))
+    monkeypatch.setenv("ARCHIE_HOME_DIR", tempfile.mkdtemp(prefix="home-", dir=per_test_dirs))
 
 
 class FileSource:
@@ -157,7 +169,8 @@ def fake_agent_socket():
         daemon_threads = True
 
     server = Server(path, Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    # A short poll interval: shutdown() waits up to one interval (0.5 s by default).
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
         yield routes

@@ -264,7 +264,7 @@ speed up the TUI walks, and document targeted test runs.
   - With `ARCHIE_BACKEND=kiro` still exported: the targeted set (environment, question tool, ws integration, local API, host config, Kiro harness, skills, plugin enabled, runner, environment) gave 252 passed.
   - Full `scripts/dev test` with no deselect: 6,257 passed in 347 s (baseline: 17 failed, 9 errors, and a hang).
 
-### [ ] M3 — Cheap per-test fixtures
+### [x] M3 — Cheap per-test fixtures
 
 - **Approach:** D8 and the `serve_forever(poll_interval=0.01)` change, as listed in Code structure.
 - **Test seam:** the existing suite (behaviour unchanged); `--durations` for the cost.
@@ -274,6 +274,12 @@ speed up the TUI walks, and document targeted test runs.
   - `scripts/dev test tests/test_gh_wrapper.py plugins/aws/tests --durations=0` shows teardown totals under 2 s;
   - `scripts/dev test tests plugins` passes.
 - **Outcome:**
+  - Added a session fixture `per_test_dirs`, and switched `_isolated_nexus_home` and `_login_bypass` to `tempfile.mkdtemp` under it. Removed the duplicate `_isolated_archie_home`, and gave `fake_agent_socket` a 0.01 s `serve_forever` poll.
+  - `tests/test_markup.py`: 2,037 passed in 1.6 s (was about 19 s).
+  - `tests/test_gh_wrapper.py plugins/aws/tests`: teardown total 0.16 s (was about 30 s).
+  - Full run: 6,256 passed and 1 failed in 259 s (was 347 s).
+    - The failure was `test_tui_window.py::test_a_grown_window_following_the_end_trims_on_append_or_resize[resize]`, one of the fixed-pause tests that M5 fixes.
+    - It passed 5/5 in whole-file runs afterwards, and 3/3 on the pre-change tree.
 
 ### [ ] M4 — Device login honours the server's interval
 

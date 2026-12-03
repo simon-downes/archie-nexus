@@ -8,6 +8,7 @@ See the subagent scope contract in
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Callable
 
 import pytest
@@ -25,16 +26,6 @@ from archie_shared.events import (
     TurnInterrupted,
     UserMessage,
 )
-
-
-@pytest.fixture(autouse=True)
-def _isolated_archie_home(tmp_path_factory, monkeypatch):
-    """Point ARCHIE_HOME_DIR at a fresh directory for every test.
-
-    Nothing a test runs (the orchestrator lifespan included) may create or import into
-    the real ``~/.nexus/archie.db``. Tests that set the variable themselves override this.
-    """
-    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path_factory.mktemp("archie-home")))
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +50,7 @@ TEST_ADMIN_ID = "test-admin"
 
 
 @pytest.fixture(autouse=True)
-def _login_bypass(request, monkeypatch, tmp_path_factory):
+def _login_bypass(request, monkeypatch, per_test_dirs):
     """Let every request through the orchestrator's access middleware as a test admin.
 
     The suite tests behaviour behind login (plan 100 D34): ``access.resolve_user`` (the
@@ -76,7 +67,7 @@ def _login_bypass(request, monkeypatch, tmp_path_factory):
     from archie_orchestrator.app import app
     from archie_orchestrator.users import User
 
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("xdg-config")))
+    monkeypatch.setenv("XDG_CONFIG_HOME", tempfile.mkdtemp(prefix="xdg-", dir=per_test_dirs))
     if request.node.get_closest_marker("real_auth") is not None:
         app.state.login_state = None
         yield
