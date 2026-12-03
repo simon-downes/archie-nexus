@@ -294,7 +294,7 @@ speed up the TUI walks, and document targeted test runs.
   - New tests `test_device_login_polls_at_once_when_the_interval_is_zero` (before the fix it got `[5.0, 5.0] == [0, 0]`, a failure) and `test_device_login_waits_five_seconds_when_the_grant_has_no_interval`. `_grant` can omit the field.
   - `tests/test_cli_login.py tests/test_device_flow.py`: 106 passed in 1.7 s (`test_cli_login.py` alone was about 36 s).
 
-### [ ] M5 — Deterministic timing-dependent tests
+### [x] M5 — Deterministic timing-dependent tests
 
 - **Approach:**
   - **Kiro:** in `fake_kiro.py` and `test_kiro_harness.py`, as listed in Code structure (D9).
@@ -312,6 +312,16 @@ speed up the TUI walks, and document targeted test runs.
   - 3 concurrent runs of `scripts/dev test tests/test_kiro_harness.py tests/test_host_config.py tests/test_cli_stats.py tests/test_tui_window.py` (started together with `&` and `wait`) all pass;
   - `rg -n 'pgrep|asyncio.sleep\(0\.3\)' tests/test_kiro_harness.py tests/fake_kiro.py` and `rg -n '0\.01 \* ticks|Timer\(0\.3' tests/test_host_config.py tests/test_cli_stats.py` find nothing.
 - **Outcome:**
+  - **Fake Kiro:** `tool_pid_command()` and `wait_tool_pid()` added. `exit_tool` and `sleep` write the tool pid; `exit_tool` exits only once the pid is written; `question_twice` waits for its gate.
+  - **Kiro tests:** the restart and interrupt tests wait for the pid and assert `_pid_gone(pid)` through `_until`. `_pid_gone` uses `/proc`, or `ps` when there is no `/proc`. The two-question test opens its gate.
+  - **`test_host_config.py`:** `_run_loop(host, until=…)` polls a condition for each of its three callers.
+  - **Stats:** `stats._wait_notice()` added as a hook. The lock test waits for the holder to take the lock and releases it from the notice.
+  - **TUI:** the three window tests wait with `_settled` on their asserted state, and tu07 has its synchronous window check.
+  - Mutation checks: removing `cancel_all()` in `_on_exit` (kr24) fails the restart test, and making `cancel_all` kill nothing (kr56) fails the interrupt test.
+  - Verify:
+    - the 20-run loop over the 13 reworked tests: 20/20;
+    - 3 concurrent runs of the four files: 159 passed each, in 94 s;
+    - both `rg` checks find nothing.
 
 ### [ ] M6 — Faster TUI window walks
 

@@ -23,15 +23,16 @@ Run with ``sys.executable tests/fake_kiro.py``. Behaviour:
   after 0.5 s, so a test can act while the restart is in flight).
 - The prompt text (its last paragraph, so a resume-note prefix doesn't change it) picks the
   turn: ``error`` → JSON-RPC error; ``exit`` → exit 3 mid-turn; ``exit_tool`` → start
-  ``shell sleep 30`` then exit 3 (an orphaned tool); ``sleep`` → MCP ``shell sleep 30`` until
-  ``session/cancel``;
-  ``permission`` → ask permission; ``autocompact`` → text, an automatic compaction
-  (started, completed, placeholder context 20, real context 4.2), text;
+  ``shell sleep 30`` and exit 3 once it runs (an orphaned tool); ``sleep`` → MCP
+  ``shell sleep 30`` until ``session/cancel`` (both tools write their pid to
+  ``<gate dir>/tool.pid``); ``permission`` → ask permission; ``autocompact`` → text, an
+  automatic compaction (started, completed, placeholder context 20, real context 4.2), text;
   ``autocompact_fail`` → a compaction that fails; ``question`` → MCP ``question`` until it
   returns or ``session/cancel`` (then the result is recorded as ``question_after_cancel``);
   ``question_fail`` → fails the ``question`` call once the test opens the ``question_fail``
-  gate, like a Kiro timeout, and records the late MCP result as ``question_after_fail``; ``question_twice`` → two parallel
-  ``question`` calls (the second fails at once); anything else → text, ``tool_load``, MCP
+  gate, like a Kiro timeout, and records the late MCP result as ``question_after_fail``;
+  ``question_twice`` → two parallel ``question`` calls, the second once the test opens the
+  ``question_twice`` gate (it fails at once); anything else → text, ``tool_load``, MCP
   ``shell echo KIRO-OK``, text.
 """
 
@@ -93,6 +94,23 @@ async def wait_gate(name: str) -> None:
     while not path.exists():
         if loop.time() > deadline:
             raise RuntimeError(f"gate {name} was never opened")
+        await asyncio.sleep(0.01)
+
+
+def tool_pid_command() -> str:
+    """A ``sleep 30`` shell command that first writes its pid to ``<gate dir>/tool.pid``."""
+    return f"echo $$ > {_gate_dir() / 'tool.pid'}; exec sleep 30"
+
+
+async def wait_tool_pid() -> None:
+    """Wait until the tool from :func:`tool_pid_command` has written its pid; raise after 10 s."""
+    path = _gate_dir() / "tool.pid"
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + GATE_TIMEOUT
+    # ``echo $$ >`` creates the file before it writes, so wait for content.
+    while not (path.exists() and path.read_text().strip()):
+        if loop.time() > deadline:
+            raise RuntimeError("the tool never started")
         await asyncio.sleep(0.01)
 
 
@@ -363,15 +381,19 @@ async def prompt(rid: int, params: dict) -> None:
     if text == "exit_tool":
         chunk("Starting")
         asyncio.create_task(
-            archie_tool("tc_sleep", "shell", {"command": "sleep 30", "description": "Sleep"})
+            archie_tool(
+                "tc_sleep", "shell", {"command": tool_pid_command(), "description": "Sleep"}
+            )
         )
-        await asyncio.sleep(0.3)
+        await wait_tool_pid()  # exit only once the tool is really running
         oom_kill()
         os._exit(3)
     if text == "sleep":
         chunk("Sleeping.")
         task = asyncio.create_task(
-            archie_tool("tc_sleep", "shell", {"command": "sleep 30", "description": "Sleep"})
+            archie_tool(
+                "tc_sleep", "shell", {"command": tool_pid_command(), "description": "Sleep"}
+            )
         )
         await cancelled.wait()
         completion(0.25, "aborted")
@@ -403,7 +425,7 @@ async def prompt(rid: int, params: dict) -> None:
         return
     if text == "question_twice":
         first = asyncio.create_task(archie_tool("tc_q1", "question", QUESTION))
-        await asyncio.sleep(0.2)
+        await wait_gate("question_twice")  # the test opens it once the first is pending
         await archie_tool("tc_q2", "question", QUESTION)
         chunk(f"Got: {(await first)['text']}")
         completion(0.2)

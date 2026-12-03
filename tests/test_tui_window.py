@@ -61,6 +61,15 @@ async def test_replay_mounts_only_the_latest_window():
     async with app.run_test(size=(80, 20)) as pilot:
         view = app.query_one(TranscriptView)
         await _filled(pilot, view, 100)
+        await _settled(
+            pilot,
+            view,
+            lambda: (
+                view.window == (80, 100)
+                and len(_mounted_keys(view)) == WINDOW
+                and view.is_vertical_scroll_end
+            ),
+        )
         assert len(view.rows) == 100
         assert view.window == (80, 100)
         assert len(_mounted_keys(view)) == WINDOW
@@ -123,10 +132,12 @@ async def test_live_rows_while_following_trim_the_top_beyond_the_overscan():
         await pilot.pause()
         assert view.window == (0, WINDOW + OVERSCAN)
         _add(view, 1)
-        await pilot.pause()
-        assert view.window == (WINDOW + OVERSCAN + 1 - WINDOW, WINDOW + OVERSCAN + 1)
-        assert len(_mounted_keys(view)) == WINDOW
-        assert view.is_vertical_scroll_end
+        # Adding a row sets the window at once; the mounts and the scroll follow.
+        assert view.window == (OVERSCAN + 1, WINDOW + OVERSCAN + 1)
+        await _settled(
+            pilot, view, lambda: len(_mounted_keys(view)) == WINDOW and view.is_vertical_scroll_end
+        )
+        assert view.window == (OVERSCAN + 1, WINDOW + OVERSCAN + 1)
 
 
 @pytest.mark.asyncio
@@ -660,8 +671,11 @@ async def test_a_grown_window_following_the_end_trims_on_append_or_resize(how):
         else:
             await pilot.resize_terminal(80, 15)  # the input grew
             total = 100
-        for _ in range(4):
-            await pilot.pause()
+        await _settled(
+            pilot,
+            view,
+            lambda: view.window == (total - WINDOW, total) and len(_mounted_keys(view)) == WINDOW,
+        )
         assert view.window == (total - WINDOW, total)
         assert len(_mounted_keys(view)) == WINDOW
         assert view.is_vertical_scroll_end and view.following

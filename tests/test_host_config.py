@@ -395,12 +395,18 @@ def test_llm_and_kiro_credentials_come_from_the_host_config(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-async def _run_loop(host, ticks: int = 3) -> None:
+async def _run_loop(host, until) -> None:
+    """Run the sync loop every 10 ms until ``until()`` holds (5 s bound), then stop it."""
     task = asyncio.create_task(host_config.sync_loop(host, interval=0.01))
-    await asyncio.sleep(0.01 * ticks + 0.05)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    try:
+        deadline = time.monotonic() + 5
+        while not until():
+            assert time.monotonic() < deadline, "the sync loop never got there"
+            await asyncio.sleep(0.01)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
 
 async def test_sync_loop_brings_host_edits_in():
@@ -408,9 +414,12 @@ async def test_sync_loop_brings_host_edits_in():
     host = _started(source)
     host.get_credential("github")
     source.store["github"] = {"personal_token": "new"}
-    await _run_loop(host)
-    assert host.get_credential("github").personal_token == "new"
-    assert len(source.requests) > 2
+    await _run_loop(
+        host,
+        until=lambda: (
+            len(source.requests) > 2 and host.get_credential("github").personal_token == "new"
+        ),
+    )
 
 
 async def test_sync_loop_keeps_values_and_runs_on_after_failures(caplog):
@@ -419,17 +428,20 @@ async def test_sync_loop_keeps_values_and_runs_on_after_failures(caplog):
     host.get_credential("github")
     source.fail_after = len(source.requests)
     with caplog.at_level(logging.WARNING, logger="archie_agent.host_config"):
-        await _run_loop(host, ticks=4)
+        await _run_loop(host, until=lambda: caplog.text.count("Periodic sync failed") >= 2)
     assert host.get_credential("github").personal_token == "kept"
     assert caplog.text.count("Periodic sync failed") >= 2
 
 
 async def test_sync_loop_survives_an_unexpected_error(caplog):
-    host = _started(
-        ScriptedSource(_config_reply(NexusConfig()), RuntimeError("boom"), *([SyncResponse()] * 50))
+    source = ScriptedSource(
+        _config_reply(NexusConfig()), RuntimeError("boom"), *([SyncResponse()] * 50)
     )
+    host = _started(source)
+    after_start = len(source.requests)
     with caplog.at_level(logging.ERROR, logger="archie_agent.host_config"):
-        await _run_loop(host, ticks=3)
+        # The first loop request raises; one more request shows the loop carried on.
+        await _run_loop(host, until=lambda: len(source.requests) >= after_start + 2)
     assert "Periodic sync failed unexpectedly" in caplog.text
     assert host.config() == NexusConfig()
 

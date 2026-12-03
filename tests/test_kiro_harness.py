@@ -246,17 +246,14 @@ async def test_prompt_error_is_turn_error(harness, home):
     assert request.status == "no_usage"
 
 
-async def test_interrupt_cancels_turn_and_kills_tool(harness, home):
+async def test_interrupt_cancels_turn_and_kills_tool(harness, home, tmp_path):
     task = asyncio.create_task(harness.handle_message("sleep"))
-    deadline = time.monotonic() + 10
-    while not any(isinstance(e, ToolCall) for e in _safe_log(home)):
-        assert time.monotonic() < deadline
-        await asyncio.sleep(0.05)
-    await asyncio.sleep(0.3)
+    pid = await _tool_pid(tmp_path)  # the shell tool is running
     started = time.monotonic()
     harness.interrupt()
     await asyncio.wait_for(task, 5)
     assert time.monotonic() - started < 3
+    await _until(lambda: _pid_gone(pid))
     events = _log(home)
     assert isinstance(events[-1], TurnInterrupted)
     request = next(e for e in events if isinstance(e, LLMRequest))
@@ -358,21 +355,13 @@ async def test_prompt_after_restart_carries_a_resume_note(home, tmp_path):
 
 
 async def test_restart_kills_orphaned_tool_processes(home, tmp_path):
-    import subprocess
-
     h = _harness(home, tmp_path)
     await h.start()
     try:
-        await h.handle_message("exit_tool")
+        await h.handle_message("exit_tool")  # the fake exits once the tool is running
+        pid = await _tool_pid(tmp_path)
         await _finish_restart(h)
-        await _until(
-            lambda: (
-                "sleep 30"
-                not in subprocess.run(
-                    ["pgrep", "-af", "sleep 30"], capture_output=True, text=True
-                ).stdout
-            )
-        )
+        await _until(lambda: _pid_gone(pid))
     finally:
         await h.close()
 
@@ -701,6 +690,29 @@ def _open_gate(tmp_path: Path, name: str) -> None:
     (tmp_path / "gates" / f"{name}.go").touch()
 
 
+async def _tool_pid(tmp_path: Path) -> int:
+    """The pid the fake's ``sleep 30`` tool wrote, once it has (``tool_pid_command``)."""
+    path = tmp_path / "gates" / "tool.pid"
+    text = await _until(lambda: path.exists() and path.read_text().strip())
+    return int(text)
+
+
+def _pid_gone(pid: int) -> bool:
+    """True once ``pid`` has exited (a zombie counts as gone)."""
+    proc = Path(f"/proc/{pid}/stat")
+    if Path("/proc/self").exists():
+        try:
+            return proc.read_text().rsplit(")", 1)[1].split()[0] == "Z"
+        except FileNotFoundError:
+            return True
+    import subprocess
+
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+    ).stdout.strip()
+    return not state or state.startswith("Z")
+
+
 def _recorded(tmp_path: Path, key: str):
     return next((r[key] for r in _record(tmp_path) if key in r), None)
 
@@ -801,10 +813,11 @@ async def test_interrupt_clears_a_pending_question(harness, home, tmp_path):
     assert isinstance(_log(home)[-1], TurnComplete)
 
 
-async def test_a_second_question_does_not_cancel_the_first(harness, home):
+async def test_a_second_question_does_not_cancel_the_first(harness, home, tmp_path):
     """Only a failed question call clears the wait; a rejected second call doesn't."""
     task = asyncio.create_task(harness.handle_message("question_twice"))
     first = await _until(lambda: harness.pending_question)
+    _open_gate(tmp_path, "question_twice")  # the second call starts only now
     await _until(lambda: sum(isinstance(e, ToolResult) for e in _safe_log(home)) == 1)
     assert harness.pending_question == first
     assert harness.answer_question(AnswerCommand(question_id=first.id, option=0)) is None
