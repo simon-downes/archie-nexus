@@ -1,6 +1,6 @@
 # 103 — Test suite health: no hangs, faster runs, env isolation, test-scope guidance
 
-Status: planning
+Status: building
 Branch: build-it/103-test-suite-health (base: main @ 77c3f66)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/103-test-suite-health
 
@@ -190,8 +190,8 @@ speed up the TUI walks, and document targeted test runs.
   - The `question_fail`, `question_twice`, `exit_tool` and `sleep` scenarios require `FAKE_KIRO_GATE_DIR`. `wait_gate`, `wait_tool_pid` and `tool_pid_command` raise `RuntimeError("FAKE_KIRO_GATE_DIR is not set")` without it. The `home` fixture always sets it.
   - `question_fail`: `wait_gate("question_fail")` replaces `sleep(0.5)`.
   - `question_twice`: `wait_gate("question_twice")` replaces `sleep(0.2)`.
-  - `exit_tool`: `wait_tool_pid()` replaces `sleep(0.3)`.
-  - `sleep`: uses `tool_pid_command()`.
+  - `exit_tool`: runs `tool_pid_command()` instead of `sleep 30`, and `wait_tool_pid()` replaces `sleep(0.3)`.
+  - `sleep`: runs `tool_pid_command()` instead of `sleep 30`.
   - Update the module docstring.
 - `tests/test_kiro_harness.py`:
   - The `home` fixture sets `FAKE_KIRO_GATE_DIR=tmp_path/"gates"` (created).
@@ -203,7 +203,7 @@ speed up the TUI walks, and document targeted test runs.
   - `test_sync_loop_survives_an_unexpected_error` (line 432): at least one more `ScriptedSource` reply consumed after the one that raises `RuntimeError`, so the loop is shown to continue past the error.
 - `cli/src/archie_cli/stats.py`:
   - Module function `_wait_notice()` echoes the notice. The timer calls `lambda: _wait_notice()`, so tests can patch it.
-- `tests/test_cli_stats.py`: the test patches `_wait_notice` to echo and then set `release`. The holder waits on `release` for up to 5 s.
+- `tests/test_cli_stats.py`: the holder thread sets a `held` event once it holds `index._locked`, and the test waits on `held` (5 s bound) before invoking `stats`. The test patches `_wait_notice` to echo and then set `release`. The holder waits on `release` for up to 5 s.
 - `cli/src/archie_cli/login.py:262`: `raw = grant.get("interval")`. The interval is `5.0` if `raw is None`, else `max(0.0, float(raw))`.
 - `tests/test_cli_login.py`:
   - `_grant`/`_device_server` accept `interval=None` to omit the field.
@@ -211,7 +211,7 @@ speed up the TUI walks, and document targeted test runs.
 - `tests/test_tui_window.py`:
   - `_quiet(pilot, view)` (new): pauses until `(view.window, view.scroll_y, view.max_scroll_y, len(_mounted_keys(view)))` is unchanged across two consecutive pauses (min 2, max 40). `_wheel`, `_scroll` and `_page` use it.
   - The three flaky tests:
-    - `test_live_rows_while_following_trim_the_top_beyond_the_overscan` (tu07): assert `view.window == (OVERSCAN + 1, WINDOW + OVERSCAN + 1)` straight after `_add(view, 1)`, before any pause (`_add_row` sets the window synchronously), and keep the later checks;
+    - `test_live_rows_while_following_trim_the_top_beyond_the_overscan` (tu07): assert `view.window == (OVERSCAN + 1, WINDOW + OVERSCAN + 1)` straight after `_add(view, 1)`, before any pause (`_add_row` sets the window synchronously); then replace the following pause with `_settled` on `len(_mounted_keys(view)) == WINDOW and view.is_vertical_scroll_end`, and keep the checks;
     - `test_a_grown_window_following_the_end_trims_on_append_or_resize`: replace the 4 fixed pauses with `_settled(pilot, view, lambda: view.window == (total - WINDOW, total) and len(_mounted_keys(view)) == WINDOW)`;
     - `test_replay_mounts_only_the_latest_window`: after `_filled`, `_settled(pilot, view, lambda: view.window == (80, 100) and len(_mounted_keys(view)) == WINDOW and view.is_vertical_scroll_end)`, then the existing assertions.
   - `_quiet` raises `AssertionError` with the last state if it hasn't settled after 40 pauses, like `_settled`.
@@ -334,7 +334,7 @@ speed up the TUI walks, and document targeted test runs.
   - Stop after two rounds of fixes. If the target is still missed, record the measured time and the remaining top offenders under Risks.
 - **Test seam:** the whole suite.
 - **Deliverable:** a serial run within the 210 s target, or a recorded shortfall with its causes.
-- **Verify:** `for i in 1 2; do /usr/bin/time -f '%e s' scripts/dev test -q -p no:cacheprovider; done`: each reports 0 failed and at most 210 s.
+- **Verify:** `for i in 1 2; do s=$(date +%s); scripts/dev test -q -p no:cacheprovider | tail -1; echo "$(( $(date +%s) - s )) s"; done`: each reports 0 failed and at most 210 s.
 - **Outcome:**
 
 ## Deviations
@@ -347,6 +347,17 @@ speed up the TUI walks, and document targeted test runs.
 - The 210 s target is measured on this 4-CPU container. A slower host will take longer; the guidance states the number with its context.
 
 ## Review
+
+- Plan review: 2 passes.
+  - Pass 1: 1 ❌, 8 ⚠️, 8 ℹ️, all accepted.
+    - ❌: the 210 s requirement had no milestone; added M8 with a fallback.
+    - ⚠️: exact M5 commands and mechanical checks; D14 for the login interval; D10's rejected option; a concrete D3 fallback; plugins with no `tests/` dir in the M7 table; named `_run_loop` conditions for all three callers; required `FAKE_KIRO_GATE_DIR`; non-empty pid file; `_until` for `_pid_gone`.
+    - ℹ️: AC wording on polling sleeps; build-it scripts in the persona row; the third `_run_loop` caller; line numbers; `_quiet` raising; the tu07 expected window; the replay test's condition; the October leak named.
+  - Pass 2: 3 ⚠️, 1 ℹ️, all accepted.
+    - `exit_tool` must use `tool_pid_command()`.
+    - `/usr/bin/time` isn't installed; use shell timing.
+    - The stats test must wait for the holder to take the lock.
+    - tu07's remaining fixed pause is now `_settled`.
 
 ## Outcome
 
