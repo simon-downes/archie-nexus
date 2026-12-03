@@ -431,7 +431,7 @@ The suite no longer hangs and ignores the session container's environment. A ser
   - run time on machines other than this 4-CPU container.
 
 PR: https://github.com/simon-downes/archie-nexus/pull/63
-CI: pending
+CI: none (no checks configured on the repository)
 
 ## Follow-ups
 
