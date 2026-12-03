@@ -430,7 +430,7 @@ The suite no longer hangs and ignores the session container's environment. A ser
   - the run on a macOS host, including the `ps` fallback in `_pid_gone`;
   - run time on machines other than this 4-CPU container.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/63
 CI: pending
 
 ## Follow-ups
