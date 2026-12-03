@@ -281,7 +281,7 @@ speed up the TUI walks, and document targeted test runs.
     - The failure was `test_tui_window.py::test_a_grown_window_following_the_end_trims_on_append_or_resize[resize]`, one of the fixed-pause tests that M5 fixes.
     - It passed 5/5 in whole-file runs afterwards, and 3/3 on the pre-change tree.
 
-### [ ] M4 — Device login honours the server's interval
+### [x] M4 — Device login honours the server's interval
 
 - **Approach:**
   - Add the two `test_cli_login.py` tests first: interval 0 gives `sleeps[0] == 0`, which fails before the fix; a missing interval gives 5.
@@ -290,6 +290,9 @@ speed up the TUI walks, and document targeted test runs.
 - **Deliverable:** the four CliRunner login tests no longer sleep 5–10 s each.
 - **Verify:** `scripts/dev test tests/test_cli_login.py` passes in under 5 s.
 - **Outcome:**
+  - `login.py` uses the server's interval: 0 means no wait (negatives clamp to 0), and a missing or null interval means 5 s.
+  - New tests `test_device_login_polls_at_once_when_the_interval_is_zero` (before the fix it got `[5.0, 5.0] == [0, 0]`, a failure) and `test_device_login_waits_five_seconds_when_the_grant_has_no_interval`. `_grant` can omit the field.
+  - `tests/test_cli_login.py tests/test_device_flow.py`: 106 passed in 1.7 s (`test_cli_login.py` alone was about 36 s).
 
 ### [ ] M5 — Deterministic timing-dependent tests
 
