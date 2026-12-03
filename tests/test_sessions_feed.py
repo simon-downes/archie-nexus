@@ -265,8 +265,8 @@ async def test_change_while_the_snapshot_is_read_is_not_lost():
         changed = msgspec.structs.replace(tracker.live(SID), status="blocked")
         original = tracker.list
 
-        async def list_and_change(include_ended=False, **kwargs):
-            records = await original(include_ended=include_ended, **kwargs)
+        async def list_and_change(include_ended=False):
+            records = await original(include_ended=include_ended)
             tracker._publish(changed)  # published after the snapshot was read
             return records
 

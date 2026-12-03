@@ -96,7 +96,7 @@ async def test_member_sees_every_providers_state_and_no_forms(act_as):
     assert "Only an admin can change them" in section
     assert "OAuth clients" not in response.text
     assert "jira-secret" not in response.text and "ya29-secret" not in response.text
-    assert 'href="/insights"' not in response.text
+    assert 'href="/insights"' in response.text  # insights are open to members (plan 104 D3)
 
 
 @pytest.mark.asyncio

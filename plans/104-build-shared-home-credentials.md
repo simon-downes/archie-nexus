@@ -282,7 +282,7 @@ parameters, branches and tests.
   Evidence: M1 Verify 562 passed; scope `rg` no matches; full suite 6506 passed (1 deselected);
   ruff check clean.
 
-### [ ] M2 — Shared session access and insights
+### [x] M2 — Shared session access and insights
 
 - **Approach:** remove `access.owns_session` and its calls in `api.py`, `proxy.py` and `web.py`;
   keep the not-found answers for unknown sessions (D14). Remove owner filters from
@@ -301,7 +301,15 @@ parameters, branches and tests.
   tests/test_session_tracker.py tests/test_session_store.py tests/test_users.py
   tests/test_logout.py tests/test_login_web.py tests/test_session_title_tracking.py` passes, and
   `rg -n "owns_session|owned_by|owner_of|_caller_id|def owners" orchestrator/src` finds nothing.
-- **Outcome:**
+- **Outcome:** `owns_session`, `_caller_id`, the tracker `_owners` map and `owner_of`, the feed
+  owner filter and `SessionStore.owned_by`/`owner_of`/`owners()` removed; `/`, `/sessions`,
+  `/sessions/{id}` (live follow and titling) and `/sessions/{id}/live` serve every user;
+  insights open to members, with the nav link in both layouts. `get_session_metrics` now looks
+  the session up with `tracker.get` so an unknown ID still answers `session not found` (D14).
+  `tests/test_session_access.py` rewritten; `test_orchestrator_bounce.py` and
+  `list_and_change` in `test_sessions_feed.py` back to their pre-101 form. Evidence: M2 Verify
+  525 passed (565 with the touched extras); `rg` no matches; full suite 6495 passed (1
+  deselected; fewer parametrized access cases than 101's); ruff check clean.
 
 ### [ ] M3 — Docs
 

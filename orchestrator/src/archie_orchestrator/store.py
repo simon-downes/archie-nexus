@@ -9,10 +9,11 @@ row; migration 2 moves a name's source into the name itself and drops ``name_fix
 migration 3 adds the ``location`` column (JSON, plan 084 D25); migration 4 adds
 ``agent_token_hash``, the SHA-256 of the session's agent token (plan 090 D1); migration 5
 adds the ``users`` and ``user_sessions`` tables (read and written by
-:mod:`archie_orchestrator.users`) and ``owner_id``, the user who owns the session (plan
-100). Migration 6 adds the encrypted ``credentials`` and ``oauth_clients`` tables (plan
-101). ``agent_token_hash`` and ``owner_id`` aren't part of ``SessionDescriptor``, so they
-aren't in :data:`COLUMNS` and record writes leave them alone.
+:mod:`archie_orchestrator.users`) and ``owner_id``, the user who started the session
+(plan 100; attribution only, plan 104 D4). Migration 6 adds the encrypted
+``credentials`` and ``oauth_clients`` tables (plan 101). ``agent_token_hash`` and
+``owner_id`` aren't part of ``SessionDescriptor``, so they aren't in :data:`COLUMNS` and
+record writes leave them alone.
 
 A stored ``name`` is ``<source>:<name>`` (``id:proj-01kx77jkz8``, ``user:Review PR 26``,
 ``llm:Workspaces API``), so queries show where a name came from. Only this module knows
@@ -492,7 +493,8 @@ class SessionStore:
             record: The session record.
             agent_token_hash: SHA-256 of the session's agent token (plan 090).
             owner_id: ID of the user who started the session (plan 100 D28); store-only,
-                like ``agent_token_hash``.
+                like ``agent_token_hash``, and attribution only: nothing reads it to decide
+                access (plan 104 D4).
 
         Raises:
             sqlite3.IntegrityError: If a row with that session ID (or token hash) exists.
@@ -518,31 +520,6 @@ class SessionStore:
                 (agent_token_hash,),
             ).fetchone()
         return row["session_id"] if row is not None else None
-
-    def owner_of(self, session_id: str) -> str | None:
-        """The ID of the user who owns the session; None when unowned or there is no row."""
-        with self._conn() as conn:
-            row = conn.execute(
-                "SELECT owner_id FROM sessions WHERE session_id = ?", (session_id,)
-            ).fetchone()
-        return row["owner_id"] if row is not None else None
-
-    def owners(self) -> dict[str, str]:
-        """The owner of every owned session that hasn't ended, by session ID (plan 101 D24)."""
-        with self._conn() as conn:
-            rows = conn.execute(
-                "SELECT session_id, owner_id FROM sessions "
-                f"WHERE owner_id IS NOT NULL AND status NOT IN {_ENDED_SQL}"
-            ).fetchall()
-        return {row["session_id"]: row["owner_id"] for row in rows}
-
-    def owned_by(self, owner_id: str) -> set[str]:
-        """The IDs of every session ``owner_id`` owns, ended ones included (plan 101 D22)."""
-        with self._conn() as conn:
-            rows = conn.execute(
-                "SELECT session_id FROM sessions WHERE owner_id = ?", (owner_id,)
-            ).fetchall()
-        return {row["session_id"] for row in rows}
 
     def save(self, record: SessionDescriptor) -> None:
         """Write a whole record, inserting it if it has no row yet."""

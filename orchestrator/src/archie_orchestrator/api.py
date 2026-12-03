@@ -80,14 +80,8 @@ _INVALID_NAME = (
 
 
 def _not_found() -> JSONResponse:
-    """The 404 for a session that doesn't exist or isn't the caller's (plan 101 D22)."""
+    """The 404 for a session that doesn't exist (plan 104 D14)."""
     return JSONResponse({"error": "session not found"}, status_code=404)
-
-
-def _caller_id(request: Request) -> str:
-    """The caller's user ID for owner filters; empty (matching no session) without one."""
-    user = access.current_user(request)
-    return user.user_id if user is not None else ""
 
 
 def _json(value: object, status_code: int = 200) -> Response:
@@ -115,19 +109,17 @@ def _valid_name(value: object) -> str | None:
 
 
 async def sessions_get(request: Request) -> Response:
-    """Return the caller's session records as a JSON array of SessionDescriptors, newest first.
+    """Return session records as a JSON array of SessionDescriptors, newest first.
 
     Sessions that have not ended by default; ``?include=ended`` returns every record.
-    Only sessions the caller owns are listed, for admins too (plan 101 D22). Served from
-    the tracker's memory and the store, never Docker.
+    Every logged-in user sees every session, whoever started it (plan 104 D3). Served
+    from the tracker's memory and the store, never Docker.
     """
     include = request.query_params.get("include")
     if include not in (None, "ended"):
         return JSONResponse({"error": "Invalid 'include': expected 'ended'"}, status_code=400)
     try:
-        records = await request.app.state.tracker.list(
-            include_ended=include == "ended", owner_id=_caller_id(request)
-        )
+        records = await request.app.state.tracker.list(include_ended=include == "ended")
     except sqlite3.Error as exc:
         log.error("Session store read failed: %s", exc)
         return JSONResponse({"error": "Session store unavailable"}, status_code=500)
@@ -143,7 +135,7 @@ async def sessions_feed(request: Request) -> Response:
     whatever the filter, so a client sees a session's final terminal record. A ``: ping``
     comment is sent after :data:`FEED_PING_INTERVAL` seconds without an event. The stream
     ends if the client falls too far behind; it reconnects to a fresh snapshot. Snapshot
-    and changes cover only the caller's own sessions, for admins too (plan 101 D22).
+    and changes cover every session, whoever started it (plan 104 D3).
 
     Returns:
         200 ``text/event-stream``; 400 for an ``include`` other than ``ended``; 500 if
@@ -154,10 +146,9 @@ async def sessions_feed(request: Request) -> Response:
         return JSONResponse({"error": "Invalid 'include': expected 'ended'"}, status_code=400)
     tracker = request.app.state.tracker
     # Subscribe first, so a change made while the snapshot is read isn't lost (D20).
-    owner_id = _caller_id(request)
-    subscription = tracker.subscribe_feed(owner_id=owner_id)
+    subscription = tracker.subscribe_feed()
     try:
-        records = await tracker.list(include_ended=include == "ended", owner_id=owner_id)
+        records = await tracker.list(include_ended=include == "ended")
     except sqlite3.Error as exc:
         subscription.close()
         log.error("Session store read failed: %s", exc)
@@ -195,10 +186,8 @@ async def _feed_events(
 
 
 async def session_get(request: Request) -> Response:
-    """Return one session record; 404 for an unknown ID or another user's session."""
+    """Return one session record, or 404 for an unknown ID."""
     session_id = request.path_params["session_id"]
-    if not await access.owns_session(request, session_id):
-        return _not_found()
     try:
         record = await request.app.state.tracker.get(session_id)
     except sqlite3.Error as exc:
@@ -285,12 +274,10 @@ async def session_patch(request: Request) -> Response:
         200 + the updated SessionDescriptor.
         400 for a body that isn't such an object (unknown keys, no keys, an invalid name,
         ``unseen`` other than false).
-        404 for an unknown ID or another user's session (plan 101 D22).
+        404 for an unknown ID.
         500 if the change could not be written.
     """
     session_id = request.path_params["session_id"]
-    if not await access.owns_session(request, session_id):
-        return _not_found()
     try:
         data = msgspec.json.decode(await request.body(), type=dict)
     except Exception:
@@ -336,13 +323,11 @@ async def session_delete(request: Request) -> Response:
     Returns:
         200 + the ``stopped`` SessionDescriptor. A session that never received a prompt
         leaves no record afterwards (D19a).
-        404 for an unknown ID or another user's session (plan 101 D22).
+        404 for an unknown ID.
         409 for a session that is ``starting``, ``stopping`` or has ended.
         500 if the container could not be stopped (its previous status is restored).
     """
     session_id = request.path_params["session_id"]
-    if not await access.owns_session(request, session_id):
-        return _not_found()
     try:
         record = await request.app.state.tracker.stop(session_id)
     except KeyError:
@@ -485,11 +470,17 @@ async def get_metrics(request: Request) -> Response:
 async def get_session_metrics(request: Request) -> Response:
     """GET /api/sessions/{session_id}/metrics — metrics for a single session.
 
-    Returns 404 for another user's session (plan 101 D22) or if no metrics have been
-    recorded for that session.
+    Returns 404 ``session not found`` for an unknown session (plan 104 D14), 404 if no
+    metrics have been recorded for that session, and 500 if the session store can't be
+    read.
     """
     session_id = request.path_params["session_id"]
-    if not await access.owns_session(request, session_id):
+    try:
+        known = await request.app.state.tracker.get(session_id)
+    except sqlite3.Error as exc:
+        log.error("Session store read failed: %s", exc)
+        return JSONResponse({"error": "Session store unavailable"}, status_code=500)
+    if known is None:
         return _not_found()
     try:
         result = await asyncio.to_thread(

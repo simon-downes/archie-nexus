@@ -11,13 +11,10 @@ from unittest.mock import patch
 import pytest
 from archie_cli.tui.session import NOT_FOUND_TEXT, RECONNECTING_TEXT
 from archie_orchestrator.app import app, lifespan
-from archie_orchestrator.store import SessionStore, db_path
-from archie_shared.config import home_dir
 from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
 
-from tests.credential_fakes import TEST_ADMIN_ID
-from tests.session_fakes import FakeRuntime, record, running, use_runtime
+from tests.session_fakes import FakeRuntime, running, use_runtime
 from tests.tui_fakes import FakeOrchestrator, local_texts, make_controller
 
 # ---------------------------------------------------------------------------
@@ -56,11 +53,6 @@ async def test_shutdown_does_not_call_docker_stop(caplog):
 async def test_after_restart_sessions_rediscovered():
     """After an orchestrator restart, GET /sessions returns the same running sessions."""
     runtime = FakeRuntime([running("proj-01abc12345", None), running("proj-02def67890", None)])
-    store = SessionStore(db_path(home_dir()))
-    store.migrate()
-    for session_id in ("proj-01abc12345", "proj-02def67890"):
-        # Rows from before the restart, owned by the logged-in user (plan 101 D22).
-        store.insert(record(session_id), owner_id=TEST_ADMIN_ID)
     responses = []
 
     with (

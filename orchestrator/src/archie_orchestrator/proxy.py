@@ -30,8 +30,6 @@ from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocket, WebSocketDisconnect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
-from archie_orchestrator import access
-
 if TYPE_CHECKING:
     from archie_orchestrator.tracker import SessionTracker
 
@@ -167,15 +165,14 @@ async def proxy_events(request: Request) -> Response:
     """Replay canonical events: proxied to a running agent, from the log once ended.
 
     The ``after`` cursor is forwarded unchanged; an ended session answers like the agent
-    (NDJSON, 409 ``cursor_not_found`` for an unknown cursor). 404 for an unknown ID or
-    another user's session (plan 101 D22) and 503 for a session still starting.
+    (NDJSON, 409 ``cursor_not_found`` for an unknown cursor). 404 ``session not found``
+    for an unknown ID and 503 for a session still starting. Any logged-in user may read
+    any session's events (plan 104 D3).
 
     A load without ``after`` (a client opening the session, not resuming) titles a
     session that still has only its ID, in the background (plan 083 D4).
     """
     session_id = request.path_params["session_id"]
-    if not await access.owns_session(request, session_id):
-        return JSONResponse({"error": "session not found"}, status_code=404)
     tracker = request.app.state.tracker
     after = request.query_params.get("after")
     if after is None:
@@ -201,13 +198,10 @@ async def proxy_events(request: Request) -> Response:
 async def proxy_stream(websocket: WebSocket) -> None:
     """WS /api/sessions/{session_id}/stream — bidirectional relay to session /stream.
 
-    Closed with 4004 before accept for an unknown session or one the caller doesn't own
-    (plan 101 D22), and with 4003 for one still starting.
+    Any logged-in user may attach to any session (plan 104 D3). Closed with 4004 before
+    accept for an unknown session, and with 4003 for one still starting.
     """
     session_id = websocket.path_params["session_id"]
-    if not await access.owns_session(websocket, session_id):
-        await websocket.close(code=4004, reason="Session not found")
-        return
 
     try:
         session = resolve_session(websocket.app.state.tracker, session_id)

@@ -27,8 +27,6 @@ from archie_orchestrator.tracker import Runtime, SessionTracker
 from archie_shared.config import home_dir
 from archie_shared.session import SessionDescriptor, container_name, split_id
 
-from tests.credential_fakes import TEST_ADMIN_ID
-
 SID = "proj-01abc12345"
 PORT = 32771
 
@@ -334,9 +332,6 @@ def make_tracker(
 ) -> SessionTracker:
     """A tracker over a migrated store, with records already in place.
 
-    Every row it writes is owned by :data:`TEST_ADMIN_ID`, the user the test login
-    bypass acts as.
-
     Args:
         live: Running sessions (``idle``) and their agent ports (None: no port yet).
         records: Extra records written to the store; ones that haven't ended are live.
@@ -357,18 +352,7 @@ def make_tracker(
         tracker._records[session_id] = item
         if port is not None:
             tracker._ports[session_id] = port
-    _own_rows(store.db)
     return tracker
-
-
-def _own_rows(db: Path, owner_id: str = TEST_ADMIN_ID) -> None:
-    """Give every unowned ``sessions`` row an owner."""
-    conn = sqlite3.connect(db)
-    try:
-        with conn:
-            conn.execute("UPDATE sessions SET owner_id = ? WHERE owner_id IS NULL", (owner_id,))
-    finally:
-        conn.close()
 
 
 @contextmanager

@@ -32,8 +32,6 @@ let through.
 from __future__ import annotations
 
 import asyncio
-import logging
-import sqlite3
 from typing import Any, Final, Literal
 from urllib.parse import urlencode, urlsplit
 
@@ -49,8 +47,6 @@ from archie_orchestrator.agent_gateway import _has_dot_segment
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.login_state import login_state
 from archie_orchestrator.users import User, UserStore
-
-log = logging.getLogger(__name__)
 
 PUBLIC_PATHS: Final = frozenset(
     {
@@ -328,24 +324,6 @@ def forbidden(request: Request) -> Response:
     response = _viewer_response(request, "login/forbidden.html", {}, status_code=403)
     response.headers["Cache-Control"] = "no-store"
     return response
-
-
-async def owns_session(conn: HTTPConnection, session_id: str) -> bool:
-    """Whether the caller owns the session (plan 101 D22); False for no caller or owner.
-
-    The check behind every owner-only session route, HTTP or WebSocket. A session no
-    user owns, or one with no row, belongs to nobody. A store error counts as not owned,
-    so the route answers 404 rather than letting the caller through.
-    """
-    user = current_user(conn)
-    if user is None:
-        return False
-    try:
-        owner = await conn.app.state.tracker.owner_of(session_id)
-    except sqlite3.Error as exc:
-        log.error("Session owner lookup failed for %s: %s", session_id, exc)
-        return False
-    return owner == user.user_id
 
 
 def current_user_session_id(request: Request) -> str | None:

@@ -21,7 +21,6 @@ from archie_shared.session.log import SessionLog
 from httpx import ASGITransport, AsyncClient
 from starlette.testclient import TestClient
 
-from tests.credential_fakes import TEST_ADMIN_ID
 from tests.session_fakes import (
     PORT,
     SID,
@@ -456,7 +455,6 @@ async def test_ended_record_awaiting_its_terminal_write_is_served_from_the_log(s
     w = session_logs
     with serve(app) as tracker:
         tracker._records[SID] = record(SID, status="exited", ended_at="2026-07-01T11:00:00+00:00")
-        tracker._owners[SID] = TEST_ADMIN_ID  # no row yet: the owner is known from memory
         path = w.write(SID, [w.user("hello")])
         async with _client() as http:
             response = await http.get(f"/api/sessions/{SID}/events")

@@ -285,7 +285,7 @@ async def test_get_session_metrics(tmp_path):
     )
 
     with (
-        serve(app, records=[record(sid)]),  # the caller owns the session (plan 101 D22)
+        serve(app, records=[record(sid)]),  # metrics need a known session (plan 104 D14)
         patch("archie_orchestrator.api.home_dir", return_value=tmp_path),
     ):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -299,7 +299,7 @@ async def test_get_session_metrics(tmp_path):
 
 @pytest.mark.asyncio
 async def test_get_session_metrics_not_found(tmp_path):
-    """GET /sessions/{id}/metrics for an owned session with no data → 404."""
+    """GET /sessions/{id}/metrics for a known session with no data → 404."""
     db = tmp_path / "archie.db"
     _seed_db(db, [_row(session_id="other-session")])
 
