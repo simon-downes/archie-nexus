@@ -1,7 +1,8 @@
 # 104 — Home credentials and shared session access
 
-Status: planning
+Status: building
 Branch: build-it/104-shared-home-credentials (base: main @ 77c3f66)
+Built on: build-it/101-credentials-store @ 8bcffb2 (main..HEAD includes plan 101's commits)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/104-shared-home-credentials
 
 ## Objective
@@ -84,13 +85,15 @@ Codebase facts (at 8bcffb2):
 | D7  | `scope` in contracts | Remove `credential.scope` from the manifest schema, provider definitions, `is_system`, and `CredentialStatus.scope`; drop `scope: system` from `plugins/openai/plugin.yaml` | Keep the field, ignored | A field that means nothing invites drift back to per-user scope; the CLI never reads `CredentialStatus.scope` | self |
 | D8  | Agent sync | Every session (owned or not) gets every credential it requests from the home rows; `session_for_token_hash` returns only the session id | Keep the owner in the lookup | D1; no owner-dependent behaviour remains | self |
 | D9  | OAuth flows | Still bound to the admin who started them: another user polling the flow gets 404; the callback writes the home row | Unbound flows | Binding stops a second user reading someone else's flow state; it isn't an ownership of the credential | self |
-| D10 | Import of `credentials.yaml` | Every provider becomes a home row with its fields; google/slack client fields still go to `oauth_clients` (plan 101 D19 otherwise unchanged); import no longer needs an owner | Keep the importing admin as owner | D1 | self |
+| D10 | Import of `credentials.yaml` | Every provider becomes a home row with its fields; google/slack client fields still go to `oauth_clients` (plan 101 D19 otherwise unchanged). `admin_web.create_key` gains `import_legacy: bool` in place of `owner_id` (the production caller passes True; tests that today pass no owner pass False), so key creation never needs an owner | Keep the importing admin as owner | D1 | self |
 | D11 | `/auth` page | One "Credentials" section listing every provider; forms only for admins; members see status only; "OAuth clients" stays admin-only | Keep "Your credentials" and "System" sections | D1, D2 | self |
 | D12 | Kiro and model titles | Kiro titles use the home `kiro` row; `SessionTitler.generate` loses `owner_id` | Keep passing the owner | D1 | self |
-| D13 | Owner plumbing for sessions | Remove `access.owns_session`, owner filters in `tracker.list`/`subscribe_feed`/`FeedSubscription`, the tracker `_owners` map and `owner_of`, `SessionStore.owned_by`/`owner_of` and the live-owners query, unless something else still needs them | Keep them unused | Dead code that implies an isolation property the system no longer has | self |
+| D13 | Owner plumbing for sessions | Remove `access.owns_session`, owner filters in `tracker.list`/`subscribe_feed`/`FeedSubscription`, the tracker `_owners` map and `owner_of`, `SessionStore.owned_by`/`owner_of` and the live-owners query, plus `SessionStore.owners()` (the live-owners query, used by the tracker) and `api._caller_id` | Keep them unused | Dead code that implies an isolation property the system no longer has | self |
 | D14 | Unknown-session answer | Keep `{"error": "session not found"}` 404 and WebSocket close 4004 for sessions that don't exist | Revert to the texts before plan 101 | Clients and tests already use the 101 texts; only the owner condition goes | self |
 | D15 | Plan 101's record | Add a line under its header: "Superseded in part by plan 104 (home credentials, shared session access)" | Leave untouched; rewrite it | Keeps 101 as the historical record while warning readers | self |
 | D16 | PR shape | One PR against `main` carrying plan 101's commits and this build's; #51 is closed with a link to it | Stack a PR on #51's branch | The user asked to replace #51 and keep it for reference | user (discussion) |
+| D17 | Dynamic OAuth registration (notion) | Stored in the home `notion` row; a later admin's login reuses the stored client and endpoints, and registers only when the row has no `client_id` (the existing `_dynamic_client` logic, without the owner) | Register per admin | One home, one client registration; matches how `_dynamic_client` already reuses stored metadata | self |
+| D18 | Unowned sessions and Kiro titles | Titled with the home `kiro` key like any other session | Keep skipping them | D1: ownership no longer changes behaviour | self |
 
 ## Requirements
 
@@ -111,6 +114,9 @@ Credentials
   - AC: `tests/test_orchestrator_credentials.py`: a member PUT or DELETE of `jira` and of
     `bedrock` answers 403 `{"error": "admin required"}` and changes nothing; an admin PUT of
     `jira` is visible as `configured` in a member's `GET /api/auth/status`.
+  - AC: `tests/test_orchestrator_auth_discovery.py`: after one admin's notion login stores a
+    registration in the home row, a second admin's login reuses its `client_id` and endpoints
+    and the registration endpoint isn't called again (D17).
   - AC: `tests/test_orchestrator_auth_oauth.py`: a member starting an OAuth login or refresh gets
     403; an admin's google login stores tokens in the home row; another user polling that flow
     gets 404.
@@ -120,8 +126,8 @@ Credentials
 - MUST remove `credential.scope` from plugin manifests and provider definitions, and `scope`
   from `CredentialStatus`.
   - AC: `tests/test_plugin_manifest.py`: a manifest with `credential.scope` is rejected as an
-    unknown key (as for any other unknown key); `rg -n "is_system|scope: system|\.scope =="
-    shared orchestrator plugins cli` finds no credential-scope use.
+    unknown key (as for any other unknown key); `rg -n "is_system|scope: system|provider\.scope\b|spec\.scope\b|scope=\"system\""
+    shared orchestrator plugins cli` finds nothing.
 - MUST import every provider in `credentials.yaml` into a home row on key creation (google/slack
   client fields to `oauth_clients`, as before).
   - AC: `tests/test_admin_key.py`: after key creation, `bedrock`, `jira`, `google` (tokens only)
@@ -132,7 +138,7 @@ Credentials
     error leaves the other refreshed.
 - MUST title Kiro sessions with the home `kiro` key.
   - AC: `tests/test_kiro_titles.py` / `tests/test_session_titles.py`: the key passed to the Kiro
-    run is the stored `kiro` key whoever owns the session.
+    run is the stored `kiro` key for a session owned by an admin, by a member and by nobody.
 
 Sessions
 
@@ -141,12 +147,17 @@ Sessions
   `/sessions/{id}` with live follow and `/sessions/{id}/live` work for non-owners.
   - AC: `tests/test_session_access.py` (rewritten): a member gets 200 (or the WebSocket accepts)
     on each of those routes for an admin's session and for an unowned session; `GET
-    /api/sessions` and the feed snapshot list both users' sessions; an unknown session still
-    answers 404 `{"error": "session not found"}` and close 4004.
+    /api/sessions`, the feed snapshot, the `/` page and the `/sessions` log list show both users'
+    sessions; a member's `/sessions/{id}` for an admin's live session has live follow and an
+    untitled one triggers a title; an unknown session still answers 404
+    `{"error": "session not found"}` and close 4004.
 - MUST open insights to every logged-in user.
-  - AC: `tests/test_web_insights.py`: a member gets 200 on `/insights`.
+  - AC: `tests/test_session_access.py` (replacing `test_insights_are_403_for_members`): a member
+    gets 200 on `/insights`, and a member's page shows the Insights link (`templates/base.html`).
 - MUST keep writing `sessions.owner_id` on create and at first-admin backfill.
-  - AC: existing `tests/test_session_store.py` / `tests/test_users.py` owner tests still pass.
+  - AC: `tests/test_logout.py::test_post_sessions_records_the_logged_in_user_as_owner`, the
+    owner backfill test in `tests/test_login_web.py`, and the owner tests in
+    `tests/test_session_store.py` and `tests/test_users.py` still pass.
 
 Docs
 
@@ -154,9 +165,16 @@ Docs
   attribution in `docs/auth-credentials.md`, `docs/login.md`, `docs/architecture.md`,
   `docs/plugins.md` (no `credential.scope`), `docs/config.md`, `docs/kiro.md` and `README.md`
   where they mention scope, ownership or per-user credentials, and in module docstrings.
-  - AC: `rg -n -i "per-user|per user|owner-only|system credential|credential\.scope|own
-    credentials" docs README.md orchestrator/src shared/src plugins` finds no description of the
-    old model.
+  - AC: `rg -n -i "per-user|per user|owner-only|owner's|system credential|credential\.scope|own
+    credentials|their own|each user" docs README.md orchestrator/src shared/src agent/src plugins`
+    finds no description of the old model. Lines expected to keep matching, because they are
+    about logins or unrelated: `orchestrator/src/archie_orchestrator/login_state.py` (TOTP step
+    per user), `shared/src/archie_shared/config.py` (`user_session_days`),
+    `agent/src/archie_agent/exec/runner.py`, `agent/src/archie_agent/oom.py`,
+    `agent/src/archie_agent/event_factory.py`, `agent/src/archie_agent/harness.py`,
+    `agent/src/archie_agent/host_config.py` ("their own" unrelated to credentials),
+    `docs/session-protocol-walkthrough.md`, `plugins/datadog/formatting.py`, and `docs/login.md`'s
+    per-session agent token line; any other match is checked by hand and listed in M3's Outcome.
 - MUST mark plan 101 as superseded in part (D15).
   - AC: the line is under the header of `plans/done/101-build-credentials-store.md`.
 
@@ -177,6 +195,8 @@ parameters, branches and tests.
 
 - `shared/src/archie_shared/plugins/manifest.py`, `plugins/credentials.py`,
   `credentials/providers.py`, `credentials/api.py`: drop `scope` and `is_system`.
+  `shared/src/archie_shared/agent_sync.py` and `agent/src/archie_agent/host_config.py`:
+  docstrings only.
   `plugins/openai/plugin.yaml`: drop `scope: system`.
 - `orchestrator/src/archie_orchestrator/store.py`: `_migration_6` creates the D5 table;
   remove `owned_by`, `owner_of` and the live-owners query if unused (D13);
@@ -188,10 +208,11 @@ parameters, branches and tests.
   flows keep `user_id` for the poll check (D9).
 - `access.py`: remove `may_write_provider` and `owns_session`; callers use `require_admin` for
   credential writes.
-- `api.py`, `credentials_web.py`, `templates/auth_status.html`: admin-only writes, one
+- `api.py` and `credentials_web.py` each have their own `_system_write_refused`; both become
+  `require_admin` checks. With `templates/auth_status.html`: admin-only writes, one
   credentials section (D11); session routes without owner checks; lists without owner filters.
 - `agent_api.py`, `credential_refresh.py`, `admin_web.py`, `login_web.py`, `titles.py`,
-  `kiro_titles.py` (if touched), `tracker.py`, `proxy.py`, `web.py`, `insights_web.py`: follow the
+  `kiro_titles.py` (docstring), `tracker.py`, `proxy.py`, `web.py`, `insights_web.py`: follow the
   removals above.
 - Tests: update the files that exercise these paths; rewrite `tests/test_session_access.py` to
   assert shared access (D3).
@@ -227,8 +248,12 @@ parameters, branches and tests.
   `may_write_provider` with `require_admin` on every credential write route (API and page). Keep
   the flow-poll check of plan 101 M4. Follow the existing early-return `require_admin` pattern in
   `api.py` (`/api/auth/clients` routes). Update the tests listed in the Credentials requirements
-  and every other test that passes `owner_id` to the credential store or seeds per-user rows
-  (`tests/credential_fakes.py`, `tests/conftest.py`).
+  and every other test that passes `owner_id` to the credential store, seeds per-user rows or
+  fakes owner-taking signatures: `tests/credential_fakes.py`, `tests/conftest.py`,
+  `tests/session_fakes.py` (fake titler), `tests/test_orchestrator_cli.py` (direct
+  `credentials` insert), `tests/test_plugin_enabled.py` and
+  `tests/test_orchestrator_config_reload.py` (fake `refresh(name, owner_id)` and pair
+  assertions), `tests/test_session_title_tracking.py` (titler owners).
 - **Test seam:** ASGI requests to `/api/auth/*`, `/auth`, `/api/agent/sync`; `CredentialStore`
   and `crypto` unit tests; manifest loading.
 - **Edge cases:** member POST to a page route → 403 page; no key loaded → existing 503 paths
@@ -240,8 +265,10 @@ parameters, branches and tests.
   tests/test_orchestrator_auth_discovery.py tests/test_orchestrator_oauth_clients.py
   tests/test_credential_refresh.py tests/test_admin_key.py tests/test_login_web.py
   tests/test_web_auth_status.py tests/test_plugin_manifest.py tests/test_providers.py
-  tests/test_kiro_titles.py tests/test_session_titles.py tests/test_cli_auth_status.py` passes,
-  and the `rg` in the scope requirement finds nothing.
+  tests/test_kiro_titles.py tests/test_session_titles.py tests/test_cli_auth_status.py
+  tests/test_orchestrator_cli.py tests/test_plugin_enabled.py
+  tests/test_orchestrator_config_reload.py tests/test_session_title_tracking.py` passes, and the
+  `rg` in the scope requirement finds nothing.
 - **Outcome:**
 
 ### [ ] M2 — Shared session access and insights
@@ -250,7 +277,7 @@ parameters, branches and tests.
   keep the not-found answers for unknown sessions (D14). Remove owner filters from
   `tracker.list`, `subscribe_feed` and `FeedSubscription`, and from the `web.py` list and detail
   pages (live follow and titling for everyone). Remove `require_admin` from `insights_web.py` and
-  show the Insights link to members. Delete the owner plumbing that becomes unused (D13). Keep
+  show the Insights link to members (`templates/base.html`). Delete the owner plumbing that becomes unused (D13). Keep
   the `owner_id` writes (D4). Rewrite `tests/test_session_access.py` per the Sessions
   requirement.
 - **Test seam:** ASGI requests and WebSocket connections as a member, with sessions owned by an
@@ -260,8 +287,9 @@ parameters, branches and tests.
   tests/test_session_access.py tests/test_sessions_api.py tests/test_sessions_feed.py
   tests/test_orchestrator_ws_proxy.py tests/test_web_session_list.py
   tests/test_web_session_detail.py tests/test_web_session_live.py tests/test_web_insights.py
-  tests/test_session_tracker.py tests/test_session_store.py tests/test_users.py` passes, and
-  `rg -n "owns_session|owned_by|owner_of" orchestrator/src` finds nothing.
+  tests/test_session_tracker.py tests/test_session_store.py tests/test_users.py
+  tests/test_logout.py tests/test_login_web.py tests/test_session_title_tracking.py` passes, and
+  `rg -n "owns_session|owned_by|owner_of|_caller_id|def owners" orchestrator/src` finds nothing.
 - **Outcome:**
 
 ### [ ] M3 — Docs
@@ -273,7 +301,8 @@ parameters, branches and tests.
   D15 line to plan 101.
 - **Test seam:** none (docs).
 - **Deliverable:** docs describe the home model.
-- **Verify:** the Docs `rg` finds no description of the old model; `tests/` still pass.
+- **Verify:** the Docs `rg` finds only the expected lines; the Baseline test command passes with
+  no new failures (6497 before, adjusted for added and removed tests).
 - **Outcome:**
 
 ## Deviations
@@ -286,6 +315,20 @@ parameters, branches and tests.
 - Every credential reaches every session (accepted under the principle).
 
 ## Review
+
+- Plan review pass 1: 2 ❌, 4 ⚠️, 6 ℹ️, all accepted and fixed. ❌ the scope `rg` matched
+  insights filter scopes: narrowed to credential patterns. ❌ M1 Verify missed tests that fake or
+  seed owner-scoped credentials: named in Approach and Verify. ⚠️ Sessions AC missed the `/` and
+  `/sessions` pages and non-owner live follow/titling: added. ⚠️ M3 Verify made exact. ⚠️ Docs
+  `rg` widened (`owner's`, `their own`, `each user`, `agent/src`) with expected matches listed.
+  ⚠️ notion dynamic registration: D17. ℹ️ owner_id write tests named; insights AC moved to
+  `test_session_access.py` with the nav link; D18 for unowned Kiro titles; D13 names
+  `owners()` and `_caller_id`; `credentials_web._system_write_refused` named; header notes
+  the 101 base; `kiro_titles.py` qualifier dropped. 
+- Plan review pass 2: 1 ❌, 1 ⚠️, 4 ℹ️, all accepted and fixed. ❌ the scope `rg` still matched
+  OAuth `scopes`: word boundaries added. ⚠️ `create_key`'s owner parameter: D10 names
+  `import_legacy: bool`. ℹ️ D17 AC added; expected Docs `rg` matches listed; this line; D16
+  order. Stopped after two passes.
 
 ## Outcome
 
