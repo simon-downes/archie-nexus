@@ -41,11 +41,27 @@ def _add(view: TranscriptView, count: int) -> None:
         view.add_local(lambda i=i: Static(f"line {i}\n" * 3))
 
 
+async def _quiet(pilot, view: TranscriptView) -> None:
+    """Pause until the view stops changing: the same state after two pauses in a row.
+
+    A page-in and its anchor restore can land a pause apart, so one unchanged pause isn't
+    enough. This stops as soon as the view has settled instead of after a fixed count,
+    and waits longer on a loaded machine (plan 103).
+    """
+    last = None
+    for _ in range(40):
+        await pilot.pause()
+        state = (view.window, view.scroll_y, view.max_scroll_y, len(_mounted_keys(view)))
+        if state == last:
+            return
+        last = state
+    raise AssertionError(f"view never settled: {last}")
+
+
 async def _page(pilot, view: TranscriptView, direction: str) -> None:
     """Page the window and let the anchor restore land."""
     view.shift_window(direction)
-    for _ in range(3):
-        await pilot.pause()
+    await _quiet(pilot, view)
 
 
 async def _filled(pilot, view: TranscriptView, count: int) -> None:
@@ -399,8 +415,7 @@ async def _wheel(pilot, view: TranscriptView, event: type, times: int = 1) -> No
                 screen_y=region.y + 2,
             )
         )
-    for _ in range(4):
-        await pilot.pause()
+    await _quiet(pilot, view)
 
 
 async def _scroll(pilot, view: TranscriptView, how: str, direction: str) -> None:
@@ -410,8 +425,7 @@ async def _scroll(pilot, view: TranscriptView, how: str, direction: str) -> None
         return
     view.focus()
     await pilot.press(how)
-    for _ in range(4):
-        await pilot.pause()
+    await _quiet(pilot, view)
 
 
 def _top_row(view: TranscriptView) -> tuple[int, int]:

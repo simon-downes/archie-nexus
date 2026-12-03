@@ -323,7 +323,7 @@ speed up the TUI walks, and document targeted test runs.
     - 3 concurrent runs of the four files: 159 passed each, in 94 s;
     - both `rg` checks find nothing.
 
-### [ ] M6 — Faster TUI window walks
+### [x] M6 — Faster TUI window walks
 
 - **Approach:** add `_quiet` (D10) and use it in `_wheel`, `_scroll` and `_page`. Keep every assertion as it is.
 - **Test seam:** `tests/test_tui_window.py` through `App.run_test()`.
@@ -333,6 +333,9 @@ speed up the TUI walks, and document targeted test runs.
   - it passes 10 runs in a row and 3 concurrent runs.
   - If `_quiet` causes a failure, set its minimum to 3 pauses and record that. If it is still unstable, revert M6 and record a deviation.
 - **Outcome:**
+  - `_quiet()` replaces the fixed 4-pause waits in `_wheel` and `_scroll`, and the 3-pause wait in `_page`. Every assertion is unchanged.
+  - `tests/test_tui_window.py` takes 44 s (was 54 s). It passed 10/10 sequential runs and 3/3 concurrent runs (38.6 s each).
+  - The 30 s target was missed; see Deviations. The slowest test, `test_wheeling_down_from_the_top_reaches_the_latest_rows`, needs 338 pauses at about 30 ms each (10.1 s). Most steps now settle in the 2-pause minimum, so the remaining cost is the number of steps times Textual's per-pause cost.
 
 ### [ ] M7 — Test-scope guidance and a persona skill check
 
@@ -365,6 +368,8 @@ speed up the TUI walks, and document targeted test runs.
 - **Outcome:**
 
 ## Deviations
+
+- M6: `test_tui_window.py` is 44 s, not the planned ≤ 30 s. About 30 ms per `pilot.pause()` is Textual's cost, and the walk tests need hundreds of single-event steps by design (D10). Cutting further would mean changing the tests' geometry, which is left to M8 if the full-run target needs it. No scope change.
 
 ## Risks
 
