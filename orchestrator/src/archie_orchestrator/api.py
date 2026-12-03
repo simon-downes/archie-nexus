@@ -17,13 +17,12 @@ are relative to the mount:
   GET    /workspaces                      — workspaces and their git repos
   GET    /workspaces/{name}               — one workspace and its git repos
   GET    /auth/providers                  — provider definitions
-  GET    /auth/status                     — redacted credential status, the caller's
+  GET    /auth/status                     — redacted status of the home's credentials
   GET    /auth/flow/{flow_id}             — OAuth flow status (the caller's flows only)
-  POST   /auth/login/{provider}           — start OAuth login
-  POST   /auth/refresh/{provider}         — refresh OAuth credentials
-  PUT    /auth/credential/{provider}      — replace a static credential (the caller's;
-                                            system providers need an admin)
-  DELETE /auth/credential/{provider}      — remove a credential (likewise)
+  POST   /auth/login/{provider}           — start OAuth login (admin)
+  POST   /auth/refresh/{provider}         — refresh OAuth credentials (admin)
+  PUT    /auth/credential/{provider}      — replace a static credential (admin)
+  DELETE /auth/credential/{provider}      — remove a credential (admin)
   GET    /auth/clients                    — admin-managed OAuth clients, no secrets (admin)
   PUT    /auth/clients/{provider}         — set an OAuth client {client_id, client_secret?}
                                             (admin)
@@ -568,8 +567,9 @@ async def workspace_get(request: Request) -> Response:
 
 
 # ---------------------------------------------------------------------------
-# Auth — every route acts for the caller (plan 101 D27): system providers are shared and
-# only admins write them; any other provider is the caller's own credential.
+# Auth — every route acts on the home's credentials (plan 104 D1). Every logged-in user reads
+# status; only an ADMIN writes (static PUT/DELETE, OAuth login, refresh), refused before any
+# store access (plan 104 D2).
 # ---------------------------------------------------------------------------
 
 
@@ -578,18 +578,10 @@ def _locked() -> JSONResponse:
     return JSONResponse({"error": LOCKED_MESSAGE}, status_code=503)
 
 
-def _system_write_refused(request: Request, provider: str) -> Response | None:
-    """The JSON 403 for a caller who may not write ``provider`` (a system one), else None."""
-    if access.may_write_provider(request, provider):
-        return None
-    return JSONResponse({"error": "admin required"}, status_code=403)
-
-
 async def auth_providers(request: Request) -> Response:
     service = request.app.state.auth_service
-    user = access.current_user(request)
     try:
-        result = await asyncio.to_thread(service.providers, user)
+        result = await asyncio.to_thread(service.providers)
     except CredentialsLocked:
         return _locked()
     return Response(msgspec.json.encode(result), media_type="application/json")
@@ -597,10 +589,9 @@ async def auth_providers(request: Request) -> Response:
 
 async def auth_status(request: Request) -> Response:
     service = request.app.state.auth_service
-    user = access.current_user(request)
 
     def statuses():
-        return [service.status(name, user) for name in service.provider_names()]
+        return [service.status(name) for name in service.provider_names()]
 
     try:
         result = await asyncio.to_thread(statuses)
@@ -612,13 +603,11 @@ async def auth_status(request: Request) -> Response:
 async def auth_credential_put(request: Request) -> Response:
     service = request.app.state.auth_service
     name = request.path_params["provider"]
-    if (refused := _system_write_refused(request, name)) is not None:
+    if (refused := access.require_admin(request)) is not None:
         return refused
     body = await request.body()
     try:
-        status = await asyncio.to_thread(
-            service.replace_static, name, body, access.current_user(request)
-        )
+        status = await asyncio.to_thread(service.replace_static, name, body)
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
     except CredentialsLocked:
@@ -629,7 +618,7 @@ async def auth_credential_put(request: Request) -> Response:
 async def auth_login(request: Request) -> Response:
     service = request.app.state.auth_service
     provider = request.path_params["provider"]
-    if (refused := _system_write_refused(request, provider)) is not None:
+    if (refused := access.require_admin(request)) is not None:
         return refused
     origin = f"{request.url.scheme}://{request.url.netloc}"
     try:
@@ -654,11 +643,10 @@ async def auth_login(request: Request) -> Response:
 async def auth_refresh(request: Request) -> Response:
     service = request.app.state.auth_service
     provider = request.path_params["provider"]
-    if (refused := _system_write_refused(request, provider)) is not None:
+    if (refused := access.require_admin(request)) is not None:
         return refused
-    user = access.current_user(request)
     try:
-        result = await service.refresh(provider, user.user_id if user is not None else None)
+        result = await service.refresh(provider)
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
     except CredentialsLocked:
@@ -669,7 +657,7 @@ async def auth_refresh(request: Request) -> Response:
 
 
 async def auth_flow(request: Request) -> Response:
-    """The caller's OAuth flow; another user's flow is 404 (D27)."""
+    """The caller's OAuth flow; another user's flow is 404 (plan 104 D9)."""
     try:
         result = request.app.state.auth_service.flow_status(
             request.path_params["flow_id"], access.current_user(request)
@@ -682,10 +670,10 @@ async def auth_flow(request: Request) -> Response:
 async def auth_credential_delete(request: Request) -> Response:
     service = request.app.state.auth_service
     name = request.path_params["provider"]
-    if (refused := _system_write_refused(request, name)) is not None:
+    if (refused := access.require_admin(request)) is not None:
         return refused
     try:
-        status = await asyncio.to_thread(service.delete, name, access.current_user(request))
+        status = await asyncio.to_thread(service.delete, name)
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
     except CredentialsLocked:
@@ -693,9 +681,9 @@ async def auth_credential_delete(request: Request) -> Response:
     return Response(msgspec.json.encode(status), media_type="application/json")
 
 
-# Admin-managed OAuth clients (D15, D27). Only providers that take one (OAuth without
+# Admin-managed OAuth clients (D15). Only providers that take one (OAuth without
 # server_url: google, slack) have a client: an unknown or disabled provider is 404; a static
-# provider, or one with server_url that registers per user (notion), is 400. No response
+# provider, or one with server_url that registers dynamically (notion), is 400. No response
 # ever holds a client_secret, only has_secret.
 
 

@@ -1,5 +1,5 @@
 """Migration 6, the ``archie.db`` mode, the key check value, ``reset_key``, the credential
-store and the ``credentials.yaml`` import (plan 101)."""
+store and the ``credentials.yaml`` import (plan 101; one home row per provider, plan 104)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from archie_orchestrator.credential_store import (
     CredentialStore,
     KeyExistsError,
     LegacyImportError,
-    NoOwnerError,
     encrypt_totp_secrets,
     import_legacy,
     key_state,
@@ -64,10 +63,9 @@ def _write_check(db, key=KEY):
 def test_migration_6_on_a_fresh_database_creates_both_tables(tmp_path):
     db = db_path(tmp_path)
     assert migrate(db) == 6
+    # Plan 104 D5: one row per provider, no scope or owner column.
     assert _columns(db, "credentials") == [
-        ("scope", "TEXT", 1, None, 1),
-        ("owner_id", "TEXT", 1, "''", 2),
-        ("provider", "TEXT", 1, None, 3),
+        ("provider", "TEXT", 0, None, 1),
         ("kind", "TEXT", 1, None, 0),
         ("secret", "TEXT", 1, None, 0),
         ("expires_at", "TEXT", 0, None, 0),
@@ -96,18 +94,22 @@ def test_migration_6_upgrades_a_version_5_database(tmp_path, monkeypatch):
     assert _query(db, "SELECT COUNT(*) FROM oauth_clients") == [(0,)]
 
 
-@pytest.mark.parametrize(
-    ("scope", "owner_id"), [("SYSTEM", "alice"), ("USER", ""), ("SHARED", "alice")]
-)
-def test_credentials_scope_and_owner_are_checked(tmp_path, scope, owner_id):
+def test_credentials_hold_one_row_per_provider_and_check_the_kind(tmp_path):
     db = db_path(tmp_path)
     migrate(db)
+    insert = (
+        "INSERT INTO credentials (provider, kind, secret, updated_at) "
+        "VALUES ('jira', ?, 'v1.x.y', 'now')"
+    )
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute(insert, ("static",))
+    with (
+        closing(sqlite3.connect(db)) as conn,
+        pytest.raises(sqlite3.IntegrityError, match="UNIQUE"),
+    ):
+        conn.execute(insert, ("static",))
     with closing(sqlite3.connect(db)) as conn, pytest.raises(sqlite3.IntegrityError, match="CHECK"):
-        conn.execute(
-            "INSERT INTO credentials (scope, owner_id, provider, kind, secret, updated_at) "
-            "VALUES (?, ?, 'jira', 'static', 'v1.x.y', 'now')",
-            (scope, owner_id),
-        )
+        conn.execute(insert.replace("'jira'", "'slack'"), ("shared",))
 
 
 def test_migrate_sets_the_database_to_0600(tmp_path):
@@ -229,8 +231,8 @@ def seed_encrypted_install(db) -> None:
                 (user_id, user_id, secret),
             )
         conn.execute(
-            "INSERT INTO credentials (scope, owner_id, provider, kind, secret, updated_at) "
-            "VALUES ('USER', 'u1', 'jira', 'static', 'v1.x.y', 'now')"
+            "INSERT INTO credentials (provider, kind, secret, updated_at) "
+            "VALUES ('jira', 'static', 'v1.x.y', 'now')"
         )
         conn.execute(
             "INSERT INTO oauth_clients (provider, client_id, secret, updated_at) "
@@ -276,35 +278,27 @@ def _store(tmp_path, key: bytes | None = KEY) -> CredentialStore:
 def _rows(tmp_path):
     with closing(sqlite3.connect(db_path(tmp_path))) as conn:
         conn.row_factory = sqlite3.Row
-        return [
-            dict(row)
-            for row in conn.execute("SELECT * FROM credentials ORDER BY scope, owner_id, provider")
-        ]
+        return [dict(row) for row in conn.execute("SELECT * FROM credentials ORDER BY provider")]
 
 
-def test_system_and_user_providers_go_to_their_rows(tmp_path):
+def test_every_provider_has_one_home_row(tmp_path):
+    """Plan 104 D1: a second write of a provider replaces its one row."""
     store = _store(tmp_path)
-    store.put("bedrock", "alice", {"aws_access_key_id": "AKIA-SYS"})
-    store.put("jira", "alice", {"email": "a@example.com", "api_token": "alice-token"})
-    store.put("jira", "bob", {"email": "b@example.com", "api_token": "bob-token"})
+    store.put("bedrock", {"aws_access_key_id": "AKIA-SYS"})
+    store.put("jira", {"email": "a@example.com", "api_token": "first-token"})
+    store.put("jira", {"email": "b@example.com", "api_token": "second-token"})
 
-    places = [(r["scope"], r["owner_id"], r["provider"], r["kind"]) for r in _rows(tmp_path)]
-    assert places == [
-        ("SYSTEM", "", "bedrock", "static"),
-        ("USER", "alice", "jira", "static"),
-        ("USER", "bob", "jira", "static"),
+    assert [(r["provider"], r["kind"]) for r in _rows(tmp_path)] == [
+        ("bedrock", "static"),
+        ("jira", "static"),
     ]
-    # The system row is the same for every owner; user rows are each owner's own.
-    assert store.get("bedrock", "bob") == {"aws_access_key_id": "AKIA-SYS"}
-    assert store.get("bedrock", None) == {"aws_access_key_id": "AKIA-SYS"}
-    assert store.get("jira", "alice")["api_token"] == "alice-token"
-    assert store.get("jira", "bob")["api_token"] == "bob-token"
-    assert store.get("jira", "carol") is None
-    assert store.get("jira", None) is None
+    assert store.get("bedrock") == {"aws_access_key_id": "AKIA-SYS"}
+    assert store.get("jira") == {"email": "b@example.com", "api_token": "second-token"}
+    assert store.get("github") is None
 
 
 def test_secrets_are_encrypted_and_hold_no_field_value(tmp_path):
-    _store(tmp_path).put("jira", "alice", {"email": "a@example.com", "api_token": "tok-123"})
+    _store(tmp_path).put("jira", {"email": "a@example.com", "api_token": "tok-123"})
     [row] = _rows(tmp_path)
     assert row["secret"].startswith("v1.")
     assert "tok-123" not in row["secret"] and "a@example.com" not in row["secret"]
@@ -312,36 +306,31 @@ def test_secrets_are_encrypted_and_hold_no_field_value(tmp_path):
     assert b"tok-123" not in raw
 
 
-def test_a_user_provider_needs_an_owner_to_be_written(tmp_path):
-    with pytest.raises(NoOwnerError):
-        _store(tmp_path).put("jira", None, {"api_token": "x"})
-
-
 def test_without_a_key_reads_and_writes_are_locked(tmp_path):
-    _store(tmp_path).put("jira", "alice", {"api_token": "x"})
+    _store(tmp_path).put("jira", {"api_token": "x"})
     locked = _store(tmp_path, key=None)
     with pytest.raises(CredentialsLocked, match="credentials key not set up"):
-        locked.get("jira", "alice")
+        locked.get("jira")
     with pytest.raises(CredentialsLocked):
-        locked.put("jira", "alice", {"api_token": "y"})
+        locked.put("jira", {"api_token": "y"})
     with pytest.raises(CredentialsLocked):
         locked.refreshable(datetime.now(UTC))
 
 
 def test_delete_without_a_key_is_locked_and_keeps_the_row(tmp_path):
-    _store(tmp_path).put("jira", "alice", {"api_token": "x"})
+    _store(tmp_path).put("jira", {"api_token": "x"})
     with pytest.raises(CredentialsLocked):
-        _store(tmp_path, key=None).delete("jira", "alice")
+        _store(tmp_path, key=None).delete("jira")
     assert len(_rows(tmp_path)) == 1
 
 
 def test_a_current_schema_is_not_migrated_again(tmp_path, monkeypatch):
-    _store(tmp_path).put("jira", "alice", {"api_token": "x"})  # migrates the new database
+    _store(tmp_path).put("jira", {"api_token": "x"})  # migrates the new database
     calls = []
     monkeypatch.setattr(
         "archie_orchestrator.credential_store.migrate", lambda *a, **k: calls.append(a)
     )
-    assert _store(tmp_path).get("jira", "alice") == {"api_token": "x"}
+    assert _store(tmp_path).get("jira") == {"api_token": "x"}
     assert calls == []
 
 
@@ -353,39 +342,39 @@ def test_an_outdated_schema_is_migrated_on_first_use(tmp_path, monkeypatch):
         lambda db, *a: calls.append(db) or real(db, *a),
     )
     store = _store(tmp_path)
-    store.put("jira", "alice", {"api_token": "x"})
-    store.get("jira", "alice")
+    store.put("jira", {"api_token": "x"})
+    store.get("jira")
     assert calls == [db_path(tmp_path)]
 
 
 def test_another_key_or_a_moved_secret_does_not_decrypt(tmp_path):
-    _store(tmp_path).put("jira", "alice", {"api_token": "alice-token"})
+    _store(tmp_path).put("jira", {"api_token": "alice-token"})
     with pytest.raises(DecryptError):
-        _store(tmp_path, key=OTHER_KEY).get("jira", "alice")
-    # Copy alice's ciphertext into bob's row: the associated data names alice.
+        _store(tmp_path, key=OTHER_KEY).get("jira")
+    # Copy jira's ciphertext into slack's row: the associated data names jira (plan 104 D6).
     with closing(sqlite3.connect(db_path(tmp_path))) as conn, conn:
         conn.execute(
-            "INSERT INTO credentials (scope, owner_id, provider, kind, secret, updated_at) "
-            "SELECT scope, 'bob', provider, kind, secret, updated_at FROM credentials"
+            "INSERT INTO credentials (provider, kind, secret, updated_at) "
+            "SELECT 'slack', kind, secret, updated_at FROM credentials"
         )
     with pytest.raises(DecryptError):
-        _store(tmp_path).get("jira", "bob")
+        _store(tmp_path).get("slack")
 
 
 def test_merge_reads_the_current_row_and_none_deletes_it(tmp_path):
     store = _store(tmp_path)
-    store.put("notion", "alice", {"client_id": "c1", "access_token": "old"})
+    store.put("notion", {"client_id": "c1", "access_token": "old"})
     seen = []
 
     def update(current):
         seen.append(current)
         return {**current, "access_token": "new"}
 
-    assert store.merge("notion", "alice", update) == {"client_id": "c1", "access_token": "new"}
+    assert store.merge("notion", update) == {"client_id": "c1", "access_token": "new"}
     assert seen == [{"client_id": "c1", "access_token": "old"}]
-    assert store.get("notion", "alice")["access_token"] == "new"
-    store.merge("notion", "alice", lambda current: None)
-    assert store.get("notion", "alice") is None
+    assert store.get("notion")["access_token"] == "new"
+    store.merge("notion", lambda current: None)
+    assert store.get("notion") is None
 
 
 def test_oauth_rows_record_expiry_and_refresh_token_for_refreshable(tmp_path):
@@ -393,23 +382,20 @@ def test_oauth_rows_record_expiry_and_refresh_token_for_refreshable(tmp_path):
     now = datetime(2026, 7, 1, 12, tzinfo=UTC)
     soon = (now + timedelta(minutes=1)).isoformat()
     later = (now + timedelta(hours=2)).isoformat()
-    store.put("google", "alice", {"access_token": "a", "refresh_token": "r", "expires_at": soon})
-    store.put("google", "bob", {"access_token": "b", "refresh_token": "r", "expires_at": later})
-    store.put("slack", "alice", {"access_token": "s", "expires_at": soon})  # no refresh token
-    store.put("notion", "bob", {"access_token": "n", "refresh_token": "r", "expires_at": "bad"})
-    store.put("jira", "alice", {"api_token": "t", "expires_at": soon})  # static: never
+    store.put("google", {"access_token": "a", "refresh_token": "r", "expires_at": soon})
+    store.put("github", {"personal_token": "t"})
+    store.put("slack", {"access_token": "s", "expires_at": soon})  # no refresh token
+    store.put("notion", {"access_token": "n", "refresh_token": "r", "expires_at": "bad"})
+    store.put("jira", {"api_token": "t", "expires_at": soon})  # static: never
 
-    rows = {(r["provider"], r["owner_id"]): r for r in _rows(tmp_path)}
-    assert (rows["google", "alice"]["expires_at"], rows["google", "alice"]["has_refresh"]) == (
-        soon,
-        1,
-    )
-    assert rows["slack", "alice"]["has_refresh"] == 0
-    assert rows["jira", "alice"]["expires_at"] is None
-    assert store.refreshable(now + timedelta(minutes=5)) == [
-        ("google", "alice"),
-        ("notion", "bob"),  # an unparseable expiry fails safe
-    ]
+    rows = {r["provider"]: r for r in _rows(tmp_path)}
+    assert (rows["google"]["expires_at"], rows["google"]["has_refresh"]) == (soon, 1)
+    assert rows["slack"]["has_refresh"] == 0
+    assert rows["jira"]["expires_at"] is None
+    # Provider names only (plan 104): an unparseable expiry fails safe.
+    assert store.refreshable(now + timedelta(minutes=5)) == ["google", "notion"]
+    store.put("google", {"access_token": "a", "refresh_token": "r", "expires_at": later})
+    assert store.refreshable(now + timedelta(minutes=5)) == ["notion"]
 
 
 # ---------------------------------------------------------------------------
@@ -437,12 +423,12 @@ mystery:
 """
 
 
-def _import(tmp_path, text: str, owner_id: str = "admin-1", config=None) -> int:
+def _import(tmp_path, text: str, config=None) -> int:
     (tmp_path / "credentials.yaml").write_text(text)
     (tmp_path / "credentials.yaml").chmod(0o600)
     migrate(db_path(tmp_path))
     with closing(sqlite3.connect(db_path(tmp_path))) as conn, conn:
-        return import_legacy(conn, SecretBox(KEY), owner_id, config)
+        return import_legacy(conn, SecretBox(KEY), config)
 
 
 def _clients(tmp_path) -> list[tuple]:
@@ -451,17 +437,17 @@ def _clients(tmp_path) -> list[tuple]:
     )
 
 
-def test_import_maps_system_user_and_unknown_providers(tmp_path, monkeypatch):
+def test_import_maps_every_provider_to_a_home_row(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     assert _import(tmp_path, LEGACY) == 5
 
     rows = {r["provider"]: r for r in _rows(tmp_path)}
-    assert {p: (r["scope"], r["owner_id"], r["kind"]) for p, r in rows.items()} == {
-        "bedrock": ("SYSTEM", "", "static"),
-        "openai": ("SYSTEM", "", "static"),
-        "jira": ("USER", "admin-1", "static"),
-        "google": ("USER", "admin-1", "oauth"),
-        "mystery": ("USER", "admin-1", "static"),
+    assert {p: r["kind"] for p, r in rows.items()} == {
+        "bedrock": "static",
+        "google": "oauth",
+        "jira": "static",
+        "mystery": "static",
+        "openai": "static",
     }
     # YAML reads the unquoted timestamp as a datetime; it is stored as ISO text.
     assert (rows["google"]["expires_at"], rows["google"]["has_refresh"]) == (
@@ -470,10 +456,10 @@ def test_import_maps_system_user_and_unknown_providers(tmp_path, monkeypatch):
     )
     assert (rows["mystery"]["expires_at"], rows["mystery"]["has_refresh"]) == (None, 0)
     store = _store(tmp_path)
-    assert store.get("bedrock", None)["aws_secret_access_key"] == "bedrock-secret"
-    assert store.get("mystery", "admin-1") == {"key": "value", "count": 3}
-    # D19: google's client goes to oauth_clients; its user row keeps only the tokens.
-    assert store.get("google", "admin-1") == {
+    assert store.get("bedrock")["aws_secret_access_key"] == "bedrock-secret"
+    assert store.get("mystery") == {"key": "value", "count": 3}
+    # D19: google's client goes to oauth_clients; its row keeps only the tokens.
+    assert store.get("google") == {
         "access_token": "g-access",
         "refresh_token": "g-refresh",
         "expires_at": "2026-07-01T12:00:00+00:00",
@@ -500,14 +486,14 @@ def test_import_takes_the_config_client_id_over_the_stored_one(tmp_path, monkeyp
 
     client = _store(tmp_path).oauth_client("slack")
     assert (client.client_id, client.client_secret) == ("config-client", "s-secret")
-    assert _store(tmp_path).get("slack", "admin-1") == {"access_token": "s-access"}
+    assert _store(tmp_path).get("slack") == {"access_token": "s-access"}
 
 
 def test_import_without_any_client_id_writes_no_client_row(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     assert _import(tmp_path, "google:\n  access_token: g\n  refresh_token: r\n") == 1
     assert _clients(tmp_path) == []
-    assert _store(tmp_path).get("google", "admin-1") == {"access_token": "g", "refresh_token": "r"}
+    assert _store(tmp_path).get("google") == {"access_token": "g", "refresh_token": "r"}
 
 
 def test_import_keeps_a_public_client_without_a_secret(tmp_path, monkeypatch):
@@ -516,7 +502,7 @@ def test_import_keeps_a_public_client_without_a_secret(tmp_path, monkeypatch):
     assert _clients(tmp_path) == [("google", "public", None)]
 
 
-def test_import_keeps_notions_dynamic_registration_in_the_user_row(tmp_path, monkeypatch):
+def test_import_keeps_notions_dynamic_registration_in_its_row(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     text = (
         "notion:\n  access_token: n\n  client_id: dynamic\n  client_secret: n-secret\n"
@@ -524,7 +510,7 @@ def test_import_keeps_notions_dynamic_registration_in_the_user_row(tmp_path, mon
     )
     assert _import(tmp_path, text) == 1
     assert _clients(tmp_path) == []
-    assert _store(tmp_path).get("notion", "admin-1") == {
+    assert _store(tmp_path).get("notion") == {
         "access_token": "n",
         "client_id": "dynamic",
         "client_secret": "n-secret",
@@ -602,7 +588,7 @@ def test_without_a_file_nothing_is_imported(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     migrate(db_path(tmp_path))
     with closing(sqlite3.connect(db_path(tmp_path))) as conn, conn:
-        assert import_legacy(conn, SecretBox(KEY), "admin-1") == 0
+        assert import_legacy(conn, SecretBox(KEY)) == 0
     assert legacy_file() is None
 
 

@@ -345,7 +345,7 @@ BEDROCK_KEYS = {"aws_access_key_id": "AKIA", "aws_secret_access_key": "secret"}
 @pytest.fixture
 def bedrock_keys():
     """The system ``bedrock`` credential (plan 101 D28)."""
-    seed_credential("bedrock", {**BEDROCK_KEYS, "aws_session_token": "tok"}, None)
+    seed_credential("bedrock", {**BEDROCK_KEYS, "aws_session_token": "tok"})
 
 
 @pytest.fixture
@@ -448,7 +448,7 @@ def test_openai_uses_the_stored_key(fake_bedrock_openai, monkeypatch):
     import openai
 
     monkeypatch.setattr(openai, "OpenAI", _FakeClient)
-    seed_credential("openai", {"api_key": "sk-test"}, None)
+    seed_credential("openai", {"api_key": "sk-test"})
     monkeypatch.setenv("OPENAI_BASE_URL", "http://elsewhere.invalid/v1")
     model = "openai-gpt-6-luna"
     assert model in load_models()
@@ -467,10 +467,15 @@ def test_openai_uses_the_stored_key(fake_bedrock_openai, monkeypatch):
     assert result.title == "Workspaces API"
 
 
-@pytest.mark.title_calls
-def test_bedrock_titles_use_the_system_row_whoever_owns_the_session(fake_bedrock_openai):
-    result = Titler(lambda: _config()).generate(SID, UNTITLED, owner_id="someone-else")
-    assert result.title == "Workspaces API"
+def test_titles_take_no_owner():
+    """Plan 104 D12: every session is titled with the home's credentials."""
+    import inspect
+
+    assert list(inspect.signature(Titler.generate).parameters) == [
+        "self",
+        "session_id",
+        "title_input",
+    ]
 
 
 @pytest.mark.title_calls
@@ -516,7 +521,7 @@ def test_bedrock_converse_sends_one_request(monkeypatch):
 
     fake = _FakeBedrockRuntime()
     monkeypatch.setattr(boto3, "client", fake.client)
-    seed_credential("bedrock", BEDROCK_KEYS, None)
+    seed_credential("bedrock", BEDROCK_KEYS)
     model = "bedrock-claude-haiku-4-5"
 
     result = Titler(lambda: _config(model=model, region="eu-west-2")).generate(SID, UNTITLED)

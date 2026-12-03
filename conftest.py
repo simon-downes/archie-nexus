@@ -84,10 +84,10 @@ class FileSource:
     """A ``host_config`` source answered from the test's ``ARCHIE_HOME_DIR``.
 
     It runs the orchestrator's own :func:`~archie_orchestrator.agent_api.answer_sync` over
-    ``config.yaml`` and the credentials in the temp home's ``archie.db``, as a session
-    owned by ``TEST_ADMIN_ID`` with the test key (``tests/credential_fakes.py``), so agent
-    tests that write ``config.yaml`` or seed credentials keep working while versions and
-    replies follow the real rules (plan 090 D10, plan 101 D21). Requests are recorded in
+    ``config.yaml`` and the home's credentials in the temp home's ``archie.db``, with the
+    test key (``tests/credential_fakes.py``), so agent tests that write ``config.yaml`` or
+    seed credentials keep working while versions and replies follow the real rules (plan
+    090 D10, plan 104 D8). Requests are recorded in
     :attr:`requests`.
     """
 
@@ -98,14 +98,14 @@ class FileSource:
         from archie_orchestrator.agent_api import answer_sync
         from archie_shared.schemas import load_nexus_config
 
-        from tests.credential_fakes import TEST_ADMIN_ID, credential_store
+        from tests.credential_fakes import credential_store
 
         self.requests.append(request)
         store = credential_store()
         return answer_sync(
             request,
             load_config=load_nexus_config,
-            lookup=lambda provider: store.get(provider, TEST_ADMIN_ID),
+            lookup=store.get,
         )
 
 

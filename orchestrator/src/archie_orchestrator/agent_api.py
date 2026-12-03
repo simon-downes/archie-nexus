@@ -6,9 +6,8 @@ Agents don't read ``config.yaml`` or the credential store; they sync them from h
 
 Every request needs ``Authorization: Bearer <ARCHIE_AGENT_TOKEN>``. The token hashes to
 one session's ``agent_token_hash``, and that session must still be live. A token
-identifies its session only; it carries none of the user's authority. A session gets
-the system credentials and its owner's own; a session no user owns gets no per-user
-credentials (plan 101 D21).
+identifies its session only; it carries none of the user's authority. Every session,
+whoever started it (or nobody), gets the home's credentials (plan 104 D1, D8).
 """
 
 from __future__ import annotations
@@ -51,9 +50,8 @@ def answer_sync(
     Args:
         request: The versions the agent holds.
         load_config: Returns the validated host config; raises ``ConfigError`` when invalid.
-        lookup: Returns one provider's stored fields for the session, or None: the system
-            row for system providers, the owner's row for the rest (D21). Called only for
-            requested providers.
+        lookup: Returns one provider's stored fields, or None: the home's row, the same
+            for every session (plan 104 D8). Called only for requested providers.
 
     Returns:
         The changed config and credentials, and the errors for what couldn't be answered.
@@ -102,9 +100,8 @@ def _json(value: object, status_code: int = 200) -> Response:
     )
 
 
-async def _authenticated_session(request: Request) -> tuple[str, str | None] | None:
-    """``(session_id, owner_id)`` of the live session whose agent token the request
-    carries, or None."""
+async def _authenticated_session(request: Request) -> str | None:
+    """The ID of the live session whose agent token the request carries, or None."""
     header = request.headers.get("authorization", "")
     if not header.lower().startswith(_BEARER):
         return None
@@ -113,7 +110,7 @@ async def _authenticated_session(request: Request) -> tuple[str, str | None] | N
         return None
     tracker = request.app.state.tracker
     found = await asyncio.to_thread(tracker.store.session_for_token_hash, token_hash(token))
-    if found is None or tracker.live(found[0]) is None:
+    if found is None or tracker.live(found) is None:
         return None
     return found
 
@@ -138,10 +135,9 @@ def _credential_store(app: Starlette) -> CredentialStore:
 
 async def sync(request: Request) -> Response:
     """Answer an agent's sync (see :func:`answer_sync`); 401 without a live session's token."""
-    found = await _authenticated_session(request)
-    if found is None:
+    session_id = await _authenticated_session(request)
+    if session_id is None:
         return _json({"error": "unauthorized"}, 401)
-    session_id, owner_id = found
     try:
         body = msgspec.json.decode(await request.body(), type=SyncRequest)
     except (msgspec.DecodeError, msgspec.ValidationError) as exc:
@@ -151,7 +147,7 @@ async def sync(request: Request) -> Response:
         answer_sync,
         body,
         load_config=config_source.get,
-        lookup=lambda provider: credentials.get(provider, owner_id),
+        lookup=credentials.get,
     )
     sent = sorted(response.credentials)
     if response.config is not None:

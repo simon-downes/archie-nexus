@@ -2,7 +2,7 @@
 
 Agent code never reads ``config.yaml`` or the credential store in ``archie.db``.
 :class:`HostConfig` holds the config and the credentials it has been asked for in memory
-(the system ones and the session owner's, plan 101), and refreshes
+(the home's, the same for every session, plan 104), and refreshes
 them with :meth:`HostConfig.sync`, which sends the held versions and gets back only what
 changed (``archie_shared.agent_sync``). A credential that isn't held is fetched on
 first read, and an absent one is held as absent, so repeated reads make no request.

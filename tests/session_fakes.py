@@ -236,7 +236,6 @@ class FakeTitler:
         self.is_enabled = enabled
         self.gate = gate
         self.calls: list[tuple[str, TitleInput]] = []
-        self.owners: list[str | None] = []
         self.active = 0
         self.max_active = 0
         self._lock = threading.Lock()
@@ -244,12 +243,9 @@ class FakeTitler:
     def enabled(self) -> bool:
         return self.is_enabled
 
-    def generate(
-        self, session_id: str, title_input: TitleInput, *, owner_id: str | None = None
-    ) -> TitleResult:
+    def generate(self, session_id: str, title_input: TitleInput) -> TitleResult:
         with self._lock:
             self.calls.append((session_id, title_input))
-            self.owners.append(owner_id)
             self.active += 1
             self.max_active = max(self.max_active, self.active)
             result = self.results.pop(0) if self.results else "Default title"

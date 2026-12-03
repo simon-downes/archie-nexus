@@ -3,12 +3,12 @@ from archie_shared.credentials.runtime import runtime_environment
 from archie_shared.plugins.config import PluginAuthConfig, PluginConfig
 from archie_shared.schemas import NexusConfig
 
-from tests.credential_fakes import TEST_ADMIN_ID, credential_store, seed_credential
+from tests.credential_fakes import credential_store, seed_credential
 
 
 def _lookup(name, credential_type):
     """Typed credentials from the test's ``archie.db``, as the agent's cache returns them."""
-    return credential_store().typed(name, TEST_ADMIN_ID)
+    return credential_store().typed(name)
 
 
 def test_runtime_environment_projects_no_aws_credentials_by_default(monkeypatch, tmp_path):

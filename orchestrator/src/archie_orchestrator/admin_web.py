@@ -29,11 +29,13 @@ from archie_orchestrator.credential_store import (
     KeyExistsError,
     LegacyImportError,
     encrypt_totp_secrets,
-    import_legacy,
     key_state,
     legacy_file,
     remove_legacy_file,
     write_key_check,
+)
+from archie_orchestrator.credential_store import (
+    import_legacy as import_legacy_file,
 )
 from archie_orchestrator.login_state import LoginState, login_state
 from archie_orchestrator.login_web import KEY_EXPIRED, KEY_MISMATCH, _bad_form, _form, _page
@@ -49,22 +51,22 @@ def create_key(
     db: Path,
     key: bytes,
     *,
-    owner_id: str | None = None,
+    import_legacy: bool = False,
     config: NexusConfig | None = None,
     on_commit: Callable[[], None] | None = None,
 ) -> int:
     """Set up ``key`` on an existing install in one ``BEGIN IMMEDIATE`` transaction.
 
-    Writes the key check value, encrypts every plaintext TOTP secret and, given the
-    importing admin's ``owner_id``, imports ``credentials.yaml`` (D11, D19; the caller
-    deletes the file afterwards). Freed bytes are overwritten (``secure_delete``) and the
+    Writes the key check value, encrypts every plaintext TOTP secret and, with
+    ``import_legacy``, imports ``credentials.yaml`` into the home's rows (D11, D19; plan
+    104 D10; the caller deletes the file afterwards). Freed bytes are overwritten (``secure_delete``) and the
     WAL is checkpointed and truncated afterwards (best effort: a busy reader can delay
     it), so the old plaintext doesn't linger in the files.
 
     Args:
         db: The ``archie.db`` path.
         key: The new key.
-        owner_id: The importing admin; None imports nothing.
+        import_legacy: Whether to import ``credentials.yaml``.
         config: The config, for the import.
         on_commit: Called right after the commit, before the checkpoint: the caller loads
             the key here, so the window in which a key exists but isn't loaded (and TOTP
@@ -85,8 +87,8 @@ def create_key(
         try:
             write_key_check(conn, box)
             count = encrypt_totp_secrets(conn, box)
-            if owner_id is not None:
-                import_legacy(conn, box, owner_id, config)
+            if import_legacy:
+                import_legacy_file(conn, box, config)
         except BaseException:
             conn.execute("ROLLBACK")
             raise
@@ -168,7 +170,7 @@ async def key_post(request: Request) -> Response:
             create_key,
             db,
             pending.key,
-            owner_id=user_id,
+            import_legacy=True,
             config=config_source.latest(),
             on_commit=lambda: crypto.set_key(pending.key),
         )

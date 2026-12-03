@@ -1,11 +1,10 @@
 """Credentials in ``archie.db`` (plan 101): the credential store, the key check value,
 TOTP secret encryption and the import of the legacy ``credentials.yaml``.
 
-:class:`CredentialStore` keeps one ``credentials`` row per (scope, owner, provider): the
-provider's fields as one JSON object encrypted with the loaded key (D5, D17). A provider's
-scope comes from its definition (D14): ``system`` providers (``bedrock``, ``openai``) have
-one row for the deployment, every other provider one row per user. Every read-modify-write
-re-reads and writes its row in one ``BEGIN IMMEDIATE`` transaction (D20).
+:class:`CredentialStore` keeps one ``credentials`` row per provider: the provider's fields
+as one JSON object encrypted with the loaded key (D5, D17). Every credential belongs to the
+home, not to a user, and every session gets the same ones (plan 104 D1). Every
+read-modify-write re-reads and writes its row in one ``BEGIN IMMEDIATE`` transaction (D20).
 
 The key check value (D7) is two ``meta`` rows: ``credentials_key_id`` and
 ``credentials_key_check``, the encryption of :data:`KEY_CHECK_PLAINTEXT` with the
@@ -33,7 +32,6 @@ from archie_shared.credentials.providers import (
     PROVIDERS,
     OAuthProvider,
     effective_provider,
-    is_system,
 )
 
 from archie_orchestrator import crypto
@@ -169,7 +167,6 @@ def reset_key(db: Path) -> None:
 # The credential store
 # ---------------------------------------------------------------------------
 
-Scope = Literal["SYSTEM", "USER"]
 Kind = Literal["static", "oauth"]
 LOCKED_MESSAGE: Final = "credentials key not set up"
 
@@ -179,24 +176,6 @@ class CredentialsLocked(Exception):  # noqa: N818 — a state, like ``Interactiv
 
     def __init__(self) -> None:
         super().__init__(LOCKED_MESSAGE)
-
-
-class NoOwnerError(ValueError):
-    """A per-user credential was written without an owner."""
-
-
-def provider_scope(provider: str) -> Scope:
-    """``SYSTEM`` for system providers (D14); every other provider, unknown ones too, is ``USER``."""
-    return "SYSTEM" if is_system(provider) else "USER"
-
-
-def _place(provider: str, owner_id: str | None) -> tuple[Scope, str] | None:
-    """The row a provider's credential lives in for ``owner_id``; None: a user provider
-    with no owner, which has no row."""
-    scope = provider_scope(provider)
-    if scope == "SYSTEM":
-        return scope, ""
-    return (scope, owner_id) if owner_id else None
 
 
 def _kind(provider: str) -> Kind:
@@ -220,9 +199,9 @@ def parse_expiry(value: object) -> datetime | None:
 
 _UPSERT_SQL: Final = (
     "INSERT INTO credentials "
-    "(scope, owner_id, provider, kind, secret, expires_at, has_refresh, updated_at) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
-    "ON CONFLICT (scope, owner_id, provider) DO UPDATE SET kind = excluded.kind, "
+    "(provider, kind, secret, expires_at, has_refresh, updated_at) "
+    "VALUES (?, ?, ?, ?, ?, ?) "
+    "ON CONFLICT (provider) DO UPDATE SET kind = excluded.kind, "
     "secret = excluded.secret, expires_at = excluded.expires_at, "
     "has_refresh = excluded.has_refresh, updated_at = excluded.updated_at"
 )
@@ -232,24 +211,20 @@ def _write_row(
     conn: sqlite3.Connection,
     box: SecretBox,
     provider: str,
-    place: tuple[Scope, str],
     fields: dict[str, Any],
     kind: Kind | None = None,
 ) -> None:
     """Insert or replace one row: the fields encrypted, ``expires_at`` and ``has_refresh``
     copied out of OAuth fields so the refresh loop and status needn't decrypt (D17)."""
-    scope, owner = place
     kind = kind or _kind(provider)
     expires = fields.get("expires_at") if kind == "oauth" else None
     plaintext = json.dumps(fields, sort_keys=True)
     conn.execute(
         _UPSERT_SQL,
         (
-            scope,
-            owner,
             provider,
             kind,
-            box.encrypt(plaintext, crypto.credential_aad(scope, owner, provider)),
+            box.encrypt(plaintext, crypto.credential_aad(provider)),
             expires if isinstance(expires, str) and expires else None,
             int(kind == "oauth" and bool(fields.get("refresh_token"))),
             datetime.now(UTC).isoformat(),
@@ -257,22 +232,16 @@ def _write_row(
     )
 
 
-def _read_row(
-    conn: sqlite3.Connection, box: SecretBox, provider: str, place: tuple[Scope, str]
-) -> dict[str, Any] | None:
+def _read_row(conn: sqlite3.Connection, box: SecretBox, provider: str) -> dict[str, Any] | None:
     """One row's decrypted fields, or None when there is no row.
 
     Raises:
-        DecryptError: The row doesn't decrypt with this key and place, or isn't an object.
+        DecryptError: The row doesn't decrypt with this key and provider, or isn't an object.
     """
-    scope, owner = place
-    row = conn.execute(
-        "SELECT secret FROM credentials WHERE scope = ? AND owner_id = ? AND provider = ?",
-        (scope, owner, provider),
-    ).fetchone()
+    row = conn.execute("SELECT secret FROM credentials WHERE provider = ?", (provider,)).fetchone()
     if row is None:
         return None
-    plaintext = box.decrypt(row[0], crypto.credential_aad(scope, owner, provider))
+    plaintext = box.decrypt(row[0], crypto.credential_aad(provider))
     try:
         fields = json.loads(plaintext)
     except ValueError:
@@ -287,8 +256,8 @@ class CredentialStore:
 
     Each call opens and closes its own connection, so one store can be used from worker
     threads. The database is migrated on first use when its schema isn't current (a current
-    schema skips ``migrate`` and its ``archie.db.lock`` flock). ``owner_id`` arguments name the user
-    a per-user provider is read or written for; system providers ignore it.
+    schema skips ``migrate`` and its ``archie.db.lock`` flock). Rows are keyed by provider
+    alone: every credential is the home's (plan 104 D1).
 
     Args:
         db: The ``archie.db`` path.
@@ -333,25 +302,21 @@ class CredentialStore:
                 raise
             conn.execute("COMMIT")
 
-    def get(self, provider: str, owner_id: str | None) -> dict[str, Any] | None:
-        """The provider's stored fields: the system row, or ``owner_id``'s row.
+    def get(self, provider: str) -> dict[str, Any] | None:
+        """The provider's stored fields.
 
         Returns:
-            The fields, or None when nothing is stored (always for a user provider with no
-            owner).
+            The fields, or None when nothing is stored.
 
         Raises:
             CredentialsLocked: No key is loaded.
             DecryptError: The row can't be decrypted.
         """
-        place = _place(provider, owner_id)
-        if place is None:
-            return None
         box = self.box()
         with self._conn() as conn:
-            return _read_row(conn, box, provider, place)
+            return _read_row(conn, box, provider)
 
-    def typed(self, provider: str, owner_id: str | None) -> Any:
+    def typed(self, provider: str) -> Any:
         """The stored fields as the provider's credential struct, or None.
 
         Raises:
@@ -360,27 +325,24 @@ class CredentialStore:
             KeyError: The provider isn't known.
             ValueError: The fields don't fit the provider's struct.
         """
-        entry = self.get(provider, owner_id)
+        entry = self.get(provider)
         if entry is None:
             return None
         return to_credential(provider, entry, origin="in archie.db")
 
-    def put(self, provider: str, owner_id: str | None, fields: dict[str, Any]) -> None:
+    def put(self, provider: str, fields: dict[str, Any]) -> None:
         """Replace the provider's row with ``fields``.
 
         Raises:
             CredentialsLocked: No key is loaded.
-            NoOwnerError: A user provider was given no owner.
         """
-        place = self._place(provider, owner_id)
         box = self.box()
         with self._transaction() as conn:
-            _write_row(conn, box, provider, place, dict(fields))
+            _write_row(conn, box, provider, dict(fields))
 
     def merge(
         self,
         provider: str,
-        owner_id: str | None,
         update: Callable[[dict[str, Any] | None], dict[str, Any] | None],
     ) -> dict[str, Any] | None:
         """Re-read the row and write ``update(current)`` in one transaction (D20).
@@ -394,53 +356,39 @@ class CredentialStore:
 
         Raises:
             CredentialsLocked: No key is loaded.
-            NoOwnerError: A user provider was given no owner.
         """
-        place = self._place(provider, owner_id)
         box = self.box()
-        scope, owner = place
         with self._transaction() as conn:
             try:
-                current = _read_row(conn, box, provider, place)
+                current = _read_row(conn, box, provider)
             except DecryptError:
                 log.warning("Replacing an undecryptable %s credential", provider)
                 current = None
             fields = update(current)
             if fields is None:
-                conn.execute(
-                    "DELETE FROM credentials WHERE scope = ? AND owner_id = ? AND provider = ?",
-                    (scope, owner, provider),
-                )
+                conn.execute("DELETE FROM credentials WHERE provider = ?", (provider,))
             else:
-                _write_row(conn, box, provider, place, dict(fields))
+                _write_row(conn, box, provider, dict(fields))
         return fields
 
-    def delete(self, provider: str, owner_id: str | None) -> None:
-        """Delete the provider's row; a missing row (or a user provider with no owner) is fine.
+    def delete(self, provider: str) -> None:
+        """Delete the provider's row; a missing row is fine.
 
         Raises:
             CredentialsLocked: No key is loaded (like every credential write, D12).
         """
         self.box()
-        place = _place(provider, owner_id)
-        if place is None:
-            return
-        scope, owner = place
         with self._transaction() as conn:
-            conn.execute(
-                "DELETE FROM credentials WHERE scope = ? AND owner_id = ? AND provider = ?",
-                (scope, owner, provider),
-            )
+            conn.execute("DELETE FROM credentials WHERE provider = ?", (provider,))
 
-    def refreshable(self, before: datetime) -> list[tuple[str, str | None]]:
+    def refreshable(self, before: datetime) -> list[str]:
         """OAuth rows with a refresh token that expire at or before ``before``.
 
         Read from the plain ``expires_at`` and ``has_refresh`` columns, without
         decrypting. An unparseable expiry counts as expired.
 
         Returns:
-            ``(provider, owner_id)`` pairs (``owner_id`` None for system rows), ordered by
-            provider then owner.
+            Provider names, in order.
 
         Raises:
             CredentialsLocked: No key is loaded (nothing could be refreshed).
@@ -448,23 +396,16 @@ class CredentialStore:
         self.box()
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT provider, owner_id, expires_at FROM credentials "
+                "SELECT provider, expires_at FROM credentials "
                 "WHERE kind = 'oauth' AND has_refresh = 1 AND expires_at IS NOT NULL "
-                "ORDER BY provider, owner_id"
+                "ORDER BY provider"
             ).fetchall()
-        due: list[tuple[str, str | None]] = []
-        for provider, owner, expires_at in rows:
+        due: list[str] = []
+        for provider, expires_at in rows:
             expiry = parse_expiry(expires_at)
             if expiry is not None and expiry <= before:
-                due.append((provider, owner or None))
+                due.append(provider)
         return due
-
-    @staticmethod
-    def _place(provider: str, owner_id: str | None) -> tuple[Scope, str]:
-        place = _place(provider, owner_id)
-        if place is None:
-            raise NoOwnerError(f"the '{provider}' credential belongs to a user; none was given")
-        return place
 
     # -- OAuth clients (D15) ------------------------------------------------
 
@@ -590,14 +531,15 @@ def _write_client(
 
 
 TOKEN_FIELDS: Final = ("access_token", "refresh_token", "expires_at")
-"""The only fields a user row of an admin-client OAuth provider holds (D15)."""
+"""The only fields the row of an admin-client OAuth provider holds (D15)."""
 
 
 def uses_admin_client(provider: object) -> bool:
     """Whether an OAuth provider takes its client from ``oauth_clients`` (D15, D16).
 
-    OAuth providers without ``server_url`` (google, slack) share one admin-managed app
-    registration; providers with one (notion) register dynamically per user.
+    OAuth providers without ``server_url`` (google, slack) use one admin-managed app
+    registration; providers with one (notion) register dynamically, and the registration is
+    kept in the provider's row (plan 104 D17).
     """
     return isinstance(provider, OAuthProvider) and not provider.server_url
 
@@ -621,26 +563,23 @@ def _json_default(value: object) -> str:
 def import_legacy(
     conn: sqlite3.Connection,
     box: SecretBox,
-    owner_id: str,
     config: NexusConfig | None = None,
 ) -> int:
     """Import ``credentials.yaml`` into ``credentials`` inside the caller's transaction (D19).
 
-    ``bedrock`` and ``openai`` become SYSTEM rows; every other provider, unknown ones
-    included (``kind`` ``static``, so no ``expires_at`` or ``has_refresh``), becomes a
-    USER row of ``owner_id`` with its fields as they are, so nothing is lost when the
-    file is deleted. OAuth providers with an admin-managed client (google, slack:
-    :func:`uses_admin_client`) are split: the ``oauth_clients`` row gets the client_id
-    (the config's ``plugins.<id>.auth.client_id``, else the stored one) and the stored
-    ``client_secret``, and the user row keeps only :data:`TOKEN_FIELDS`; with no
-    client_id at all no client row is written. Existing rows for those places are
-    replaced. The caller deletes the file after its transaction commits
+    Every provider, unknown ones included (``kind`` ``static``, so no ``expires_at`` or
+    ``has_refresh``), becomes the home's row for that provider with its fields as they
+    are, so nothing is lost when the file is deleted (plan 104 D10). OAuth providers with
+    an admin-managed client (google, slack: :func:`uses_admin_client`) are split: the
+    ``oauth_clients`` row gets the client_id (the config's ``plugins.<id>.auth.client_id``,
+    else the stored one) and the stored ``client_secret``, and the provider's row keeps
+    only :data:`TOKEN_FIELDS`; with no client_id at all no client row is written.
+    Existing rows for those providers are replaced. The caller deletes the file after its transaction commits
     (:func:`remove_legacy_file`).
 
     Args:
         conn: A connection inside the caller's transaction.
         box: The new key's box.
-        owner_id: The importing admin.
         config: The config, for ``client_id`` overrides and provider ``server_url``.
 
     Returns:
@@ -668,11 +607,9 @@ def import_legacy(
             raise LegacyImportError(
                 f"the '{provider}' entry in {path} has a value that can't be stored"
             ) from None
-        scope = provider_scope(provider)
-        place: tuple[Scope, str] = (scope, "" if scope == "SYSTEM" else owner_id)
         if _import_splits_client(provider, config):
             normalised = _import_client(conn, box, provider, normalised, config)
-        _write_row(conn, box, provider, place, normalised)
+        _write_row(conn, box, provider, normalised)
     log.info("Imported %d credentials from %s", len(data), path)
     return len(data)
 
@@ -693,7 +630,7 @@ def _import_client(
     config: NexusConfig | None,
 ) -> dict[str, Any]:
     """Write ``provider``'s ``oauth_clients`` row from an imported record; returns the
-    record's token fields, which are all its user row keeps (D15, D19)."""
+    record's token fields, which are all its provider row keeps (D15, D19)."""
     override = provider_override(config, provider) if config is not None else None
     client_id = (override.client_id if override is not None else None) or fields.get("client_id")
     client_secret = fields.get("client_secret")

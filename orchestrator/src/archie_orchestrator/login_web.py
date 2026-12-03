@@ -356,12 +356,14 @@ async def setup_post(request: Request) -> Response:
 
 
 def _importer(key: bytes):
-    """``create_first_admin``'s ``on_create``: import ``credentials.yaml`` for the new admin."""
+    """``create_first_admin``'s ``on_create``: import ``credentials.yaml`` into the home's
+    rows (plan 104 D10)."""
     box = crypto.SecretBox(key)
     config = config_source.latest()
 
     def on_create(conn: sqlite3.Connection, user_id: str) -> None:
-        import_legacy(conn, box, user_id, config)
+        del user_id  # the import belongs to the home, not to the new admin
+        import_legacy(conn, box, config)
 
     return on_create
 

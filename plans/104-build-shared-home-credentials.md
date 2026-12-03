@@ -240,7 +240,7 @@ parameters, branches and tests.
 
 ## Milestones
 
-### [ ] M1 — Home credentials with admin-only writes
+### [x] M1 — Home credentials with admin-only writes
 
 - **Approach:** remove credential scope end to end as in Code structure: shared contracts,
   migration 6, associated data, `CredentialStore`, `AuthService`, agent sync, refresh loop,
@@ -269,7 +269,18 @@ parameters, branches and tests.
   tests/test_orchestrator_cli.py tests/test_plugin_enabled.py
   tests/test_orchestrator_config_reload.py tests/test_session_title_tracking.py` passes, and the
   `rg` in the scope requirement finds nothing.
-- **Outcome:**
+- **Outcome:** one `credentials` row per provider (migration 6 edited), `credential_aad(provider)`,
+  provider-only `CredentialStore`, `AuthService` on the home row (`status_for` folded into
+  `status`), agent sync from home rows for every session, refresh by provider name,
+  `create_key(import_legacy=)`, Kiro titles from the home key, notion registration reused from
+  the home row; `scope`/`is_system` removed from shared contracts and the openai manifest;
+  `require_admin` on every credential write (API and page), `may_write_provider` and both
+  `_system_write_refused` gone; `/auth` has one Credentials section with forms for admins only.
+  Also updated `test_credentials_runtime.py`, `test_kiro_credits.py`, `test_kiro_harness.py`,
+  `test_runtime_env_live.py` (they called the store with an owner); `test_kiro_titles.py` gained
+  an autouse fixture that migrates `archie.db`, since titling unowned sessions now reads it.
+  Evidence: M1 Verify 562 passed; scope `rg` no matches; full suite 6506 passed (1 deselected);
+  ruff check clean.
 
 ### [ ] M2 — Shared session access and insights
 

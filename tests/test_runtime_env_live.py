@@ -9,7 +9,7 @@ from archie_agent.exec.tools import _runtime_env
 from archie_agent.exec.tools._subprocess import run_shell
 from archie_shared.config import home_dir
 
-from tests.credential_fakes import TEST_ADMIN_ID, credential_store, seed_credential
+from tests.credential_fakes import credential_store, seed_credential
 
 SCALR = "plugins:\n  scalr:\n    settings: {hostname: %s, account: acct}\n"
 
@@ -116,7 +116,7 @@ async def test_store_error_warning_does_not_quote_the_store():
     _write_config(SCALR % "one.example")
     other = SecretBox(bytes(range(1, 33)))  # a row the orchestrator's key can't decrypt
     CredentialStore(credential_store().db, box_source=lambda: other).put(
-        "scalr", TEST_ADMIN_ID, {"token": "s3cret"}
+        "scalr", {"token": "s3cret"}
     )
     result = await run_shell("true")
     assert "[archie warning:" in result.stderr
@@ -167,7 +167,7 @@ class _FlakyOrchestrator:
         return answer_sync(
             request,
             load_config=load_nexus_config,
-            lookup=lambda provider: store.get(provider, TEST_ADMIN_ID),
+            lookup=store.get,
         )
 
 

@@ -15,6 +15,7 @@ from archie_orchestrator.crypto import (
     generate_key,
     is_encrypted,
     key_id,
+    oauth_client_aad,
     parse_key,
     totp_aad,
 )
@@ -30,7 +31,7 @@ def _no_credentials_key():
 
 KEY = bytes(range(32))
 OTHER_KEY = bytes(range(1, 33))
-AAD = credential_aad("USER", "alice", "jira")
+AAD = credential_aad("jira")
 
 
 def test_generated_keys_are_43_base64url_characters_of_32_random_bytes():
@@ -111,13 +112,17 @@ def test_flipping_one_character_fails():
             box.decrypt(flipped, AAD)
 
 
+def test_credential_associated_data_names_only_the_provider():
+    """Plan 104 D6: no scope or owner is left to bind."""
+    assert credential_aad("jira") == "credential|jira"
+
+
 def test_a_value_moved_to_another_place_fails():
     box = SecretBox(KEY)
     value = box.encrypt("secret", AAD)
     for other in (
-        credential_aad("USER", "bob", "jira"),  # another owner
-        credential_aad("USER", "alice", "slack"),  # another provider
-        credential_aad("SYSTEM", "", "jira"),  # another scope
+        credential_aad("slack"),  # another provider
+        oauth_client_aad("jira"),  # another table
         totp_aad("alice"),
     ):
         with pytest.raises(DecryptError):

@@ -14,12 +14,12 @@ The orchestrator may not import the agent's LLM clients (host/container boundary
 the one-shot calls here follow ``agent/.../llm/bedrock_openai.py`` for endpoints. Unlike
 the agent, they never fall back to the default AWS chain: on the host that is the user's
 own profiles, which may point at any account. Bedrock title models need the stored
-``bedrock`` credential; OpenAI ones the ``openai`` key (both system credentials, plan 101).
+``bedrock`` credential; OpenAI ones the ``openai`` key (both home credentials, plan 104).
 
 ``title_model: kiro`` is not a catalogue key: it titles with Kiro on the ``light`` subagent
 tier's model (``agent.subagents.kiro.light``) through :mod:`archie_orchestrator.kiro_titles`,
-priced from Kiro credits at ``kiro.credits`` rates (plan 099), with the session owner's
-``kiro`` key (plan 101 D28).
+priced from Kiro credits at ``kiro.credits`` rates (plan 099), with the home's ``kiro``
+key, whoever started the session (plan 104 D12, D18).
 """
 
 from __future__ import annotations
@@ -277,7 +277,7 @@ def _bedrock_keys(credentials: CredentialStore):
         RuntimeError: There is none. The host's default AWS chain is never used.
         CredentialsLocked: No credentials key is loaded.
     """
-    credential = credentials.typed("bedrock", None)
+    credential = credentials.typed("bedrock")
     if not (credential and credential.aws_access_key_id and credential.aws_secret_access_key):
         raise RuntimeError(_NO_BEDROCK_CREDENTIAL)
     return credential
@@ -368,7 +368,7 @@ def _openai(model_id: str, system: str, user: str, credentials: CredentialStore)
     """
     from openai import OpenAI
 
-    credential = credentials.typed("openai", None)
+    credential = credentials.typed("openai")
     api_key = getattr(credential, "api_key", None) if credential else None
     api_key = api_key or os.environ.get("OPENAI_API_KEY")
     if not api_key:
@@ -459,9 +459,8 @@ class Titler:
         config: Returns the config to use; the lifespan passes ``config_source.latest``
             so an invalid file doesn't stop titles (D10).
         catalog: The model catalogue (the built-in one by default).
-        credentials: Where model keys are read: the system ``bedrock`` and ``openai`` rows
-            and the session owner's ``kiro`` row (plan 101 D28). Defaults to ``archie.db``
-            in the Archie home.
+        credentials: Where model keys are read: the home's ``bedrock``, ``openai`` and
+            ``kiro`` rows (plan 104 D12). Defaults to ``archie.db`` in the Archie home.
     """
 
     def __init__(
@@ -485,16 +484,14 @@ class Titler:
             log.warning("Session titles disabled: cannot read config: %s", exc)
             return False
 
-    def generate(
-        self, session_id: str, title_input: TitleInput, *, owner_id: str | None = None
-    ) -> TitleResult:
+    def generate(self, session_id: str, title_input: TitleInput) -> TitleResult:
         """Ask the title model for a title and log the call; never raises.
 
         The config is read once, for the model key and ``global.region`` (or, for
         ``kiro``, the light tier's model and ``kiro.credits``). A reply of ``KEEP`` keeps
         the current title; with no current title it is rejected, as are replies
-        :func:`clean_title` refuses. ``owner_id`` is the session's owner, whose ``kiro``
-        key titles with Kiro; an unowned session has none.
+        :func:`clean_title` refuses. Kiro titles use the home's ``kiro`` key for every
+        session, owned or not (plan 104 D12, D18).
         """
         model_key: str | None = None
         usage: dict = {}
@@ -504,7 +501,7 @@ class Titler:
             if configured is None:
                 raise ValueError("orchestrator.title_model is not set")
             if configured == kiro_titles.KIRO_TITLE_MODEL:
-                text, usage = self._kiro(config, title_input, owner_id)
+                text, usage = self._kiro(config, title_input)
                 model_key = usage["model_key"]
             else:
                 model_key = configured
@@ -551,24 +548,22 @@ class Titler:
             ),
         }
 
-    def _kiro_key(self, owner_id: str | None) -> str | None:
-        """The owner's stored ``kiro.api_key``, else ``KIRO_API_KEY``; as the agent's
+    def _kiro_key(self) -> str | None:
+        """The home's stored ``kiro.api_key``, else ``KIRO_API_KEY``; as the agent's
         ``resolve_api_key``.
 
         A credential that can't be read (no key loaded, a row that doesn't decrypt, or
         fields that don't fit) is logged and treated as none, so the environment is used.
         """
         try:
-            credential = self._credentials.typed("kiro", owner_id)
+            credential = self._credentials.typed("kiro")
         except (CredentialsLocked, DecryptError, KeyError, ValueError) as exc:
             log.warning("Cannot read the kiro credential: %s", exc)
             credential = None
         key = getattr(credential, "api_key", None) if credential is not None else None
         return key or os.environ.get(kiro_titles.KEY_ENV) or None
 
-    def _kiro(
-        self, config: NexusConfig, title_input: TitleInput, owner_id: str | None
-    ) -> tuple[str, dict]:
+    def _kiro(self, config: NexusConfig, title_input: TitleInput) -> tuple[str, dict]:
         """One Kiro call on the light tier's model: the reply and its credits and cost.
 
         Credits are priced at ``kiro.credits`` rates as if inside the allowance; they are
@@ -588,7 +583,7 @@ class Titler:
             }
 
         try:
-            api_key = self._kiro_key(owner_id)
+            api_key = self._kiro_key()
             reply = kiro_titles.complete(light, SYSTEM_PROMPT, render_input(title_input), api_key)
         except Exception as exc:  # noqa: BLE001 — re-raised with the call's usage
             credits = exc.credits if isinstance(exc, kiro_titles.KiroTitleError) else 0.0

@@ -1,10 +1,8 @@
 name: openai
 # OpenAI API key for the direct OpenAI Responses backend (`openai-*` models).
 # `archie auth login openai` reads it from OPENAI_API_KEY; it is not exported into containers.
-# One key for the whole deployment, set by an admin (plan 101 D14).
 credential:
   kind: static
-  scope: system
   fields: [api_key]
   env:
     api_key: OPENAI_API_KEY

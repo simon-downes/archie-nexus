@@ -1,25 +1,22 @@
 """The ``/auth`` credentials page and its form routes (plan 101 D26).
 
-The page has three sections:
+The page has two sections (plan 104 D11):
 
-- *Your credentials*: every enabled per-user provider, for the caller. Static providers
-  get a form with one input per field (never filled with stored values) and Remove;
-  OAuth providers get Connect and Refresh (the page's script calls ``/api/auth/*``) and
-  Remove.
-- *System*: the system providers (bedrock, openai). Everyone sees their state; only
-  admins get the forms.
+- *Credentials*: every enabled provider's home credential, which every session uses.
+  Everyone sees its state; only admins get the forms (plan 104 D2). Static providers get
+  a form with one input per field (never filled with stored values) and Remove; OAuth
+  providers get Connect and Refresh (the page's script calls ``/api/auth/*``) and Remove.
 - *OAuth clients* (admins only): the admin-managed app registration of each OAuth
   provider without ``server_url`` (google, slack).
 
 Every form POSTs to a route below and is answered with a 303 back to ``/auth`` carrying a
 fixed notice code (``?ok=<code>&provider=<p>`` or ``?error=<code>&provider=<p>``);
-submitted values are never echoed. Writes to system providers and to OAuth clients need
-``ADMIN`` (403 page). Cookie-authenticated POSTs are Origin-checked by the access
+submitted values are never echoed. Every write needs ``ADMIN`` (403 page). Cookie-authenticated POSTs are Origin-checked by the access
 middleware.
 
   GET  /auth                                   — the credentials page
-  POST /auth/credentials/{provider}            — save a static credential
-  POST /auth/credentials/{provider}/delete     — remove a credential
+  POST /auth/credentials/{provider}            — save a static credential; admins
+  POST /auth/credentials/{provider}/delete     — remove a credential; admins
   POST /auth/clients/{provider}                — save an OAuth client; admins
   POST /auth/clients/{provider}/delete         — remove an OAuth client; admins
 """
@@ -28,7 +25,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Final
+from typing import Final
 from urllib.parse import urlencode
 
 import msgspec
@@ -46,9 +43,6 @@ from archie_orchestrator.credential_store import (
 )
 from archie_orchestrator.login_web import _form
 from archie_orchestrator.web import _get_version, _uptime, templates
-
-if TYPE_CHECKING:
-    from archie_orchestrator.users import User
 
 OK_MESSAGES: Final = {
     "saved": "Saved the {provider} credential.",
@@ -95,12 +89,12 @@ def _expiry(value: str | None) -> tuple[str, str]:
     )
 
 
-def _item(service, name: str, user: User | None, editable: bool) -> dict:
+def _item(service, name: str, editable: bool) -> dict:
     """One provider's row: its redacted state and, when ``editable``, what its form needs."""
     provider = service.provider(name)
     static = isinstance(provider, StaticProvider)
     try:
-        status = service.status(name, user)
+        status = service.status(name)
     except CredentialsLocked:
         status = CredentialStatus(
             name,
@@ -108,7 +102,6 @@ def _item(service, name: str, user: User | None, editable: bool) -> dict:
             False,
             "unavailable",
             error=LOCKED_MESSAGE,
-            scope=provider.scope,
         )
     item = {
         "provider": name,
@@ -165,9 +158,8 @@ def _page_data(request: Request) -> dict:
     user = access.current_user(request)
     admin = user is not None and user.role == "ADMIN"
     names = sorted(service.provider_names(), key=str.lower)
-    mine = [_item(service, n, user, True) for n in names if not service.is_system(n)]
-    system = [_item(service, n, user, admin) for n in names if service.is_system(n)]
-    locked = any(item["state"] == "unavailable" for item in mine + system)
+    items = [_item(service, n, admin) for n in names]
+    locked = any(item["state"] == "unavailable" for item in items)
     clients = None
     if admin:
         try:
@@ -175,8 +167,7 @@ def _page_data(request: Request) -> dict:
         except CredentialsLocked:
             locked, clients = True, []
     return {
-        "mine": mine,
-        "system": system,
+        "credentials": items,
         "clients": clients,
         "is_admin": admin,
         "locked": locked,
@@ -185,7 +176,7 @@ def _page_data(request: Request) -> dict:
 
 
 async def credentials_page(request: Request) -> HTMLResponse:
-    """GET /auth — the caller's credentials, system status and (admins) OAuth clients."""
+    """GET /auth — the home's credentials and (admins) OAuth clients."""
     data = await asyncio.to_thread(_page_data, request)
     response = templates.TemplateResponse(
         request,
@@ -208,13 +199,6 @@ def _back(provider: str, *, ok: str | None = None, error: str | None = None) -> 
     return RedirectResponse(f"/auth?{urlencode(query)}", status_code=303)
 
 
-def _system_write_refused(request: Request, provider: str) -> Response | None:
-    """The 403 page for a caller who may not write ``provider`` (a system one), else None."""
-    if access.may_write_provider(request, provider):
-        return None
-    return access.forbidden(request)
-
-
 async def _write(provider: str, call, ok: str) -> Response:
     """Run a blocking service ``call`` and answer with the 303 for its outcome."""
     try:
@@ -231,38 +215,36 @@ async def _write(provider: str, call, ok: str) -> Response:
 
 
 async def credential_save(request: Request) -> Response:
-    """POST /auth/credentials/{provider} — save the caller's (or the system) static credential.
+    """POST /auth/credentials/{provider} — save the home's static credential. Admins only.
 
     The form has one input per provider field; every field is required, and saving
     replaces the whole stored credential.
     """
+    if (refused := access.require_admin(request)) is not None:
+        return refused
     service = request.app.state.auth_service
     name = request.path_params["provider"]
-    if (refused := _system_write_refused(request, name)) is not None:
-        return refused
     form = await _form(request)
     if form is None:
         return _back(name, error="bad_form")
-    user = access.current_user(request)
 
     def save() -> None:
         provider = service.provider(name)
         if not isinstance(provider, StaticProvider):
             raise AuthError(f"Provider '{name}' requires OAuth login")
         body = msgspec.json.encode({field: form.get(field, "") for field in provider.fields})
-        service.replace_static(name, body, user)
+        service.replace_static(name, body)
 
     return await _write(name, save, "saved")
 
 
 async def credential_delete(request: Request) -> Response:
-    """POST /auth/credentials/{provider}/delete — remove the caller's (or the system) row."""
+    """POST /auth/credentials/{provider}/delete — remove the home's credential. Admins only."""
+    if (refused := access.require_admin(request)) is not None:
+        return refused
     service = request.app.state.auth_service
     name = request.path_params["provider"]
-    if (refused := _system_write_refused(request, name)) is not None:
-        return refused
-    user = access.current_user(request)
-    return await _write(name, lambda: service.delete(name, user), "removed")
+    return await _write(name, lambda: service.delete(name), "removed")
 
 
 async def client_save(request: Request) -> Response:

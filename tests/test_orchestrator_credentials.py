@@ -1,4 +1,5 @@
-"""Tests for orchestrator auth provider and credential endpoints (plan 101 D27)."""
+"""Tests for orchestrator auth provider and credential endpoints: the home's credentials,
+written only by admins (plan 104 D1, D2)."""
 
 import pytest
 from archie_orchestrator import access, crypto
@@ -8,7 +9,7 @@ from archie_orchestrator.users import User
 from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
 
-from tests.credential_fakes import TEST_ADMIN_ID, credential_rows, stored_credential
+from tests.credential_fakes import credential_rows, seed_credential, stored_credential
 
 
 @pytest.fixture(autouse=True)
@@ -114,9 +115,7 @@ async def test_static_credential_replacement_and_deletion_preserve_other_entries
         assert response.status_code == 200
         assert response.json()["state"] == "missing"
 
-    assert [(row["owner_id"], row["provider"]) for row in credential_rows()] == [
-        (TEST_ADMIN_ID, "incident_io")
-    ]
+    assert [row["provider"] for row in credential_rows()] == ["incident_io"]
     assert stored_credential("incident_io") == {"api_key": "other"}
 
 
@@ -134,63 +133,71 @@ async def test_a_put_stores_the_fields_encrypted_and_no_response_holds_a_secret(
 
 
 @pytest.mark.asyncio
-async def test_two_users_each_put_jira_and_see_only_their_own(act_as):
-    alice, bob = _user("alice"), _user("bob")
+async def test_an_admins_put_of_jira_is_the_home_credential_members_see(act_as):
+    act_as(_user("root", role="ADMIN"))
     async with await client() as http:
-        act_as(alice)
-        assert (await http.put("/api/auth/credential/jira", json=JIRA)).status_code == 200
-        alice_status = _by_provider((await http.get("/api/auth/status")).json())
-        act_as(bob)
-        bob_before = _by_provider((await http.get("/api/auth/status")).json())
-        bob_jira = {"email": "bob@example.com", "token": "bob-secret", "cloud_id": "c2"}
-        assert (await http.put("/api/auth/credential/jira", json=bob_jira)).status_code == 200
-        assert (await http.delete("/api/auth/credential/jira")).status_code == 200
-        act_as(alice)
-        alice_after = _by_provider((await http.get("/api/auth/status")).json())
-
-    assert (alice_status["jira"]["configured"], alice_status["jira"]["scope"]) == (True, "user")
-    assert bob_before["jira"]["configured"] is False
-    # Bob's PUT and DELETE changed only Bob's row.
-    assert alice_after["jira"]["configured"] is True
-    assert stored_credential("jira", "alice") == JIRA
-    assert stored_credential("jira", "bob") is None
-    assert [(row["scope"], row["owner_id"]) for row in credential_rows()] == [("USER", "alice")]
-
-
-@pytest.mark.asyncio
-async def test_status_lists_system_providers_with_their_scope(act_as):
-    act_as(_user("alice"))
-    async with await client() as http:
+        put = await http.put("/api/auth/credential/jira", json=JIRA)
+        act_as(_user("alice"))
         status = _by_provider((await http.get("/api/auth/status")).json())
-    assert status["bedrock"]["scope"] == "system"
-    assert status["openai"]["scope"] == "system"
-    assert status["github"]["scope"] == "user"
+    assert put.status_code == 200
+    assert status["jira"]["configured"] is True
+    assert status["jira"]["state"] == "configured"
+    assert "scope" not in status["jira"]  # plan 104 D7
+    assert stored_credential("jira") == JIRA
+    assert [row["provider"] for row in credential_rows()] == ["jira"]
 
 
 @pytest.mark.asyncio
-async def test_a_member_cannot_write_a_system_provider(act_as):
-    act_as(_user("alice"))
-    bedrock = BEDROCK
+async def test_a_second_admins_put_replaces_the_one_home_row(act_as):
+    second = {"email": "other@example.com", "token": "other-secret", "cloud_id": "c2"}
     async with await client() as http:
-        put = await http.put("/api/auth/credential/bedrock", json=bedrock)
-        delete = await http.delete("/api/auth/credential/openai")
+        act_as(_user("root", role="ADMIN"))
+        assert (await http.put("/api/auth/credential/jira", json=JIRA)).status_code == 200
+        act_as(_user("carol", role="ADMIN"))
+        assert (await http.put("/api/auth/credential/jira", json=second)).status_code == 200
+    assert stored_credential("jira") == second
+    assert [row["provider"] for row in credential_rows()] == ["jira"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["jira", "bedrock"])
+async def test_a_member_cannot_write_a_credential(act_as, provider):
+    """Plan 104 D2: a member's PUT or DELETE is 403 and changes nothing."""
+    seed_credential("jira", JIRA)
+    seed_credential("bedrock", BEDROCK)
+    before = credential_rows()
+    act_as(_user("alice"))
+    body = (
+        {**JIRA, "token": "member"} if provider == "jira" else {**BEDROCK, "aws_access_key_id": "M"}
+    )
+    async with await client() as http:
+        put = await http.put(f"/api/auth/credential/{provider}", json=body)
+        delete = await http.delete(f"/api/auth/credential/{provider}")
     assert (put.status_code, put.json()) == (403, {"error": "admin required"})
     assert (delete.status_code, delete.json()) == (403, {"error": "admin required"})
-    assert credential_rows() == []
+    assert credential_rows() == before
+    assert stored_credential("jira") == JIRA
+    assert stored_credential("bedrock") == BEDROCK
 
 
 @pytest.mark.asyncio
-async def test_an_admin_put_of_bedrock_creates_the_system_row(act_as):
-    act_as(_user("root", role="ADMIN"))
-    bedrock = BEDROCK
+async def test_a_member_is_refused_before_any_store_access(act_as):
+    """Even with no key loaded, a member's write is 403, not 503."""
+    crypto.set_key(None)
+    act_as(_user("alice"))
     async with await client() as http:
-        response = await http.put("/api/auth/credential/bedrock", json=bedrock)
+        put = await http.put("/api/auth/credential/jira", json=JIRA)
+    assert (put.status_code, put.json()) == (403, {"error": "admin required"})
+
+
+@pytest.mark.asyncio
+async def test_an_admin_put_of_bedrock_is_seen_by_every_user(act_as):
+    act_as(_user("root", role="ADMIN"))
+    async with await client() as http:
+        response = await http.put("/api/auth/credential/bedrock", json=BEDROCK)
     assert response.status_code == 200
-    assert (response.json()["configured"], response.json()["scope"]) == (True, "system")
-    assert [(r["scope"], r["owner_id"], r["provider"]) for r in credential_rows()] == [
-        ("SYSTEM", "", "bedrock")
-    ]
-    # Every user sees the one system credential.
+    assert response.json()["configured"] is True
+    assert [r["provider"] for r in credential_rows()] == ["bedrock"]
     act_as(_user("alice"))
     async with await client() as http:
         status = _by_provider((await http.get("/api/auth/status")).json())
@@ -263,8 +270,6 @@ async def test_unknown_and_oauth_static_updates_are_actionable():
 
 @pytest.mark.asyncio
 async def test_an_undecryptable_row_reports_needs_reauthentication():
-    from tests.credential_fakes import seed_credential
-
     seed_credential("github", GITHUB)
     crypto.set_key(bytes(range(1, 33)))  # another key
     async with await client() as http:

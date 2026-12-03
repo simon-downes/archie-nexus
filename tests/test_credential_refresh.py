@@ -1,4 +1,5 @@
-"""The OAuth refresh sweep over every user's stored rows (plan 101 D20)."""
+"""The OAuth refresh sweep over the home's stored rows, once per provider (plan 101 D20,
+plan 104)."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -59,71 +60,69 @@ def _row(refresh_token: str, expires_at: str = SOON) -> dict:
 
 
 @pytest.mark.asyncio
-async def test_every_users_expiring_row_is_refreshed_in_its_own_row():
-    seed_credential("google", _row("alice-r"), "alice")
-    seed_credential("google", _row("bob-r"), "bob")
+async def test_every_expiring_provider_is_refreshed_once():
+    seed_credential("google", _row("google-r"))
+    seed_credential("slack", _row("slack-r"))
     endpoint = TokenEndpoint()
 
     result = await refresh_expiring_credentials(AuthService(CONFIG, transport=endpoint), now=NOW)
 
-    assert result == [("google", "alice"), ("google", "bob")]
-    assert stored_credential("google", "alice")["access_token"] == "new-alice-r"
-    assert stored_credential("google", "bob")["access_token"] == "new-bob-r"
-    assert stored_credential("google", "bob")["refresh_token"] == "bob-r"  # kept
+    assert result == ["google", "slack"]
+    assert endpoint.refreshed == ["google-r", "slack-r"]
+    assert stored_credential("google")["access_token"] == "new-google-r"
+    assert stored_credential("slack")["access_token"] == "new-slack-r"
+    assert stored_credential("slack")["refresh_token"] == "slack-r"  # kept
 
 
 @pytest.mark.asyncio
 async def test_one_failure_leaves_the_others_refreshed_and_itself_untouched():
-    seed_credential("google", _row("alice-r"), "alice")
-    seed_credential("slack", _row("bob-r"), "bob")
-    endpoint = TokenEndpoint(failing={"alice-r"})
+    seed_credential("google", _row("google-r"))
+    seed_credential("slack", _row("slack-r"))
+    endpoint = TokenEndpoint(failing={"google-r"})
 
     result = await refresh_expiring_credentials(AuthService(CONFIG, transport=endpoint), now=NOW)
 
-    assert result == [("slack", "bob")]
-    assert stored_credential("slack", "bob")["access_token"] == "new-bob-r"
-    assert stored_credential("google", "alice") == _row("alice-r")
+    assert result == ["slack"]
+    assert stored_credential("slack")["access_token"] == "new-slack-r"
+    assert stored_credential("google") == _row("google-r")
 
 
 @pytest.mark.asyncio
 async def test_rows_not_near_expiry_or_without_a_refresh_token_are_untouched():
-    seed_credential("google", _row("alice-r", LATER), "alice")
-    seed_credential("slack", {"access_token": "t", "expires_at": SOON}, "alice")
-    seed_credential("google", {"access_token": "t", "refresh_token": "r"}, "bob")  # no expiry
+    seed_credential("google", _row("google-r", LATER))
+    seed_credential("slack", {"access_token": "t", "expires_at": SOON})
+    seed_credential("notion", {"access_token": "t", "refresh_token": "r"})  # no expiry
     endpoint = TokenEndpoint()
 
     result = await refresh_expiring_credentials(AuthService(CONFIG, transport=endpoint), now=NOW)
 
     assert result == [] and endpoint.refreshed == []
-    assert stored_credential("google", "alice") == _row("alice-r", LATER)
+    assert stored_credential("google") == _row("google-r", LATER)
 
 
 @pytest.mark.asyncio
 async def test_the_sweep_uses_the_admin_client_and_keeps_only_token_fields():
-    """D15: each user's refresh sends the oauth_clients secret; the row holds only tokens."""
+    """D15: the refresh sends the oauth_clients secret; the row holds only tokens."""
     credential_store().put_oauth_client("google", "admin-client", "admin-secret")
-    seed_credential("google", {**_row("alice-r"), "client_secret": "stale"}, "alice")
-    seed_credential("google", _row("bob-r"), "bob")
+    seed_credential("google", {**_row("google-r"), "client_secret": "stale"})
     endpoint = TokenEndpoint()
 
     result = await refresh_expiring_credentials(
         AuthService(NexusConfig(), transport=endpoint), now=NOW
     )
 
-    assert result == [("google", "alice"), ("google", "bob")]
+    assert result == ["google"]
     assert [(form["client_id"], form.get("client_secret")) for form in endpoint.forms] == [
         ("admin-client", "admin-secret"),
-        ("admin-client", "admin-secret"),
     ]
-    for owner, token in (("alice", "alice-r"), ("bob", "bob-r")):
-        stored = stored_credential("google", owner)
-        assert set(stored) == {"access_token", "refresh_token", "expires_at"}
-        assert (stored["access_token"], stored["refresh_token"]) == (f"new-{token}", token)
+    stored = stored_credential("google")
+    assert set(stored) == {"access_token", "refresh_token", "expires_at"}
+    assert (stored["access_token"], stored["refresh_token"]) == ("new-google-r", "google-r")
 
 
 @pytest.mark.asyncio
 async def test_without_a_key_the_sweep_is_skipped():
-    seed_credential("google", _row("alice-r"), "alice")
+    seed_credential("google", _row("google-r"))
     crypto.set_key(None)
     endpoint = TokenEndpoint()
     assert (

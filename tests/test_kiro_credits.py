@@ -85,7 +85,7 @@ def test_kiro_credential_type(monkeypatch, tmp_path):
 
     assert CREDENTIAL_TYPES["kiro"].__struct_fields__ == ("api_key",)
     seed_credential("kiro", {"api_key": "k-123"})
-    assert credential_store().typed("kiro", "test-admin").api_key == "k-123"
+    assert credential_store().typed("kiro").api_key == "k-123"
 
 
 def test_model_keys():

@@ -1,5 +1,5 @@
-"""Agent config sync on the orchestrator: replies, token auth, owner scoping and storage
-(plans 090, 101 D21)."""
+"""Agent config sync on the orchestrator: replies, token auth, home credentials and storage
+(plans 090, 104 D8)."""
 
 import dataclasses
 import sqlite3
@@ -156,10 +156,9 @@ def test_sync_with_a_live_sessions_token_returns_the_host_config():
     assert body.config.value["global"]["model"] == "bedrock-claude-sonnet-4-6"
 
 
-GITHUB_A = {"personal_token": "alice-p", "work_token": "alice-w"}
-GITHUB_B = {"personal_token": "bob-p", "work_token": "bob-w"}
+JIRA = {"email": "home@example.com", "token": "jira-tok", "cloud_id": "c1"}
 BEDROCK = {"aws_access_key_id": "AKIA-SYS", "aws_secret_access_key": "sys-secret"}
-WANTED = b'{"credentials": {"github": null, "bedrock": null}}'
+WANTED = b'{"credentials": {"jira": null, "bedrock": null, "github": null}}'
 
 
 def _sync_as(owner_id: str | None) -> SyncResponse:
@@ -171,48 +170,35 @@ def _sync_as(owner_id: str | None) -> SyncResponse:
 
 
 @pytest.fixture
-def two_users():
-    seed_credential("github", GITHUB_A, "alice")
-    seed_credential("github", GITHUB_B, "bob")
-    seed_credential("bedrock", BEDROCK, None)
+def home_credentials():
+    seed_credential("jira", JIRA)
+    seed_credential("bedrock", BEDROCK)
 
 
-def test_a_session_gets_its_owners_credentials_and_the_system_ones(two_users):
-    body = _sync_as("alice")
-    assert body.credentials["github"].value == GITHUB_A
-    assert body.credentials["bedrock"].value == BEDROCK
+@pytest.mark.parametrize("owner_id", ["alice", "bob", None], ids=["alice", "bob", "unowned"])
+def test_every_session_gets_the_homes_credentials(home_credentials, owner_id):
+    """Plan 104 D1, D8: whoever owns the session, or nobody, the credentials are the same."""
+    body = _sync_as(owner_id)
+    assert body.credentials["jira"] == SyncItem(version=version_of(JIRA), value=JIRA)
+    assert body.credentials["bedrock"] == SyncItem(version=version_of(BEDROCK), value=BEDROCK)
+    # Nothing stored is absent for everyone.
+    assert body.credentials["github"] == SyncItem(version=version_of(None), value=None)
     assert body.credential_errors == {}
 
 
-def test_another_owners_session_gets_its_own(two_users):
-    assert _sync_as("bob").credentials["github"].value == GITHUB_B
-
-
-def test_an_owner_with_nothing_stored_gets_absent_but_the_system_ones(two_users):
-    carol = _sync_as("carol")
-    assert carol.credentials["github"] == SyncItem(version=version_of(None), value=None)
-    assert carol.credentials["bedrock"].value == BEDROCK
-
-
-def test_an_unowned_session_gets_no_user_credentials(two_users):
-    body = _sync_as(None)
-    assert body.credentials["github"].value is None
-    assert body.credentials["bedrock"].value == BEDROCK
-    assert b"alice-p" not in msgspec.json.encode(body)
-
-
-def test_without_a_key_the_sync_reports_each_credential(two_users):
+def test_without_a_key_the_sync_reports_each_credential(home_credentials):
     crypto.set_key(None)
     body = _sync_as("alice")
     assert body.credentials == {}
     assert body.credential_errors == {
         "bedrock": "credentials key not set up",
         "github": "credentials key not set up",
+        "jira": "credentials key not set up",
     }
     assert body.config is not None  # the config still syncs
 
 
-def test_syncs_reuse_one_credential_store(two_users, monkeypatch):
+def test_syncs_reuse_one_credential_store(home_credentials, monkeypatch):
     from archie_orchestrator import agent_api
 
     built = []
@@ -285,8 +271,8 @@ def test_token_hash_is_stored_looked_up_and_kept_by_record_writes(tmp_path):
     store.insert(record("b-01k0000002"), agent_token_hash="h3")
     store.insert(record("c-01k0000003"))  # a second row without a token
     store.save(record("a-01k0000001", status="working"))
-    assert store.session_for_token_hash("h1") == ("a-01k0000001", "alice")
-    assert store.session_for_token_hash("h3") == ("b-01k0000002", None)
+    assert store.session_for_token_hash("h1") == "a-01k0000001"
+    assert store.session_for_token_hash("h3") == "b-01k0000002"
     assert store.session_for_token_hash("h2") is None
     with pytest.raises(sqlite3.IntegrityError):
         store.insert(record("d-01k0000004"), agent_token_hash="h1")
@@ -308,7 +294,7 @@ async def test_create_stores_the_hash_of_the_prepared_token():
     # The hash at rest, never the token itself (plan 090 D1).
     assert stored == PREPARED_TOKEN_SHA256
     assert PREPARED_TOKEN not in stored
-    assert tracker.store.session_for_token_hash(PREPARED_TOKEN_SHA256) == (created.session_id, None)
+    assert tracker.store.session_for_token_hash(PREPARED_TOKEN_SHA256) == created.session_id
     await tracker.close()
 
 

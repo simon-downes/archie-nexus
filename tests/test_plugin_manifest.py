@@ -108,12 +108,11 @@ def test_static_aws_login(tmp_path):
     assert load_manifest(_plugin(tmp_path, "aws", body)).manifest.credential.login == "aws_chain"
 
 
-def test_credential_scope_defaults_to_user_and_accepts_system(tmp_path):
-    """Plan 101 D14."""
-    user = "name: one\ncredential: {kind: static, fields: [key]}\n"
-    system = "name: two\ncredential: {kind: static, fields: [key], scope: system}\n"
-    assert load_manifest(_plugin(tmp_path, "one", user)).manifest.credential.scope == "user"
-    assert load_manifest(_plugin(tmp_path, "two", system)).manifest.credential.scope == "system"
+@pytest.mark.parametrize("scope", ["system", "user"])
+def test_credential_scope_is_an_unknown_key(tmp_path, scope):
+    """Plan 104 D7: ``credential.scope`` is gone, rejected like any other unknown key."""
+    body = f"name: demo\ncredential: {{kind: static, fields: [key], scope: {scope}}}\n"
+    _rejects(_plugin(tmp_path, "demo", body), "unknown field `scope`")
 
 
 def test_full_manifest_oauth(tmp_path):
@@ -164,7 +163,6 @@ credential:
         ("name: demo\ncredential: {kind: oauth, fields: [a]}\n", "cannot set fields"),
         ("name: demo\ncredential: {kind: static, fields: [a], login: sso}\n", "invalid"),
         ("name: demo\ncredential: {kind: magic}\n", "invalid"),
-        ("name: demo\ncredential: {kind: static, fields: [a], scope: shared}\n", "invalid"),
         ("name: demo\nsettings: {x: {type: complex}}\n", "unknown type"),
         ("name: demo\nsettings: {Bad: {type: str}}\n", "invalid field name"),
         ("name: demo\nsettings: {x: {type: str, env: lower}}\n", "invalid env var"),

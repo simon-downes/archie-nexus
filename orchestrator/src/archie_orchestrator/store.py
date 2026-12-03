@@ -301,22 +301,20 @@ def _migration_5(conn: sqlite3.Connection, sessions_dir: Path) -> None:
 
 
 def _migration_6(conn: sqlite3.Connection, sessions_dir: Path) -> None:
-    """Add ``credentials`` and ``oauth_clients`` (plan 101 D15, D17).
+    """Add ``credentials`` and ``oauth_clients`` (plan 101 D15, D17; plan 104 D5).
 
     ``secret`` columns hold values encrypted by :mod:`archie_orchestrator.crypto`; a
-    ``credentials`` row is one provider's fields as one encrypted JSON object, owned by the
-    system (``owner_id`` '') or by one user. No foreign keys (plan 100 D4).
+    ``credentials`` row is one provider's fields as one encrypted JSON object. Every
+    credential belongs to the home, so there is one row per provider. No foreign keys
+    (plan 100 D4).
     """
     del sessions_dir
     conn.execute(
         """CREATE TABLE credentials (
- scope TEXT NOT NULL CHECK (scope IN ('SYSTEM', 'USER')),
- owner_id TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL,
+ provider TEXT PRIMARY KEY,
  kind TEXT NOT NULL CHECK (kind IN ('static', 'oauth')),
  secret TEXT NOT NULL, expires_at TEXT, has_refresh INTEGER NOT NULL DEFAULT 0,
- updated_at TEXT NOT NULL,
- PRIMARY KEY (scope, owner_id, provider),
- CHECK ((scope = 'SYSTEM') = (owner_id = '')))"""
+ updated_at TEXT NOT NULL)"""
     )
     conn.execute(
         """CREATE TABLE oauth_clients (
@@ -512,17 +510,14 @@ class SessionStore:
                     (owner_id, record.session_id),
                 )
 
-    def session_for_token_hash(self, agent_token_hash: str) -> tuple[str, str | None] | None:
-        """``(session_id, owner_id)`` of the session whose agent token has this hash, or None.
-
-        ``owner_id`` is None for a session no user owns (plan 101 D21).
-        """
+    def session_for_token_hash(self, agent_token_hash: str) -> str | None:
+        """The ID of the session whose agent token has this hash, or None (plan 104 D8)."""
         with self._conn() as conn:
             row = conn.execute(
-                "SELECT session_id, owner_id FROM sessions WHERE agent_token_hash = ?",
+                "SELECT session_id FROM sessions WHERE agent_token_hash = ?",
                 (agent_token_hash,),
             ).fetchone()
-        return (row["session_id"], row["owner_id"]) if row is not None else None
+        return row["session_id"] if row is not None else None
 
     def owner_of(self, session_id: str) -> str | None:
         """The ID of the user who owns the session; None when unowned or there is no row."""

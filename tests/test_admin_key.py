@@ -357,6 +357,11 @@ jira:
   email: alice@example.com
   token: jira-legacy-token
   cloud_id: c1
+google:
+  access_token: google-legacy-access
+  refresh_token: google-legacy-refresh
+  client_id: google-client
+  client_secret: google-legacy-client-secret
 mystery:
   key: mystery-legacy-value
 """
@@ -386,6 +391,7 @@ def auth_service(monkeypatch):
 
 
 async def test_completion_imports_credentials_yaml_and_deletes_it(users, admin):
+    """Plan 104 D10: every provider becomes a home row; google's client goes to oauth_clients."""
     from archie_orchestrator.credential_store import CredentialStore
 
     path = _legacy_file()
@@ -394,17 +400,27 @@ async def test_completion_imports_credentials_yaml_and_deletes_it(users, admin):
     assert done.status_code == 200, done.text
     assert "were imported, and the file was deleted" in done.text
     assert not path.exists() and not path.with_name("credentials.yaml.lock").exists()
-    rows = _rows("SELECT scope, owner_id, provider, kind, secret FROM credentials ORDER BY 3")
-    assert [row[:4] for row in rows] == [
-        ("SYSTEM", "", "bedrock", "static"),
-        ("USER", admin.user_id, "jira", "static"),
-        ("USER", admin.user_id, "mystery", "static"),
+    rows = _rows("SELECT provider, kind, secret FROM credentials ORDER BY 1")
+    assert [row[:2] for row in rows] == [
+        ("bedrock", "static"),
+        ("google", "oauth"),
+        ("jira", "static"),
+        ("mystery", "static"),
     ]
-    assert all(row[4].startswith("v1.") and "legacy" not in row[4] for row in rows)
+    assert all(row[2].startswith("v1.") and "legacy" not in row[2] for row in rows)
     store = CredentialStore(_db(), box_source=lambda: crypto.SecretBox(key))
-    assert store.get("jira", admin.user_id)["token"] == "jira-legacy-token"
-    assert store.get("bedrock", None)["aws_secret_access_key"] == "bedrock-legacy-secret"
-    assert store.get("mystery", admin.user_id) == {"key": "mystery-legacy-value"}
+    assert store.get("jira")["token"] == "jira-legacy-token"
+    assert store.get("bedrock")["aws_secret_access_key"] == "bedrock-legacy-secret"
+    assert store.get("mystery") == {"key": "mystery-legacy-value"}
+    assert store.get("google") == {
+        "access_token": "google-legacy-access",
+        "refresh_token": "google-legacy-refresh",
+    }
+    client = store.oauth_client("google")
+    assert (client.client_id, client.client_secret) == (
+        "google-client",
+        "google-legacy-client-secret",
+    )
     _checkpoint()
     assert b"jira-legacy-token" not in _db_bytes()
 

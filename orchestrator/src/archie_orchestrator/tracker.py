@@ -125,9 +125,7 @@ class SessionTitler(Protocol):
 
     def enabled(self) -> bool: ...
 
-    def generate(
-        self, session_id: str, title_input: TitleInput, *, owner_id: str | None
-    ) -> TitleResult: ...
+    def generate(self, session_id: str, title_input: TitleInput) -> TitleResult: ...
 
 
 def locate_session(
@@ -1058,12 +1056,8 @@ class SessionTracker:
             return
         if title_input is None:
             return
-        # Kiro titles use the owner's key (plan 101 D28).
-        owner_id = await self.owner_of(session_id)
         async with self._title_slots:
-            result = await asyncio.to_thread(
-                titler.generate, session_id, title_input, owner_id=owner_id
-            )
+            result = await asyncio.to_thread(titler.generate, session_id, title_input)
         if result.title is None:
             if not result.keep and current is None:
                 self._title_failed_at[session_id] = self.clock()

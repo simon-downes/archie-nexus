@@ -13,7 +13,7 @@ from archie_shared.credentials.runtime import runtime_environment
 from archie_shared.schemas import load_nexus_config
 from httpx import ASGITransport, AsyncClient
 
-from tests.credential_fakes import TEST_ADMIN_ID, seed_credential, typed_lookup
+from tests.credential_fakes import seed_credential, typed_lookup
 from tests.session_fakes import FakeRuntime, serve
 
 SCALR = "plugins:\n  scalr:\n    settings: {hostname: %s, account: acct}\n"
@@ -120,14 +120,14 @@ async def test_credential_refresh_reads_current_enabled_set(monkeypatch):
     service = AuthService(ConfigSource().latest)
     refreshed: list[str] = []
 
-    async def fake_refresh(name, owner_id):
+    async def fake_refresh(name):
         refreshed.append(name)
 
     monkeypatch.setattr(service, "refresh", fake_refresh)
     _write("plugins:\n  slack: {enabled: false}\n")
     assert await refresh_expiring_credentials(service, now=now) == []
     _write("plugins: {}\n")
-    assert await refresh_expiring_credentials(service, now=now) == [("slack", TEST_ADMIN_ID)]
+    assert await refresh_expiring_credentials(service, now=now) == ["slack"]
 
 
 class _ConfigRecordingRuntime(FakeRuntime):

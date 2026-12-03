@@ -17,7 +17,7 @@ import base64
 import binascii
 import hashlib
 import secrets
-from typing import Final, Literal
+from typing import Final
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -94,9 +94,9 @@ def is_encrypted(value: str) -> bool:
     return value.startswith(VERSION + ".")
 
 
-def credential_aad(scope: Literal["SYSTEM", "USER"], owner_id: str, provider: str) -> str:
-    """Associated data of a ``credentials`` row's secret (D5); ``owner_id`` is '' for SYSTEM."""
-    return f"credential|{scope}|{owner_id}|{provider}"
+def credential_aad(provider: str) -> str:
+    """Associated data of a ``credentials`` row's secret (D5; plan 104 D6)."""
+    return f"credential|{provider}"
 
 
 def oauth_client_aad(provider: str) -> str:

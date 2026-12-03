@@ -87,12 +87,12 @@ async def test_credential_refresh_skips_disabled_oauth_plugin(monkeypatch):
     service = AuthService(config)
     refreshed = []
 
-    async def refresh(name, owner_id):
-        refreshed.append((name, owner_id))
+    async def refresh(name):
+        refreshed.append(name)
 
     monkeypatch.setattr(service, "refresh", refresh)
-    assert await refresh_expiring_credentials(service, now=now) == [("google", "test-admin")]
-    assert refreshed == [("google", "test-admin")]
+    assert await refresh_expiring_credentials(service, now=now) == ["google"]
+    assert refreshed == ["google"]
 
 
 def test_runtime_environment_skips_disabled_scalr():

@@ -166,7 +166,7 @@ async def test_a_member_gets_403_on_every_client_route(act_as):
         (
             "notion",
             400,
-            "OAuth provider 'notion' registers its client per user; it has no admin-managed client",
+            "OAuth provider 'notion' registers its client dynamically; it has no admin-managed client",
         ),
     ],
 )

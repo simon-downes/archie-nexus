@@ -1,4 +1,4 @@
-"""Periodic proactive refresh of stored OAuth credentials, every user's (plan 101 D20)."""
+"""Periodic proactive refresh of the home's stored OAuth credentials (plan 101 D20)."""
 
 from __future__ import annotations
 
@@ -23,16 +23,16 @@ async def refresh_expiring_credentials(
     *,
     now: datetime | None = None,
     refresh_window: timedelta = DEFAULT_REFRESH_WINDOW,
-) -> list[tuple[str, str | None]]:
+) -> list[str]:
     """Refresh OAuth credentials with a refresh token that expire within ``refresh_window``.
 
-    Every row is refreshed on its own: each refresh writes in its own transaction, and a
+    Every provider is refreshed on its own: each refresh writes in its own transaction, and a
     failed one doesn't stop the others and leaves its credential as it was. Providers of
     plugins disabled in ``auth_service.config`` are skipped, and so is the whole cycle
     while no credentials key is loaded.
 
     Returns:
-        The ``(provider, owner_id)`` pairs refreshed (``owner_id`` None for system rows).
+        The providers refreshed.
     """
     current_time = (now or datetime.now(UTC)).astimezone(UTC)
     try:
@@ -45,25 +45,20 @@ async def refresh_expiring_credentials(
     except Exception as exc:  # noqa: BLE001 — the loop must survive a failed read
         log.warning("Skipping credential refresh: cannot read credentials: %s", exc)
         return []
-    refreshed: list[tuple[str, str | None]] = []
+    refreshed: list[str] = []
     config = auth_service.config
-    for name, owner_id in due:
+    for name in due:
         if not isinstance(PROVIDERS.get(name), OAuthProvider) or not is_enabled(name, config):
             continue
         try:
-            await auth_service.refresh(name, owner_id)
+            await auth_service.refresh(name)
         except AuthError as exc:
-            log.error("Could not refresh %s credentials of %s: %s", name, owner_id or "-", exc)
+            log.error("Could not refresh %s credentials: %s", name, exc)
         except Exception as exc:  # noqa: BLE001 — one failure must not stop the others
-            log.error(
-                "Unexpected error refreshing %s credentials of %s: %s",
-                name,
-                owner_id or "-",
-                exc,
-            )
+            log.error("Unexpected error refreshing %s credentials: %s", name, exc)
         else:
-            log.info("Refreshed %s credentials of %s", name, owner_id or "-")
-            refreshed.append((name, owner_id))
+            log.info("Refreshed %s credentials", name)
+            refreshed.append(name)
     return refreshed
 
 

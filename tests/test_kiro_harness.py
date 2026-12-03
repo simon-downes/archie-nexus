@@ -39,7 +39,7 @@ from archie_shared.events import (
 from archie_shared.kiro import frame_log_path
 from archie_shared.schemas import AgentConfig, KiroSubagentTiers, NexusConfig, SubagentsConfig
 
-from tests.credential_fakes import TEST_ADMIN_ID, credential_store, seed_credential
+from tests.credential_fakes import credential_store, seed_credential
 
 FAKE = Path(__file__).parent / "fake_kiro.py"
 SECRET = "kiro-test-secret-0123456789"
@@ -1181,7 +1181,7 @@ async def test_close_kills_kiro_and_mcp(home, tmp_path):
 
 
 async def test_missing_key_fails_startup(home, tmp_path):
-    credential_store(home).delete("kiro", TEST_ADMIN_ID)
+    credential_store(home).delete("kiro")
     h = _harness(home, tmp_path)
     with pytest.raises(KiroStartupError, match="No Kiro API key") as raised:
         await h.start()
@@ -1267,7 +1267,7 @@ async def test_app_lifespan_unknown_backend_exits(monkeypatch):
 async def test_app_lifespan_startup_failure_writes_error_file(home, tmp_path, monkeypatch):
     from archie_agent import app as app_module
 
-    credential_store(home).delete("kiro", TEST_ADMIN_ID)
+    credential_store(home).delete("kiro")
     monkeypatch.setenv("ARCHIE_BACKEND", "kiro")
     monkeypatch.setenv("ARCHIE_SESSION_ID", "kirotest-01")
     from unittest.mock import patch

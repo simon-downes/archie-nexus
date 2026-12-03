@@ -447,8 +447,8 @@ def _seed_secrets(home) -> None:
             "created_at) VALUES ('u1', 'alice', 'h', 'v1.x.y', 'ADMIN', 'ACTIVE', 'now')"
         )
         conn.execute(
-            "INSERT INTO credentials (scope, owner_id, provider, kind, secret, updated_at) "
-            "VALUES ('SYSTEM', '', 'bedrock', 'static', 'v1.x.y', 'now')"
+            "INSERT INTO credentials (provider, kind, secret, updated_at) "
+            "VALUES ('bedrock', 'static', 'v1.x.y', 'now')"
         )
         conn.execute(
             "INSERT INTO oauth_clients (provider, client_id, secret, updated_at) "

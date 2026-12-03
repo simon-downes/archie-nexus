@@ -207,7 +207,7 @@ def _last_line(text: str) -> str:
 def complete(model_id: str, system: str, user: str, api_key: str | None) -> KiroCompletion:
     """Ask Kiro for one reply on ``model_id``, with ``system`` as the agent prompt.
 
-    ``api_key`` is the Kiro key to call with: the session owner's (plan 101 D28). The
+    ``api_key`` is the Kiro key to call with: the home's (plan 104 D12). The
     reply, like every error message, has the key replaced by ``[redacted]``.
 
     Raises:

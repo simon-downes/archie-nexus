@@ -394,8 +394,9 @@ github:
 """
 
 
-async def test_setup_imports_credentials_yaml_for_the_new_admin_and_deletes_it(tracker):
-    """Plan 101 D10, D19: the import joins the setup transaction."""
+async def test_setup_imports_credentials_yaml_into_home_rows_and_deletes_it(tracker):
+    """Plan 101 D10, D19: the import joins the setup transaction; plan 104 D10: every
+    provider becomes a home row."""
     from archie_orchestrator.credential_store import CredentialStore
 
     path = home_dir() / "credentials.yaml"
@@ -411,14 +412,13 @@ async def test_setup_imports_credentials_yaml_for_the_new_admin_and_deletes_it(t
     done = await _finish_setup(enrol)
 
     assert done.status_code == 303
-    [(user_id,)] = _rows("SELECT user_id FROM users")
-    assert _rows("SELECT scope, owner_id, provider FROM credentials ORDER BY provider") == [
-        ("USER", user_id, "github"),
-        ("SYSTEM", "", "openai"),
+    assert _rows("SELECT provider FROM credentials ORDER BY provider") == [
+        ("github",),
+        ("openai",),
     ]
     store = CredentialStore(db_path(home_dir()), box_source=lambda: crypto.SecretBox(key))
-    assert store.get("github", user_id)["work_token"] == "gh-legacy-work"
-    assert store.get("openai", None) == {"api_key": "sk-legacy-openai"}
+    assert store.get("github")["work_token"] == "gh-legacy-work"
+    assert store.get("openai") == {"api_key": "sk-legacy-openai"}
     assert not path.exists()
 
 

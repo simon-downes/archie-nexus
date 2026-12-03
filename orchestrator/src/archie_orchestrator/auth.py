@@ -1,8 +1,9 @@
 """Orchestrator-owned provider and credential authentication.
 
-Every operation acts for one owner (plan 101 D27): a system provider's credential is the
-one deployment-wide row, any other provider's the owner's own row in
-:class:`~archie_orchestrator.credential_store.CredentialStore`. Read-modify-writes
+Every operation acts on the home's credentials (plan 104 D1): one row per provider in
+:class:`~archie_orchestrator.credential_store.CredentialStore`, whoever is logged in. The
+callers let only admins write (plan 104 D2); an OAuth flow stays bound to the user who
+started it, so only they can poll it (plan 104 D9). Read-modify-writes
 (OAuth completion, refresh, discovered endpoints) re-read and write the row in one
 transaction after the provider's HTTP call (D20).
 """
@@ -33,7 +34,6 @@ from archie_shared.credentials.providers import (
     OAuthProvider,
     StaticProvider,
     effective_provider,
-    is_system,
 )
 from archie_shared.plugins.config import PluginAuthConfig, is_enabled
 from archie_shared.schemas import NexusConfig
@@ -65,7 +65,7 @@ class ProviderUnavailableError(AuthError):
 
 
 class FlowNotFoundError(AuthError):
-    """Another user's OAuth flow: answered as if it didn't exist (D27)."""
+    """Another user's OAuth flow: answered as if it didn't exist (plan 104 D9)."""
 
     status_code = 404
 
@@ -100,7 +100,8 @@ class AuthFlow:
     created_at: datetime
     expires_at: datetime
     user_id: str | None = None
-    """The user who started the flow; its callback writes that user's row (D27)."""
+    """The user who started the flow, the only one who may poll it; its callback writes the
+    home's row (plan 104 D9)."""
     status: str = "pending"
     error: str | None = None
     credential_status: CredentialStatus | None = None
@@ -148,7 +149,7 @@ def _default_credentials() -> CredentialStore:
     return CredentialStore(db_path(home_dir()))
 
 
-def _owner(user: User | None) -> str | None:
+def _user_id(user: User | None) -> str | None:
     return user.user_id if user is not None else None
 
 
@@ -264,12 +265,12 @@ class AuthService:
             stored = (current or {}).get("refresh_token")
             return {**({"refresh_token": stored} if stored else {}), **update}
 
-        # Merged into the row of the user who started the flow, re-read now (D20, D27).
-        self.credentials.merge(flow.provider, flow.user_id, merged)
-        return self.status_for(flow.provider, flow.user_id)
+        # Merged into the home's row, re-read now (D20; plan 104 D9).
+        self.credentials.merge(flow.provider, merged)
+        return self.status(flow.provider)
 
-    async def refresh(self, provider_name: str, owner_id: str | None) -> CredentialStatus:
-        """Refresh ``owner_id``'s OAuth credential with its refresh token.
+    async def refresh(self, provider_name: str) -> CredentialStatus:
+        """Refresh the provider's OAuth credential with its refresh token.
 
         The new tokens are merged into the row as it is after the token call (D20).
         """
@@ -277,7 +278,7 @@ class AuthService:
         if not isinstance(provider, OAuthProvider):
             raise AuthError(f"Provider '{provider_name}' cannot be refreshed")
         try:
-            credential = self.credentials.typed(provider_name, owner_id)
+            credential = self.credentials.typed(provider_name)
         except (DecryptError, ValueError) as exc:
             raise AuthError(f"Provider '{provider_name}' requires reauthentication") from exc
         refresh = getattr(credential, "refresh_token", None) if credential else None
@@ -349,17 +350,18 @@ class AuthService:
                 current = {key: current[key] for key in TOKEN_FIELDS if key in current}
             return {**current, **fields}
 
-        self.credentials.merge(provider_name, owner_id, merged)
-        return self.status_for(provider_name, owner_id)
+        self.credentials.merge(provider_name, merged)
+        return self.status(provider_name)
 
     async def start_login(
         self, provider_name: str, redirect_uri: str, user: User | None
     ) -> tuple[AuthFlow, str]:
-        """Start an OAuth login for ``user``.
+        """Start an OAuth login of the home's credential, bound to ``user`` (plan 104 D9).
 
         A provider without ``server_url`` (google, slack) uses its admin-managed client
-        (D15, D16) and reads nothing from the user's row; one with ``server_url`` (notion)
-        stores its discovered endpoints and dynamic registration in the user's row.
+        (D15, D16) and reads nothing from the provider's row; one with ``server_url``
+        (notion) stores its discovered endpoints and dynamic registration in the provider's
+        row, which later logins reuse (plan 104 D17).
 
         Raises:
             AuthError: Not an OAuth provider, incomplete endpoints, or no client (for an
@@ -368,7 +370,6 @@ class AuthService:
         provider = self.provider(provider_name)
         if not isinstance(provider, OAuthProvider):
             raise AuthError(f"Provider '{provider_name}' is not an OAuth provider")
-        owner_id = _owner(user)
         if uses_admin_client(provider):
             if not provider.authorization_endpoint or not provider.token_endpoint:
                 raise AuthError(
@@ -383,7 +384,7 @@ class AuthService:
                 token_endpoint,
                 client_id,
                 client_secret,
-            ) = await self._dynamic_client(provider_name, provider, redirect_uri, owner_id)
+            ) = await self._dynamic_client(provider_name, provider, redirect_uri)
         verifier, challenge = generate_pkce()
         flow = self.flows.add(
             provider_name,
@@ -392,7 +393,7 @@ class AuthService:
             client_id,
             token_endpoint,
             client_secret,
-            user_id=owner_id,
+            user_id=_user_id(user),
         )
         return flow, build_auth_url(
             authorization_endpoint,
@@ -432,16 +433,16 @@ class AuthService:
         provider_name: str,
         provider: OAuthProvider,
         redirect_uri: str,
-        owner_id: str | None,
     ) -> tuple[str, str, str, str | None]:
-        """Endpoints and client of a ``server_url`` provider, from the owner's row,
-        discovery and dynamic registration; what is found is merged into that row.
+        """Endpoints and client of a ``server_url`` provider, from the provider's row,
+        discovery and dynamic registration; what is found is merged into that row. A row
+        with a ``client_id`` is reused without registering again (plan 104 D17).
 
         Returns:
             ``(authorization_endpoint, token_endpoint, client_id, client_secret)``.
         """
         try:
-            credential = self.credentials.typed(provider_name, owner_id)
+            credential = self.credentials.typed(provider_name)
         except (DecryptError, ValueError):
             credential = None
         metadata = {
@@ -476,7 +477,7 @@ class AuthService:
                 ):
                     endpoints[key] = discovery[key]
             discovered = {key: value for key, value in endpoints.items() if value}
-            self._merge_metadata(provider_name, owner_id, discovered)
+            self._merge_metadata(provider_name, discovered)
         if not endpoints["authorization_endpoint"] or not endpoints["token_endpoint"]:
             raise AuthError(
                 f"OAuth provider '{provider_name}' has incomplete endpoint configuration"
@@ -493,7 +494,6 @@ class AuthService:
             client_secret = registration.get("client_secret") or client_secret
             self._merge_metadata(
                 provider_name,
-                owner_id,
                 {
                     **{key: value for key, value in endpoints.items() if value},
                     "client_id": client_id,
@@ -509,14 +509,12 @@ class AuthService:
             client_secret,
         )
 
-    def _merge_metadata(self, provider_name: str, owner_id: str | None, metadata: dict) -> None:
-        """Merge discovered OAuth metadata into the owner's row, re-read now (D20)."""
-        self.credentials.merge(
-            provider_name, owner_id, lambda current: {**(current or {}), **metadata}
-        )
+    def _merge_metadata(self, provider_name: str, metadata: dict) -> None:
+        """Merge discovered OAuth metadata into the provider's row, re-read now (D20)."""
+        self.credentials.merge(provider_name, lambda current: {**(current or {}), **metadata})
 
     def flow_status(self, flow_id: str, user: User | None) -> OAuthFlowStatus:
-        """The status of ``user``'s flow ``flow_id`` (D27).
+        """The status of ``user``'s flow ``flow_id`` (plan 104 D9).
 
         Raises:
             AuthError: No such flow, or it expired (400).
@@ -526,7 +524,7 @@ class AuthService:
         flow = self.flows.flows.get(flow_id)
         if flow is None:
             raise AuthError("Unknown or expired OAuth flow")
-        if flow.user_id != _owner(user):
+        if flow.user_id != _user_id(user):
             raise FlowNotFoundError("Unknown or expired OAuth flow")
         return OAuthFlowStatus(
             flow_id,
@@ -555,15 +553,9 @@ class AuthService:
         """Provider ids, omitting plugins disabled in config (startup-only)."""
         return [name for name in PROVIDERS if is_enabled(name, self.config)]
 
-    @staticmethod
-    def is_system(name: str) -> bool:
-        """Whether ``name`` is a system provider, which only admins may write (D14, D27)."""
-        return is_system(name)
-
-    def providers(self, user: User | None, redirect_uri: str | None = None):
-        """Provider definitions; OAuth endpoints and client IDs include what ``user``'s
+    def providers(self, redirect_uri: str | None = None):
+        """Provider definitions; OAuth endpoints and client IDs include what the home's
         logins discovered."""
-        owner_id = _owner(user)
         result = []
         for name in self.provider_names():
             provider = self.provider(name)
@@ -589,7 +581,7 @@ class AuthService:
                     client_id = (client.client_id if client else None) or override.client_id
                 else:
                     try:
-                        credential = self.credentials.typed(name, owner_id)
+                        credential = self.credentials.typed(name)
                     except (DecryptError, ValueError):
                         credential = None
                     persisted = (
@@ -627,17 +619,12 @@ class AuthService:
                 )
         return result
 
-    def status(self, name: str, user: User | None) -> CredentialStatus:
-        """The redacted status of ``name`` for ``user``: the system row or their own."""
-        return self.status_for(name, _owner(user))
-
-    def status_for(self, name: str, owner_id: str | None) -> CredentialStatus:
-        """The redacted status of ``name`` for the user ``owner_id`` (None: no user)."""
+    def status(self, name: str) -> CredentialStatus:
+        """The redacted status of the home's ``name`` credential."""
         provider = self.provider(name)
         auth_type = "oauth" if isinstance(provider, OAuthProvider) else "static"
-        scope = provider.scope
         try:
-            credential = self.credentials.typed(name, owner_id)
+            credential = self.credentials.typed(name)
         except (ValueError, TypeError, DecryptError):
             return CredentialStatus(
                 name,
@@ -645,15 +632,14 @@ class AuthService:
                 False,
                 "needs_reauthentication",
                 error="Invalid stored credential",
-                scope=scope,
             )
         if credential is None:
-            return CredentialStatus(name, auth_type, False, "missing", scope=scope)
+            return CredentialStatus(name, auth_type, False, "missing")
         values = {field: getattr(credential, field) for field in credential.__struct_fields__}
         fields = provider.fields if isinstance(provider, StaticProvider) else ["access_token"]
         configured = all(values.get(field) for field in fields)
         if not configured:
-            return CredentialStatus(name, auth_type, False, "missing", scope=scope)
+            return CredentialStatus(name, auth_type, False, "missing")
         expires_at = values.get("expires_at")
         state = (
             "expired"
@@ -662,13 +648,10 @@ class AuthService:
             if auth_type == "oauth"
             else "configured"
         )
-        return CredentialStatus(name, auth_type, True, state, expires_at=expires_at, scope=scope)
+        return CredentialStatus(name, auth_type, True, state, expires_at=expires_at)
 
-    def replace_static(self, name: str, body: bytes, user: User | None) -> CredentialStatus:
-        """Replace a static credential: the system row, or ``user``'s own row.
-
-        The caller checks that only admins write system providers.
-        """
+    def replace_static(self, name: str, body: bytes) -> CredentialStatus:
+        """Replace the home's static credential ``name``; the caller checks for ADMIN."""
         provider = self.provider(name)
         if not isinstance(provider, StaticProvider):
             raise CredentialValidationError(f"Provider '{name}' requires OAuth login")
@@ -680,20 +663,18 @@ class AuthService:
         missing = [field for field in provider.fields if not values.get(field)]
         if missing:
             raise CredentialValidationError(f"Missing required fields: {', '.join(missing)}")
-        if user is None and not is_system(name):
-            raise CredentialValidationError(f"Provider '{name}' credentials belong to a user")
         self.credentials.put(
-            name, _owner(user), {key: value for key, value in values.items() if value is not None}
+            name, {key: value for key, value in values.items() if value is not None}
         )
-        return self.status(name, user)
+        return self.status(name)
 
-    def delete(self, name: str, user: User | None) -> CredentialStatus:
-        """Delete the system row, or ``user``'s own row, of ``name``."""
+    def delete(self, name: str) -> CredentialStatus:
+        """Delete the home's ``name`` credential; the caller checks for ADMIN."""
         self.provider(name)
-        self.credentials.delete(name, _owner(user))
-        return self.status(name, user)
+        self.credentials.delete(name)
+        return self.status(name)
 
-    # -- Admin-managed OAuth clients (D15, D16, D27); the caller checks for ADMIN --
+    # -- Admin-managed OAuth clients (D15, D16); the caller checks for ADMIN --
 
     def _client_provider(self, name: str) -> OAuthProvider:
         """The provider ``name`` if it takes an admin-managed OAuth client.
@@ -701,14 +682,14 @@ class AuthService:
         Raises:
             UnknownProviderError: Unknown or disabled provider (404).
             AuthError: A static provider, or one with ``server_url`` whose client is
-                registered per user (400).
+                registered dynamically (400).
         """
         provider = self.provider(name)
         if not isinstance(provider, OAuthProvider):
             raise AuthError(f"Provider '{name}' is not an OAuth provider")
         if not uses_admin_client(provider):
             raise AuthError(
-                f"OAuth provider '{name}' registers its client per user; "
+                f"OAuth provider '{name}' registers its client dynamically; "
                 "it has no admin-managed client"
             )
         return provider

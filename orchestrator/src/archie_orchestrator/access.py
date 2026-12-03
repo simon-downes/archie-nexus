@@ -330,18 +330,6 @@ def forbidden(request: Request) -> Response:
     return response
 
 
-def may_write_provider(request: Request, provider: str) -> bool:
-    """Whether the caller may write ``provider``'s credential (plan 101 D27).
-
-    System providers are shared, so only an ``ADMIN`` writes them; any other provider is
-    the caller's own credential.
-    """
-    if not request.app.state.auth_service.is_system(provider):
-        return True
-    user = current_user(request)
-    return user is not None and user.role == "ADMIN"
-
-
 async def owns_session(conn: HTTPConnection, session_id: str) -> bool:
     """Whether the caller owns the session (plan 101 D22); False for no caller or owner.
 

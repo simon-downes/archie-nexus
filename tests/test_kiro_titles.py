@@ -4,6 +4,7 @@ The container is never started: ``kiro_titles._run_docker`` is replaced by a fak
 records its arguments and replays streams captured from kiro-cli 3.1.0.
 """
 
+import asyncio
 import json
 import logging
 import re
@@ -31,7 +32,7 @@ from archie_shared.schemas import (
     SubagentsConfig,
 )
 
-from tests.credential_fakes import seed_credential
+from tests.credential_fakes import credential_store, seed_credential
 
 FIXTURES = Path(__file__).parent / "fixtures" / "kiro"
 OK_STREAM = (FIXTURES / "title_ok.jsonl").read_text()
@@ -94,6 +95,13 @@ class FakeDocker:
         if self.exc is not None:
             raise self.exc
         return subprocess.CompletedProcess(argv, self.code, self.stdout, self.stderr)
+
+
+@pytest.fixture(autouse=True)
+def _migrated_home():
+    """Migrate ``archie.db`` first, as ``archie serve`` does, so the ``kiro`` row lookup
+    (plan 104 D12) logs no migrations into a test's captured records."""
+    credential_store().get("kiro")
 
 
 @pytest.fixture
@@ -306,30 +314,42 @@ def test_no_key_fails_before_docker_runs(docker, monkeypatch, caplog):
 
 
 @pytest.mark.title_calls
-def test_the_owners_stored_key_wins_over_the_environment(docker):
-    """Plan 101 D28: the session owner's ``kiro`` key, not another user's."""
-    seed_credential("kiro", {"api_key": "alice-key"}, "alice")
-    seed_credential("kiro", {"api_key": "bob-key"}, "bob")
-    Titler(lambda: _config()).generate(SID, UNTITLED, owner_id="alice")
-    Titler(lambda: _config()).generate(SID, UNTITLED, owner_id="bob")
-    assert [call["env"]["KIRO_API_KEY"] for call in docker.calls] == ["alice-key", "bob-key"]
+def test_the_homes_stored_key_wins_over_the_environment(docker):
+    """Plan 104 D12: the home's ``kiro`` key."""
+    seed_credential("kiro", {"api_key": "home-key"})
+    Titler(lambda: _config()).generate(SID, UNTITLED)
+    assert [call["env"]["KIRO_API_KEY"] for call in docker.calls] == ["home-key"]
 
 
 @pytest.mark.title_calls
-def test_without_an_owner_key_another_users_key_is_never_used(docker, monkeypatch):
-    monkeypatch.delenv("KIRO_API_KEY")
-    seed_credential("kiro", {"api_key": "bob-key"}, "bob")
-    for owner_id in ("alice", None):
-        result = Titler(lambda: _config()).generate(SID, UNTITLED, owner_id=owner_id)
-        assert result.error == "KiroTitleError: No Kiro API key: run `archie auth login kiro`"
-    assert docker.calls == []
+@pytest.mark.parametrize("owner_id", ["root", "alice", None], ids=["admin", "member", "unowned"])
+async def test_every_session_is_titled_with_the_homes_kiro_key(docker, session_logs, owner_id):
+    """Plan 104 D12, D18: an admin's, a member's and an unowned session all use the
+    stored ``kiro`` key, through the tracker as in ``archie serve``."""
+    from tests.session_fakes import make_tracker, record, user_frame
+
+    seed_credential("kiro", {"api_key": "home-key"})
+    session_logs.write(
+        SID, [session_logs.user(REQUEST, turn=1), session_logs.assistant("Done.", turn=1)]
+    )
+    tracker = make_tracker(records=[record(SID)], titler=Titler(lambda: _config()))
+    with tracker.store._conn() as conn:
+        conn.execute("UPDATE sessions SET owner_id = ?", (owner_id,))
+
+    await tracker._on_frame(SID, user_frame(turn=1))
+    while tracker._title_tasks:
+        await asyncio.sleep(0.01)
+
+    assert [call["env"]["KIRO_API_KEY"] for call in docker.calls] == ["home-key"]
+    assert tracker.live(SID).name == "Kiro session title generation"
+    await tracker.close()
 
 
 @pytest.mark.title_calls
 def test_an_unreadable_stored_key_falls_back_to_the_environment(docker, caplog):
-    seed_credential("kiro", {"api_key": "k", "stale_field": "x"}, "alice")
+    seed_credential("kiro", {"api_key": "k", "stale_field": "x"})
     caplog.set_level(logging.WARNING, logger="archie_orchestrator.titles")
-    Titler(lambda: _config()).generate(SID, UNTITLED, owner_id="alice")
+    Titler(lambda: _config()).generate(SID, UNTITLED)
     assert docker.calls[0]["env"]["KIRO_API_KEY"] == KEY
     assert "Cannot read the kiro credential" in caplog.text
 
@@ -338,7 +358,7 @@ class _FailingCredentials:
     def __init__(self, exc: Exception) -> None:
         self.exc = exc
 
-    def typed(self, provider, owner_id):
+    def typed(self, provider):
         raise self.exc
 
 
@@ -349,7 +369,7 @@ class _FailingCredentials:
 def test_a_locked_or_undecryptable_key_falls_back_to_the_environment(docker, caplog, exc):
     caplog.set_level(logging.WARNING, logger="archie_orchestrator.titles")
     titler = Titler(lambda: _config(), credentials=_FailingCredentials(exc))
-    result = titler.generate(SID, UNTITLED, owner_id="alice")
+    result = titler.generate(SID, UNTITLED)
     assert result.error is None
     assert docker.calls[0]["env"]["KIRO_API_KEY"] == KEY
     assert "Cannot read the kiro credential" in caplog.text

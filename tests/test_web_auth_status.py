@@ -1,4 +1,5 @@
-"""The ``/auth`` credentials page and its form routes (plan 101 D26)."""
+"""The ``/auth`` credentials page and its form routes (plan 101 D26): one section of home
+credentials, forms and writes for admins only (plan 104 D2, D11)."""
 
 import re
 from datetime import UTC, datetime
@@ -74,58 +75,75 @@ def _row(html: str, row_id: str) -> str:
 
 
 @pytest.mark.asyncio
-async def test_member_sees_their_providers_with_forms_and_system_status_without(act_as):
+async def test_member_sees_every_providers_state_and_no_forms(act_as):
+    seed_credential("jira", {"email": "e", "token": "jira-secret", "cloud_id": "c"})
+    seed_credential("google", {"access_token": "ya29-secret", "refresh_token": "1//r"})
     act_as(MEMBER)
     async with _client() as http:
         response = await http.get("/auth")
 
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
-    mine = _section(response.text, "Your credentials")
-    jira = _row(mine, "credential-jira")
+    assert "Your credentials" not in response.text and ">System</h3>" not in response.text
+    section = _section(response.text, "Credentials")
+    for provider in AuthService(NexusConfig()).provider_names():
+        assert f'id="credential-{provider}"' in section
+    assert "configured" in _row(section, "credential-jira")
+    assert "valid" in _row(section, "credential-google")
+    assert "missing" in _row(section, "credential-bedrock")
+    assert "<form" not in section and 'action="/auth/' not in response.text
+    assert "data-action=" not in response.text  # no Connect or Refresh either
+    assert "Only an admin can change them" in section
+    assert "OAuth clients" not in response.text
+    assert "jira-secret" not in response.text and "ya29-secret" not in response.text
+    assert 'href="/insights"' not in response.text
+
+
+@pytest.mark.asyncio
+async def test_admin_sees_forms_for_every_provider(act_as):
+    act_as(ADMIN)
+    async with _client() as http:
+        response = await http.get("/auth")
+
+    section = _section(response.text, "Credentials")
+    jira = _row(section, "credential-jira")
     assert 'action="/auth/credentials/jira"' in jira
     for field in ("email", "token", "cloud_id"):
         assert f'<label for="field-jira-{field}">{field}</label>' in jira
     assert re.search(r'name="token" type="password"', jira)
     assert re.search(r'name="email" type="text"', jira)
     assert 'autocomplete="off"' in jira and "value=" not in jira
-    google = _row(mine, "credential-google")
+    google = _row(section, "credential-google")
     assert 'data-action="login"' in google and "Connect" in google
-    assert "bedrock" not in mine and "openai" not in mine
-
-    system = _section(response.text, "System")
-    bedrock = _row(system, "credential-bedrock")
-    assert "missing" in bedrock
-    assert "<form" not in system and "Only an admin can change them" in system
-    assert "OAuth clients" not in response.text
-    assert 'href="/insights"' not in response.text
+    assert 'action="/auth/credentials/bedrock"' in section
+    assert 'action="/auth/credentials/openai"' in section
+    assert "Only an admin can change them" not in section
 
 
 @pytest.mark.asyncio
-async def test_post_saves_the_callers_static_credential_encrypted(act_as):
-    act_as(MEMBER)
-    seed_credential("jira", {"email": "r@x", "token": "root-tok", "cloud_id": "c"}, "root")
-    fields = {"email": "a@example.com", "token": "alice-jira-token", "cloud_id": "cloud-1"}
+async def test_admin_post_saves_the_home_static_credential_encrypted(act_as):
+    act_as(ADMIN)
+    seed_credential("jira", {"email": "r@x", "token": "old-tok", "cloud_id": "c"})
+    fields = {"email": "a@example.com", "token": "new-jira-token", "cloud_id": "cloud-1"}
     async with _client() as http:
         response = await http.post("/auth/credentials/jira", data=fields, headers=ORIGIN)
         page = await http.get(response.headers["location"])
 
     assert response.status_code == 303
     assert response.headers["location"] == "/auth?ok=saved&provider=jira"
-    assert stored_credential("jira", "alice") == fields
-    assert stored_credential("jira", "root")["token"] == "root-tok"
-    row = next(r for r in credential_rows() if r["owner_id"] == "alice")
-    assert row["scope"] == "USER" and row["provider"] == "jira"
+    assert stored_credential("jira") == fields
+    [row] = credential_rows()
+    assert row["provider"] == "jira"
     assert row["secret"].startswith("v1.")
     assert not any(value in row["secret"] for value in fields.values())
     assert "Saved the jira credential." in page.text
     assert "configured" in _row(page.text, "credential-jira")
-    assert "alice-jira-token" not in page.text
+    assert "new-jira-token" not in page.text
 
 
 @pytest.mark.asyncio
 async def test_a_missing_field_is_refused_without_echoing_values(act_as):
-    act_as(MEMBER)
+    act_as(ADMIN)
     async with _client() as http:
         response = await http.post(
             "/auth/credentials/jira",
@@ -137,18 +155,16 @@ async def test_a_missing_field_is_refused_without_echoing_values(act_as):
     assert response.status_code == 303
     assert "half-typed-secret" not in response.headers["location"]
     assert response.headers["location"] == "/auth?error=missing&provider=jira"
-    assert stored_credential("jira", "alice") is None
+    assert stored_credential("jira") is None
     assert "Fill in every field for jira." in page.text
 
 
 @pytest.mark.asyncio
 async def test_the_page_never_contains_a_stored_secret(act_as):
     act_as(ADMIN)
-    seed_credential(
-        "github", {"personal_token": "gh-secret-p", "work_token": "gh-secret-w"}, "root"
-    )
-    seed_credential("openai", {"api_key": "sk-system-secret"}, None)
-    seed_credential("google", {"access_token": "ya29-secret", "refresh_token": "1//r"}, "root")
+    seed_credential("github", {"personal_token": "gh-secret-p", "work_token": "gh-secret-w"})
+    seed_credential("openai", {"api_key": "sk-system-secret"})
+    seed_credential("google", {"access_token": "ya29-secret", "refresh_token": "1//r"})
     credential_store().put_oauth_client("google", "g-client", "g-client-secret")
     async with _client() as http:
         response = await http.get("/auth")
@@ -161,16 +177,14 @@ async def test_the_page_never_contains_a_stored_secret(act_as):
 
 
 @pytest.mark.asyncio
-async def test_admin_sees_system_forms_and_oauth_clients(act_as):
+async def test_admin_sees_oauth_clients(act_as):
     act_as(ADMIN)
     credential_store().put_oauth_client("google", "g-client", "g-client-secret")
     async with _client() as http:
         response = await http.get("/auth")
 
-    system = _section(response.text, "System")
-    assert 'action="/auth/credentials/bedrock"' in system
-    assert 'action="/auth/credentials/openai"' in system
-    assert re.search(r'name="api_key" type="password"', system)
+    openai = _row(_section(response.text, "Credentials"), "credential-openai")
+    assert re.search(r'name="api_key" type="password"', openai)
     clients = _section(response.text, "OAuth clients")
     google = _row(clients, "client-google")
     assert "g-client" in google and ">set<" in google
@@ -183,7 +197,7 @@ async def test_admin_sees_system_forms_and_oauth_clients(act_as):
 
 
 @pytest.mark.asyncio
-async def test_admin_saves_a_system_credential_and_an_oauth_client(act_as):
+async def test_admin_saves_a_credential_and_an_oauth_client(act_as):
     act_as(ADMIN)
     async with _client() as http:
         system = await http.post(
@@ -197,8 +211,8 @@ async def test_admin_saves_a_system_credential_and_an_oauth_client(act_as):
 
     assert system.status_code == 303 and client.status_code == 303
     assert client.headers["location"] == "/auth?ok=client_saved&provider=google"
-    assert stored_credential("openai", None) == {"api_key": "sk-new"}
-    assert [r["scope"] for r in credential_rows()] == ["SYSTEM"]
+    assert stored_credential("openai") == {"api_key": "sk-new"}
+    assert [r["provider"] for r in credential_rows()] == ["openai"]
     stored = credential_store().oauth_client("google")
     assert (stored.client_id, stored.client_secret) == ("g-id", "g-secret")
 
@@ -229,14 +243,20 @@ async def test_the_client_form_without_a_secret_keeps_the_stored_one(act_as):
 @pytest.mark.parametrize(
     ("path", "data"),
     [
+        ("/auth/credentials/jira", {"email": "m", "token": "member-tok", "cloud_id": "c"}),
+        ("/auth/credentials/jira/delete", {}),
         ("/auth/credentials/openai", {"api_key": "sk-member"}),
         ("/auth/credentials/bedrock/delete", {}),
+        ("/auth/credentials/nope", {"x": "y"}),
         ("/auth/clients/google", {"client_id": "g-id", "client_secret": "s"}),
         ("/auth/clients/google/delete", {}),
     ],
 )
-async def test_member_writes_to_system_providers_or_clients_are_forbidden(act_as, path, data):
-    seed_credential("bedrock", {"aws_access_key_id": "a"}, None)
+async def test_member_writes_are_forbidden(act_as, path, data):
+    """Plan 104 D2: every credential or client write by a member is the 403 page."""
+    jira = {"email": "e", "token": "t", "cloud_id": "c"}
+    seed_credential("jira", jira)
+    seed_credential("bedrock", {"aws_access_key_id": "a"})
     credential_store().put_oauth_client("google", "kept", None)
     act_as(MEMBER)
     async with _client() as http:
@@ -244,34 +264,34 @@ async def test_member_writes_to_system_providers_or_clients_are_forbidden(act_as
 
     assert response.status_code == 403
     assert "Admin required" in response.text
-    assert stored_credential("openai", None) is None
-    assert stored_credential("bedrock", None) == {"aws_access_key_id": "a"}
+    assert stored_credential("jira") == jira
+    assert stored_credential("openai") is None
+    assert stored_credential("bedrock") == {"aws_access_key_id": "a"}
     assert credential_store().oauth_client("google").client_id == "kept"
 
 
 @pytest.mark.asyncio
-async def test_remove_deletes_only_the_callers_row_and_clients(act_as):
-    seed_credential("jira", {"email": "e", "token": "t", "cloud_id": "c"}, "alice")
-    seed_credential("jira", {"email": "e", "token": "t", "cloud_id": "c"}, "root")
+async def test_admin_removes_a_credential_and_a_client(act_as):
+    seed_credential("jira", {"email": "e", "token": "t", "cloud_id": "c"})
+    seed_credential("github", {"personal_token": "p", "work_token": "w"})
     credential_store().put_oauth_client("google", "g-id", "g-secret")
-    act_as(MEMBER)
+    act_as(ADMIN)
     async with _client() as http:
         page = await http.get("/auth")
         removed = await http.post("/auth/credentials/jira/delete", headers=ORIGIN)
-        act_as(ADMIN)
         client = await http.post("/auth/clients/google/delete", headers=ORIGIN)
 
     assert 'action="/auth/credentials/jira/delete"' in _row(page.text, "credential-jira")
     assert removed.headers["location"] == "/auth?ok=removed&provider=jira"
-    assert stored_credential("jira", "alice") is None
-    assert stored_credential("jira", "root") is not None
+    assert stored_credential("jira") is None
+    assert stored_credential("github") is not None
     assert client.headers["location"] == "/auth?ok=client_removed&provider=google"
     assert credential_store().oauth_client("google") is None
 
 
 @pytest.mark.asyncio
 async def test_unknown_provider_and_crafted_notices(act_as):
-    act_as(MEMBER)
+    act_as(ADMIN)
     async with _client() as http:
         unknown = await http.post("/auth/credentials/nope", data={"x": "y"}, headers=ORIGIN)
         crafted = await http.get("/auth?error=<b>evil</b>&provider=<script>")
@@ -289,7 +309,13 @@ async def test_without_a_key_the_page_says_so_and_writes_are_refused(act_as):
     crypto.set_key(None)
     async with _client() as http:
         page = await http.get("/auth")
-        saved = await http.post(
+        member = await http.post(
+            "/auth/credentials/jira",
+            data={"email": "e", "token": "t", "cloud_id": "c"},
+            headers=ORIGIN,
+        )
+        act_as(ADMIN)
+        admin = await http.post(
             "/auth/credentials/jira",
             data={"email": "e", "token": "t", "cloud_id": "c"},
             headers=ORIGIN,
@@ -298,7 +324,9 @@ async def test_without_a_key_the_page_says_so_and_writes_are_refused(act_as):
     assert page.status_code == 200
     assert "credentials key is not set up" in page.text
     assert 'action="/auth/credentials/jira"' not in page.text
-    assert saved.headers["location"] == "/auth?error=locked&provider=jira"
+    assert member.status_code == 403
+    # An admin is sent to set the key up first (plan 101 D12).
+    assert (admin.status_code, admin.headers["location"]) == (303, "/admin/key")
 
 
 @pytest.mark.asyncio
