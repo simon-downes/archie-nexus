@@ -1,6 +1,6 @@
 # 104 — Home credentials and shared session access
 
-Status: reviewing
+Status: done
 Branch: build-it/104-shared-home-credentials (base: main @ 77c3f66)
 Built on: build-it/101-credentials-store @ 8bcffb2 (main..HEAD includes plan 101's commits)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/104-shared-home-credentials
@@ -372,6 +372,14 @@ parameters, branches and tests.
   order. Stopped after two passes.
 
 ## Outcome
+
+Delivered home credentials (one row per provider, admin-only writes, every session syncing
+the home's credentials) and shared session access for every logged-in user, on top of plan
+101, with docs. Evidence: full suite 6495 passed (1 pre-existing hang deselected); ruff check
+clean; ruff format reports only the pre-existing `persona/skills/python/assets/output.py`;
+browser check of `/auth` as a member and as an admin on a throwaway home (Docker bridge lookup
+stubbed). Not verified: a real OAuth round trip (mock token endpoints only) and the import
+against a real `credentials.yaml`.
 
 PR: pending
 CI: pending
