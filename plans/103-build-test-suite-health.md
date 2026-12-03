@@ -226,7 +226,7 @@ speed up the TUI walks, and document targeted test runs.
 
 ## Milestones
 
-### [ ] M1 — No hangs: per-test timeout and a deterministic question-failure test
+### [x] M1 — No hangs: per-test timeout and a deterministic question-failure test
 
 - **Approach:**
   - Add `pytest-timeout` and `timeout = 60` (D3–D5).
@@ -245,6 +245,10 @@ speed up the TUI walks, and document targeted test runs.
   - `for i in $(seq 20); do scripts/dev test -q tests/test_kiro_harness.py -k question_call_failed || break; done`: 20 passes;
   - `scripts/dev test tests/test_kiro_harness.py` passes.
 - **Outcome:**
+  - Added `pytest-timeout>=2.4,<3` (locked at 2.4.0) and `timeout = 60`.
+  - The probe (`-o timeout=2`) gave an async 120 s sleep and a sync 120 s sleep "Failed: Timeout (>2.0s)" each, and both following tests passed: 2 failed, 2 passed in 4.1 s. The probe file was deleted.
+  - The fake gates `question_fail` on `FAKE_KIRO_GATE_DIR/question_fail.go`; the test opens it once `pending_question` is set.
+  - `test_question_call_failed_by_kiro_clears_it` passed 20/20 (about 1.8 s each). `tests/test_kiro_harness.py tests/test_kiro_mcp.py`: 73 passed.
 
 ### [ ] M2 — The suite ignores the session container's environment
 

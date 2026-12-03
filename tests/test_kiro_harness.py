@@ -51,6 +51,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.delenv("KIRO_API_KEY", raising=False)
     monkeypatch.setenv("FAKE_KIRO_RECORD", str(tmp_path / "record.jsonl"))
     monkeypatch.setenv("FAKE_KIRO_HOME", str(tmp_path / "kiro"))
+    (tmp_path / "gates").mkdir()
+    monkeypatch.setenv("FAKE_KIRO_GATE_DIR", str(tmp_path / "gates"))
     return home
 
 
@@ -694,6 +696,11 @@ async def _until(predicate, timeout: float = 5.0):
     raise AssertionError("condition not met in time")
 
 
+def _open_gate(tmp_path: Path, name: str) -> None:
+    """Let the fake run a step it holds until the test says so (``wait_gate``)."""
+    (tmp_path / "gates" / f"{name}.go").touch()
+
+
 def _recorded(tmp_path: Path, key: str):
     return next((r[key] for r in _record(tmp_path) if key in r), None)
 
@@ -808,7 +815,10 @@ async def test_a_second_question_does_not_cancel_the_first(harness, home):
 
 async def test_question_call_failed_by_kiro_clears_it(harness, home, tmp_path):
     """091 D10: a question tool call Kiro ends (a timeout) doesn't leave a stale question."""
-    await harness.handle_message("question_fail")
+    task = asyncio.create_task(harness.handle_message("question_fail"))
+    await _until(lambda: harness.pending_question)
+    _open_gate(tmp_path, "question_fail")
+    await asyncio.wait_for(task, 10)
     assert harness.pending_question is None
     late = _recorded(tmp_path, "question_after_fail")
     assert late == "Error: Kiro ended the question tool call before an answer"
