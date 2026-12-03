@@ -1,6 +1,6 @@
 # 104 — Home credentials and shared session access
 
-Status: building
+Status: reviewing
 Branch: build-it/104-shared-home-credentials (base: main @ 77c3f66)
 Built on: build-it/101-credentials-store @ 8bcffb2 (main..HEAD includes plan 101's commits)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/104-shared-home-credentials
@@ -311,7 +311,7 @@ parameters, branches and tests.
   525 passed (565 with the touched extras); `rg` no matches; full suite 6495 passed (1
   deselected; fewer parametrized access cases than 101's); ruff check clean.
 
-### [ ] M3 — Docs
+### [x] M3 — Docs
 
 - **Approach:** update the docs and docstrings named in the Docs requirement. `docs/login.md`:
   roles mean administration versus operation; `owner_id` is attribution; drop "every logged-in
@@ -322,7 +322,15 @@ parameters, branches and tests.
 - **Deliverable:** docs describe the home model.
 - **Verify:** the Docs `rg` finds only the expected lines; the Baseline test command passes with
   no new failures (6497 before, adjusted for added and removed tests).
-- **Outcome:**
+- **Outcome:** README, `docs/auth-credentials.md` ("Scope" replaced by "Home credentials";
+  storage, import, OAuth clients, page, CLI, API, agent access and security model),
+  `docs/login.md` ("Roles and session ownership" renamed "Roles and shared access", links
+  updated; insights limit removed), `docs/architecture.md`, `docs/kiro.md`, `docs/plugins.md`;
+  the D15 line in plan 101. `docs/config.md` needed no change. Evidence: the Docs `rg` leaves
+  only the expected lines plus `shared/src/archie_shared/config.py:89` ("not per-user data",
+  about content) and the two new lines stating `credential.scope` is rejected; every
+  `#roles-and-shared-access`, `#credentials-page`, `#credential-storage` and
+  `#home-credentials` link resolves.
 
 ## Deviations
 

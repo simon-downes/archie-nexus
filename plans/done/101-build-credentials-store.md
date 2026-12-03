@@ -3,6 +3,7 @@
 Status: done
 Branch: build-it/101-credentials-store (base: main @ 77c3f66)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/101-credentials-store
+Superseded in part by plan 104 (home credentials, shared session access): see plans/104-build-shared-home-credentials.md.
 
 ## Objective
 

@@ -2,7 +2,7 @@
 
 The orchestrator needs a logged-in user for every page and API route except a short public list. This document covers users, the setup and login flows, cookies and bearer tokens, the device flow the CLI and TUI use, the Host and Origin checks, and HTTPS deployment. Plugin credentials (`archie auth ...`, the `/auth` credentials page) and the credentials key are a separate subject: see [Authentication and credentials](auth-credentials.md).
 
-Code: `orchestrator/src/archie_orchestrator/` `access.py` (middleware, policy, `require_admin`, `owns_session`), `users.py` (users, passwords, TOTP), `login_state.py` (short-lived state), `login_web.py` (pages), `admin_web.py` (`/admin/key`), `device.py` (device and logout API); `cli/src/archie_cli/login.py` (client side).
+Code: `orchestrator/src/archie_orchestrator/` `access.py` (middleware, policy, `require_admin`), `users.py` (users, passwords, TOTP), `login_state.py` (short-lived state), `login_web.py` (pages), `admin_web.py` (`/admin/key`), `device.py` (device and logout API); `cli/src/archie_cli/login.py` (client side).
 
 ## Trust model
 
@@ -64,7 +64,7 @@ A database error while looking up the user is a 500: the request is refused, nev
 
 A row is created at setup, login or device approval. It is deleted at logout, when its token is presented after expiry, and by an hourly purge of expired rows in the orchestrator.
 
-`sessions.owner_id` is a nullable, store-only column (like `agent_token_hash`; it is not in `SessionDescriptor` or any API response). `POST /api/sessions` sets it to the calling user, and creating the first admin sets it on every session row that has none. It decides who may reach a session (see [Roles and session ownership](#roles-and-session-ownership)).
+`sessions.owner_id` is a nullable, store-only column (like `agent_token_hash`; it is not in `SessionDescriptor` or any API response). `POST /api/sessions` sets it to the calling user, and creating the first admin sets it on every session row that has none. It is attribution only: nothing reads it to decide who may reach a session (see [Roles and shared access](#roles-and-shared-access)).
 
 The schema allows `MEMBER` users and the `DISABLED` state, but only the first admin can be created through the product; anything else is a hand edit of `archie.db`.
 
@@ -97,18 +97,23 @@ An install set up before credentials were encrypted has no key. While none exist
 
 `archie serve --reset-key` recovers from a lost key; it clears every user's TOTP secret, so everyone enrols again at their next login (see [The credentials key](auth-credentials.md#the-credentials-key)).
 
-## Roles and session ownership
+## Roles and shared access
 
-A user is an `ADMIN` or a `MEMBER`. Admin-only routes answer members with 403 (`{"error": "admin required"}` on the API, a 403 page otherwise): `/admin/key`, every `/insights` page, writes of system credentials and the OAuth client routes (see [Authentication and credentials](auth-credentials.md)).
+A home serves one principal: a person, or a team backed by bot identities. Operators each log in individually and share that principal's authority. A session acts as the home, never as the operator who started it. The two roles divide the work:
 
-Sessions belong to the user who created them (`sessions.owner_id`):
+- `ADMIN` administers the home: the credentials key (`/admin/key`), credentials and OAuth clients.
+- `MEMBER` operates sessions.
 
-- Only the owner can reach a session: `GET`, `PATCH` and `DELETE /api/sessions/{id}`, `/events`, `/metrics`, the `/stream` WebSocket (closed with 4004 before accept) and `/sessions/{id}/live`. Anyone else, admins included, gets 404 `{"error": "session not found"}`, the same as for an unknown session.
-- `GET /api/sessions`, the feed and the `/` page list only the caller's sessions, admins included.
-- The session log viewer (`/sessions`, `/sessions/{id}`) shows admins every session and members their own. An admin reading another user's log gets no live follow and triggers no title.
-- A session no user owns is reachable by nobody on the owner-only routes; its log is visible to admins.
+Admin-only routes answer members with 403 (`{"error": "admin required"}` on the API, a 403 page otherwise): `/admin/key`, every credential write (static set and remove, OAuth login, refresh and removal) and the OAuth client routes. Members see credential status on `/auth` and `GET /api/auth/status` (see [Authentication and credentials](auth-credentials.md)).
 
-A session's agent gets only its owner's credentials plus the system ones.
+Every logged-in user, member or admin, has the same access to every session:
+
+- `GET /api/sessions`, the feed and the `/` page list every session. `GET`, `PATCH` and `DELETE /api/sessions/{id}`, `/events`, `/metrics`, the `/stream` WebSocket and `/sessions/{id}/live` work for any session, so a user can view, attach to, rename, stop and delete sessions another user started.
+- The session log viewer (`/sessions`, `/sessions/{id}`) shows every session, with live follow and titling for everyone, and `/insights` is open to every logged-in user.
+- A session that doesn't exist answers 404 `{"error": "session not found"}`, or a WebSocket close with 4004 before accept.
+- `sessions.owner_id` records who started a session and nothing reads it for access: a session with no owner is reached like any other.
+
+A session's agent gets the home's credentials, whoever owns the session.
 
 ## Login
 
@@ -282,7 +287,7 @@ A non-loopback `host[:port]` value can't carry a token, so it can no longer log 
 ## Known limits
 
 - No password reset, MFA reset UI, rate limiting or lockout, user listing, revocation UI or member management. Fix users by editing `archie.db` ([Resetting MFA](#resetting-mfa)).
-- `~/.nexus`, which holds `archie.db`, is still mounted read-write into agent containers. A container can't decrypt credentials or TOTP secrets, but it can write a `user_sessions` row and act as that user, or change `sessions.owner_id`, until the mount is removed.
+- `~/.nexus`, which holds `archie.db`, is still mounted read-write into agent containers. A container can't decrypt credentials or TOTP secrets, but it can write a `user_sessions` row and act as that user, until the mount is removed.
 - The agent's own port (8080, published on host loopback) has no user login, and neither does the orchestrator-to-agent direction.
 - Setup tokens, pending enrolments, device grants and the last accepted TOTP steps are in memory and don't survive a restart.
-- Only the first admin can be created through the product; members are a hand edit of `archie.db`. Insights aggregate every user's sessions, so they are admin-only.
+- Only the first admin can be created through the product; members are a hand edit of `archie.db`.

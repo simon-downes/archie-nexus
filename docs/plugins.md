@@ -72,11 +72,9 @@ errors, and every error names the plugin directory.
 
 `kind` is `static` or `oauth`. The provider id is the plugin id.
 
-`scope` is `user` (the default: one credential per user, used only by that user's sessions)
-or `system` (one credential for the deployment, used by every session; only admins can set
-it). Only `openai` sets `scope: system` (`bedrock`, defined in code, is the other system
-provider); any other value is a load error. See
-[Scope](auth-credentials.md#scope).
+A provider has no scope: every credential belongs to the home and is stored once per
+provider (see [Home credentials](auth-credentials.md#home-credentials)). A `credential.scope`
+key is an unknown key and a load error.
 
 Static fields:
 
