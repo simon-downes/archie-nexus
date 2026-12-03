@@ -11,8 +11,8 @@ The page has two sections (plan 104 D11):
 
 Every form POSTs to a route below and is answered with a 303 back to ``/auth`` carrying a
 fixed notice code (``?ok=<code>&provider=<p>`` or ``?error=<code>&provider=<p>``);
-submitted values are never echoed. Every write needs ``ADMIN`` (403 page). Cookie-authenticated POSTs are Origin-checked by the access
-middleware.
+submitted values are never echoed. Every write needs ``ADMIN`` (403 page).
+Cookie-authenticated POSTs are Origin-checked by the access middleware.
 
   GET  /auth                                   — the credentials page
   POST /auth/credentials/{provider}            — save a static credential; admins

@@ -574,8 +574,8 @@ def import_legacy(
     ``oauth_clients`` row gets the client_id (the config's ``plugins.<id>.auth.client_id``,
     else the stored one) and the stored ``client_secret``, and the provider's row keeps
     only :data:`TOKEN_FIELDS`; with no client_id at all no client row is written.
-    Existing rows for those providers are replaced. The caller deletes the file after its transaction commits
-    (:func:`remove_legacy_file`).
+    Existing rows for those providers are replaced. The caller deletes the file after its
+    transaction commits (:func:`remove_legacy_file`).
 
     Args:
         conn: A connection inside the caller's transaction.

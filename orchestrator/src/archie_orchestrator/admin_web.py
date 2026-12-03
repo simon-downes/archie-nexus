@@ -59,9 +59,9 @@ def create_key(
 
     Writes the key check value, encrypts every plaintext TOTP secret and, with
     ``import_legacy``, imports ``credentials.yaml`` into the home's rows (D11, D19; plan
-    104 D10; the caller deletes the file afterwards). Freed bytes are overwritten (``secure_delete``) and the
-    WAL is checkpointed and truncated afterwards (best effort: a busy reader can delay
-    it), so the old plaintext doesn't linger in the files.
+    104 D10; the caller deletes the file afterwards). Freed bytes are overwritten
+    (``secure_delete``) and the WAL is checkpointed and truncated afterwards (best effort:
+    a busy reader can delay it), so the old plaintext doesn't linger in the files.
 
     Args:
         db: The ``archie.db`` path.

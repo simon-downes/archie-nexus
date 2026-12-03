@@ -343,6 +343,20 @@ parameters, branches and tests.
 
 ## Review
 
+- Code review round 1: `general` and `risk` (risk run because the diff touches credential
+  storage, associated data, admin checks, OAuth and removed access checks). `general`: 3 ℹ️
+  (docstring lines over 100 columns in `admin_web.py`, `credential_store.py`,
+  `credentials_web.py`), fixed. `risk`: no findings; one ❓: the home's single notion
+  registration carries the redirect URI of the first login, so a later login from another
+  origin may be refused. Answer: intended under D17. With a `public_url` every login uses the
+  same origin; Google and Slack already need one redirect URI per deployment; and plan 101 had
+  the same behaviour for one user logging in from two origins. Documented in
+  `docs/auth-credentials.md` with the recovery (remove the `notion` credential, connect
+  again). No ❌, so no second round.
+- Merge risk: High: the PR carries plan 101's import, which deletes the only plaintext
+  `credentials.yaml`, and every credential read and write path changed again; an import or
+  mapping bug would lose credentials. Limited by the one-transaction import that keeps the file
+  on error, tests per mapping and route, and credentials being re-enterable on `/auth`.
 - Plan review pass 1: 2 ❌, 4 ⚠️, 6 ℹ️, all accepted and fixed. ❌ the scope `rg` matched
   insights filter scopes: narrowed to credential patterns. ❌ M1 Verify missed tests that fake or
   seed owner-scoped credentials: named in Approach and Verify. ⚠️ Sessions AC missed the `/` and

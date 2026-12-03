@@ -131,7 +131,7 @@ Effective OAuth values are resolved in this order:
 
 ### OAuth clients
 
-An OAuth provider without a `server_url` (Google, Slack) shares one app registration for the deployment, since every login uses the same redirect URI. An admin sets it once, on the credentials page or with `PUT /api/auth/clients/{provider}`; it holds `client_id` and an optional `client_secret`. The Google or Slack credential then holds only `access_token`, `refresh_token` and `expires_at`, and login and refresh send the admin-managed client. Notion registers dynamically, so its client and discovered endpoints stay in the home's `notion` row; a later login reuses them and registers again only when the row has no `client_id`.
+An OAuth provider without a `server_url` (Google, Slack) shares one app registration for the deployment, since every login uses the same redirect URI. An admin sets it once, on the credentials page or with `PUT /api/auth/clients/{provider}`; it holds `client_id` and an optional `client_secret`. The Google or Slack credential then holds only `access_token`, `refresh_token` and `expires_at`, and login and refresh send the admin-managed client. Notion registers dynamically, so its client and discovered endpoints stay in the home's `notion` row; a later login reuses them and registers again only when the row has no `client_id`. The registration names the redirect URI of the login that made it, which is on the `public_url` origin when one is set, else the browser's origin. Without a `public_url`, log in to Notion from the same origin each time; to register again, remove the `notion` credential and connect.
 
 ### Credentials page
 
