@@ -195,6 +195,13 @@ def test_device_login_waits_five_seconds_when_the_grant_has_no_interval(monkeypa
     assert sleeps == [5]
 
 
+@pytest.mark.parametrize(
+    ("value", "expected"), [("", 5.0), ("soon", 5.0), ([1], 5.0), (-3, 0.0), ("2", 2.0)]
+)
+def test_an_unreadable_or_negative_interval_is_safe(value, expected):
+    assert login._poll_interval(value) == expected
+
+
 def test_device_login_ignores_a_browser_that_fails(monkeypatch):
     def broken(url):
         raise RuntimeError("no display")

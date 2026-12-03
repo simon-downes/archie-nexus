@@ -222,6 +222,16 @@ def _post(url: str, path: str, body: dict) -> httpx.Response:
         ) from None
 
 
+def _poll_interval(value: object) -> float:
+    """The poll interval the server sent (RFC 8628 section 3.2): 5 s if missing or unreadable."""
+    if value is None:
+        return 5.0
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        return 5.0
+
+
 def device_login(
     url: str,
     label: str,
@@ -259,9 +269,7 @@ def device_login(
         raise click.ClickException(f"Could not start a login at {url}: {detail}")
     verification_uri = grant.get("verification_uri", f"{url}/device")
     complete = grant.get("verification_uri_complete") or verification_uri
-    # RFC 8628 section 3.2: the server sets the poll interval, 5 s if it sends none.
-    raw_interval = grant.get("interval")
-    interval = 5.0 if raw_interval is None else max(0.0, float(raw_interval))
+    interval = _poll_interval(grant.get("interval"))
 
     echo(f"To log in to {url}, open {verification_uri} and enter the code {grant.get('user_code')}")
     echo(f"  or open {complete}")

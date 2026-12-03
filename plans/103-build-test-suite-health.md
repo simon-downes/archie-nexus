@@ -1,6 +1,6 @@
 # 103 — Test suite health: no hangs, faster runs, env isolation, test-scope guidance
 
-Status: reviewing
+Status: done
 Branch: build-it/103-test-suite-health (base: main @ 77c3f66)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/103-test-suite-health
 
@@ -401,7 +401,34 @@ speed up the TUI walks, and document targeted test runs.
     - The stats test must wait for the holder to take the lock.
     - tu07's remaining fixed pause is now `_settled`.
 
+- Code review: 1 round, with `general` and `risk` (risk ran because `login.py` parses a server response and the conftest change touches secret env vars). No ❌ or ⚠️; all 6 ℹ️ fixed:
+  - `CONTRIBUTING.md` rows no longer name `shared/` paths, which contradicted the full-suite rule. A note says a `shared/` change needs the full suite and suggests a first check.
+  - `AGENTS.md` links to the rule instead of repeating its triggers (they had drifted: `scripts/dev` was missing).
+  - "Run nothing for docs" now names its one exception: moving `docs/plugins.md` (`tests/test_plugin_layout.py`).
+  - `tool_pid_command()` documents "one tool per turn".
+  - risk: `""` or another non-numeric interval raised `ValueError`, where the old `or 5` gave 5 s. `_poll_interval()` now falls back to 5 s, tested with `""`, `"soon"`, `[1]`, `-3` and `"2"`.
+  - risk: the pid path is now `shlex.quote`d.
+  - ❓ answered: in `test_replay_mounts_only_the_latest_window`, waiting on exactly the asserted state is intended (D10/M5). A regression shows as "not settled: window …", which includes the state.
+- Spec check:
+  - timeout: `pyproject.toml` and the M1 probe;
+  - deterministic question failure: M1, 20/20;
+  - env isolation: `tests/test_test_environment.py` and the M2 runs;
+  - run time: M8 and the final run;
+  - login interval: `test_cli_login.py`, 3 new tests;
+  - timing tests: M5;
+  - guidance: M7, all 27 commands green;
+  - persona skill check: M7 break test.
+  - Every change traces to one of these. The `stats._wait_notice` hook serves the timing requirement.
+- Merge risk: Low. The change is almost all test infrastructure and docs. The one product change, the CLI poll interval, matters only when the server sends 0 or garbage; the orchestrator always sends 5 and answers fast polls with `slow_down`. A test that needed a stripped variable would fail visibly, not silently.
+
 ## Outcome
+
+The suite no longer hangs and ignores the session container's environment. A serial run takes about 3.5 minutes (was about 6 minutes plus a hang). Agents have a per-area test map.
+
+- Final full run in this container, with `ARCHIE_BACKEND=kiro` exported and nothing deselected: 6,265 passed in 207 s. `scripts/dev ruff check .` passes. `ruff format --check` flags only the pre-existing `persona/skills/python/assets/output.py`.
+- Not verified:
+  - the run on a macOS host, including the `ps` fallback in `_pid_gone`;
+  - run time on machines other than this 4-CPU container.
 
 PR: pending
 CI: pending

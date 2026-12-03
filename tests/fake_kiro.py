@@ -41,6 +41,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -98,8 +99,11 @@ async def wait_gate(name: str) -> None:
 
 
 def tool_pid_command() -> str:
-    """A ``sleep 30`` shell command that first writes its pid to ``<gate dir>/tool.pid``."""
-    return f"echo $$ > {_gate_dir() / 'tool.pid'}; exec sleep 30"
+    """A ``sleep 30`` shell command that first writes its pid to ``<gate dir>/tool.pid``.
+
+    There is one pid file, so a turn may start only one such tool.
+    """
+    return f"echo $$ > {shlex.quote(str(_gate_dir() / 'tool.pid'))}; exec sleep 30"
 
 
 async def wait_tool_pid() -> None:
