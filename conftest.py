@@ -9,11 +9,32 @@ import tempfile
 import threading
 from pathlib import Path
 
-import pytest
-from archie_agent import host_config
-from archie_agent.exec.plugin_loader import install_package
-from archie_shared.agent_sync import TOKEN_ENV
-from archie_shared.config import AGENT_CONTAINER_ENV
+# Provider keys that product code falls back to when no stored credential exists.
+STRIPPED_ENV = ("KIRO_API_KEY", "OPENAI_API_KEY")
+
+
+def _strip_session_env() -> None:
+    """Remove the Archie session's variables before anything reads them (plan 103).
+
+    An Archie session container exports ``ARCHIE_*`` variables for the live agent. Leaks
+    of these broke the suite twice: ``ARCHIE_PLUGINS_DIR``/``ARCHIE_PERSONA_DIR`` (October
+    2026, now pinned below) and ``ARCHIE_BACKEND=kiro`` (December 2026). Every ``ARCHIE_*``
+    name goes, plus :data:`STRIPPED_ENV`; tests that need one set it with ``monkeypatch``.
+    This runs at import, before the ``archie_*`` imports, and edits ``os.environ`` so the
+    subprocesses tests start don't see them either.
+    """
+    for name in list(os.environ):
+        if name.startswith("ARCHIE_") or name in STRIPPED_ENV:
+            del os.environ[name]
+
+
+_strip_session_env()
+
+import pytest  # noqa: E402 — after _strip_session_env, so imports see a clean environment
+from archie_agent import host_config  # noqa: E402
+from archie_agent.exec.plugin_loader import install_package  # noqa: E402
+from archie_shared.agent_sync import TOKEN_ENV  # noqa: E402
+from archie_shared.config import AGENT_CONTAINER_ENV  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent
 REPO_PLUGINS_DIR = REPO_ROOT / "plugins"

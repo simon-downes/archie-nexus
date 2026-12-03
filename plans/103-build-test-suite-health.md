@@ -250,7 +250,7 @@ speed up the TUI walks, and document targeted test runs.
   - The fake gates `question_fail` on `FAKE_KIRO_GATE_DIR/question_fail.go`; the test opens it once `pending_question` is set.
   - `test_question_call_failed_by_kiro_clears_it` passed 20/20 (about 1.8 s each). `tests/test_kiro_harness.py tests/test_kiro_mcp.py`: 73 passed.
 
-### [ ] M2 — The suite ignores the session container's environment
+### [x] M2 — The suite ignores the session container's environment
 
 - **Approach:**
   - Write `tests/test_test_environment.py` first and see it fail in this container.
@@ -259,6 +259,10 @@ speed up the TUI walks, and document targeted test runs.
 - **Deliverable:** `scripts/dev test` in a session container no longer fails the 26 `ARCHIE_BACKEND` tests.
 - **Verify:** `scripts/dev test tests/test_test_environment.py tests/test_question_tool.py tests/test_ws_integration.py tests/test_local_api.py tests/test_host_config.py` passes with `ARCHIE_BACKEND=kiro` still exported. Before the fix, `test_test_environment.py` fails.
 - **Outcome:**
+  - `_strip_session_env()` runs at the top of the root `conftest.py`, before the `archie_*` imports. It removes every `ARCHIE_*` variable and `KIRO_API_KEY`/`OPENAI_API_KEY`; the plugin and persona pins are set after it, as before.
+  - `tests/test_test_environment.py` failed 2/2 before the change (left set: `ARCHIE_BACKEND`, `ARCHIE_SESSION_ID`, …) and passes after.
+  - With `ARCHIE_BACKEND=kiro` still exported: the targeted set (environment, question tool, ws integration, local API, host config, Kiro harness, skills, plugin enabled, runner, environment) gave 252 passed.
+  - Full `scripts/dev test` with no deselect: 6,257 passed in 347 s (baseline: 17 failed, 9 errors, and a hang).
 
 ### [ ] M3 — Cheap per-test fixtures
 
