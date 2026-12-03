@@ -1,6 +1,6 @@
 # 103 — Test suite health: no hangs, faster runs, env isolation, test-scope guidance
 
-Status: building
+Status: reviewing
 Branch: build-it/103-test-suite-health (base: main @ 77c3f66)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/103-test-suite-health
 
@@ -362,7 +362,7 @@ speed up the TUI walks, and document targeted test runs.
   - `test_repo_persona_skills_are_discovered` passes on the real tree. With `name:` removed from `persona/skills/council/SKILL.md` it failed ("needs frontmatter with name and description"); the file was then restored.
   - Verify: a script extracted the 16 table commands, expanded the plugin row for all 12 plugins (27 commands), and ran each. All exited 0. The slowest were the TUI row (103 s) and the Kiro row (43 s); the rest took under 10 s.
 
-### [ ] M8 — Full-run time target
+### [x] M8 — Full-run time target
 
 - **Approach:**
   - Run the suite twice in a row with nothing else running and time each run.
@@ -373,6 +373,9 @@ speed up the TUI walks, and document targeted test runs.
 - **Deliverable:** a serial run within the 210 s target, or a recorded shortfall with its causes.
 - **Verify:** `for i in 1 2; do s=$(date +%s); scripts/dev test -q -p no:cacheprovider | tail -1; echo "$(( $(date +%s) - s )) s"; done`: each reports 0 failed and at most 210 s.
 - **Outcome:**
+  - Two consecutive serial runs in the session container, with `ARCHIE_BACKEND=kiro` exported, nothing deselected and nothing else running: 6,260 passed in 208 s (shell: 210 s) and 6,260 passed in 206 s (shell: 208 s). 0 failed.
+  - The target was met with no extra fixes. The margin is small; see Risks.
+  - The top costs now are the TUI walk tests (10.8 s, 7.8 s, 4.0 s) and `test_tui_app.py::test_switching_never_draws_the_widgets_of_a_pane_being_removed` (6.0 s).
 
 ## Deviations
 
@@ -383,7 +386,7 @@ speed up the TUI walks, and document targeted test runs.
 - The `signal` timeout method could interact badly with Textual or asyncio internals. M1 checks this on an asyncio probe; the TUI is covered by the full runs.
 - `_quiet` could stop too early under load if Textual defers work past two idle pauses. M6 has a fallback.
 - PR #51 conflicts in `conftest.py`, `tests/conftest.py`, `tests/test_host_config.py` and `tests/test_kiro_harness.py`.
-- The 210 s target is measured on this 4-CPU container. A slower host will take longer; the guidance states the number with its context.
+- The 210 s target is measured on this 4-CPU container, and M8's first run was right at it (210 s by the shell clock). A loaded or slower machine will take longer. The guidance gives "about 3.5 minutes on a 4-CPU machine", with that context. Issue #62 (xdist) is the lever for more.
 
 ## Review
 
