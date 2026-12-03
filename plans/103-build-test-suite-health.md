@@ -337,7 +337,7 @@ speed up the TUI walks, and document targeted test runs.
   - `tests/test_tui_window.py` takes 44 s (was 54 s). It passed 10/10 sequential runs and 3/3 concurrent runs (38.6 s each).
   - The 30 s target was missed; see Deviations. The slowest test, `test_wheeling_down_from_the_top_reaches_the_latest_rows`, needs 338 pauses at about 30 ms each (10.1 s). Most steps now settle in the 2-pause minimum, so the remaining cost is the number of steps times Textual's per-pause cost.
 
-### [ ] M7 — Test-scope guidance and a persona skill check
+### [x] M7 — Test-scope guidance and a persona skill check
 
 - **Approach:**
   - Add `test_repo_persona_skills_are_discovered` (D12).
@@ -354,6 +354,13 @@ speed up the TUI walks, and document targeted test runs.
   - a script extracts every `scripts/dev test …` command from the table and runs each, expanding the plugin template once per plugin id; all exit 0;
   - the persona-skill AC: temporarily remove `name:` from one persona `SKILL.md`, see the test fail, revert.
 - **Outcome:**
+  - `CONTRIBUTING.md` changes:
+    - a run-time note under Checks;
+    - a new "Choosing tests" section: full-suite and no-test rules, a 16-row area → command table, the plugin note, and timing and narrowing advice;
+    - a new "Writing reliable tests" section (timeouts, no fixed sleeps, no machine-wide state, no session env, cheap fixtures).
+  - `AGENTS.md` "Working rules" points to the section.
+  - `test_repo_persona_skills_are_discovered` passes on the real tree. With `name:` removed from `persona/skills/council/SKILL.md` it failed ("needs frontmatter with name and description"); the file was then restored.
+  - Verify: a script extracted the 16 table commands, expanded the plugin row for all 12 plugins (27 commands), and ran each. All exited 0. The slowest were the TUI row (103 s) and the Kiro row (43 s); the rest took under 10 s.
 
 ### [ ] M8 — Full-run time target
 
