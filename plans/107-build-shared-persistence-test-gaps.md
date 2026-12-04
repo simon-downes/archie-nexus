@@ -1,6 +1,6 @@
 # 107 — Shared persistence test gaps
 
-Status: planning
+Status: building
 Branch: build-it/107-shared-persistence-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/107-shared-persistence-test-gaps
 
@@ -77,6 +77,15 @@ env, 60 s timeout (`CONTRIBUTING.md` "Writing reliable tests").
 
 Out of scope: other mutation IDs in the reports; `tests/test_compaction_harness.py:650` (owned by #57); conftest changes.
 
+## Design
+
+### Overview
+
+Tests only, unless a new test fails on current code (D5). Each mutation gets a test at the
+public boundary of its module that asserts the exact value the mutation would change; the
+mutation is then re-applied by hand, the test seen failing, and the file restored with
+`git checkout`.
+
 ## Milestones
 
 ### [ ] M1 — Session log, accounting and legacy-test cleanup
@@ -111,7 +120,7 @@ Out of scope: other mutation IDs in the reports; `tests/test_compaction_harness.
 
 ## Review
 
-- Plan review: self-review (no subagent tool available in this session).
+- Plan review: self-review (no subagent tool available in this session), one pass against `PLAN-REVIEW.md`. ℹ️ missing Design Overview (required for every plan): added. Codebase claims checked: every named file, test file and function exists; `session_logs` fixture (`tests/conftest.py:448`) supplies `llm(cost_usd=...)` for the acc4 test. No ❌.
 - Code review:
 - Merge risk:
 
