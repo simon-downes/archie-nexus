@@ -238,7 +238,7 @@ nothing to mutate.
 Not verified: a real Docker start that times out (the tests patch the Docker boundary).
 
 PR: https://github.com/simon-downes/archie-nexus/pull/71
-CI: pending
+CI: none
 
 ## Follow-ups
 
