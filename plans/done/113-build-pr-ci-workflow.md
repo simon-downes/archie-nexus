@@ -240,7 +240,7 @@ worktree and failed on a bad script and on an empty repo. Not verified locally: 
 GitHub's runner (see CI below).
 
 PR: https://github.com/simon-downes/archie-nexus/pull/73
-CI: pending
+CI: passed (run 47447746443: Ruff 18 s, ShellCheck 6 s, Tests 4 m 48 s; 6440 passed, 54 skipped, all cf-CLI skips in test_cloudflare_skill.py). Round 1 failed 3 environment-dependent tests; see Deviations.
 
 ## Follow-ups
 
