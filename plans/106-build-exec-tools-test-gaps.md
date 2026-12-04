@@ -1,6 +1,6 @@
 # 106 — Test gaps: exec runner, file and web tools, and plugin policy
 
-Status: building
+Status: reviewing
 Branch: build-it/106-exec-tools-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/106-exec-tools-test-gaps
 
