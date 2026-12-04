@@ -1,6 +1,6 @@
 # 109 — Test gaps: orchestrator access, gateway, login and workspaces
 
-Status: building
+Status: reviewing
 Branch: build-it/109-access-gateway-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/109-access-gateway-test-gaps
 
