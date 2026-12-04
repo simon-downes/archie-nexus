@@ -1,8 +1,9 @@
 """Tests for web_fetch and web_search exec tools."""
 
 import io
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from archie_agent.exec.tools import ContentTypeError, get_all_tools
 from archie_agent.exec.tools.images import MAX_LONG_EDGE, ImageError, ToolImage
@@ -22,20 +23,47 @@ def _png(size=(32, 16)) -> bytes:
     return buf.getvalue()
 
 
-def _client_returning(content_type: str, content: bytes) -> AsyncMock:
-    """Build a mocked httpx.AsyncClient whose GET returns ``content``."""
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.headers = {"content-type": content_type}
-    mock_response.content = content
-    mock_response.text = content.decode("utf-8", errors="replace")
-    mock_response.raise_for_status = MagicMock()
+class _MockHttp:
+    """A fake server for ``web_fetch``: records each request; ``handler`` builds the response."""
 
-    mock_client = AsyncMock()
-    mock_client.get = AsyncMock(return_value=mock_response)
-    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-    mock_client.__aexit__ = AsyncMock(return_value=False)
-    return mock_client
+    def __init__(self):
+        self.requests: list[httpx.Request] = []
+        self.handler = lambda request: httpx.Response(200)
+
+    def reply(self, content: bytes, content_type: str | None) -> None:
+        """Answer every request with 200, ``content`` and ``content_type`` (None: no header)."""
+        headers = {} if content_type is None else {"content-type": content_type}
+        self.handler = lambda request: httpx.Response(200, headers=headers, content=content)
+
+    def fail(self, error: Exception) -> None:
+        """Raise ``error`` from the transport, as a network failure would."""
+
+        def handler(request):
+            raise error
+
+        self.handler = handler
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return self.handler(request)
+
+
+@pytest.fixture
+def mock_http(monkeypatch):
+    """Route ``web_fetch``'s real ``httpx.AsyncClient`` through ``httpx.MockTransport``.
+
+    ``web_fetch`` builds its client inside the call, so the class is swapped for a subclass
+    that adds the transport; redirects, status checks, headers and timeouts stay real.
+    """
+    server = _MockHttp()
+    transport = httpx.MockTransport(server)
+
+    class Client(httpx.AsyncClient):
+        def __init__(self, **kwargs):
+            super().__init__(transport=transport, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+    return server
 
 
 # ---------------------------------------------------------------------------
@@ -219,133 +247,88 @@ class TestExtractSelective:
 
 
 class TestWebFetch:
-    """Tests for web_fetch (mocked HTTP)."""
+    """Tests for web_fetch: the real httpx client over httpx.MockTransport."""
 
     @pytest.mark.asyncio
-    async def test_successful_fetch_html(self):
+    async def test_successful_fetch_html(self, mock_http):
         """Fetches HTML and returns cleaned text."""
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.headers = {"content-type": "text/html; charset=utf-8"}
-        mock_response.text = "<html><body><p>Hello World</p></body></html>"
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            result = await web_fetch("https://example.com")
-        assert "Hello World" in result
+        mock_http.reply(b"<html><body><p>Hello World</p></body></html>", "text/html; charset=utf-8")
+        result = await web_fetch("https://example.com")
+        assert result == "URL: https://example.com\nType: text/html · 11 chars\n\nHello World"
 
     @pytest.mark.asyncio
-    async def test_successful_fetch_json(self):
+    async def test_successful_fetch_json(self, mock_http):
         """Fetches JSON and returns raw text (no HTML cleaning)."""
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.headers = {"content-type": "application/json"}
-        mock_response.text = '{"key": "value"}'
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            result = await web_fetch("https://api.example.com/data", mode="full")
-        assert '{"key": "value"}' in result
+        mock_http.reply(b'{"key": "value"}', "application/json")
+        result = await web_fetch("https://api.example.com/data", mode="full")
+        assert result == (
+            'URL: https://api.example.com/data\nType: application/json · 16 chars\n\n{"key": "value"}'
+        )
 
     @pytest.mark.asyncio
-    async def test_mode_truncated(self):
-        """Truncated mode returns first 8000 chars."""
-        long_text = "x" * 20000
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.headers = {"content-type": "text/plain"}
-        mock_response.text = long_text
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            result = await web_fetch("https://example.com", mode="truncated")
-        assert result.startswith("URL: https://example.com\n")
-        assert "Type: text/plain" in result
-        # Content portion is truncated to 8000 chars
-        assert "x" * 100 in result
+    async def test_sends_user_agent_and_30s_timeout(self, mock_http):
+        mock_http.reply(b"ok", "text/plain")
+        await web_fetch("https://example.com/page")
+        (request,) = mock_http.requests
+        assert request.method == "GET"
+        assert str(request.url) == "https://example.com/page"
+        assert request.headers["user-agent"] == "Mozilla/5.0 (compatible; Archie/1.0)"
+        assert request.extensions["timeout"] == {
+            "connect": 30.0,
+            "read": 30.0,
+            "write": 30.0,
+            "pool": 30.0,
+        }
 
     @pytest.mark.asyncio
-    async def test_mode_full(self):
+    async def test_mode_truncated(self, mock_http):
+        """Truncated mode returns exactly the first 8000 chars, and the header says 8000."""
+        mock_http.reply(b"x" * 20000, "text/plain")
+        result = await web_fetch("https://example.com", mode="truncated")
+        assert result == "URL: https://example.com\nType: text/plain · 8000 chars\n\n" + "x" * 8000
+
+    @pytest.mark.asyncio
+    async def test_mode_full(self, mock_http):
         """Full mode returns all content."""
-        long_text = "x" * 20000
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.headers = {"content-type": "text/plain"}
-        mock_response.text = long_text
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            result = await web_fetch("https://example.com", mode="full")
-        assert result.startswith("URL: https://example.com\n")
-        assert "Type: text/plain" in result
-        # Full content present (20000 x chars + header)
-        assert len(result) > 20000
+        mock_http.reply(b"x" * 20000, "text/plain")
+        result = await web_fetch("https://example.com", mode="full")
+        assert (
+            result == "URL: https://example.com\nType: text/plain · 20000 chars\n\n" + "x" * 20000
+        )
 
     @pytest.mark.asyncio
-    async def test_mode_selective_with_terms(self):
-        """Selective mode with terms extracts around matches."""
+    async def test_mode_selective_with_terms(self, mock_http):
+        """Selective mode with terms extracts 10 lines either side of the match."""
         lines = [f"line {i}" for i in range(50)]
         lines[25] = "important keyword here"
-        text = "\n".join(lines)
-
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.headers = {"content-type": "text/plain"}
-        mock_response.text = text
-        mock_response.raise_for_status = MagicMock()
-
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            result = await web_fetch("https://example.com", search_terms="keyword")
-        assert "important keyword here" in result
-        # Should not include all 50 lines
-        assert "line 0" not in result
+        mock_http.reply("\n".join(lines).encode(), "text/plain")
+        result = await web_fetch("https://example.com", search_terms="keyword")
+        body = (
+            "\n".join(f"line {i}" for i in range(15, 25))
+            + "\nimportant keyword here\n"
+            + "\n".join(f"line {i}" for i in range(26, 36))
+        )
+        assert len(body) == 182
+        assert result == "URL: https://example.com\nType: text/plain · 182 chars\n\n" + body
 
     @pytest.mark.asyncio
-    async def test_mode_selective_no_terms_falls_back(self):
-        """Selective mode without terms returns truncated."""
-        long_text = "y" * 20000
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.headers = {"content-type": "text/plain"}
-        mock_response.text = long_text
-        mock_response.raise_for_status = MagicMock()
+    async def test_mode_selective_no_terms_falls_back(self, mock_http):
+        """Selective mode without terms returns exactly the first 8000 chars."""
+        mock_http.reply(b"y" * 20000, "text/plain")
+        result = await web_fetch("https://example.com")
+        assert result == "URL: https://example.com\nType: text/plain · 8000 chars\n\n" + "y" * 8000
 
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
+    @pytest.mark.asyncio
+    async def test_follows_redirects(self, mock_http):
+        def handler(request):
+            if request.url.path == "/old":
+                return httpx.Response(302, headers={"location": "https://example.com/new"})
+            return httpx.Response(200, headers={"content-type": "text/plain"}, content=b"moved")
 
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            result = await web_fetch("https://example.com")
-        assert result.startswith("URL: https://example.com\n")
-        assert "Type: text/plain" in result
-        # Content is truncated (8000 y's + header)
-        assert "y" * 100 in result
+        mock_http.handler = handler
+        result = await web_fetch("https://example.com/old")
+        assert result == "URL: https://example.com/old\nType: text/plain · 5 chars\n\nmoved"
+        assert [r.url.path for r in mock_http.requests] == ["/old", "/new"]
 
     @pytest.mark.asyncio
     async def test_empty_url_raises(self):
@@ -358,54 +341,54 @@ class TestWebFetch:
             await web_fetch("ftp://example.com/file")
 
     @pytest.mark.asyncio
-    async def test_binary_content_type_raises(self):
+    async def test_binary_content_type_raises(self, mock_http):
         """Binary content that is not a supported image raises ContentTypeError."""
-        mock_client = _client_returning("application/pdf", b"%PDF-1.7\n\x00\x01binary")
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            with pytest.raises(ContentTypeError, match="Non-text"):
-                await web_fetch("https://example.com/doc.pdf")
+        mock_http.reply(b"%PDF-1.7\n\x00\x01binary", "application/pdf")
+        with pytest.raises(ContentTypeError, match="Non-text"):
+            await web_fetch("https://example.com/doc.pdf")
 
     @pytest.mark.asyncio
-    async def test_image_content_type_with_non_image_body_raises(self):
-        mock_client = _client_returning("image/png", b"not really a png")
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            with pytest.raises(ContentTypeError, match="Non-text"):
-                await web_fetch("https://example.com/image.png")
+    async def test_image_content_type_with_non_image_body_raises(self, mock_http):
+        mock_http.reply(b"not really a png", "image/png")
+        with pytest.raises(ContentTypeError, match="Non-text"):
+            await web_fetch("https://example.com/image.png")
 
     @pytest.mark.asyncio
-    async def test_svg_returned_as_text(self):
+    async def test_svg_returned_as_text(self, mock_http):
         svg = b'<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>'
-        with patch("httpx.AsyncClient", return_value=_client_returning("image/svg+xml", svg)):
-            result = await web_fetch("https://example.com/logo.svg", mode="full")
-        assert isinstance(result, str)
-        assert "Type: image/svg+xml" in result
-        assert '<circle r="4"/>' in result  # XML is kept, not stripped like HTML
+        mock_http.reply(svg, "image/svg+xml")
+        result = await web_fetch("https://example.com/logo.svg", mode="full")
+        # XML is kept, not stripped like HTML
+        assert result == (
+            "URL: https://example.com/logo.svg\nType: image/svg+xml · 61 chars\n\n" + svg.decode()
+        )
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("ct", ["application/octet-stream", ""])
-    async def test_generic_type_text_body_returned_as_text(self, ct):
-        body = b"[tool.ruff]\nline-length = 100\n"
-        with patch("httpx.AsyncClient", return_value=_client_returning(ct, body)):
-            result = await web_fetch("https://example.com/pyproject.toml", mode="full")
-        assert isinstance(result, str)
-        assert "line-length = 100" in result
+    @pytest.mark.parametrize("ct", ["application/octet-stream", None])
+    async def test_generic_type_text_body_returned_as_text(self, mock_http, ct):
+        mock_http.reply(b"[tool.ruff]\nline-length = 100\n", ct)
+        result = await web_fetch("https://example.com/pyproject.toml", mode="full")
+        shown = "application/octet-stream" if ct else "unknown"
+        assert result == (
+            f"URL: https://example.com/pyproject.toml\nType: {shown} · 30 chars\n\n"
+            "[tool.ruff]\nline-length = 100\n"
+        )
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("ct", ["application/octet-stream", ""])
-    async def test_generic_type_binary_body_raises(self, ct):
-        body = b"PK\x03\x04\x00\x00binary zip"
-        with patch("httpx.AsyncClient", return_value=_client_returning(ct, body)):
-            with pytest.raises(ContentTypeError, match="Non-text"):
-                await web_fetch("https://example.com/archive.zip")
+    @pytest.mark.parametrize("ct", ["application/octet-stream", None])
+    async def test_generic_type_binary_body_raises(self, mock_http, ct):
+        mock_http.reply(b"PK\x03\x04\x00\x00binary zip", ct)
+        with pytest.raises(ContentTypeError, match="Non-text"):
+            await web_fetch("https://example.com/archive.zip")
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("ct", ["image/png", "application/octet-stream", ""])
-    async def test_image_returns_tool_image(self, ct):
+    @pytest.mark.parametrize("ct", ["image/png", "application/octet-stream", None])
+    async def test_image_returns_tool_image(self, mock_http, ct):
         """Image bytes come back as a ToolImage, whatever binary type the server sends."""
         data = _png()
         url = "https://example.com/a.png"
-        with patch("httpx.AsyncClient", return_value=_client_returning(ct, data)):
-            result = await web_fetch(url, mode="full", search_terms="ignored")
+        mock_http.reply(data, ct)
+        result = await web_fetch(url, mode="full", search_terms="ignored")
         assert isinstance(result, ToolImage)
         assert result.image.data == data
         assert result.image.format == "png"
@@ -413,84 +396,58 @@ class TestWebFetch:
         assert result.caption.startswith(f"Image: {url} (PNG, 32x16")
 
     @pytest.mark.asyncio
-    async def test_large_image_is_downscaled(self):
-        data = _png(size=(4000, 2000))
-        with patch("httpx.AsyncClient", return_value=_client_returning("image/png", data)):
-            result = await web_fetch("https://example.com/big.png")
+    async def test_large_image_is_downscaled(self, mock_http):
+        mock_http.reply(_png(size=(4000, 2000)), "image/png")
+        result = await web_fetch("https://example.com/big.png")
         assert isinstance(result, ToolImage)
         assert max(result.image.width, result.image.height) <= MAX_LONG_EDGE
         assert "resized from 4000x2000" in result.caption
 
     @pytest.mark.asyncio
-    async def test_corrupt_image_raises(self):
-        body = b"\x89PNG\r\n\x1a\n" + b"\x00garbage" * 10
-        with patch("httpx.AsyncClient", return_value=_client_returning("image/png", body)):
-            with pytest.raises(ImageError):
-                await web_fetch("https://example.com/bad.png")
+    async def test_corrupt_image_raises(self, mock_http):
+        mock_http.reply(b"\x89PNG\r\n\x1a\n" + b"\x00garbage" * 10, "image/png")
+        with pytest.raises(ImageError):
+            await web_fetch("https://example.com/bad.png")
 
     @pytest.mark.asyncio
-    async def test_image_inside_exec_returns_caption_text(self):
+    async def test_image_inside_exec_returns_caption_text(self, mock_http):
         from archie_agent.exec.runner import _wrap_for_audit
 
         calls = []
-        client = _client_returning("image/png", _png())
-        with patch("httpx.AsyncClient", return_value=client):
-            result = await _wrap_for_audit(web_fetch, "web_fetch", calls)(
-                "https://example.com/a.png"
-            )
+        mock_http.reply(_png(), "image/png")
+        result = await _wrap_for_audit(web_fetch, "web_fetch", calls)("https://example.com/a.png")
         assert isinstance(result, str)
         assert "Image: https://example.com/a.png" in result
         assert "native `web_fetch`" in result
 
     @pytest.mark.asyncio
-    async def test_timeout_raises(self):
+    async def test_timeout_raises(self, mock_http):
         """Timeout raises TimeoutError."""
-        import httpx
-
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(side_effect=httpx.TimeoutException("timed out"))
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            with pytest.raises(TimeoutError, match="timed out"):
-                await web_fetch("https://example.com")
+        mock_http.fail(httpx.ReadTimeout("timed out"))
+        with pytest.raises(TimeoutError, match="^Request timed out after 30s: timed out$"):
+            await web_fetch("https://example.com")
 
     @pytest.mark.asyncio
-    async def test_connect_error_raises(self):
+    async def test_connect_error_raises(self, mock_http):
         """Connection errors raise ConnectionError."""
-        import httpx
-
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(side_effect=httpx.ConnectError("DNS failed"))
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            with pytest.raises(ConnectionError, match="Connection failed"):
-                await web_fetch("https://unreachable.example.com")
+        mock_http.fail(httpx.ConnectError("DNS failed"))
+        with pytest.raises(ConnectionError, match="^Connection failed: DNS failed$"):
+            await web_fetch("https://unreachable.example.com")
 
     @pytest.mark.asyncio
-    async def test_http_status_error_raises(self):
+    async def test_http_status_error_raises(self, mock_http):
         """Non-2xx status raises ConnectionError."""
-        import httpx
+        mock_http.handler = lambda request: httpx.Response(404, content=b"gone")
+        with pytest.raises(ConnectionError, match="^HTTP 404: Client error '404 Not Found'"):
+            await web_fetch("https://example.com/missing")
 
-        mock_response = MagicMock()
-        mock_response.status_code = 404
-        mock_response.raise_for_status = MagicMock(
-            side_effect=httpx.HTTPStatusError(
-                "Not Found", request=MagicMock(), response=mock_response
-            )
-        )
-
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
-            with pytest.raises(ConnectionError, match="404"):
-                await web_fetch("https://example.com/missing")
+    @pytest.mark.asyncio
+    async def test_other_http_error_raises_connection_error(self, mock_http):
+        """Any other httpx error (here a dropped read) maps to ConnectionError."""
+        mock_http.fail(httpx.ReadError("connection reset"))
+        with pytest.raises(ConnectionError, match="^HTTP error: connection reset$") as info:
+            await web_fetch("https://example.com")
+        assert isinstance(info.value.__cause__, httpx.ReadError)
 
 
 # ---------------------------------------------------------------------------

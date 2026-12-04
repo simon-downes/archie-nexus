@@ -3,7 +3,9 @@
 Tests use sys.executable as the Python interpreter and tmp_path as run_root.
 """
 
+import asyncio
 import inspect
+import signal
 import sys
 
 import pytest
@@ -108,6 +110,45 @@ async def test_run_exec_on_start_callback(run_root):
     assert captured[0].returncode == 0
 
 
+async def test_run_exec_removes_the_run_directory(run_root):
+    envelope = await run_exec(
+        "async def main():\n    return 1\n", run_root=run_root, python=sys.executable
+    )
+    assert envelope.ok is True
+    assert list(run_root.iterdir()) == []
+
+
+async def test_cancelled_run_exec_kills_the_runner(run_root):
+    """Cancelling exec (an interrupt) SIGKILLs the runner instead of leaving it running."""
+    started = asyncio.Event()
+    procs = []
+
+    def on_start(proc):
+        procs.append(proc)
+        started.set()
+
+    task = asyncio.create_task(
+        run_exec(
+            "async def main():\n    await asyncio.sleep(60)\n",
+            run_root=run_root,
+            python=sys.executable,
+            on_start=on_start,
+        )
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 10)
+        assert procs[0].returncode == -signal.SIGKILL
+    finally:
+        # Don't leak the runner if the kill under test is missing.
+        for proc in procs:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+
+
 # --- format_result ---
 
 
@@ -132,6 +173,16 @@ def test_format_result_error():
     assert "ValueError" in result
     assert "bad" in result
     assert "tb here" in result
+
+
+def test_format_result_includes_stderr():
+    env = Envelope(ok=True, return_value="done", stdout="out\n", stderr="warn\n")
+    assert format_result(env) == "done\n\nstdout:\nout\n\n\nstderr:\nwarn\n"
+
+
+def test_format_result_error_includes_stderr():
+    env = Envelope(ok=False, error=ErrorInfo(type="ValueError", message="bad"), stderr="why")
+    assert format_result(env) == "error: ValueError: bad\n\nstderr:\nwhy"
 
 
 def test_format_result_truncation():

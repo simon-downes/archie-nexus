@@ -8,6 +8,8 @@ from archie_plugins.notion.reads import get_database, get_page, resource_id
 
 ROOT = "11111111-1111-1111-1111-111111111111"
 CHILD = "22222222-2222-2222-2222-222222222222"
+DB = "33333333-3333-3333-3333-333333333333"
+ITEM = "44444444-4444-4444-4444-444444444444"
 
 
 def test_resource_id_accepts_supported_urls():
@@ -49,6 +51,20 @@ async def test_get_page_denies_unrelated_resource():
         patch("archie_plugins.notion.reads.notion_call", new=AsyncMock(return_value=raw)),
     ):
         with pytest.raises(NotionPolicyError):
+            await get_page(CHILD)
+
+
+async def test_database_root_authorises_its_items_but_not_pages_below_them(policy):
+    """A ``databases`` root covers items, not pages nested under them (README scope rules)."""
+    policy({"notion": {"read": {"scope": {"databases": [DB]}}}})
+    item = {"id": ITEM, "type": "database_item", "title": "Row", "ancestors": [DB]}
+    page = {"id": CHILD, "type": "page", "title": "Sub-page", "ancestors": [ITEM, DB]}
+    with patch("archie_plugins.notion.reads.notion_call", new=AsyncMock(return_value=item)):
+        assert await get_page(ITEM) == {"id": ITEM, "type": "database_item", "title": "Row"}
+    with patch("archie_plugins.notion.reads.notion_call", new=AsyncMock(return_value=page)):
+        with pytest.raises(
+            NotionPolicyError, match="^Notion resource is outside the configured read scope$"
+        ):
             await get_page(CHILD)
 
 

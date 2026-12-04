@@ -206,6 +206,44 @@ def test_build_context_reads_snapshot_and_no_write_block(tmp_path):
     assert ctx.cache.max_bytes == 256 * 1024
 
 
+def test_build_context_block_without_enabled_keeps_the_manifest_default(tmp_path):
+    """A snapshot block that omits ``enabled`` stays at the manifest default (fails closed)."""
+    loaded = _manifest(
+        tmp_path,
+        "demo",
+        "entry: archie_plugins.demo\npolicy:\n  read: {enabled: true}\n  write: {enabled: false}\n",
+    )
+    snapshot = {"demo": {"read": {"scope": ["a"]}, "write": {"scope": ["b"]}}}
+    ctx = build_context(
+        "demo",
+        manifest=loaded,
+        policy_snapshot=snapshot,
+        settings={},
+        home=tmp_path,
+        workspace=None,
+    )
+    assert ctx.policy == PluginPolicy(
+        read=PolicyBlock(True, ["a"]), write=PolicyBlock(False, ["b"])
+    )
+
+
+def test_build_context_scope_is_a_copy_of_the_snapshot(tmp_path):
+    loaded = _manifest(
+        tmp_path, "demo", "entry: archie_plugins.demo\npolicy:\n  read: {enabled: true}\n"
+    )
+    snapshot = {"demo": {"read": {"enabled": True, "scope": {"pages": ["p1"]}}}}
+    ctx = build_context(
+        "demo",
+        manifest=loaded,
+        policy_snapshot=snapshot,
+        settings={},
+        home=tmp_path,
+        workspace=None,
+    )
+    snapshot["demo"]["read"]["scope"]["pages"].append("p2")
+    assert ctx.policy.read.scope == {"pages": ["p1"]}
+
+
 def test_build_context_default_home(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     loaded = _manifest(tmp_path / "p", "demo", "entry: archie_plugins.demo\n")
