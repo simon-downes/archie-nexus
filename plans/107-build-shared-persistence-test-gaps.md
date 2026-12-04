@@ -88,13 +88,13 @@ mutation is then re-applied by hand, the test seen failing, and the file restore
 
 ## Milestones
 
-### [ ] M1 — Session log, accounting and legacy-test cleanup
+### [x] M1 — Session log, accounting and legacy-test cleanup
 
 - **Approach:** in `tests/test_session_log.py`: add `test_failed_append_is_not_indexed_and_retry_succeeds` (monkeypatch `archie_shared.session.log._append_serialized_event` to raise once, assert `read() == []`, then the retry returns `True`, `read() == [event]` and the file has one line); `test_scan_skips_lines_with_empty_id` (a valid encoded event with `id=""`, read is `[]`, warning logged); `test_session_accounting_rounds_cost_to_six_places` (two `LLMRequest`s with `cost_usd` 0.1 and 0.2 → `0.3`; one with 0.1234567 → `0.123457`). Collapse the six legacy tests to one round-trip. Delete the tautology in `tests/test_017_features.py`.
 - **Test seam:** `SessionLog.append/read`, `session_accounting(path)`.
 - **Deliverable:** log3, log4, acc4 killed.
 - **Verify:** `scripts/dev test tests/test_session_log.py tests/test_017_features.py tests/test_session_index.py tests/test_orchestrator_metrics.py` passes; each mutation re-applied fails its test.
-- **Outcome:**
+- **Outcome:** done. New tests pass on current code, so no bug: `append` already writes before indexing. Verify run: 57 passed. Mutations re-applied by hand and restored with `git checkout`: log4 (index before write) fails `test_failed_append_is_not_indexed_and_a_retry_succeeds`; log3 (empty-id check removed) fails `test_scan_skips_lines_with_an_empty_id`; acc4 (`round` dropped) fails `test_session_accounting_rounds_cost_to_six_places`. Six legacy round-trips collapsed to `test_legacy_message_entry_round_trips`; tautology removed from `test_017_features.py`.
 
 ### [ ] M2 — Cost and cache limits
 
