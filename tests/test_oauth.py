@@ -5,7 +5,6 @@ from hashlib import sha256
 from urllib.parse import parse_qs, urlparse
 
 from archie_shared.credentials.oauth import build_auth_url, generate_pkce
-from archie_shared.credentials.refresh import extract_nested
 
 # --- Tests: generate_pkce ---
 
@@ -86,34 +85,3 @@ def test_build_auth_url_with_extra_params():
     params = parse_qs(urlparse(url).query)
     assert params["access_type"] == ["offline"]
     assert params["prompt"] == ["consent"]
-
-
-# --- Tests: _extract ---
-
-
-def test_extract_simple():
-    """Extract top-level key."""
-    assert extract_nested({"access_token": "abc"}, "access_token") == "abc"
-
-
-def test_extract_nested():
-    """Extract nested key via dot path."""
-    data = {"authed_user": {"access_token": "nested-token"}}
-    assert extract_nested(data, "authed_user.access_token") == "nested-token"
-
-
-def test_extract_missing():
-    """Missing key returns None."""
-    assert extract_nested({"other": "val"}, "access_token") is None
-
-
-def test_extract_deeply_nested():
-    """Deep nesting works."""
-    data = {"a": {"b": {"c": "deep"}}}
-    assert extract_nested(data, "a.b.c") == "deep"
-
-
-def test_extract_non_dict_intermediate():
-    """Non-dict intermediate → None."""
-    data = {"a": "string"}
-    assert extract_nested(data, "a.b") is None

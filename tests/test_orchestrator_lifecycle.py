@@ -194,7 +194,7 @@ def test_start_session_wait_for_ready_called(config, workspace, tmp_path):
 
 
 def test_start_session_container_crash_propagates(config, workspace, tmp_path):
-    """RuntimeError from wait_for_ready propagates out of start_session."""
+    """Any error from wait_for_ready stops the container and propagates."""
     ws_name, _ = workspace
 
     with (
@@ -203,11 +203,13 @@ def test_start_session_container_crash_propagates(config, workspace, tmp_path):
         patch(
             "archie_orchestrator.lifecycle.wait_for_ready",
             side_effect=RuntimeError("Container exited"),
-        ),
+        ) as mock_wait,
+        patch("archie_orchestrator.lifecycle.stop_container") as mock_stop,
         patch("archie_orchestrator.lifecycle.home_dir", return_value=tmp_path / ".nexus"),
     ):
         with pytest.raises(RuntimeError, match="Container exited"):
             start_session(ws_name, config)
+    mock_stop.assert_called_once_with(mock_wait.call_args[0][0])
 
 
 def test_start_session_forwards_brain_env_without_mount(config, workspace, tmp_path, monkeypatch):
@@ -335,9 +337,11 @@ def test_start_session_invalid_backend(config, workspace):
 
 
 def _fail_ready(config, ws_name, tmp_path, *, backend, write_reason: bool):
-    from archie_orchestrator.docker import DockerError
+    """Start with a readiness failure; return the error, the stop mock and the container."""
+    names: list[str] = []
 
     def fail(name, cmd, timeout):
+        names.append(name)
         session_id = name.removeprefix("archie-")
         if write_reason:
             path = tmp_path / ".nexus" / "logs" / "kiro" / f"{session_id}.startup-error"
@@ -354,32 +358,55 @@ def _fail_ready(config, ws_name, tmp_path, *, backend, write_reason: bool):
         pytest.raises(Exception) as exc,
     ):
         start_session(ws_name, config, backend=backend)
-    return exc.value, mock_stop
+    (name,) = names
+    return exc.value, mock_stop, name
 
 
 def test_start_session_kiro_failure_includes_startup_error(config, workspace, tmp_path):
-    error, mock_stop = _fail_ready(
+    error, mock_stop, name = _fail_ready(
         config, workspace[0], tmp_path, backend="kiro", write_reason=True
     )
     assert "Kiro startup failed: Kiro contentCollection is 'enabled'" in str(error)
-    mock_stop.assert_called_once()
+    mock_stop.assert_called_once_with(name)
 
 
 def test_start_session_kiro_failure_without_file_reraises(config, workspace, tmp_path):
-    error, mock_stop = _fail_ready(
+    error, mock_stop, name = _fail_ready(
         config, workspace[0], tmp_path, backend="kiro", write_reason=False
     )
     assert "Kiro startup failed" not in str(error)
     assert "exited" in str(error)
-    mock_stop.assert_called_once()
+    mock_stop.assert_called_once_with(name)
 
 
-def test_start_session_native_docker_error_unchanged(config, workspace, tmp_path):
-    error, mock_stop = _fail_ready(
+def test_start_session_native_readiness_failure_stops_the_container(config, workspace, tmp_path):
+    """A native container that fails readiness is stopped and the DockerError re-raised."""
+    error, mock_stop, name = _fail_ready(
         config, workspace[0], tmp_path, backend="native", write_reason=True
     )
-    assert "Kiro startup failed" not in str(error)
-    mock_stop.assert_not_called()
+    assert isinstance(error, DockerError)
+    assert error.stderr == "exited"  # unchanged: no Kiro startup reason for native
+    assert name.startswith("archie-myproject-")
+    mock_stop.assert_called_once_with(name)
+
+
+def test_a_failed_cleanup_stop_is_logged_and_the_start_error_raised(
+    config, workspace, tmp_path, caplog
+):
+    ws_name, _ = workspace
+    ready_error = DockerError(command=["docker", "inspect"], stderr="timed out", returncode=1)
+    stop_error = DockerError(command=["docker", "stop"], stderr="daemon down", returncode=1)
+    with (
+        patch("archie_orchestrator.lifecycle.check_image", return_value=True),
+        patch("archie_orchestrator.lifecycle.run_container"),
+        patch("archie_orchestrator.lifecycle.wait_for_ready", side_effect=ready_error),
+        patch("archie_orchestrator.lifecycle.stop_container", side_effect=stop_error),
+        patch("archie_orchestrator.lifecycle.home_dir", return_value=tmp_path / ".nexus"),
+        pytest.raises(DockerError) as raised,
+    ):
+        start_session(ws_name, config)
+    assert raised.value is ready_error
+    assert "Cleanup after failed start failed" in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -687,9 +714,11 @@ def _fail_start(prepared, *, running):
         patch("archie_orchestrator.lifecycle.run_container"),
         patch("archie_orchestrator.lifecycle.wait_for_ready", side_effect=error),
         patch("archie_orchestrator.lifecycle.container_running", **alive),
+        patch("archie_orchestrator.lifecycle.stop_container") as mock_stop,
         pytest.raises(DockerError) as raised,
     ):
         run_start(prepared)
+    mock_stop.assert_called_once_with(prepared.container_name)
     return raised.value
 
 

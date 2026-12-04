@@ -81,3 +81,26 @@ async def test_refresh_sweep_isolates_provider_failures(monkeypatch):
 
     assert result == ["slack"]
     assert refreshed == ["slack"]
+
+
+@pytest.mark.asyncio
+async def test_refresh_sweep_refreshes_a_credential_with_an_invalid_expiry(monkeypatch):
+    credentials = {
+        "google": OAuthCredential(
+            access_token="old", refresh_token="refresh", expires_at="not-a-date"
+        )
+    }
+    refreshed = []
+    monkeypatch.setattr(
+        "archie_orchestrator.credential_refresh.get_credential",
+        lambda name, credential_type: credentials.get(name),
+    )
+
+    class Service:
+        async def refresh(self, name):
+            refreshed.append(name)
+
+    result = await refresh_expiring_credentials(Service(), now=datetime(2026, 1, 1, tzinfo=UTC))
+
+    assert result == ["google"]
+    assert refreshed == ["google"]
