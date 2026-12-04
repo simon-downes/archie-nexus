@@ -191,6 +191,6 @@ targeted rows passed after each milestone; `scripts/dev test` 6341 passed, 1 war
 `132c2a6`. Not verified: nothing.
 
 PR: https://github.com/simon-downes/archie-nexus/pull/67
-CI: pending
+CI: none (no checks reported on the PR)
 
 ## Follow-ups
