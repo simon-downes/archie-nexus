@@ -75,13 +75,13 @@ Add focused tests next to the existing ones for each area (D1), one per gap or a
 
 ## Milestones
 
-### [ ] M1 — A feed resync restarts a stopped stream (tu65)
+### [x] M1 — A feed resync restarts a stopped stream (tu65)
 
 - **Approach:** extend `test_reconnect_stops_on_a_4004_close` in `tests/test_tui_app.py`: after the 4004 assertions, `client.drop_feed()`; wait (`_until`) for `client.opened("s1") == 2`; push an `AssistantMessage`/`UserMessage` on `client.latest` and `settle` until its row key (`msg-...`) is in `pane.conversation.rows`.
 - **Test seam:** `ArchieApp` over `FakeOrchestrator` (feed + streams).
 - **Deliverable:** removing `controller.resume()` in `_on_snapshot` fails the test.
 - **Verify:** `scripts/dev test tests/test_tui_app.py -k 4004` passes; the tu65 mutation makes it fail.
-- **Outcome:**
+- **Outcome:** `test_reconnect_stops_on_a_4004_close` now drops the feed after the 4004 and waits for a second stream and a live user row. Passes (0.8 s); with tu65 applied it fails (`_until` times out). TUI row: 2366 passed in 92 s.
 
 ### [ ] M2 — P2 gaps: questions, double Esc, compaction, fetch errors, backend list, subagent cost
 

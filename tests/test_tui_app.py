@@ -1368,6 +1368,14 @@ async def test_reconnect_stops_on_a_4004_close(fast_retries):
         await asyncio.sleep(0.1)
         assert client.opened("s1") == 1 and not app.controller.reconnecting
 
+        # The orchestrator comes back: the feed's re-sync snapshot lists the session as
+        # live, so its stopped stream is tried again and live events show once more.
+        client.drop_feed()
+        await _until(lambda: client.opened("s1") == 2 and not app.controller.reconnecting)
+        client.latest.push(_user("u-back", "after the restart", turn=2))
+        await settle(pilot, lambda: "msg-u-back" in [row.key for row in pane.conversation.rows])
+        assert client.feed_connects == 2
+
 
 async def test_reconnect_stops_once_the_record_ends_and_the_transcript_stays(fast_retries):
     client = _client(make_record("s1"), logs={"s1": [_user("u1", "hello")]})
