@@ -1,6 +1,6 @@
 # 105 — Test gaps: native agent loop, harness and compaction
 
-Status: reviewing
+Status: done
 Branch: build-it/105-native-loop-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/105-native-loop-test-gaps
 
@@ -172,8 +172,27 @@ mutation breaks.
   `messages` into a local `working_messages` (`loop.py:183`) and returns right after
   `TurnInterrupted`, so the loop6 appends are unread; the harness rebuilds history from events
   (`harness.py:907-910`). No ❌, so no second pass.
+- Code review: self-review in the `general` role against `CODE-REVIEW.md` (no subagent tool in
+  this session), one round. `risk` skipped: the diff touches no external input, auth, secrets,
+  shell or SQL construction, or public interface; the only non-test change removes dead code and
+  a log warning. Findings: none ❌/⚠️. Checked: new tests use no timed sleeps in the test (the
+  h15 child's `time.sleep(60)` is the process being killed, and `finally` kills it),
+  `asyncio.sleep(0)` only yields to the bus sender as the existing bus tests do, no `pgrep`, no
+  fixed `/tmp` paths, no env. Accepted coupling: `_over_limit`, `_on_proc_start` and
+  `_registry` are private, per D3/D4 and existing tests. Not changed: the redundant local
+  `ToolUseEvent, ToolUseStart` import inside the pre-existing
+  `test_tool_round_trip_persists_and_broadcasts` (pre-existing, out of scope).
+- Merge risk: Low: test-only apart from removing two unread appends and an always-redundant
+  clamp; the full suite passes (6,334) and the compaction limit is unchanged for every valid
+  config.
 
 ## Outcome
+
+All 11 listed mutations (loop8, loop9, h2, h3, h4, h8, h9, h15, cmp2, cmp3, bus2) were re-applied
+by hand and each failed its new test; loop6 and cmp1 dead code was removed; the
+`test_compaction_harness.py` estimate uses literals. Nothing dropped: no Scope file changed
+between `77c3f66` and `132c2a6`. Full `scripts/dev test`: 6,334 passed, 1 warning (216 s), no
+flakes. Not verified: nothing.
 
 PR: pending
 CI: pending
