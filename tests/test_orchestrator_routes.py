@@ -13,7 +13,7 @@ from httpx import ASGITransport, AsyncClient
 from starlette.routing import Mount
 
 from tests.session_fakes import serve
-from tests.test_orchestrator_auth_oauth import FakeTransport
+from tests.test_orchestrator_auth_oauth import FakeTransport, RecordingTransport
 
 GOOGLE = NexusConfig(plugins={"google": PluginConfig(auth=PluginAuthConfig(client_id="client"))})
 
@@ -150,3 +150,43 @@ async def test_root_callback_rejects_unknown_state_with_html():
     assert response.status_code == 400
     assert response.headers["content-type"].startswith("text/html")
     assert "Invalid or expired flow" in response.text
+
+
+async def _login(http: AsyncClient) -> tuple[str, str]:
+    """Start a Google login; return its flow id and state."""
+    login = (await http.post(f"{API_PREFIX}/auth/login/google")).json()
+    return login["flow_id"], parse_qs(urlparse(login["authorization_url"]).query)["state"][0]
+
+
+@pytest.mark.asyncio
+async def test_root_callback_on_another_origin_fails_without_a_token_request(monkeypatch):
+    transport = RecordingTransport({"access_token": "access"})
+    monkeypatch.setattr(app.state, "auth_service", AuthService(GOOGLE, transport=transport))
+    async with _client() as http:
+        flow_id, state = await _login(http)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://other") as other:
+            callback = await other.get(
+                "/auth/callback/google", params={"state": state, "code": "code"}
+            )
+        flow = (await http.get(f"{API_PREFIX}/auth/flow/{flow_id}")).json()
+    assert callback.status_code == 400
+    assert callback.text == "<h1>Authentication failed</h1><p>Callback URI mismatch.</p>"
+    assert (flow["status"], flow["error"]) == ("failed", "Callback URI mismatch")
+    assert transport.requests == []
+
+
+@pytest.mark.asyncio
+async def test_root_callback_escapes_the_provider_error(monkeypatch):
+    transport = RecordingTransport(
+        {"error": "x", "error_description": "<script>alert(1)</script>"}, status_code=400
+    )
+    monkeypatch.setattr(app.state, "auth_service", AuthService(GOOGLE, transport=transport))
+    async with _client() as http:
+        _, state = await _login(http)
+        callback = await http.get("/auth/callback/google", params={"state": state, "code": "c"})
+    assert callback.status_code == 400
+    assert callback.headers["content-type"].startswith("text/html")
+    assert callback.text == (
+        "<h1>Authentication failed</h1><p>OAuth token exchange rejected by provider "
+        "(x: &lt;script&gt;alert(1)&lt;/script&gt;)</p>"
+    )

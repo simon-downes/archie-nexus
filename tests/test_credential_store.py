@@ -8,6 +8,7 @@ from archie_shared.credentials.models import BedrockCredential, OAuthCredential
 from archie_shared.credentials.store import (
     get_credential,
     load_store,
+    replace_credential,
     save_store,
     set_credential,
     store_path,
@@ -88,6 +89,27 @@ def test_save_store_preserves_unknown_services(monkeypatch, tmp_path):
     save_store(data)
     result = load_store()
     assert result["future_service"]["api_key"] == "abc"
+
+
+def test_save_store_removes_its_temp_file_when_the_rename_fails(monkeypatch, tmp_path):
+    """A failed atomic rename raises and leaves no .credentials-*.tmp behind."""
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    (tmp_path / "credentials.yaml").mkdir()  # os.replace onto a directory fails
+    with pytest.raises(IsADirectoryError):
+        save_store({"bedrock": {"aws_access_key_id": "AKIA"}})
+    assert [path.name for path in tmp_path.iterdir()] == ["credentials.yaml"]
+
+
+# --- Tests: replace_credential ---
+
+
+def test_replace_credential_drops_fields_missing_from_the_new_entry(monkeypatch, tmp_path):
+    """replace_credential replaces one service's entry; it doesn't merge into it."""
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    replace_credential("google", {"access_token": "a", "refresh_token": "r"})
+    replace_credential("notion", {"access_token": "n"})
+    replace_credential("google", {"access_token": "b"})
+    assert load_store() == {"google": {"access_token": "b"}, "notion": {"access_token": "n"}}
 
 
 # --- Tests: get_credential ---

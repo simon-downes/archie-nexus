@@ -155,7 +155,7 @@ route, `refresh_expiring_credentials` and the store functions.
   with `RecordingTransport` and a `fixed_clock` fixture; 10 passed, ruff clean. au1–au5 and
   au7 each re-applied and failed (see the Outcome table).
 
-### [ ] M3 — Callback page, refresh sweep and store gaps
+### [x] M3 — Callback page, refresh sweep and store gaps
 
 - **Approach:** dt82 and dt81 in `tests/test_orchestrator_routes.py` (D6). cr4 in
   `tests/test_credential_refresh.py` with `expires_at="not-a-date"`. cs4/cs6 in
@@ -163,7 +163,10 @@ route, `refresh_expiring_credentials` and the store functions.
 - **Test seam:** the callback route via ASGI; `refresh_expiring_credentials`; store functions.
 - **Deliverable:** tests for dt81, dt82, cr4, cs4, cs6.
 - **Verify:** OAuth row and routes file pass; each mutation fails a test.
-- **Outcome:**
+- **Outcome:** Two callback tests in `tests/test_orchestrator_routes.py`, one sweep test in
+  `tests/test_credential_refresh.py`, two store tests in `tests/test_credential_store.py`;
+  57 passed across the three files, ruff clean. dt81, dt82, cr4, cs4, cs6 each re-applied and
+  failed.
 
 ### [ ] M4 — Remove the unused refresh engine
 
