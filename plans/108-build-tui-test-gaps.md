@@ -1,6 +1,6 @@
 # 108 — TUI test gaps: stream recovery, questions, input and display
 
-Status: building
+Status: reviewing
 Branch: build-it/108-tui-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/108-tui-test-gaps
 
