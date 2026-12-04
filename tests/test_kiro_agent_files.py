@@ -55,6 +55,9 @@ def test_worker_agent_config():
     assert config["description"].startswith("Archie worker on the deep tier, for reviews")
     assert config["prompt"] == "file://../archie/archie-worker.md"
     assert config["tools"] == ["@archie"]
+    # Workers stay inside the Archie tool policy: no user mcp.json servers or powers (kr60).
+    assert config["includeMcpJson"] is False
+    assert config["includePowers"] is False
     assert config["mcpServers"]["archie"]["url"] == URL
     assert config["permissions"]["rules"] == [
         {"capability": "mcp", "match": ["archie/*"], "effect": "allow"}

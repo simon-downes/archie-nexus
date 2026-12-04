@@ -252,6 +252,11 @@ def test_stale_or_out_of_range_answers_are_rejected(question_client):
         notice = _receive_until(ws, lambda e: e["type"] == "error_notice")[-1]
         assert notice["kind"] == "invalid_answer"
 
+        # One past the last option (kr70).
+        ws.send_text(encode_command(AnswerCommand(question_id="tu_q", option=2)))
+        notice = _receive_until(ws, lambda e: e["type"] == "error_notice")[-1]
+        assert (notice["kind"], notice["message"]) == ("invalid_answer", "Option 2 is out of range")
+
         assert client.get("/status").json()["state"] == "blocked"
         ws.send_text(encode_command(AnswerCommand(question_id="tu_q", option=1)))
         events = _receive_until(ws, lambda e: e["type"] == "turn_complete")

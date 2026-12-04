@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -375,6 +377,52 @@ async def test_restart_kills_orphaned_tool_processes(home, tmp_path):
     assert results == [("tc_sleep", "Tool call ended without a result")]
 
 
+def test_restarts_outside_the_window_are_forgotten(home, tmp_path, monkeypatch):
+    """kr13: restarts older than RESTART_WINDOW_S no longer count towards the limit."""
+    monkeypatch.setattr(kiro_harness, "RESTART_LIMIT", 1)
+    h = _harness(home, tmp_path)
+    now = time.monotonic()
+    h._restarts.append(now - kiro_harness.RESTART_WINDOW_S - 1)
+    assert h._can_restart()
+    assert list(h._restarts) == []
+    h._restarts.append(now - kiro_harness.RESTART_WINDOW_S + 60)
+    assert not h._can_restart()
+
+
+async def test_restart_reloads_the_switched_model(home, tmp_path):
+    """kr87: after a switch_model, a restart sets that model again, not default_model."""
+    h = _harness(home, tmp_path)
+    await h.start()
+    try:
+        assert await h.switch_model("kiro/claude-sonnet-5.5") is None
+        await h.handle_message("exit")
+        await _finish_restart(h)
+        assert not h.dead
+    finally:
+        await h.close()
+    assert _config_sets_after_load(tmp_path)["model"] == "claude-sonnet-5.5"
+    assert h.session.model_id == "kiro/claude-sonnet-5.5"
+
+
+async def test_close_kills_kiros_whole_process_group(home, tmp_path, monkeypatch):
+    """kr08: Kiro runs in its own process group, so close() also kills its children."""
+    monkeypatch.setenv("FAKE_KIRO_SCENARIO", "spawn_child")
+    h = _harness(home, tmp_path)
+    await h.start()
+    path = tmp_path / "gates" / "child.pid"
+    child = int(await _until(lambda: path.exists() and path.read_text().strip()))
+    try:
+        assert os.getpgid(h.pid) == h.pid != os.getpgid(0)
+        assert os.getpgid(child) == h.pid
+    finally:
+        await h.close()
+    try:
+        await _until(lambda: _pid_gone(child))
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(child, signal.SIGKILL)
+
+
 async def test_restart_limit_leaves_the_backend_dead(home, tmp_path, monkeypatch):
     monkeypatch.setattr(kiro_harness, "RESTART_LIMIT", 1)
     h = _harness(home, tmp_path)
@@ -505,9 +553,12 @@ def _frames(home: Path) -> list[dict]:
 
 @pytest.fixture
 def oom_events(tmp_path, monkeypatch) -> Path:
-    """A ``memory.events`` stand-in that the fake's ``exit`` turn bumps (094)."""
+    """A ``memory.events`` stand-in that the fake's ``exit`` turn bumps (094).
+
+    It starts at 5 kills, so only kills after the baseline count (kr80).
+    """
     path = tmp_path / "memory.events"
-    path.write_text("oom 0\noom_kill 0\n")
+    path.write_text("oom 0\noom_kill 5\n")
     monkeypatch.setattr(oom, "MEMORY_EVENTS", path)
     monkeypatch.setenv("FAKE_KIRO_OOM_FILE", str(path))
     return path
@@ -834,6 +885,22 @@ async def test_a_second_question_does_not_cancel_the_first(harness, home, tmp_pa
     assert results == ["Error: another question is already waiting", "User selected option 1: Blue"]
 
 
+async def test_each_kiro_question_gets_a_new_id(harness):
+    """kr73: a stale answer to an earlier question can't resolve a later one."""
+    first = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    one = await _until(lambda: harness.pending_question)
+    assert harness.answer_question(AnswerCommand(question_id=one.id, option=0)) is None
+    assert await asyncio.wait_for(first, 5) == "User selected option 1: Red"
+    second = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    two = await _until(lambda: harness.pending_question)
+    assert two.id != one.id
+    stale = harness.answer_question(AnswerCommand(question_id=one.id, option=1))
+    assert stale.kind == "question_not_pending"
+    assert harness.pending_question == two
+    assert harness.answer_question(AnswerCommand(question_id=two.id, option=1)) is None
+    assert await asyncio.wait_for(second, 5) == "User selected option 2: Blue"
+
+
 async def test_question_call_failed_by_kiro_clears_it(harness, home, tmp_path):
     """091 D10: a question tool call Kiro ends (a timeout) doesn't leave a stale question."""
     task = asyncio.create_task(harness.handle_message("question_fail"))
@@ -1050,6 +1117,37 @@ async def test_app_lifespan_on_kiro(home, tmp_path, monkeypatch):
     app_module._agent = None
 
 
+async def test_app_shutdown_on_kiro_interrupts_the_turn(home, tmp_path, monkeypatch):
+    """kr131: a turn running at shutdown is interrupted and logs its end before Kiro stops."""
+    from unittest.mock import patch
+
+    from archie_agent import app as app_module
+
+    monkeypatch.setenv("ARCHIE_BACKEND", "kiro")
+    monkeypatch.setenv("ARCHIE_SESSION_ID", "kirotest-01")
+    real = app_module.KiroHarness
+
+    def make(config, **kwargs):
+        kwargs.update(kiro_home=tmp_path / "kiro", command=[sys.executable, str(FAKE)])
+        kwargs["workspace"] = str(tmp_path)
+        return real(config, **kwargs)
+
+    with (
+        patch.object(app_module, "run_startup_hooks", lambda *a, **k: None),
+        patch.object(app_module, "KiroHarness", make),
+    ):
+        async with app_module.lifespan(app_module.app):
+            agent = app_module._agent
+            assert agent.try_begin_turn()
+            task = asyncio.create_task(agent.handle_message("sleep"))
+            monkeypatch.setattr(app_module, "_active_tasks", {task})
+            await _tool_pid(tmp_path)  # the turn is running a tool
+        await asyncio.wait_for(task, 5)
+    app_module._agent = None
+    terminal = [e for e in _log(home) if isinstance(e, TurnComplete | TurnError | TurnInterrupted)]
+    assert [type(e) for e in terminal] == [TurnInterrupted]
+
+
 async def test_app_lifespan_unknown_backend_exits(monkeypatch):
     from archie_agent import app as app_module
 
@@ -1096,6 +1194,7 @@ async def test_app_lifespan_startup_failure_writes_error_file(home, tmp_path, mo
         ("autopilot_off", "autopilot is 'off'"),
         ("no_model", "does not offer model 'gpt-5.6-luna'"),
         ("mcp_failed", "archie MCP server is connecting"),
+        ("no_archie_tools", "archie MCP server is connected; no Archie tools advertised"),
         ("exit_on_start", "Kiro backend stopped (exit code 7)"),
         ("hang", "timed out"),
     ],

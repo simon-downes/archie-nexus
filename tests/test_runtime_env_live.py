@@ -84,6 +84,30 @@ async def test_broken_config_keeps_last_good_values():
     assert result.stderr == ""
 
 
+def test_a_failed_compute_keeps_the_last_good_variables(monkeypatch):
+    """kr111: a compute that fails after a good one serves the good variables, no warning."""
+    results = iter([({"SCALR_TOKEN": "good"}, None), ({}, "credentials were not loaded: x")])
+    keys = iter([(1, 1), (1, 2)])
+    monkeypatch.setattr(_runtime_env, "_compute", lambda: next(results))
+    monkeypatch.setattr(_runtime_env, "_key", lambda: next(keys))
+    assert _runtime_env.runtime_env() == ({"SCALR_TOKEN": "good"}, None)
+    assert _runtime_env.runtime_env() == ({"SCALR_TOKEN": "good"}, None)
+
+
+def test_an_unexpected_error_is_named_by_type_only(monkeypatch):
+    """kr110: an error that may quote a credential shows only its type in the warning."""
+    from archie_shared.credentials import runtime
+
+    def boom(*args, **kwargs):
+        raise ValueError("tok-SECRET")
+
+    monkeypatch.setattr(runtime, "runtime_environment", boom)
+    assert _runtime_env._compute() == (
+        {},
+        "credentials and plugin settings were not loaded: ValueError",
+    )
+
+
 async def test_store_error_warning_does_not_quote_the_store():
     (home_dir() / "credentials.yaml").write_text("scalr: {token: s3cret\n")
     (home_dir() / "credentials.yaml").chmod(0o600)

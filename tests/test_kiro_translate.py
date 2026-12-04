@@ -270,6 +270,73 @@ def test_finish_closes_tool_calls_that_never_got_a_result():
         assert [(r.tool_use_id, r.content, r.is_error) for r in results] == [("tc1", reason, True)]
 
 
+def _dispatch(status: str = "pending", subtask: str = "sub-1") -> dict:
+    update = {
+        "sessionUpdate": "tool_call" if status == "pending" else "tool_call_update",
+        "toolCallId": "disp1",
+        "title": "Sub-agent: archie-worker-light",
+        "kind": "other",
+        "status": status,
+        "rawInput": {"name": "archie-worker-light", "prompt": "Do it."},
+        "_meta": {"kiro": {"kind": "agent-subtask", "agentSubtaskId": subtask}},
+    }
+    if status == "failed":
+        update["rawOutput"] = "Subagent failed"
+    return update
+
+
+def _completion(credits: float, status: str = "success", **meta) -> dict:
+    return {
+        "sessionUpdate": "session_info_update",
+        "_meta": {
+            "kiro": {
+                "kind": "turn_completion",
+                "status": status,
+                "elapsedTime": 1000,
+                "promptTurnSummaries": [{"unit": "credit", "usage": credits}],
+                **meta,
+            }
+        },
+    }
+
+
+def test_a_subagents_turn_completion_does_not_replace_the_roots():
+    """kr48: the root llm_request carries the root's credits and status, not a worker's."""
+    tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
+    events = tr.feed(_dispatch(), 1.0)
+    events += tr.feed(_completion(0.5), 2.0)
+    events += tr.feed(_completion(9.0, "error", agentSubtaskId="sub-1"), 3.0)
+    events += _finish(tr)
+    request = next(e for e in events if isinstance(e, LLMRequest))
+    assert (request.credits, request.status) == (0.5, "completed")
+
+
+def test_a_failed_dispatch_interrupts_its_child_scope():
+    """kr43: a dispatch Kiro fails ends the worker's scope as interrupted, not end_turn."""
+    tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
+    events = tr.feed(_dispatch(), 1.0)
+    events += tr.feed(
+        {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "Working"},
+            "_meta": {"kiro": {"agentSubtaskId": "sub-1"}},
+        },
+        1.5,
+    )
+    events += tr.feed(_dispatch("failed"), 2.0)
+    child = [e for e in events if e.scope == "disp1"]
+    assert [type(e) for e in child if isinstance(e, TurnComplete | TurnInterrupted)] == [
+        TurnInterrupted
+    ]
+    assert next(e for e in child if isinstance(e, AssistantMessage)).interrupted is True
+    result = next(e for e in events if isinstance(e, ToolResult))
+    assert (result.tool_use_id, result.content, result.is_error) == (
+        "disp1",
+        "Subagent failed",
+        True,
+    )
+
+
 def test_missing_completion_on_success_records_reason():
     tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
     events = tr.finish(stop_reason="end_turn", error=None, sent_at=0.0, at=1.0, price=lambda c: 0)

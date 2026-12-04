@@ -68,15 +68,15 @@ async def test_exec_runner_runs_with_score_1000_in_its_own_group(tmp_path):
 
 @pytest.fixture
 def events(monkeypatch, tmp_path) -> Path:
-    """A ``memory.events`` stand-in with no OOM kills yet."""
+    """A ``memory.events`` stand-in that has counted 5 OOM kills before the test (kr80)."""
     path = tmp_path / "memory.events"
-    path.write_text("oom 0\noom_kill 0\n")
+    path.write_text("oom 5\noom_kill 5\n")
     monkeypatch.setattr(oom, "MEMORY_EVENTS", path)
     return path
 
 
 def _bump(events: Path) -> str:
-    return f"printf 'oom 1\\noom_kill 1\\n' > {events}"
+    return f"printf 'oom 6\\noom_kill 6\\n' > {events}"
 
 
 async def test_shell_result_says_the_oom_killer_ran(events):
@@ -94,7 +94,7 @@ async def test_runner_crash_says_the_oom_killer_ran(events, tmp_path):
         "import os, signal\n"
         "from pathlib import Path\n"
         "async def main():\n"
-        f"    Path({str(events)!r}).write_text('oom_kill 2\\n')\n"
+        f"    Path({str(events)!r}).write_text('oom_kill 7\\n')\n"
         "    os.kill(os.getpid(), signal.SIGKILL)\n",
         run_root=tmp_path / "runs",
         python=sys.executable,
@@ -105,9 +105,10 @@ async def test_runner_crash_says_the_oom_killer_ran(events, tmp_path):
 
 
 def test_oom_kill_count_reads_the_counter(events):
-    assert oom.oom_kill_count() == 0
+    assert oom.oom_kill_count() == 5
     events.write_text("low 0\noom_kill 7\noom_group_kill 0\n")
     assert oom.oom_kill_count() == 7
+    assert oom.kills_since(5) == 2
     events.unlink()
     assert oom.oom_kill_count() is None
     assert oom.kills_since(None) == 0

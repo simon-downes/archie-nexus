@@ -8,7 +8,11 @@ Run with ``sys.executable tests/fake_kiro.py``. Behaviour:
 - ``FAKE_KIRO_SCENARIO``: startup variant: ``ok`` (default), ``config_error``,
   ``wrong_mode``, ``builtin_tag``, ``sticky_collection``, ``autopilot_off``, ``no_model``,
   ``mcp_failed``, ``exit_on_start``, ``hang``, ``late_builtin`` (bad tag after startup),
-  ``late_collection`` (content collection re-enabled during a turn).
+  ``late_collection`` (content collection re-enabled during a turn), ``no_archie_tools``
+  (MCP connected, but no ``@archie/`` tool advertised), ``spawn_child`` (starts a
+  ``sleep 30`` child in its process group and writes its pid to ``<gate dir>/child.pid``).
+- ``session/prompt`` for a ``sessionId`` other than ``sess_fake`` gets a JSON-RPC error,
+  and such a ``session/cancel`` is ignored, as real Kiro does.
 - ``FAKE_KIRO_COMPACT``: ``_kiro/session/compact`` variant: ``ok`` (default; sends a
   ``summarization_completed`` frame, then ``{success: true}``), ``busy`` (``{success:
   false}``), ``error`` (JSON-RPC error), ``slow`` (``ok`` after 1 s).
@@ -46,6 +50,7 @@ import asyncio
 import json
 import os
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -559,7 +564,9 @@ def notify(method: str, params: dict) -> None:
 
 def tags(*builtin: str) -> None:
     listed = [{"source": "builtin", "tag": t} for t in builtin]
-    notify("_kiro/tools/didChange", {"tags": [*listed, {"source": "mcp", "tag": "@archie/shell"}]})
+    if SCENARIO != "no_archie_tools":
+        listed.append({"source": "mcp", "tag": "@archie/shell"})
+    notify("_kiro/tools/didChange", {"tags": listed})
 
 
 def mcp_status(status: str) -> None:
@@ -645,6 +652,9 @@ async def handle(msg: dict) -> None:
         if sticky.get(SCENARIO) != params["configId"]:
             state[params["configId"]] = params["value"]
         send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": options()}})
+    elif method == "session/prompt" and params.get("sessionId") != SESSION:
+        # Like real Kiro: a prompt for an unknown session is refused (kr34).
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unknown session"}})
     elif method == "session/prompt":
         if SCENARIO == "late_builtin":
             tags("read", "web_search")
@@ -653,7 +663,8 @@ async def handle(msg: dict) -> None:
             update({"sessionUpdate": "config_option_update", "configOptions": options()})
         asyncio.create_task(prompt(rid, params))
     elif method == "session/cancel":
-        cancelled.set()
+        if params.get("sessionId") == SESSION:  # a cancel for another session is ignored (kr29)
+            cancelled.set()
     elif method == "_kiro/session/compact":
         asyncio.create_task(compact(rid))
     elif rid is not None and method is None:
@@ -671,6 +682,11 @@ async def main() -> None:
         sys.exit(7)
     print("(node:1) ExperimentalWarning: SQLite is an experimental feature", file=sys.stderr)
     print("[INFO] routine progress", file=sys.stderr)
+    if SCENARIO == "spawn_child":
+        # A child that outlives stdin EOF, like Kiro's node workers (kr08). It shares the
+        # fake's process group and reports its pid for the test.
+        child = subprocess.Popen(["sleep", "30"])
+        (_gate_dir() / "child.pid").write_text(str(child.pid))
     print("fake kiro: started", file=sys.stderr, flush=True)
     # The key in stderr and in one frame, so tests can check it is redacted (kr02, kr03).
     print(f"fake kiro: key {KEY}", file=sys.stderr, flush=True)
