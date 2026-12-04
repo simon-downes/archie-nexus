@@ -46,6 +46,7 @@ when re-applying each listed mutation by hand makes at least one test fail.
 | D6 | "Nothing was sent" checks | Assert the synchronous state the mutation changes (notice posted, `thinking`, record status) and, where a send is async, wait on a later positive event as a barrier | Fixed `asyncio.sleep` before asserting absence | CONTRIBUTING: wait on conditions, no fixed sleeps | self |
 | D7 | Items handled elsewhere or equivalent | tu07 (handled by #53) and the 12 equivalents in the report (tu01, tu04, tu15, tu19, tu24, tu42, tu113, tu122, tu123, tu124, tu143, tu183) get no new test and are listed as dropped | Writing tests that pin equivalent behaviour | An equivalent mutant can't be killed by a behaviour test; #53 already fixed tu07 | self |
 | D8 | Source changes | None unless a new test fails on current code; then keep the test and fix `cli/src/archie_cli/tui/` | Refactoring source for testability | Issue scope: source only for bugs | self |
+| D9 | Up on a recalled single-line message moves the cursor to its start before recalling the next older one (seen once the tests ran on the real widget) | Treat it as intended and test it as is | Call it a bug and make every Up recall | The module and `_on_key` docstrings define Up as cycling "at start" (or on an empty input), and the same rule keeps Up usable inside a multi-line draft; changing it is a UX change, outside this test-only issue | self |
 
 ## Requirements
 
@@ -123,15 +124,17 @@ Add focused tests next to the existing ones for each area (D1), one per gap or a
 - **Verify:** the touched files pass; the mutation script reports these killed.
 - **Outcome:** `test_tui_app.py`: a second `blocked` step in the notice test; feed back-off with `app.py`'s `asyncio` proxied (`_SleepRecorder`): 6 failed connects wait `[0.5, 1.0, 2.0, 4.0, 8.0, 8.0]`, then a drop waits `0.5`; a `create` fake that lets the feed's `idle` land first; alt+up/alt+down with nothing on screen (parametrized); Tab on an ended session; re-picking the current model; `ws-b` now `blocked` in the quit test (`2 of them`); click inside vs outside the rename dialog; `name_error` limits. `test_tui_canonical.py`: failed first replay shown/quiet (parametrized), an ended session leaves its outage. tu30 and tu09 were done in M2 and M3. Mutation script: tu50, tu56, tu70, tu43, tu44, tu35, tu53, tu66, tu63, tu64, tu158, tu150, tu151 killed, plus tu07 (#53's fix) re-checked and killed. TUI row: 2427 passed in 107 s.
 
-### [ ] M5 — `MessageInput` history tested on the real widget
+### [x] M5 — `MessageInput` history tested on the real widget
 
 - **Approach:** rewrite `tests/test_tui_input.py`: a host `App` composing one `MessageInput` that records `Submitted` messages; the 13 cases by key presses (type + Enter to send, Up/Down to cycle, the draft restored, clamping at the oldest, empty history no-ops, single entry, Enter resets the index so Up shows the newest, Up/Down in the middle of a multi-line draft move the cursor instead of cycling, empty and end-of-line boundary cases). Keep the 3 numpad tests. Delete `MockMessageInput` and `FakeDocument`.
 - **Test seam:** mounted `MessageInput` via `pilot.press`.
 - **Deliverable:** history regressions in `input.py` fail `tests/test_tui_input.py`.
 - **Verify:** `scripts/dev test tests/test_tui_input.py` passes; the two input mutations in Requirements make it fail.
-- **Outcome:**
+- **Outcome:** `tests/test_tui_input.py` rewritten around a host `App` with one focused `MessageInput`: 14 history and sending tests (one parametrized), plus the 3 numpad tests. `MockMessageInput` and `FakeDocument` are gone (`rg` finds nothing). The real widget showed one thing the mirror hid: Up on a recalled single-line message first moves the cursor to its start, so stepping back is Up twice (D9). Mutation script on `input.py`: 9 mutations (history index, `_at_start`, both `_at_end` checks, draft save and restore, index reset on send, blank send, oldest clamp) all killed. TUI row: 2428 passed in 118 s.
 
 ## Deviations
+
+- M5: the input tests press Up twice to step back past a recalled message, where the mirror called `_history_up` once per step (D9). Behaviour and scope unchanged.
 
 ## Risks
 
