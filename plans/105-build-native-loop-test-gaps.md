@@ -1,6 +1,6 @@
 # 105 — Test gaps: native agent loop, harness and compaction
 
-Status: planning
+Status: building
 Branch: build-it/105-native-loop-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/105-native-loop-test-gaps
 
@@ -72,9 +72,10 @@ Item locations (verified in the worktree):
 - MUST make each of loop8, loop9, h2, h3, h4, h8, h9, h15, cmp2, cmp3, bus2 fail at least one test
   when re-applied by hand.
   - AC: for each ID, the named test fails with the mutation and passes without it (PR table).
-- MUST remove the dead code of loop6 and cmp1 without changing observable behaviour.
+- MUST remove the dead code of loop6 and cmp1 without changing the compaction limit or the
+  events `run_loop` yields. The cmp1 "clamping" warning goes with the clamp (D2).
   - AC: targeted row passes; `effective_limit(percent=95, tokens=990_000)` on a 1,000,000 context
-    is still 950,000.
+    is still 950,000; the existing interrupt tests in `tests/test_loop.py` still pass unchanged.
 - MUST replace the recomputed expectation at `tests/test_compaction_harness.py:650` with literals.
   - AC: the test asserts literal `tokens_before` and cost values.
 - MUST keep new tests free of fixed sleeps, machine-wide state and session env.
@@ -144,6 +145,13 @@ mutation breaks.
 - h15 test waits the real 2 s grace period; under CPU contention the 10 s deadline leaves margin.
 
 ## Review
+
+- Plan review: self-review (no subagent tool in this session), one pass against
+  `PLAN-REVIEW.md`. Fixed: ⚠️ the loop6/cmp1 requirement claimed "no observable change" although
+  D2 drops a log warning; reworded to name what stays the same. Verified: `run_loop` copies
+  `messages` into a local `working_messages` (`loop.py:183`) and returns right after
+  `TurnInterrupted`, so the loop6 appends are unread; the harness rebuilds history from events
+  (`harness.py:907-910`). No ❌, so no second pass.
 
 ## Outcome
 
