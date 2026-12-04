@@ -1,6 +1,6 @@
 # 112 — Data views test gaps (issue #60)
 
-Status: building
+Status: reviewing
 Branch: build-it/112-data-views-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/112-data-views-test-gaps
 
@@ -159,7 +159,7 @@ in the test file the issue's Scope names.
   dt23, dt48, dt56, dt59 re-applied: each named test failed, files restored. Verify:
   122 passed; ruff clean.
 
-### [ ] M4 — CLI token store and Datadog filter
+### [x] M4 — CLI token store and Datadog filter
 
 - **Approach:** dt85: `save_token(BASE, TOKEN, "2999-01-01T00:00:00")` then
   `load_token(BASE) == TOKEN`, plus a naive past value → None. dt87: create
@@ -170,7 +170,12 @@ in the test file the issue's Scope names.
 - **Test seam:** `login.save_token`/`load_token`; `list_log_pipelines(query)` with `dd_fake`.
 - **Deliverable:** tests that fail under dt85, dt87, dt99.
 - **Verify:** `scripts/dev test tests/test_cli_login.py plugins/datadog/tests` passes.
-- **Outcome:**
+- **Outcome:** Added `test_an_expiry_without_an_offset_is_utc`,
+  `test_saving_a_token_makes_an_existing_directory_private` (directory 0700, file 0600)
+  and two pipeline-filter cases (`wrappr app`, `WRAPPR App`). All pass on current code.
+  Mutations dt85 (TypeError), dt87, dt99 (both new cases) re-applied: tests failed,
+  files restored. Verify: 382 passed; "Other CLI code" and datadog plugin rows: 717
+  passed; ruff clean.
 
 ## Deviations
 
