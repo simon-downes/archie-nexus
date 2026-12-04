@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -51,6 +51,7 @@ from archie_shared.protocol import PROTOCOL_VERSION
 from archie_shared.transcript import TranscriptBuilder
 from archie_shared.workspaces import SessionLocation
 from textual.app import App
+from textual.geometry import Region
 
 from tests.tui_fakes import (
     FakeOrchestrator,
@@ -131,6 +132,24 @@ async def test_sidebar_groups_by_workspace_and_orders_oldest_first():
         assert _sidebar_items(app)[:2] == ["[aardvark 1]", "aardvark-01"]
 
 
+async def test_a_band_redraws_its_count_when_a_session_joins_its_workspace():
+    client = _client(make_record("alpha-01", started_at=_at(1)))
+    app = make_app(client, focus="alpha-01")
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "alpha-01")
+        band = app.sidebar.sessions.bands["alpha"]
+
+        def drawn() -> str:
+            """The band's line as last drawn on screen (not a fresh ``render``)."""
+            return band.render_lines(Region(0, 0, band.size.width, 1))[0].text
+
+        await settle(pilot, lambda: drawn().rstrip().endswith("1"))
+        client.publish(make_record("alpha-02", started_at=_at(2)))
+        await settle(pilot, lambda: "alpha-02" in app.sidebar.sessions.rows)
+        await settle(pilot, lambda: drawn().rstrip().endswith("2"))
+        assert drawn().split() == ["alpha", "2"]
+
+
 async def test_session_event_updates_its_row_in_place():
     client = _client(make_record("ws-a", started_at=_at(1)), make_record("ws-b", started_at=_at(2)))
     app = make_app(client, focus="ws-a")
@@ -203,6 +222,46 @@ def test_age_is_compact():
     assert age(None, now) == "—"
 
 
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [
+        (9, "now"),
+        (10, "10s"),
+        (59, "59s"),
+        (60, "1m"),
+        (3_599, "59m"),
+        (3_600, "1h"),
+        (86_399, "23h"),
+        (86_400, "1d"),
+    ],
+)
+def test_age_at_each_unit_boundary(seconds, expected):
+    now = datetime(2026, 11, 12, 12, 0, 0, tzinfo=UTC)
+    assert age((now - timedelta(seconds=seconds)).isoformat(), now) == expected
+
+
+def test_new_reply_badge_is_only_for_an_idle_session():
+    """A session that needs an answer or failed says so, even with an unseen reply."""
+    assert state_badge(make_record(status="blocked", unseen=True))[0] == "NEEDS AN ANSWER"
+    assert state_badge(make_record(status="error", unseen=True))[0] == "TURN FAILED"
+    assert state_badge(make_record(status="working", unseen=True))[0] == "WORKING"
+
+
+@pytest.mark.parametrize(
+    ("status", "animates"),
+    [
+        ("starting", True),
+        ("working", True),
+        ("stopping", True),
+        ("idle", False),
+        ("blocked", False),
+        ("stopped", False),
+    ],
+)
+def test_session_rows_animate_while_starting_working_or_stopping(status, animates):
+    assert SessionRow(make_record(status=status)).animating is animates
+
+
 async def test_row_content_marks_the_session_on_screen():
     client = _client(
         make_record("ws-a", started_at=_at(1), last_activity_at=_at(3), name="Add a sidebar"),
@@ -236,6 +295,7 @@ def test_row_line_two_shows_the_repo_and_branch():
     cases = {
         "repo": (SessionLocation(repo="archie-nexus", branch="main"), "⎇ archie-nexus · main"),
         "nested": (SessionLocation(repo="group/lib", branch="feat/x"), "⎇ lib · feat/x"),
+        "trailing-slash": (SessionLocation(repo="group/lib/", branch="main"), "⎇ lib · main"),
         "workspace": (SessionLocation(repo="", branch="main"), "⎇ proj · main"),
         "detached": (SessionLocation(repo="app", commit=sha), "⎇ app · 0123456"),
         "unknown": (SessionLocation(repo="app"), "⎇ app · ?"),
@@ -1039,6 +1099,51 @@ async def test_a_removed_pane_leaves_nothing_on_the_clock():
         assert app.animation.widgets == {app.sidebar.sessions.rows["ws-a"]}
 
 
+class _FakeTimer:
+    def __init__(self) -> None:
+        self.paused = True
+
+    def pause(self) -> None:
+        self.paused = True
+
+    def resume(self) -> None:
+        self.paused = False
+
+
+class _TimerApp:
+    """Records the clock's ``set_interval`` call and hands back a fake timer."""
+
+    def __init__(self) -> None:
+        self.timer = _FakeTimer()
+        self.intervals: list[float] = []
+        self.tick = None
+
+    def set_interval(self, interval, callback, *, pause):
+        self.intervals.append(interval)
+        self.tick = callback
+        return self.timer
+
+
+class _Detached:
+    """A registered widget that was removed without unmounting cleanly."""
+
+    is_attached = False
+
+
+def test_the_clock_ticks_at_8_hz_and_lets_go_of_detached_widgets():
+    host = _TimerApp()
+    clock = animation.AnimationClock()
+    clock.start(host)
+    assert host.intervals == [0.125]
+    gone = _Detached()
+    clock.add(gone)
+    assert clock.running and not host.timer.paused
+    host.tick()
+    assert clock.frame == 1
+    assert gone not in clock.widgets
+    assert not clock.running and host.timer.paused
+
+
 # --- Notices, unseen and reconnect (M6) ---------------------------------------------
 
 
@@ -1153,6 +1258,13 @@ async def test_notice_per_transition_and_none_for_the_on_screen_session():
         ]
         assert cards[-1].has_class("-error")
         assert str(cards[-1].render()) == "New one\nFailed to start: no image"
+
+
+def test_a_notice_without_text_is_its_title_alone():
+    from archie_cli.tui.notices import Notice
+
+    assert Notice("Copied to clipboard", "", "information").content.plain == "Copied to clipboard"
+    assert Notice("", "Just text", "warning").content.plain == "Just text"
 
 
 async def test_no_notices_from_the_initial_or_a_resync_snapshot(fast_retries):
@@ -1761,6 +1873,20 @@ async def test_stop_dialog_shows_the_servers_409_message_in_the_pane():
         assert client.deleted == ["s1"]
 
 
+async def test_a_session_dialog_keeps_two_cells_from_each_edge_of_a_narrow_pane():
+    from archie_cli.tui.dialogs import ConfirmDialog
+
+    app = make_app()
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot)
+        dialog = ConfirmDialog("Stop session", "Stop it?", "Stop", over=Region(10, 0, 50, 30))
+        app.push_screen(dialog)
+        await settle(pilot, lambda: app.screen is dialog and dialog.query(".dialog-frame"))
+        frame = dialog.query_one(".dialog-frame")
+        assert frame.styles.width.value == 46  # 50 less 2 cells each side; the default is 64
+        assert frame.styles.margin.left == 10
+
+
 def _command_names(app) -> list[str]:
     from archie_cli.tui.commands import session_commands
 
@@ -2026,6 +2152,36 @@ async def test_kiro_status_shows_context_percentage_in_the_bar():
         assert pane.status.context_pct_only is True
         line = pane.status.fit(200).plain
         assert "Ctx: 42%" in line and "Ctx: 0" not in line
+
+
+def _pct_style(pct: float) -> str:
+    """The style of the context percentage in an unmounted bar's line."""
+    bar = StatusBar()
+    bar.context_pct = pct
+    line = bar.fit(200)
+    label = f"{pct:.0f}%"
+    start = line.plain.index(label)
+    (style,) = {
+        str(span.style)
+        for span in line.spans
+        if span.start == start and span.end == start + len(label)
+    }
+    return style
+
+
+@pytest.mark.parametrize(
+    ("pct", "style"),
+    [(59, "#feffff"), (60, "bold #fefb67"), (85, "bold #fefb67"), (86, "bold #ff6d67")],
+)
+def test_context_percentage_turns_yellow_at_60_and_red_above_85(pct, style):
+    assert _pct_style(pct) == style
+
+
+@pytest.mark.parametrize(("tokens", "shown"), [(999, "999"), (1000, "1.0k"), (1001, "1.0k")])
+def test_context_tokens_switch_to_thousands_at_1000(tokens, shown):
+    bar = StatusBar()
+    bar.context_tokens = tokens
+    assert f"Ctx: {shown} (0%)" in bar.fit(200).plain
 
 
 # --- External editor (M8) ---------------------------------------------------------------

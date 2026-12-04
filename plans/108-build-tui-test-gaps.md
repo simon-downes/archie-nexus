@@ -95,7 +95,7 @@ Add focused tests next to the existing ones for each area (D1), one per gap or a
 - **Verify:** the touched files pass; the mutation script reports all 11 killed.
 - **Outcome:** 11 new tests (question panel x3, double Esc x3, manual compaction, 503 fetch, backend list, subagent cost) plus tu27 and tu30 from M3/M4, written here because they share the `_joined_working` helper in `test_tui_canonical.py`. `_blocked` in `test_tui_question.py` now waits for the options to render instead of one pause. Mutation script: tu62, tu100, tu103, tu104, tu82, tu29, tu90, tu40, tu69, tu157, tu16, tu27, tu30 all killed; source status clean after. TUI row: 2378 passed in 105 s. No source bug found.
 
-### [ ] M3 — P3 display: numeric edges, plurals, colours, badges, panels
+### [x] M3 — P3 display: numeric edges, plurals, colours, badges, panels
 
 - **Approach:** parametrized edge cases with literal expectations:
   - tu17 `render_subagent_row` tokens 999/1000 (`999`, `1.0k`) in `test_tui_subagents.py`; tu185 `SubagentCard.render()` shows `1,234 context tokens` and no "context tokens" at 0.
@@ -110,7 +110,7 @@ Add focused tests next to the existing ones for each area (D1), one per gap or a
 - **Test seam:** module-level formatters and widgets rendered unmounted or in a host app; `SessionController.apply`.
 - **Deliverable:** each listed P3 display mutation fails a test.
 - **Verify:** the touched files pass; the mutation script reports these killed.
-- **Outcome:**
+- **Outcome:** Tests added in `test_tui_app.py` (age boundaries, badges, row animation, band redraw read from `render_lines` so a stale cache shows, notice body, clock interval and detached widgets with a fake timer, context colour and token edges on an unmounted `StatusBar`, dialog width over a narrow region), `test_tui_subagents.py`, `test_tui_canonical.py` (`TurnStatus` in a host app), `test_tui_commands.py`, `test_tui_window.py` (singular boundary, and tu09 pulled forward from M4) and `test_tui_detail.py`. The dialog test must build `ConfirmDialog` inside the running `ArchieApp`: a bare `App` lacks the `$muted` CSS variable. Mutation script: tu17, tu177, tu173, tu170, tu171, tu130, tu132, tu10, tu18, tu176, tu185, tu114, tu134, tu136, tu142, tu145, tu159, tu165, tu166, tu126, tu125, tu187, tu09 all killed; source clean after. TUI row: 2416 passed in 104 s.
 
 ### [ ] M4 — P3 behaviour: notices, feed back-off, outages, input and navigation
 

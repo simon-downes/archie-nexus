@@ -189,6 +189,22 @@ async def test_a_running_tool_view_follows_its_result_from_the_stream():
         assert "boom" in _plain(view.panels[1].body)
 
 
+async def test_a_redraw_with_fewer_sections_removes_the_extra_panels():
+    app = _app()
+    async with app.run_test(size=SIZE) as pilot:
+        await _feed(app, pilot, USER, _call("t1", "exec", {"source": "x = 1"}), _result("t1", "ok"))
+        app.pane.open_tool(app.pane.conversation.query_one(ToolRow).tool)
+        await settle(pilot, lambda: isinstance(_top(app), ToolDetailView))
+        view = _top(app)
+        await settle(pilot, lambda: _titles(view) == ["SOURCE", "RESULT"])
+        # Redraw from a node that now has fewer sections than the view shows.
+        view.tool.result = None
+        view.tool.status = "pending"
+        view.draw()
+        await settle(pilot, lambda: _titles(view) == ["SOURCE"])
+        assert view.running.display
+
+
 async def test_tool_view_text_can_be_selected_and_copied():
     app = _app()
     async with app.run_test(size=SIZE) as pilot:

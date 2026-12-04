@@ -145,6 +145,26 @@ def test_format_cost_adds_credits_only_when_reported():
     assert format_cost(0.0, 0.0) == "$0.0000 · 0.00 credits"
 
 
+@pytest.mark.asyncio
+async def test_turn_status_shows_whole_seconds_and_thousands_from_1000():
+    from archie_cli.tui.conversation import TurnStatus
+    from textual.app import App
+    from textual.widgets import Static
+
+    class Host(App):
+        def compose(self):
+            yield TurnStatus(12.3, 999, 1000, 0, 1500, 0.01)
+
+    app = Host()
+    async with app.run_test(size=(120, 10)) as pilot:
+        status = app.query_one(TurnStatus)
+        await _until(lambda: status.query(Static))
+        await pilot.pause()
+        assert str(status.query_one(Static).render()) == (
+            "▸ Time: 12s | In: 999 / 1.0K / 0  Out: 1.5K │ $0.0100"
+        )
+
+
 def _host_app():
     from tests.tui_fakes import make_app, make_record
 
