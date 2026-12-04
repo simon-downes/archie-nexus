@@ -1,6 +1,6 @@
 # 107 — Shared persistence test gaps
 
-Status: reviewing
+Status: done
 Branch: build-it/107-shared-persistence-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/107-shared-persistence-test-gaps
 
@@ -121,10 +121,12 @@ mutation is then re-applied by hand, the test seen failing, and the file restore
 ## Review
 
 - Plan review: self-review (no subagent tool available in this session), one pass against `PLAN-REVIEW.md`. ℹ️ missing Design Overview (required for every plan): added. Codebase claims checked: every named file, test file and function exists; `session_logs` fixture (`tests/conftest.py:448`) supplies `llm(cost_usd=...)` for the acc4 test. No ❌.
-- Code review:
-- Merge risk:
+- Code review: self-review (no subagent tool available), `general` role against `CODE-REVIEW.md`, one round. `risk` skipped: the diff changes only test files, so no external input, interface or hot path is touched. Fixed: ℹ️ stale module docstring in `tests/test_session_log.py` ("per-message schema" after the legacy tests went). Rejected: (1) the new failed-append test overlaps the tail of `test_session_log_rejects_live_events_and_distinguishes_append_failures`; that test's subject is live-event rejection and error type, so it stays as is. (2) monkeypatching the private `_append_serialized_event` and `_write_index` looks implementation-coupled, but each is the module's single storage boundary (the log one is documented as such) and the existing tests already patch `_append_serialized_event`; a real filesystem fault can't be injected at the index write alone without one.
+- Merge risk: Low: only tests change; the worst case is a new test that is flaky or wrong, which fails visibly in CI and is reverted by dropping the test.
 
 ## Outcome
+
+All twelve mutation IDs (log3, log4, acc4, cost1, cost4, cost6, cache5, br3, br4, br5, si1, si6) are now killed: each was re-applied by hand, its test failed, and the file was restored with `git checkout` (per-milestone Outcomes). None dropped; no bugs found, so no production code changed. Literal at the old `test_models_catalog.py:315` (`1.0935`); six legacy round-trips collapsed to one; tautology removed. Full suite: `scripts/dev test` 6334 passed, 1 warning (215 s); `scripts/dev ruff check .` and `ruff format --check tests` clean.
 
 PR: pending
 CI: pending

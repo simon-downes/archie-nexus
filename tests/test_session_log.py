@@ -1,4 +1,4 @@
-"""Tests for session log persistence (log.py) — per-message schema."""
+"""Tests for session log persistence and session accounting (``session/log.py``)."""
 
 import archie_shared.session.log as archie_log
 import msgspec
