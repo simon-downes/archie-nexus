@@ -142,7 +142,7 @@ mutation breaks.
   69 passed. Re-applied and failed: h2, h3, h4, h8, h9, h15; dropping the cache-write rate from
   the estimate also fails the literal test.
 
-### [ ] M3 — Compaction gaps
+### [x] M3 — Compaction gaps
 
 - **Approach:** `tests/test_compaction.py`: two 40,000-byte results (sum over 65,536) keep only
   the newest; one-round transcript of exactly 36 bytes fits a 9-token budget and not 8. Remove the
@@ -150,7 +150,13 @@ mutation breaks.
 - **Test seam:** `build_transcript`, `fit_rounds`, `effective_limit`.
 - **Deliverable:** cmp2, cmp3 killed; cmp1 removed.
 - **Verify:** targeted row passes; each mutation re-applied fails its test.
-- **Outcome:**
+- **Outcome:** `tests/test_compaction.py`:
+  `test_transcript_result_budget_prefers_newest_when_both_do_not_fit` and
+  `test_fit_rounds_keeps_a_transcript_exactly_at_the_budget`; the effective-limit test is renamed
+  `test_effective_limit_is_the_lower_of_percent_and_tokens` and keeps the 950,000 assertion.
+  `effective_limit` is now `min(percent limit, tokens)`; the unused `logging` import and `log`
+  went with the warning. Re-applied and failed: cmp3, cmp2. Targeted row: 227 passed; ruff
+  check and format clean.
 
 ## Deviations
 

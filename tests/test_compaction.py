@@ -60,14 +60,11 @@ def test_image_bytes_do_not_enter_token_estimate():
     assert estimate_tokens(None, None, turns) < 1000
 
 
-def test_effective_limit_uses_percent_and_clamped_tokens(caplog):
+def test_effective_limit_is_the_lower_of_percent_and_tokens():
     model = _model(context=1_000_000)
     assert effective_limit(model, CompactionConfig(percent=80)) == 800_000
     assert effective_limit(model, CompactionConfig(percent=80, tokens=100_000)) == 100_000
-    with caplog.at_level("WARNING"):
-        limit = effective_limit(model, CompactionConfig(percent=95, tokens=990_000))
-    assert limit == 950_000
-    assert "clamping" in caplog.text
+    assert effective_limit(model, CompactionConfig(percent=95, tokens=990_000)) == 950_000
 
 
 def test_instructions_list_state_sections_in_order():
@@ -157,6 +154,28 @@ def test_transcript_result_budget_keeps_newest_and_exact_budget():
     )
     assert "[tool result removed to save space]" in transcript
     assert stats.tool_results_removed == 1
+
+
+def test_transcript_result_budget_prefers_newest_when_both_do_not_fit():
+    # 40,000 + 40,000 bytes exceeds the 65,536-byte budget, so only one result is kept.
+    turns = [
+        Turn("assistant", [ToolUseBlock("old", "read", {})]),
+        Turn("user", [ToolResultBlock("old", "o" * 40_000)]),
+        Turn("assistant", [ToolUseBlock("new", "read", {})]),
+        Turn("user", [ToolResultBlock("new", "n" * 40_000)]),
+    ]
+    transcript, stats = build_transcript(turns)
+    assert '<tool_result id="old" error="false">[tool result removed to save space]' in transcript
+    assert f'<tool_result id="new" error="false">{"n" * 40_000}</tool_result>' in transcript
+    assert (stats.tool_results_kept, stats.tool_results_removed) == (1, 1)
+
+
+def test_fit_rounds_keeps_a_transcript_exactly_at_the_budget():
+    turns = [Turn("user", [TextBlock("abcde")])]
+    # '<message role="user">abcde</message>' is 36 bytes: exactly 9 tokens.
+    assert len(build_transcript(turns)[0].encode()) == 36
+    assert fit_rounds(turns, 9) == (turns, 0)
+    assert fit_rounds(turns, 8) == ([], 0)
 
 
 def test_fit_rounds_drops_oldest_and_keeps_newest():
