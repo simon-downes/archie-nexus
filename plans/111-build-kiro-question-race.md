@@ -163,7 +163,7 @@ asking the broker. Everything else is tests, plus small fake extensions.
   re-applied and failed; kr24 re-applied and failed 5 of 5 runs. Three rows: 301 passed
   in 53 s.
 
-### [ ] M3 — Cover the P2 gaps
+### [x] M3 — Cover the P2 gaps
 
 - **Approach:** one test per ID per the brain report's "Fix" lines: kr13, kr87, kr29/kr34
   (fake `sessionId` check, D7), kr08 (fake `spawn_child` writes a child pid; dead after
@@ -172,7 +172,12 @@ asking the broker. Everything else is tests, plus small fake extensions.
 - **Test seam:** as named per ID.
 - **Deliverable:** P2 mutations killed.
 - **Verify:** Kiro row, agent-app row and `tests/test_oom_tools.py` pass.
-- **Outcome:**
+- **Outcome:** fake: `sessionId` checks on prompt and cancel (D7), `no_archie_tools` and
+  `spawn_child` scenarios. Tests per ID in harness, translator, agent-files, question,
+  OOM (both fixtures now start at 5 kills) and runtime-env files. All 14 P2 mutations
+  re-applied and failed. kr70 first failed only by the 60 s timeout through the WebSocket
+  test, so a direct broker test was added; it fails at once. Three rows: 311 passed in
+  57 s. No P2 test found a bug in the current code.
 
 ### [ ] M4 — Cover the P3 gaps
 
