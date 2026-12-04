@@ -179,7 +179,7 @@ asking the broker. Everything else is tests, plus small fake extensions.
   test, so a direct broker test was added; it fails at once. Three rows: 311 passed in
   57 s. No P2 test found a bug in the current code.
 
-### [ ] M4 — Cover the P3 gaps
+### [x] M4 — Cover the P3 gaps
 
 - **Approach:** kr01 (new `tests/test_kiro_acp.py`: a tiny inline ACP agent answering two
   requests in reverse order), kr15, kr23, kr31, kr132, kr63, kr68, kr40, kr47, kr72
@@ -188,7 +188,11 @@ asking the broker. Everything else is tests, plus small fake extensions.
 - **Test seam:** as named per ID.
 - **Deliverable:** P3 mutations killed or recorded as dropped/equivalent.
 - **Verify:** the three rows pass.
-- **Outcome:**
+- **Outcome:** new `tests/test_kiro_acp.py` (inline agent answering in reverse order);
+  fake `switch_collection` scenario; tests per ID in the harness, translator, question,
+  local-API and host-config files. All 15 P3 mutations re-applied and failed; kr100 is not
+  equivalent once the socket directory already exists as 0755, so it is tested, not
+  dropped. No P3 test found a bug. Three rows: 326 passed in 60 s.
 
 ## Deviations
 
