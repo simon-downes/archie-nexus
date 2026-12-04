@@ -96,13 +96,13 @@ mutation is then re-applied by hand, the test seen failing, and the file restore
 - **Verify:** `scripts/dev test tests/test_session_log.py tests/test_017_features.py tests/test_session_index.py tests/test_orchestrator_metrics.py` passes; each mutation re-applied fails its test.
 - **Outcome:** done. New tests pass on current code, so no bug: `append` already writes before indexing. Verify run: 57 passed. Mutations re-applied by hand and restored with `git checkout`: log4 (index before write) fails `test_failed_append_is_not_indexed_and_a_retry_succeeds`; log3 (empty-id check removed) fails `test_scan_skips_lines_with_an_empty_id`; acc4 (`round` dropped) fails `test_session_accounting_rounds_cost_to_six_places`. Six legacy round-trips collapsed to `test_legacy_message_entry_round_trips`; tautology removed from `test_017_features.py`.
 
-### [ ] M2 — Cost and cache limits
+### [x] M2 — Cost and cache limits
 
-- **Approach:** in `tests/test_models_catalog.py`: `test_rate_selection_picks_highest_threshold_regardless_of_order` (highest tier listed first); `test_responses_usage_fully_cached_input_is_billable` (`normalize_responses_usage(100, 20, 70, 30) == (0, 20, 70, 30)`); parametrised `test_negative_rate_is_rejected` over the four fields; replace the formula at `:315` with `1.0935`. In `tests/test_tool_cache.py`: `test_cache_size_limit_is_inclusive` per D7.
+- **Approach:** in `tests/test_models_catalog.py`: `test_rate_selection_picks_highest_threshold_regardless_of_order` (highest tier listed first); `test_responses_usage_fully_cached_input_keeps_cache_categories` (`normalize_responses_usage(100, 20, 70, 30) == (0, 20, 70, 30)`); parametrised `test_negative_rate_is_rejected` over the four fields; replace the formula at `:315` with `1.0935`. In `tests/test_tool_cache.py`: `test_cache_size_limit_includes_exactly_max_bytes` per D7.
 - **Test seam:** `CostConfig.get_rate/validate`, `normalize_responses_usage`, `ToolCache.set`.
 - **Deliverable:** cost1, cost4, cost6, cache5 killed.
 - **Verify:** `scripts/dev test tests/test_models_catalog.py tests/test_tool_cache.py` passes; mutations fail.
-- **Outcome:**
+- **Outcome:** done; 40 passed. No bug: negative rates were already rejected (D1). Mutations re-applied and restored: cost1 (threshold comparison dropped) fails `test_rate_selection_picks_highest_threshold_regardless_of_order`; cost4 (`>=`) fails `test_responses_usage_fully_cached_input_keeps_cache_categories`; cost6 (`value < 0` dropped) fails all four `test_negative_rate_is_rejected` cases; cache5 (`> max_bytes + 1`) and the `>=` variant both fail `test_cache_size_limit_includes_exactly_max_bytes`. The `:315` literal (`1.0935`) fails when `cache_write` is billed at the `cache_read` rate.
 
 ### [ ] M3 — Brain and session index
 

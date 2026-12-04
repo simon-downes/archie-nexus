@@ -280,6 +280,25 @@ def test_rate_selection_includes_cache_tokens_and_uses_highest_threshold():
     assert cost.get_rate(200_000, 0, 72_001).input == 3.0
 
 
+def test_rate_selection_picks_highest_threshold_regardless_of_order():
+    cost = CostConfig(
+        rates=[
+            Rate(input=3.0, criteria=("total_input", "min", 200_000)),
+            Rate(input=2.0, criteria=("total_input", "min", 100_000)),
+            Rate(input=1.0, criteria=("total_input", "min", 0)),
+        ]
+    )
+    assert cost.get_rate(250_000, 0).input == 3.0
+    assert cost.get_rate(150_000, 0).input == 2.0
+    assert cost.get_rate(50_000, 0).input == 1.0
+
+
+@pytest.mark.parametrize("field", ["input", "output", "cache_read", "cache_write"])
+def test_negative_rate_is_rejected(field):
+    with pytest.raises(ValueError, match=f"Rate.{field} must be a finite non-negative number"):
+        CostConfig(rates=[Rate(**{field: -0.5})]).validate()
+
+
 def test_rate_configuration_rejects_invalid_values():
     with pytest.raises(ValueError, match="at least one"):
         CostConfig(rates=[]).get_rate(0, 0)
@@ -312,14 +331,17 @@ def test_calculate_cost_with_billable_cache_categories():
         cache_read_tokens=20_000,
         cache_write_tokens=10_000,
     )
-    expected = (100_000 * 3.0 + 50_000 * 15.0 + 20_000 * 0.3 + 10_000 * 3.75) / 1_000_000
-    assert result == pytest.approx(expected)
+    assert result == pytest.approx(1.0935)
 
 
 def test_invalid_cache_categories_are_zeroed():
     assert sanitize_billable_usage(0, 20, 90, 20) == (0, 20, 90, 20)
     assert normalize_responses_usage(100, 20, 30, 5) == (65, 20, 30, 5)
     assert normalize_responses_usage(20, 5, 30, 5) == (20, 5, 0, 0)
+
+
+def test_responses_usage_fully_cached_input_keeps_cache_categories():
+    assert normalize_responses_usage(100, 20, 70, 30) == (0, 20, 70, 30)
 
 
 def test_calculate_cost_zero():
