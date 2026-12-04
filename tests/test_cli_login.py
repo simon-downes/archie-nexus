@@ -318,9 +318,6 @@ def test_an_expired_token_is_no_token():
     assert login.load_token(BASE) == TOKEN
 
 
-# --- auth_headers -------------------------------------------------------------------------
-
-
 def test_an_expiry_without_an_offset_is_utc():
     login.save_token(BASE, TOKEN, "2999-01-01T00:00:00")
     assert login.load_token(BASE) == TOKEN
@@ -335,6 +332,9 @@ def test_saving_a_token_makes_an_existing_directory_private():
     login.save_token(BASE, TOKEN, FUTURE)
     assert stat.S_IMODE(directory.stat().st_mode) == 0o700
     assert stat.S_IMODE(_tokens_file().stat().st_mode) == 0o600
+
+
+# --- auth_headers -------------------------------------------------------------------------
 
 
 def test_auth_headers_refuses_plain_http_to_a_remote_host():

@@ -1,6 +1,6 @@
 # 112 — Data views test gaps (issue #60)
 
-Status: reviewing
+Status: done
 Branch: build-it/112-data-views-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/112-data-views-test-gaps
 
@@ -193,10 +193,23 @@ in the test file the issue's Scope names.
   the `llm` helper defaults to 10 input tokens (now worked by hand); ℹ️ M2 dt04 named no
   concrete costs (now 7.0..1.0 over two days); ⚠️ M4 dt99 "Apache" case would not kill
   the mutant because the filter text is lowercase (now `Wrappr app`). No ❌, so one pass.
-- Code review:
-- Merge risk:
+- Code review: self-review against `CODE-REVIEW.md` in the `general` role (no subagent
+  tool, D10); `risk` skipped because the diff is tests only: no external input, auth,
+  shell/SQL construction or public interface changes. One round. Fixed: ℹ️ the two new
+  token-store tests sat under the `auth_headers` section comment in `test_cli_login.py`
+  (moved into the token-store section). Considered and kept: the formatter tests call
+  private `stats._bytes`/`_duration`/`_ms`/`_money` (D4; the CLI fixture can't reach
+  those values); `sub.cost_usd == 0.75` is exact in binary floating point.
+- Merge risk: Low: test-only change; the worst outcome is a flaky or wrong test, and the
+  new tests are deterministic (no sleeps, per-test dirs) and passed in the full suite.
 
 ## Outcome
+
+Tests only, no production code changed. 17 mutations (dt03, dt04, dt07, dt12, dt16,
+dt17, dt18, dt23, dt48, dt56, dt59, dt70, dt74, dt77, dt85, dt87, dt99) each re-applied by
+hand and each made its new test fail; none dropped; no bugs found (every new test passed
+on current code). Full suite `scripts/dev test`: 6352 passed in 214 s; `scripts/dev ruff
+check .` clean. Not verified: behaviour on a host other than this Linux container.
 
 PR: pending
 CI: pending
