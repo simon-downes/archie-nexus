@@ -1,6 +1,6 @@
 # 109 — Test gaps: orchestrator access, gateway, login and workspaces
 
-Status: reviewing
+Status: done
 Branch: build-it/109-access-gateway-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/109-access-gateway-test-gaps
 
@@ -183,12 +183,35 @@ at its public seam (HTTP through the ASGI app, or the module function).
 - Plan review: one self-review pass against `PLAN-REVIEW.md` (no subagent tool in this
   session, D7). Findings: ℹ️ the Risks line on #64 named the wrong files (fixed); ℹ️ the
   reliability MUST had no lint AC (added ruff). No ❌, so no second pass.
-- Code review:
-- Merge risk:
+- Code review: one self-review round against `CODE-REVIEW.md` in both roles (no subagent
+  tool, D7). `general`: checked each new test for tautology (hash expectations are
+  literals; the oa47 test advances a TOTP step so the replay check can't mask the
+  mutation; the oa34 test asserts the grant is still in the store so the identity check
+  can't mask it) and for order dependence (the gateway test's `LoginState` is reset by
+  `_login_bypass`'s `real_auth` branch). No findings. `risk` ran because the change
+  covers auth: test-only diff, no source, no secrets (the tokens are fixed test strings),
+  no new dependencies. No findings.
+- Spec check: every listed mutation traces to a test that failed when it was re-applied
+  (M1-M3 Outcomes); the gateway hop MUST is `test_agent_sync_passes_through_gateway_to_existing_handler`;
+  no source change was needed (no test failed on the current code); no fixed sleeps,
+  `pgrep`, fixed `/tmp` names or session env in the diff.
+- Merge risk: Low: test-only change in the Scope's files; the worst failure is a flaky
+  test, and the only OS-dependent one (the FIFO writer) uses the same `os.mkfifo` the
+  suite already relies on.
 
 ## Outcome
+
+All 11 listed mutations are killed by new or strengthened tests in 7 test files; none was
+dropped and no bug was found. The `_login_bypass` gap is covered by a `real_auth` smoke test
+of the only internal hop (D1), so `tests/conftest.py` is unchanged. Evidence: targeted rows
+(login/access/gateway row plus `tests/test_workspaces.py`) pass; full suite
+`scripts/dev test`: 6334 passed in 216.79 s; `scripts/dev ruff check` and
+`ruff format --check` on the 7 files pass. Not verified: CI (the repo has no workflows).
 
 PR: pending
 CI: pending
 
 ## Follow-ups
+
+- oa69 in the lifecycle start tests (`tests/test_orchestrator_lifecycle.py`, outside this
+  Scope; D5).
