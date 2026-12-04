@@ -208,8 +208,8 @@ of the only internal hop (D1), so `tests/conftest.py` is unchanged. Evidence: ta
 `scripts/dev test`: 6334 passed in 216.79 s; `scripts/dev ruff check` and
 `ruff format --check` on the 7 files pass. Not verified: CI (the repo has no workflows).
 
-PR: pending
-CI: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/69
+CI: none
 
 ## Follow-ups
 
