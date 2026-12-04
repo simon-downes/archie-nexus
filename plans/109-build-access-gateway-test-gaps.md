@@ -127,7 +127,7 @@ at its public seam (HTTP through the ASGI app, or the module function).
   `test_sync_without_a_valid_token_is_401[digest]`. No bug: all new tests passed on the
   current code.
 
-### [ ] M2 — Login, user-session and device gaps (oa47, oa5, oa32, oa20, oa34)
+### [x] M2 — Login, user-session and device gaps (oa47, oa5, oa32, oa20, oa34)
 
 - **Approach:** in `tests/test_login_web.py`, follow
   `test_a_user_without_a_secret_enrols_before_a_session_exists` (`:504`): NULL the secret,
@@ -141,7 +141,14 @@ at its public seam (HTTP through the ASGI app, or the module function).
 - **Deliverable:** the five mutations fail tests.
 - **Verify:** `scripts/dev test tests/test_login_web.py tests/test_users.py tests/test_device_flow.py`
   passes; each mutation re-applied fails its test.
-- **Outcome:**
+- **Outcome:** the three files: 176 passed. Re-applied: oa47 failed
+  `test_a_second_login_enrolment_cannot_replace_an_enrolled_secret` (303 instead of 400:
+  the second enrolment replaced the secret); oa5 failed
+  `test_a_non_bearer_authorization_wins_over_a_valid_cookie`; oa32 failed
+  `test_an_enrolment_is_found_only_for_its_own_kind`; oa20 failed
+  `test_an_unreadable_expiry_does_not_authenticate_and_is_deleted`; oa34 failed
+  `test_decide_refuses_a_grant_at_its_expiry`. No bug: all new tests passed on the current
+  code.
 
 ### [ ] M3 — Workspace gaps (oa69, oa72, oa73)
 

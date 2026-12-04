@@ -264,6 +264,16 @@ def test_an_expired_session_is_deleted_when_presented(db, users):
     assert _query(db, "SELECT COUNT(*) FROM user_sessions") == [(0,)]
 
 
+def test_an_unreadable_expiry_does_not_authenticate_and_is_deleted(db, users):
+    _insert_user(db, "u1", "alice")
+    token = users.create_session("u1", None, 30, now=NOW)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("UPDATE user_sessions SET expires_at = 'garbage'")
+
+    assert users.user_for_token(token, now=NOW) is None
+    assert _query(db, "SELECT COUNT(*) FROM user_sessions") == [(0,)]
+
+
 def test_a_disabled_or_missing_user_does_not_authenticate(db, users):
     _insert_user(db, "u1", "alice", state="DISABLED")
     disabled = users.create_session("u1", None, 30, now=NOW)

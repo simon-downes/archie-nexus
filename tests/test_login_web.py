@@ -524,6 +524,35 @@ async def test_a_user_without_a_secret_enrols_before_a_session_exists(admin):
     assert f"{COOKIE}=" in done.headers["set-cookie"]
 
 
+async def test_a_second_login_enrolment_cannot_replace_an_enrolled_secret(admin):
+    # After an MFA reset two enrolments can be pending for one user (two tabs, or the user
+    # and someone holding the password). Whoever finishes second must not take over MFA.
+    _rows_write("UPDATE users SET totp_secret = NULL")
+    first = await _login(code="")
+    second = await _login(code="")
+    first_secret, second_secret = _secret(first.text), _secret(second.text)
+    assert first_secret != second_secret
+
+    done = await _post(
+        "/login/enrol", {"enrolment": _field(first.text, "enrolment"), "code": _code(first_secret)}
+    )
+    assert done.status_code == 303
+    # A later TOTP step, so the replay check can't be what refuses the second enrolment.
+    app.state.login_state.clock.advance(seconds=30)
+    late = await _post(
+        "/login/enrol",
+        {
+            "enrolment": _field(second.text, "enrolment"),
+            "code": _code(second_secret, NOW + timedelta(seconds=30)),
+        },
+    )
+
+    assert late.status_code == 400 and LOGIN_FAILED in late.text
+    assert "set-cookie" not in late.headers
+    assert _session_count() == 1
+    assert _rows("SELECT totp_secret FROM users") == [(first_secret,)]
+
+
 async def test_a_user_without_a_secret_still_needs_the_password(admin):
     _rows_write("UPDATE users SET totp_secret = NULL")
     response = await _login(password="wrong password!!", code="")
@@ -551,6 +580,17 @@ async def test_a_setup_enrolment_id_does_not_work_for_login(tracker):
     # No admin yet, so /login/enrol sends the browser to setup and creates nothing.
     assert (response.status_code, response.headers["location"]) == (303, "/setup")
     assert _rows("SELECT COUNT(*) FROM users") == [(0,)]
+
+
+def test_an_enrolment_is_found_only_for_its_own_kind():
+    state = LoginState(clock=lambda: NOW)
+    login_id = state.add_enrolment("login", totp_secret=SECRET, user_id="u1")
+    setup_id = state.add_enrolment("setup", totp_secret=SECRET, username="alice")
+
+    assert state.enrolment(login_id, "setup") is None
+    assert state.enrolment(setup_id, "login") is None
+    assert state.enrolment(login_id, "login").user_id == "u1"
+    assert state.enrolment(setup_id, "setup").username == "alice"
 
 
 async def test_an_oversized_form_is_refused(admin):
@@ -617,6 +657,15 @@ async def test_an_invalid_bearer_wins_over_a_valid_cookie(admin, users):
         headers={"Authorization": "Bearer archie_wrong", "Cookie": f"{COOKIE}={token}"},
     )
     assert response.status_code == 401
+
+
+async def test_a_non_bearer_authorization_wins_over_a_valid_cookie(admin, users):
+    # D17: on the API an Authorization header decides, and a non-bearer scheme is invalid.
+    token = _token_for(users, admin.user_id)
+    response = await _get(
+        "/api/sessions", headers={"Authorization": "Basic abc", "Cookie": f"{COOKIE}={token}"}
+    )
+    assert (response.status_code, response.json()) == (401, {"error": "login required"})
 
 
 async def test_a_cookie_with_another_ports_name_is_ignored(admin, users):

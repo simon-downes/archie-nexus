@@ -333,6 +333,22 @@ async def test_approved_grant_without_its_token_yet_is_still_pending():
     assert (grant.status, grant.user_id) == ("pending", None)
 
 
+def test_decide_refuses_a_grant_at_its_expiry():
+    # The page finds grants with device_grant_for_user_code, which already skips expired
+    # ones; decide_device_grant checks again, and an expired grant is kept in the store
+    # (for expired_token polls), so its own check is what refuses it.
+    clock = Clock(NOW)
+    state = LoginState(clock=clock)
+    code, letters = state.create_device_grant("cli")
+    grant = state.device_grant_for_user_code(letters)
+    clock.advance(seconds=600)
+
+    assert device_code_key(code) in state.device_grants
+    assert not state.decide_device_grant(grant, "u1", approve=True)
+    assert (grant.status, grant.user_id) == ("pending", None)
+    assert state.poll_device_grant(code) == "expired_token"
+
+
 # ---------------------------------------------------------------------------
 # The whole flow
 # ---------------------------------------------------------------------------
