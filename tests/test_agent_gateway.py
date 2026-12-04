@@ -94,6 +94,8 @@ async def test_agent_prefix_forwards_all_methods_query_body_and_headers():
     assert all(request.headers["authorization"] == "Bearer sentinel-token" for request in requests)
     assert all(request.headers["content-type"] == "application/json" for request in requests)
     assert all(request.headers["x-request"] == "kept" for request in requests)
+    # The upstream's own Host, not the agent's ``gateway``.
+    assert [request.headers["host"] for request in requests] == ["main"] * len(methods)
     assert all("connection" not in request.headers for request in requests)
     assert all("x-internal" not in request.headers for request in requests)
     assert all(response.headers["x-upstream"] == "yes" for response in responses)
@@ -185,25 +187,49 @@ async def test_upstream_error_returns_502_without_logging_request_data(caplog):
     await upstream_client.aclose()
 
 
+@pytest.mark.real_auth
 @pytest.mark.asyncio
-async def test_agent_sync_passes_through_gateway_to_existing_handler(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("bind_host", "public_url", "upstream"),
+    [
+        ("127.0.0.1", None, "http://127.0.0.1:7600"),
+        ("::", "https://archie.example", "http://[::1]:7600"),
+    ],
+    ids=["loopback-bind", "wildcard-bind"],
+)
+async def test_agent_sync_passes_through_gateway_to_existing_handler(
+    tmp_path, monkeypatch, bind_host, public_url, upstream
+):
+    # The one internal hop into the main listener, with the real Host and Origin checks
+    # (``real_auth``): the agent's Host is the gateway's, which the main listener refuses.
+    from archie_cli import cli
+    from archie_orchestrator.access import build_policy
     from archie_orchestrator.app import app
+    from archie_orchestrator.login_state import LoginState
     from archie_shared.agent_sync import token_hash
+    from archie_shared.schemas import NexusConfig, OrchestratorConfig, OrchestratorProfile
 
     from tests.session_fakes import record, serve
 
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     (tmp_path / "config.yaml").write_text("global:\n  model: bedrock-claude-sonnet-4-6\n")
+    profile = OrchestratorProfile(host=bind_host, port=7600, public_url=public_url)
+    config = NexusConfig(orchestrator=OrchestratorConfig(profiles={"default": profile}))
+    app.state.login_state = LoginState(policy=build_policy(config))
+    # As ``archie serve`` builds it (cli._serve_servers).
+    assert upstream_url(cli._upstream_host(bind_host), 7600) == upstream
     token = "gateway-agent-token"
     session_id = "gateway-01ktoken0001"
     upstream_client = httpx.AsyncClient(transport=ASGITransport(app=app))
-    gateway = AgentGateway("http://main", client=upstream_client)
+    gateway = AgentGateway(upstream, client=upstream_client)
 
     with serve(app) as tracker:
         item = record(session_id)
         tracker.store.insert(item, agent_token_hash=token_hash(token))
         tracker._records[session_id] = item
-        async with await _client(gateway) as client:
+        async with httpx.AsyncClient(
+            transport=ASGITransport(app=gateway), base_url="http://host.docker.internal:7601"
+        ) as client:
             valid = await client.post(
                 "/api/agent/sync",
                 content=b"{}",
@@ -215,8 +241,8 @@ async def test_agent_sync_passes_through_gateway_to_existing_handler(tmp_path, m
                 headers={"Authorization": "Bearer wrong-token"},
             )
 
-    assert valid.status_code == 200
-    assert invalid.status_code == 401
+    assert valid.status_code == 200, valid.text
+    assert (invalid.status_code, invalid.json()) == (401, {"error": "unauthorized"})
     await upstream_client.aclose()
 
 
