@@ -3,8 +3,9 @@
 Model state is asserted on a ``SessionController`` with a recording listener.
 """
 
-from archie_cli.tui.detail import Crumb, SubagentView
-from archie_cli.tui.transcript_view import render_subagent_row
+import pytest
+from archie_cli.tui.detail import Crumb, SubagentCard, SubagentView
+from archie_cli.tui.transcript_view import render_subagent_row, status_glyph
 from archie_shared.events import (
     AssistantMessage,
     LLMRequest,
@@ -104,6 +105,34 @@ def test_subagent_row_renders_agent_and_status_glyphs():
     rendered = render_subagent_row(sub)
     assert "Error: failed" in rendered.plain
     assert any(span.style == "bold #ff6d67" for span in rendered.spans)
+
+
+def test_subagent_row_cost_shows_four_decimals():
+    """Subagent costs are often under a cent: two decimals would read $0.00."""
+    sub = SubagentNode("sub-x", "task-1", 1, agent="reviewer", cost_usd=0.0042)
+    assert "$0.0042" in render_subagent_row(sub).plain
+
+
+@pytest.mark.parametrize(("tokens", "shown"), [(999, "999"), (1000, "1.0k"), (1001, "1.0k")])
+def test_subagent_row_context_switches_to_thousands_at_1000(tokens, shown):
+    sub = SubagentNode("sub-x", "task-1", 1, agent="reviewer", context_tokens=tokens)
+    assert shown in render_subagent_row(sub).plain.split()
+
+
+@pytest.mark.parametrize(
+    ("status", "style"),
+    [("interrupted", "bold #ff6d67"), ("error", "bold #ff6d67"), ("complete", "bold #67c26d")],
+)
+def test_finished_glyph_is_red_for_an_interrupted_or_failed_agent(status, style):
+    glyph = status_glyph(status)
+    assert (glyph.plain, str(glyph.style)) == ("●", style)
+
+
+def test_subagent_card_shows_context_tokens_only_when_known():
+    sub = SubagentNode("sub-x", "task-1", 0, agent="researcher", context_tokens=1234)
+    assert "· 1,234 context tokens" in SubagentCard(sub).render().plain
+    sub.context_tokens = 0
+    assert "context tokens" not in SubagentCard(sub).render().plain
 
 
 def test_tool_error_does_not_make_child_terminal():

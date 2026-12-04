@@ -33,6 +33,7 @@ from archie_shared.events import (
     TurnComplete,
     UserMessage,
 )
+from archie_shared.protocol import PROTOCOL_VERSION
 from archie_shared.transcript import TranscriptBuilder
 
 from tests.tui_fakes import (
@@ -142,6 +143,26 @@ def test_format_cost_adds_credits_only_when_reported():
     assert format_cost(0.0753) == "$0.0753"
     assert format_cost(0.0753, 3.764829) == "$0.0753 · 3.76 credits"
     assert format_cost(0.0, 0.0) == "$0.0000 · 0.00 credits"
+
+
+@pytest.mark.asyncio
+async def test_turn_status_shows_whole_seconds_and_thousands_from_1000():
+    from archie_cli.tui.conversation import TurnStatus
+    from textual.app import App
+    from textual.widgets import Static
+
+    class Host(App):
+        def compose(self):
+            yield TurnStatus(12.3, 999, 1000, 0, 1500, 0.01)
+
+    app = Host()
+    async with app.run_test(size=(120, 10)) as pilot:
+        status = app.query_one(TurnStatus)
+        await _until(lambda: status.query(Static))
+        await pilot.pause()
+        assert str(status.query_one(Static).render()) == (
+            "▸ Time: 12s | In: 999 / 1.0K / 0  Out: 1.5K │ $0.0100"
+        )
 
 
 def _host_app():
@@ -541,6 +562,51 @@ def test_context_compaction_updates_display_and_ends_manual_turn():
     assert marker.summary == "## Goal\nKeep going"
     assert controller.ledger.context_tokens == 120
     assert controller.turn_active is False
+
+
+def _joined_working(controller) -> None:
+    """A turn this client did not start: the agent says it is working."""
+    controller.apply(Handshake(id="h-join", protocol_version=PROTOCOL_VERSION, session_id="s1"))
+    controller.apply(SessionStatus(id="st-join", model_key="m", git_branch="main", state="working"))
+    assert controller.turn_active and controller.input_locked
+
+
+def test_manual_compaction_complete_ends_the_turn():
+    """The native and Kiro harnesses end /compact with compaction_complete, not a turn end."""
+    controller, _ = make_controller()
+    _joined_working(controller)
+    controller.apply(_compaction_start(reason="manual"))
+    controller.apply(_compaction_complete(reason="manual"))
+    assert controller.turn_active is False
+    assert controller.input_locked is False
+    assert controller.turns_ended == 1
+    assert controller.ledger.context_tokens == 4563
+
+
+def test_a_joined_turn_sums_its_request_durations():
+    controller, _ = make_controller()
+    _joined_working(controller)
+    for event_id in ("d1", "d2"):
+        controller.apply(msgspec.structs.replace(_llm_request(event_id, 0.01), duration_ms=1500))
+    assert controller.turn.duration_s == 3.0
+
+
+@pytest.mark.asyncio
+async def test_submit_during_a_joined_turn_sends_nothing():
+    """Typing before a session_status locks the input must not start a second turn."""
+    client = FakeOrchestrator()
+    controller, _ = make_controller(client)
+    await controller.start()
+    _joined_working(controller)
+    turn = controller.turn
+    controller.submit("again")
+    assert controller.turn is turn
+    assert controller.thinking is False
+    # A later interrupt is the first thing the stream gets.
+    assert controller.cancel() == "interrupt"
+    await _until(lambda: client.latest.sent)
+    assert client.latest.sent == [("interrupt", None)]
+    await controller.close()
 
 
 def _compacted(reason="threshold", tokens_after=50_000, model_key="bedrock-openai-gpt-6-luna"):
@@ -1037,6 +1103,46 @@ async def test_first_connect_failure_is_retried_as_an_outage():
     assert await controller.wait_connected() is True
     assert local_texts(controller) == [RECONNECTING_TEXT]
     assert controller.loaded and [t.user.content for t in controller.builder.turns] == ["hi"]
+    await controller.close()
+
+
+INITIAL_REPLAY_FAILED = "Initial event replay failed; retrying connection."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("quiet", "entries"), [(False, [INITIAL_REPLAY_FAILED]), (True, [])], ids=["shown", "quiet"]
+)
+async def test_a_failed_first_replay_is_the_outages_one_entry(quiet, entries):
+    client = FakeOrchestrator({"s1": [_user("hi")]})
+    client.reply(OrchestratorError("events failed: 503", 503))
+    controller, _ = make_controller(client)
+    controller.RECONNECT_DELAYS = (0.0,)
+    controller.quiet = quiet
+
+    await controller.start()
+    assert await controller.wait_connected() is True
+    assert controller.loaded and client.opened("s1") == 2
+    # The reconnect's wait marks an outage; it is the same outage, so no second entry.
+    assert local_texts(controller) == entries
+    await controller.close()
+
+
+@pytest.mark.asyncio
+async def test_an_ended_session_is_not_in_an_outage():
+    """Attaching to a session that ended mid-outage must not say it is reconnecting."""
+    client = FakeOrchestrator({"s1": [_user("hi")]})
+    controller, _ = make_controller(client)
+    controller.RECONNECT_DELAYS = (0.0,)
+    await controller.start()
+    controller.detach()  # in the background: the outage adds no entry yet
+    client.fail_connects(*(OSError("refused") for _ in range(1000)))
+    client.latest.drop(1006)
+    await _until(lambda: controller.outage)
+    controller.end()
+    assert controller.outage is False
+    controller.attach(RecordingListener())
+    assert local_texts(controller) == []
     await controller.close()
 
 

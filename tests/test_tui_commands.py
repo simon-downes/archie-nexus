@@ -54,10 +54,20 @@ def test_native_session_lists_catalog(monkeypatch):
     ]
 
 
+def test_native_models_are_listed_by_key(monkeypatch):
+    rate = Rate(input=1.0, output=5.0)
+    catalog = {"model-z": _entry(rate), "model-a": _entry(rate)}
+    monkeypatch.setattr(commands, "_get_catalog", lambda: catalog)
+    assert [c.key for c in model_choices("model-z")] == ["model-a", "model-z"]
+
+
 def test_prices_are_aligned_and_free_and_tiered_are_named():
     assert model_price(_entry(Rate(input=1.0, output=5.0))) == " $1.00 /  $5.00"
     assert model_price(_entry(Rate(input=15.0, output=75.0))) == "$15.00 / $75.00"
     assert model_price(_entry(Rate(input=0.0, output=0.0))) == "free"
+    # One zero rate is a price, not free.
+    assert model_price(_entry(Rate(input=0.0, output=1.0))) == " $0.00 /  $1.00"
+    assert model_price(_entry(Rate(input=1.0, output=0.0))) == " $1.00 /  $0.00"
     tiered = _entry(
         Rate(input=3.0, output=15.0),
         Rate(input=6.0, output=22.5, criteria=("total_input", "min", 200_000)),

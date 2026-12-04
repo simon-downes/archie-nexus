@@ -1,5 +1,7 @@
 """TUI transcript windowing: a bounded slice of rows is mounted, all history stays reachable."""
 
+from types import SimpleNamespace
+
 import pytest
 from archie_cli.tui.transcript_view import TranscriptView, WindowBoundary
 from archie_shared.events import AssistantMessage, UserMessage
@@ -91,6 +93,34 @@ async def test_replay_mounts_only_the_latest_window():
         assert len(_mounted_keys(view)) == WINDOW
         assert _boundaries(view) == {"earlier": 80}
         assert view.is_vertical_scroll_end
+
+
+@pytest.mark.asyncio
+async def test_one_hidden_row_is_named_in_the_singular():
+    app = _Host()
+    async with app.run_test(size=(80, 20)) as pilot:
+        view = app.query_one(TranscriptView)
+        await _filled(pilot, view, WINDOW + 1)
+        await _settled(pilot, view, lambda: _boundaries(view) == {"earlier": 1})
+        (boundary,) = view.query(WindowBoundary)
+        assert boundary.content.plain == "··· 1 earlier row · scroll up to show"
+
+
+@pytest.mark.asyncio
+async def test_removing_a_row_above_the_window_shifts_the_window_by_one():
+    app = _Host()
+    async with app.run_test(size=(80, 20)) as pilot:
+        view = app.query_one(TranscriptView)
+        await _filled(pilot, view, 100)
+        await _page(pilot, view, "earlier")
+        assert view.window == (72, 92)
+        keys = _mounted_keys(view)
+        view.apply_changes(None, [SimpleNamespace(kind="remove", target_id=view.rows[0].key)])
+        assert len(view.rows) == 99
+        assert view.window == (71, 91)
+        assert _boundaries(view) == {"earlier": 71, "later": 8}
+        await _quiet(pilot, view)
+        assert _mounted_keys(view) == keys  # the same rows, nothing extra mounted
 
 
 @pytest.mark.asyncio

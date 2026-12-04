@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -51,6 +51,7 @@ from archie_shared.protocol import PROTOCOL_VERSION
 from archie_shared.transcript import TranscriptBuilder
 from archie_shared.workspaces import SessionLocation
 from textual.app import App
+from textual.geometry import Region
 
 from tests.tui_fakes import (
     FakeOrchestrator,
@@ -131,6 +132,24 @@ async def test_sidebar_groups_by_workspace_and_orders_oldest_first():
         assert _sidebar_items(app)[:2] == ["[aardvark 1]", "aardvark-01"]
 
 
+async def test_a_band_redraws_its_count_when_a_session_joins_its_workspace():
+    client = _client(make_record("alpha-01", started_at=_at(1)))
+    app = make_app(client, focus="alpha-01")
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "alpha-01")
+        band = app.sidebar.sessions.bands["alpha"]
+
+        def drawn() -> str:
+            """The band's line as last drawn on screen (not a fresh ``render``)."""
+            return band.render_lines(Region(0, 0, band.size.width, 1))[0].text
+
+        await settle(pilot, lambda: drawn().rstrip().endswith("1"))
+        client.publish(make_record("alpha-02", started_at=_at(2)))
+        await settle(pilot, lambda: "alpha-02" in app.sidebar.sessions.rows)
+        await settle(pilot, lambda: drawn().rstrip().endswith("2"))
+        assert drawn().split() == ["alpha", "2"]
+
+
 async def test_session_event_updates_its_row_in_place():
     client = _client(make_record("ws-a", started_at=_at(1)), make_record("ws-b", started_at=_at(2)))
     app = make_app(client, focus="ws-a")
@@ -203,6 +222,46 @@ def test_age_is_compact():
     assert age(None, now) == "—"
 
 
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [
+        (9, "now"),
+        (10, "10s"),
+        (59, "59s"),
+        (60, "1m"),
+        (3_599, "59m"),
+        (3_600, "1h"),
+        (86_399, "23h"),
+        (86_400, "1d"),
+    ],
+)
+def test_age_at_each_unit_boundary(seconds, expected):
+    now = datetime(2026, 11, 12, 12, 0, 0, tzinfo=UTC)
+    assert age((now - timedelta(seconds=seconds)).isoformat(), now) == expected
+
+
+def test_new_reply_badge_is_only_for_an_idle_session():
+    """A session that needs an answer or failed says so, even with an unseen reply."""
+    assert state_badge(make_record(status="blocked", unseen=True))[0] == "NEEDS AN ANSWER"
+    assert state_badge(make_record(status="error", unseen=True))[0] == "TURN FAILED"
+    assert state_badge(make_record(status="working", unseen=True))[0] == "WORKING"
+
+
+@pytest.mark.parametrize(
+    ("status", "animates"),
+    [
+        ("starting", True),
+        ("working", True),
+        ("stopping", True),
+        ("idle", False),
+        ("blocked", False),
+        ("stopped", False),
+    ],
+)
+def test_session_rows_animate_while_starting_working_or_stopping(status, animates):
+    assert SessionRow(make_record(status=status)).animating is animates
+
+
 async def test_row_content_marks_the_session_on_screen():
     client = _client(
         make_record("ws-a", started_at=_at(1), last_activity_at=_at(3), name="Add a sidebar"),
@@ -236,6 +295,7 @@ def test_row_line_two_shows_the_repo_and_branch():
     cases = {
         "repo": (SessionLocation(repo="archie-nexus", branch="main"), "⎇ archie-nexus · main"),
         "nested": (SessionLocation(repo="group/lib", branch="feat/x"), "⎇ lib · feat/x"),
+        "trailing-slash": (SessionLocation(repo="group/lib/", branch="main"), "⎇ lib · main"),
         "workspace": (SessionLocation(repo="", branch="main"), "⎇ proj · main"),
         "detached": (SessionLocation(repo="app", commit=sha), "⎇ app · 0123456"),
         "unknown": (SessionLocation(repo="app"), "⎇ app · ?"),
@@ -476,6 +536,37 @@ async def test_sidebar_click_alt_keys_and_numbers_switch():
         assert not app.sidebar.sessions.rows["ws-a"].current
 
 
+@pytest.mark.parametrize(("key", "shown"), [("alt+up", "ws-b"), ("alt+down", "ws-a")])
+async def test_alt_arrows_with_no_session_on_screen_start_from_the_end_they_point_at(key, shown):
+    client = FakeOrchestrator()
+    app = make_app(client, focus=None)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot, lambda: app._snapshot_seen)
+        client.publish(make_record("ws-a", started_at=_at(1)))
+        client.publish(make_record("ws-b", started_at=_at(2)))
+        await settle(pilot, lambda: app.sidebar.sessions.order == ["ws-a", "ws-b"])
+        assert app.current is None
+        await pilot.press(key)
+        await attached(app, pilot, shown)
+
+
+async def test_tab_skips_the_input_of_an_ended_session():
+    client = _client(make_record("ws-a", status="stopped"))
+    app = make_app(client, focus=None)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot, lambda: app._snapshot_seen)
+        app.records["ws-a"] = client.records["ws-a"]
+        await app.switch_to("ws-a")
+        pane = await attached(app, pilot, "ws-a")
+        assert pane.input.disabled
+        pane.conversation.focus()
+        await pilot.pause()
+        await pilot.press("tab")
+        assert app.focused is app.sidebar.filter
+        await pilot.press("shift+tab")
+        assert app.focused is pane.conversation
+
+
 async def test_sixth_visited_session_evicts_the_least_recent_evictable_controller():
     records = [make_record(f"ws-{n}", started_at=_at(n)) for n in range(1, 8)]
     client = _client(*records)
@@ -678,6 +769,39 @@ async def test_feed_reconnects_and_its_snapshot_resyncs(monkeypatch):
         await settle(pilot, lambda: app.sidebar.sessions.rows["ws-b"].record.status == "blocked")
         assert app.current == "ws-a"
         assert len(app.query(SessionPane)) == 1
+
+
+class _SleepRecorder:
+    """Stands in for ``app.py``'s ``asyncio``: ``sleep`` records its delay and only yields.
+
+    Only that module's name is replaced, so Textual and the controllers keep the real
+    ``asyncio``. ``app.py`` sleeps in one place: between feed reconnects.
+    """
+
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+
+    def __getattr__(self, name):
+        return getattr(asyncio, name)
+
+    async def sleep(self, delay: float) -> None:
+        self.delays.append(delay)
+        await asyncio.sleep(0)
+
+
+async def test_feed_reconnects_back_off_and_start_over_after_a_connect(monkeypatch):
+    sleeps = _SleepRecorder()
+    monkeypatch.setattr(tui_app, "asyncio", sleeps)
+    client = _client(make_record("s1"))
+    client.fail_feed(*(OrchestratorError("refused") for _ in range(6)))
+    app = make_app(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "s1")
+        assert client.feed_connects == 7
+        assert sleeps.delays == [0.5, 1.0, 2.0, 4.0, 8.0, 8.0]
+        client.drop_feed()  # once connected, the next outage starts from the first delay
+        await settle(pilot, lambda: client.feed_connects == 8)
+        assert sleeps.delays[6:] == [0.5]
 
 
 # --- TranscriptView.load ----------------------------------------------------------------
@@ -1039,6 +1163,51 @@ async def test_a_removed_pane_leaves_nothing_on_the_clock():
         assert app.animation.widgets == {app.sidebar.sessions.rows["ws-a"]}
 
 
+class _FakeTimer:
+    def __init__(self) -> None:
+        self.paused = True
+
+    def pause(self) -> None:
+        self.paused = True
+
+    def resume(self) -> None:
+        self.paused = False
+
+
+class _TimerApp:
+    """Records the clock's ``set_interval`` call and hands back a fake timer."""
+
+    def __init__(self) -> None:
+        self.timer = _FakeTimer()
+        self.intervals: list[float] = []
+        self.tick = None
+
+    def set_interval(self, interval, callback, *, pause):
+        self.intervals.append(interval)
+        self.tick = callback
+        return self.timer
+
+
+class _Detached:
+    """A registered widget that was removed without unmounting cleanly."""
+
+    is_attached = False
+
+
+def test_the_clock_ticks_at_8_hz_and_lets_go_of_detached_widgets():
+    host = _TimerApp()
+    clock = animation.AnimationClock()
+    clock.start(host)
+    assert host.intervals == [0.125]
+    gone = _Detached()
+    clock.add(gone)
+    assert clock.running and not host.timer.paused
+    host.tick()
+    assert clock.frame == 1
+    assert gone not in clock.widgets
+    assert not clock.running and host.timer.paused
+
+
 # --- Notices, unseen and reconnect (M6) ---------------------------------------------
 
 
@@ -1120,6 +1289,15 @@ async def test_notice_per_transition_and_none_for_the_on_screen_session():
                 status="blocked",
                 question=_question(long_question),
             ),
+            # Still blocked (a feed update while it waits): no second notice.
+            make_record(
+                "ws-b",
+                started_at=_at(2),
+                name="Fix the parser",
+                status="blocked",
+                question=_question(long_question),
+                location=SessionLocation(repo="app", branch="fix"),
+            ),
             make_record("ws-b", started_at=_at(2), name="Fix the parser", status="error"),
             make_record("ws-b", started_at=_at(2), name="Fix the parser", status="stopped"),
             make_record(
@@ -1153,6 +1331,13 @@ async def test_notice_per_transition_and_none_for_the_on_screen_session():
         ]
         assert cards[-1].has_class("-error")
         assert str(cards[-1].render()) == "New one\nFailed to start: no image"
+
+
+def test_a_notice_without_text_is_its_title_alone():
+    from archie_cli.tui.notices import Notice
+
+    assert Notice("Copied to clipboard", "", "information").content.plain == "Copied to clipboard"
+    assert Notice("", "Just text", "warning").content.plain == "Just text"
 
 
 async def test_no_notices_from_the_initial_or_a_resync_snapshot(fast_retries):
@@ -1368,6 +1553,14 @@ async def test_reconnect_stops_on_a_4004_close(fast_retries):
         await asyncio.sleep(0.1)
         assert client.opened("s1") == 1 and not app.controller.reconnecting
 
+        # The orchestrator comes back: the feed's re-sync snapshot lists the session as
+        # live, so its stopped stream is tried again and live events show once more.
+        client.drop_feed()
+        await _until(lambda: client.opened("s1") == 2 and not app.controller.reconnecting)
+        client.latest.push(_user("u-back", "after the restart", turn=2))
+        await settle(pilot, lambda: "msg-u-back" in [row.key for row in pane.conversation.rows])
+        assert client.feed_connects == 2
+
 
 async def test_reconnect_stops_once_the_record_ends_and_the_transcript_stays(fast_retries):
     client = _client(make_record("s1"), logs={"s1": [_user("u1", "hello")]})
@@ -1428,6 +1621,28 @@ async def test_reconnect_fetches_an_on_screen_session_missing_from_a_snapshot(fa
         assert "ws-a" in app.sidebar.sessions.rows  # still listed: it is on screen
         await _until(lambda: not app.controller.live)
         assert posted == []
+
+
+async def test_a_failed_fetch_that_is_not_a_404_keeps_the_session_live(fast_retries):
+    """A 503 while the orchestrator restarts says nothing about the session: keep it."""
+    client = _client(make_record("ws-a", started_at=_at(1)), make_record("ws-b", started_at=_at(2)))
+    fetched: list[str] = []
+
+    async def unavailable(session_id: str):
+        fetched.append(session_id)
+        raise OrchestratorError("session request failed: 503", 503)
+
+    client.session = unavailable
+    app = make_app(client, focus="ws-a")
+    async with app.run_test(size=SIZE) as pilot:
+        pane = await attached(app, pilot, "ws-a")
+        client.drop_feed()
+        del client.records["ws-a"]  # missing from the re-sync snapshot: fetched on its own
+        await _until(lambda: fetched == ["ws-a"])
+        await pilot.pause()
+        assert app.records["ws-a"].status == "idle"
+        assert "READY" in pane.header.render().plain and not pane.input.disabled
+        assert app.controller.live
 
 
 async def test_reconnect_when_the_feed_is_silent_for_the_dead_feed_timeout(monkeypatch):
@@ -1551,6 +1766,47 @@ async def test_new_session_dialog_kiro_choice_and_a_failed_start_shows_its_error
         assert "ws-new01" in app.sidebar.sessions.rows  # ended, but on screen
 
 
+async def test_enter_in_the_open_backend_list_picks_and_the_next_enter_starts():
+    from archie_cli.tui.dialogs import NewSessionDialog
+
+    client = _client(make_record("ws-a"))
+    app = make_app(client, focus="ws-a")
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "ws-a")
+        dialog = await _open_new_session_dialog(app, pilot)
+        dialog.backend.focus()
+        await pilot.press("space")  # opens the list
+        await settle(pilot, lambda: dialog.backend.expanded)
+        await pilot.press("down", "enter")
+        await settle(pilot, lambda: not dialog.backend.expanded)
+        assert _screen_is(app, NewSessionDialog) and dialog.backend.value == "kiro"
+        assert client.created == []
+        await pilot.press("enter")
+        await settle(pilot, lambda: app.current == "ws-new01")
+        assert client.created == [{"workspace": "ws", "backend": "kiro"}]
+
+
+async def test_a_started_session_keeps_the_newer_record_the_feed_sent_first():
+    """A quick start can be idle in the feed before the 202 ``starting`` reply lands."""
+    client = _client(make_record("ws-a"))
+    app = make_app(client, focus="ws-a")
+    starting = make_record("ws-new01", status="starting", started_at=_at(30))
+
+    async def create(workspace: str, backend: str):
+        client.publish(starting)
+        client.publish(msgspec.structs.replace(starting, status="idle"))
+        await _until(lambda: getattr(app.records.get("ws-new01"), "status", None) == "idle")
+        return starting
+
+    client.create = create
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "ws-a")
+        await app.create_session("ws", "native")
+        await attached(app, pilot, "ws-new01")
+        assert app.records["ws-new01"].status == "idle"
+        assert "READY" in app.pane.header.render().plain
+
+
 async def test_new_session_dialog_defaults_to_the_on_screen_kiro_backend_and_cancels():
     from archie_cli.tui.dialogs import NewSessionDialog
 
@@ -1663,6 +1919,33 @@ async def test_rename_dialog_starts_empty_for_an_id_name_and_shows_a_refusal_in_
         assert _error_rows(pane) == ["Rename failed: Session store unavailable"]
 
 
+async def test_a_click_inside_a_dialog_keeps_it_and_a_click_outside_cancels():
+    from archie_cli.tui.dialogs import RenameDialog
+
+    client = _client(make_record("s1"))
+    app = make_app(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "s1")
+        dialog = await _open_rename_dialog(app, pilot)
+        await pilot.click(dialog.input)
+        await pilot.pause()
+        assert _screen_is(app, RenameDialog)
+        await pilot.click(dialog, offset=(1, 1))  # the dimmed backdrop, outside the frame
+        await settle(pilot, lambda: not _screen_is(app, RenameDialog))
+        assert client.patches == []
+
+
+def test_name_rules_match_the_orchestrators():
+    from archie_cli.tui.dialogs import name_error
+
+    assert name_error("x" * 80) is None
+    assert name_error("  " + "x" * 80 + "  ") is None  # measured once trimmed
+    assert name_error("x" * 81) == "Names are at most 80 characters; this one has 81."
+    control = "Names can't contain control characters such as tabs or line breaks."
+    for value in ("\tname", "name\n", "na\tme"):
+        assert name_error(value) == control, repr(value)
+
+
 async def _open_stop_dialog(app, pilot):
     from archie_cli.tui.dialogs import ConfirmDialog
 
@@ -1709,6 +1992,20 @@ async def test_stop_dialog_shows_the_servers_409_message_in_the_pane():
         await settle(pilot, lambda: bool(_error_rows(pane)))
         assert _error_rows(pane) == ["Could not stop the session: Session 's1' is already stopping"]
         assert client.deleted == ["s1"]
+
+
+async def test_a_session_dialog_keeps_two_cells_from_each_edge_of_a_narrow_pane():
+    from archie_cli.tui.dialogs import ConfirmDialog
+
+    app = make_app()
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot)
+        dialog = ConfirmDialog("Stop session", "Stop it?", "Stop", over=Region(10, 0, 50, 30))
+        app.push_screen(dialog)
+        await settle(pilot, lambda: app.screen is dialog and dialog.query(".dialog-frame"))
+        frame = dialog.query_one(".dialog-frame")
+        assert frame.styles.width.value == 46  # 50 less 2 cells each side; the default is 64
+        assert frame.styles.margin.left == 10
 
 
 def _command_names(app) -> list[str]:
@@ -1826,6 +2123,23 @@ async def test_model_picker_palette_marks_the_current_model_and_switches(monkeyp
         assert kind == "command" and command == SwitchModelCommand(model_key="model-haiku")
 
 
+async def test_picking_the_current_model_sends_nothing():
+    from archie_shared.commands import SwitchModelCommand
+
+    client = _client(make_record("s1"))
+    app = make_app(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "s1")
+        app.controller.model_key = "model-sonnet"
+        app.switch_model("model-sonnet")
+        app.switch_model("model-haiku")  # a real switch, so there is a send to wait for
+        await settle(pilot, lambda: bool(client.stream_for("s1").sent))
+        await pilot.pause()
+        assert client.stream_for("s1").sent == [
+            ("command", SwitchModelCommand(model_key="model-haiku"))
+        ]
+
+
 async def test_compact_palette_action_sends_compact_for_native_and_kiro_sessions():
     """091 D12: Kiro sessions compact through Kiro, so the palette sends /compact too."""
     client = _client(
@@ -1884,14 +2198,18 @@ async def test_filter_matches_by_branch_workspace_name_and_id():
 async def test_ctrl_q_opens_the_quit_dialog_and_confirming_exits_without_delete():
     from archie_cli.tui.dialogs import QuitDialog
 
-    client = _client(make_record("ws-a", status="working"), make_record("ws-b", started_at=_at(5)))
+    client = _client(
+        make_record("ws-a", status="working"),
+        make_record("ws-b", started_at=_at(5), status="blocked"),
+    )
     app = make_app(client, focus="ws-a")
     async with app.run_test(size=SIZE) as pilot:
         await attached(app, pilot, "ws-a")
         await pilot.press("ctrl+q")
         await settle(pilot, lambda: _screen_is(app, QuitDialog))
         message = str(app.screen.message)
-        assert "2 sessions keep running" in message and "1 of them mid-turn" in message
+        # Working and waiting for an answer both count as busy.
+        assert "2 sessions keep running" in message and "2 of them mid-turn" in message
         await pilot.press("escape")
         await settle(pilot, lambda: not _screen_is(app, QuitDialog))
         assert app.return_code is None
@@ -1976,6 +2294,36 @@ async def test_kiro_status_shows_context_percentage_in_the_bar():
         assert pane.status.context_pct_only is True
         line = pane.status.fit(200).plain
         assert "Ctx: 42%" in line and "Ctx: 0" not in line
+
+
+def _pct_style(pct: float) -> str:
+    """The style of the context percentage in an unmounted bar's line."""
+    bar = StatusBar()
+    bar.context_pct = pct
+    line = bar.fit(200)
+    label = f"{pct:.0f}%"
+    start = line.plain.index(label)
+    (style,) = {
+        str(span.style)
+        for span in line.spans
+        if span.start == start and span.end == start + len(label)
+    }
+    return style
+
+
+@pytest.mark.parametrize(
+    ("pct", "style"),
+    [(59, "#feffff"), (60, "bold #fefb67"), (85, "bold #fefb67"), (86, "bold #ff6d67")],
+)
+def test_context_percentage_turns_yellow_at_60_and_red_above_85(pct, style):
+    assert _pct_style(pct) == style
+
+
+@pytest.mark.parametrize(("tokens", "shown"), [(999, "999"), (1000, "1.0k"), (1001, "1.0k")])
+def test_context_tokens_switch_to_thousands_at_1000(tokens, shown):
+    bar = StatusBar()
+    bar.context_tokens = tokens
+    assert f"Ctx: {shown} (0%)" in bar.fit(200).plain
 
 
 # --- External editor (M8) ---------------------------------------------------------------
