@@ -2,6 +2,7 @@
 
 import dataclasses
 import sqlite3
+from contextlib import closing
 
 import msgspec
 import pytest
@@ -17,6 +18,10 @@ from starlette.testclient import TestClient
 from tests.session_fakes import FakeRuntime, make_tracker, record, serve
 
 TOKEN = "agent-token-0123456789"
+# SHA-256 hex digests, computed outside the code under test.
+TOKEN_SHA256 = "2ff1ec381ff9d272347c4d8e0e309fd0a22ac9a12a1e2040d31992f4f4dbd458"
+PREPARED_TOKEN = "prepared-agent-token"
+PREPARED_TOKEN_SHA256 = "6fb962242047becb7f4dacf7fd2f792502337a1abedfc802abbbb38da15c7fa0"
 LIVE = "proj-01ktoken0001"
 DEFAULTS = msgspec.to_builtins(NexusConfig())
 
@@ -141,8 +146,10 @@ def test_sync_with_a_live_sessions_token_returns_the_host_config():
         {"Authorization": "Bearer someone-else"},
         {"Authorization": TOKEN},
         {"Authorization": f"Basic {TOKEN}"},
+        # Seven characters, like "Bearer ": only the scheme check refuses it.
+        {"Authorization": f"Digest {TOKEN}"},
     ],
-    ids=["no-header", "empty", "unknown", "no-scheme", "basic"],
+    ids=["no-header", "empty", "unknown", "no-scheme", "basic", "digest"],
 )
 def test_sync_without_a_valid_token_is_401(headers):
     with serve(app) as tracker:
@@ -172,6 +179,10 @@ def test_sync_rejects_a_malformed_body():
 # ---------------------------------------------------------------------------
 
 
+def test_token_hash_is_the_sha256_hex_of_the_token():
+    assert token_hash(TOKEN) == TOKEN_SHA256
+
+
 def test_token_hash_is_stored_looked_up_and_kept_by_record_writes(tmp_path):
     store = SessionStore(db_path(tmp_path))
     store.migrate()
@@ -188,14 +199,20 @@ def test_token_hash_is_stored_looked_up_and_kept_by_record_writes(tmp_path):
 class _TokenRuntime(FakeRuntime):
     def prepare(self, workspace, config, backend):
         prepared = super().prepare(workspace, config, backend)
-        return dataclasses.replace(prepared, agent_token=f"token-{prepared.session_id}")
+        return dataclasses.replace(prepared, agent_token=PREPARED_TOKEN)
 
 
 async def test_create_stores_the_hash_of_the_prepared_token():
     tracker = make_tracker(runtime=_TokenRuntime(run_error=DockerError("docker run", "x", 1)))
     created = await tracker.create("proj", backend="native", name=None, config=NexusConfig())
-    expected = token_hash(f"token-{created.session_id}")
-    assert tracker.store.session_for_token_hash(expected) == created.session_id
+    with closing(sqlite3.connect(tracker.store.db)) as conn:
+        [(stored,)] = conn.execute(
+            "SELECT agent_token_hash FROM sessions WHERE session_id = ?", (created.session_id,)
+        ).fetchall()
+    # The hash at rest, never the token itself (plan 090 D1).
+    assert stored == PREPARED_TOKEN_SHA256
+    assert PREPARED_TOKEN not in stored
+    assert tracker.store.session_for_token_hash(PREPARED_TOKEN_SHA256) == created.session_id
     await tracker.close()
 
 

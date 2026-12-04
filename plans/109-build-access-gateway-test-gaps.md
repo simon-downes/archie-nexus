@@ -104,7 +104,7 @@ at its public seam (HTTP through the ASGI app, or the module function).
 
 ## Milestones
 
-### [ ] M1 — Gateway and agent-sync gaps (oa63, oa59, oa61)
+### [x] M1 — Gateway and agent-sync gaps (oa63, oa59, oa61)
 
 - **Approach:** in `tests/test_agent_gateway.py`, mark the gateway-to-app test
   `@pytest.mark.real_auth`, set `app.state.login_state = LoginState(policy=build_policy(...))`
@@ -119,7 +119,13 @@ at its public seam (HTTP through the ASGI app, or the module function).
 - **Deliverable:** the three mutations fail tests.
 - **Verify:** `scripts/dev test tests/test_agent_gateway.py tests/test_agent_sync_api.py`
   passes; each mutation re-applied fails its test.
-- **Outcome:**
+- **Outcome:** `scripts/dev test tests/test_agent_gateway.py tests/test_agent_sync_api.py`:
+  33 passed. Re-applied: oa63 failed both `test_agent_sync_passes_through_gateway_to_existing_handler`
+  cases and `test_agent_prefix_forwards_all_methods_query_body_and_headers`; oa59 failed
+  `test_token_hash_is_the_sha256_hex_of_the_token` and
+  `test_create_stores_the_hash_of_the_prepared_token`; oa61 failed
+  `test_sync_without_a_valid_token_is_401[digest]`. No bug: all new tests passed on the
+  current code.
 
 ### [ ] M2 — Login, user-session and device gaps (oa47, oa5, oa32, oa20, oa34)
 
