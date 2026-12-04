@@ -69,6 +69,35 @@ def comment(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def link(item: Any) -> dict[str, Any] | None:
+    """An ``issuelinks`` entry as read from the issue it is on, or ``None`` when malformed.
+
+    The entry names the issue at the other end in ``outwardIssue`` or ``inwardIssue``; the
+    relation is the type's phrase for that end, so it reads "<this issue> <relation> <key>".
+    """
+    if not isinstance(item, dict) or not isinstance(item.get("type"), dict):
+        return None
+    link_type = item["type"]
+    ends = [
+        (item[side], phrase)
+        for side, phrase in (("outwardIssue", "outward"), ("inwardIssue", "inward"))
+        if isinstance(item.get(side), dict) and item[side].get("key")
+    ]
+    if not ends:
+        return None
+    other, phrase = ends[0]
+    fields = other.get("fields") if isinstance(other.get("fields"), dict) else {}
+    status = fields.get("status") if isinstance(fields.get("status"), dict) else {}
+    return {
+        "id": text(item.get("id")),
+        "type": text(link_type.get("name")),
+        "relation": text(link_type.get(phrase)),
+        "key": text(other.get("key")),
+        "summary": text(fields.get("summary")),
+        "status": text(status.get("name")),
+    }
+
+
 def attachment(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "filename": text(item.get("filename"), 512),
