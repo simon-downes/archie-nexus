@@ -44,7 +44,7 @@ def test_soul_follows_identity_and_precedes_environment(monkeypatch, tmp_path):
     prompt = build_system_prompt("test-model")
     identity_pos = prompt.index("You are Archie")
     soul_pos = prompt.index("<soul.md>\nSpeak like a pirate.\n</soul.md>")
-    env_pos = prompt.index("Docker")
+    env_pos = prompt.index("## Environment")
     assert identity_pos < soul_pos < env_pos
     assert prompt.index("## Soul") < soul_pos
 
@@ -138,8 +138,8 @@ def test_build_system_prompt_assembles_all_sections():
 
     # Identity
     assert "Archie" in prompt
-    # Environment
-    assert "Docker" in prompt
+    # Environment (its Docker line depends on /.dockerenv, so don't assert on it here)
+    assert "## Environment" in prompt
     # The active model is deliberately excluded from cacheable prompt text.
     assert "claude-sonnet-4-20250514" not in prompt
     # Tools

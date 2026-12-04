@@ -87,5 +87,6 @@ jobs:
           enable-cache: true
       - name: Sync the locked environment
         run: scripts/dev sync --locked
+      # -rs lists skip reasons, so tests that skip only on the runner stay visible.
       - name: Run the test suite
-        run: scripts/dev test
+        run: scripts/dev test -rs

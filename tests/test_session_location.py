@@ -397,7 +397,10 @@ def _timed(fn):
 )
 def test_huge_commands_are_parsed_within_a_bound(command):
     (paths, _), elapsed = _timed(lambda: shell_paths(command))
-    assert elapsed < 0.1
+    # Bounded parsing takes at most 0.07 s in the dev container and 0.18 s on GitHub's
+    # ubuntu-24.04 runner. With the MAX_COMMAND_CHARS cut removed, the 400 KB case takes
+    # 1.4 s in the container. 0.5 s sits between the two.
+    assert elapsed < 0.5
     assert len(paths) <= MAX_CALL_PATHS
     assert all(len(path) <= MAX_PATH_CHARS for path in paths)
 

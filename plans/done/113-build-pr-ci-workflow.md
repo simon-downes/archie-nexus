@@ -185,6 +185,18 @@ One workflow, `.github/workflows/ci.yml`, with three independent jobs that call 
   Checks block and to the Review checklist, because CI enforces ShellCheck and the
   checklist must name every CI check. New D12 pins uv in CI. `cache-dependency-glob` was
   dropped (the action's default glob already covers `uv.lock` and `pyproject.toml`).
+- CI round 1 (run 47446806825): Ruff and ShellCheck passed, and Tests failed 3 of 6,494
+  tests, each a hidden dependency on the dev container. This changes two test files outside
+  the plan's file list.
+  - `tests/test_prompt.py`: two tests asserted `"Docker"`, which the environment
+    section prints only when `/.dockerenv` exists. They now assert the section's
+    unconditional `## Environment` heading.
+  - `tests/test_session_location.py::test_huge_commands_are_parsed_within_a_bound`: its
+    0.1 s wall-clock bound failed at 0.18 s on the runner. It is now 0.5 s. In the
+    container, bounded parsing takes at most 0.07 s, and with the `MAX_COMMAND_CHARS` cut
+    removed the 400 KB case takes 1.4 s, so the bound still catches that regression.
+  - The test step now passes `-rs`, so skips that happen only on the runner show their
+    reasons. Round 1 reported 54 skips, against none in the container.
 
 ## Risks
 
