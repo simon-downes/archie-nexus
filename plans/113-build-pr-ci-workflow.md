@@ -1,6 +1,6 @@
 # 113 — GitHub Actions CI for pull requests
 
-Status: building
+Status: reviewing
 Branch: build-it/113-pr-ci-workflow (base: main @ 466f597)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/113-pr-ci-workflow
 
@@ -156,7 +156,7 @@ One workflow, `.github/workflows/ci.yml`, with three independent jobs that call 
   exit 0; `ruff format --check .`: 436 files already formatted; `scripts/dev test`:
   6494 passed in 245 s. That covers the persona-skill row too.
 
-### [ ] M2 — ShellCheck job, Dependabot and docs
+### [x] M2 — ShellCheck job, Dependabot and docs
 
 - **Approach:** add the `shellcheck` job (D7) and `.github/dependabot.yml` (D10); update
   `CONTRIBUTING.md`'s Checks section.
@@ -169,7 +169,14 @@ One workflow, `.github/workflows/ci.yml`, with three independent jobs that call 
   the worktree lists the four scripts and exits 0; run in a `/tmp` git repo with a
   committed bad script (unquoted `$var`) and in an empty `/tmp` repo, it exits non-zero;
   `yq . .github/dependabot.yml` parses.
-- **Outcome:**
+- **Outcome:** the `shellcheck` job, `.github/dependabot.yml` and the CONTRIBUTING
+  paragraph plus checklist line are in. actionlint printed nothing (it also lints the
+  `run:` blocks). The step's `run:` text, extracted with `yq`, exited 0 in the worktree
+  and listed exactly `container/bin/gh`, `entrypoint.sh`,
+  `plugins/aws/bin/credential-process` and `scripts/dev`. In a `/tmp` repo holding a bash
+  script with `echo $x`, a zsh script and a python script, it checked only the bash one
+  and exited 1 with SC2086. In an empty repo it printed
+  `::error::no tracked shell scripts found` and exited 1. The Dependabot file parses.
 
 ## Deviations
 

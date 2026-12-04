@@ -35,6 +35,36 @@ jobs:
       - name: Check formatting
         run: scripts/dev ruff format --check .
 
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Checks every tracked file whose first line is an sh, bash or dash shebang,
+      # direct (#!/bin/sh) or through env (#!/usr/bin/env bash). Uses the runner
+      # image's shellcheck.
+      - name: ShellCheck
+        shell: bash
+        run: |
+          mapfile -d '' files < <(
+            git ls-files -z | while IFS= read -r -d '' f; do
+              [[ -f "$f" ]] || continue
+              if head -n 1 -- "$f" | grep -qE '^#!.*[/[:space:]](ba|da)?sh([[:space:]]|$)'; then
+                printf '%s\0' "$f"
+              fi
+            done
+          )
+          if (( ${#files[@]} == 0 )); then
+            echo "::error::no tracked shell scripts found"
+            exit 1
+          fi
+          shellcheck --version
+          printf 'Checking %s\n' "${files[@]}"
+          shellcheck -- "${files[@]}"
+
   test:
     name: Tests
     runs-on: ubuntu-24.04
