@@ -1,6 +1,6 @@
 # 108 — TUI test gaps: stream recovery, questions, input and display
 
-Status: reviewing
+Status: done
 Branch: build-it/108-tui-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/108-tui-test-gaps
 
@@ -144,10 +144,16 @@ Add focused tests next to the existing ones for each area (D1), one per gap or a
 ## Review
 
 - Plan review: self-review (this run had no subagent tool, so no `archie-worker-deep` reviewer could be spawned), one pass against `PLAN-REVIEW.md`. Checked every named file, fixture and helper exists (`settle`, `attached`, `_until`, `fast_retries`, `_record_notices`, `_settled`, `_quiet`, `_Host`, `client.reply`, `fail_feed`, `pane.open_tool`, `TranscriptView.apply_changes`) and that each mutation line is unchanged since `77c3f66` (`git diff 77c3f66 HEAD -- cli/src/archie_cli/tui` is empty). Findings fixed: tu157 must open the list with `space`, because a plain Enter on a closed list starts the session (`NewSessionDialog` hint and `check_action`); tu53 relies on the app not switching by itself when a session appears with none on screen (confirmed by `test_no_live_sessions_shows_the_empty_pane`); `WindowBoundary.set_count` needs a running app, so tu10 goes through `_Host` rather than a bare widget. No open findings.
+- Code review: self-review in the `general` role against `CODE-REVIEW.md` (no subagent tool in this run, so no independent `archie-worker-deep` reviewer). `risk` skipped: the diff is tests and a plan only, with no external input, auth, shell/SQL construction, public interface or per-request code. One round. Fixed: ℹ️ the alt-arrow test reached the fake through `app._client`; it now keeps its own `client`. Checked and kept: the `_snapshot_seen` waits (the existing tests' pattern for "first snapshot handled"); `render_lines` in the band test (a fresh `render()` would hide a missing refresh); the tu187 test editing the live node (`ToolDetailView.draw` reads it; no event shrinks a call's sections today); the dialog-width test reading `styles.width` (the value `compose` sets). Scan of added test lines for `time.sleep`, `asyncio.sleep(0.`, `pgrep`, `/tmp/`, `ARCHIE_`: none. No source files changed.
+- Merge risk: Low: only tests and a plan change; the worst case is a timing-sensitive TUI test flaking under load, and every new wait is a condition with a deadline.
 
 ## Outcome
+
+Tests only; no TUI source bug found, so `cli/src/archie_cli/tui/` is unchanged. Every listed mutation (tu65; the ten P2 IDs and tu90; the 38 P3 IDs) was re-applied by `/tmp/b108-mut/run.py` and failed its named test, with the source tree clean after each run; tu07 (fixed by #53) was re-checked and fails too. `tests/test_tui_input.py` now drives a mounted `MessageInput`; 9 `input.py` mutations fail it. Dropped as equivalent per the report: tu01, tu04, tu15, tu19, tu24, tu42, tu113, tu122, tu123, tu124, tu143, tu183. Final checks: TUI row 2428 passed; full suite `scripts/dev test` 6385 passed in 229 s; ruff check and format clean on the touched files. Not verified: an independent reviewer (self-review only).
 
 PR: pending
 CI: pending
 
 ## Follow-ups
+
+- D9: decide whether Up on a recalled single-line message should recall the next older one at once (today it first moves the cursor to the start).
