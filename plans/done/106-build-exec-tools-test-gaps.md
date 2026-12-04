@@ -190,7 +190,7 @@ targeted rows passed after each milestone; `scripts/dev test` 6341 passed, 1 war
 212 s; `scripts/dev ruff check .` clean. Dropped items: none, every cited line still matched at
 `132c2a6`. Not verified: nothing.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/67
 CI: pending
 
 ## Follow-ups
