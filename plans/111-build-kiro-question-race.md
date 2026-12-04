@@ -94,11 +94,11 @@ asking the broker. Everything else is tests, plus small fake extensions.
 
 ### Code structure
 
-- `agent/src/archie_agent/kiro/harness.py`: `kiro_question_tool(broker, abandoned)` takes
-  a callable that consumes a tombstone for a question text; `KiroHarness` gains
-  `_abandoned: list[str]` and `_question_ids: dict[str, str]` (question id → text) for
-  the pending ask; the failed-result branch in `_on_notification` implements D1–D3;
-  `handle_message`'s `finally` and `_on_exit` clear `_abandoned`.
+- `agent/src/archie_agent/kiro/harness.py`: new `question_text(arguments)` and
+  `AbandonedQuestions` (tombstone texts for the turn, plus `asking`: question id → text
+  for the ask waiting in the broker); `kiro_question_tool(broker, abandoned)` consumes a
+  tombstone before asking; `KiroHarness._question_failed` implements D1–D3;
+  `handle_message`'s `finally` and `_on_exit` clear the tombstones.
 - `agent/src/archie_agent/kiro/translate.py`: `TurnTranslator.tool_input(call_id)`.
 - `tests/fake_kiro.py`: new turns and scenarios (D6, D7).
 - Tests: `tests/test_kiro_harness.py`, `test_kiro_translate.py`, `test_kiro_mcp.py`,
@@ -211,6 +211,21 @@ asking the broker. Everything else is tests, plus small fake extensions.
   session). Fixed: D5 no longer clears tombstones on interrupt (Kiro fails the call after
   the interrupt, so clearing then would reopen K0); `_runtime_env.py` tests named
   (`test_runtime_env_live.py`); `test_kiro_acp.py` marked new.
+- Code review: self-review in the `general` and `risk` roles against CODE-REVIEW.md (no
+  subagent tool in this session; the parent runs an independent review). `risk` ran
+  because the change handles external input (ACP frames, MCP tool arguments). Fixed:
+  `kiro_question_tool`'s optional `abandoned` argument had one caller, so it is now
+  required; the plan's Code structure now names `AbandonedQuestions`. Accepted, not
+  changed: `test_question_failed_by_kiro_before_the_mcp_call` waits on the private
+  `harness._abandoned` as its sync point, because the only public signal (the logged
+  `tool_result`) is written before the tombstone is recorded; `test_restarts_outside_the_
+  window_are_forgotten` drives `_can_restart` directly, since the window can't be
+  waited out without patching `time.monotonic`, which asyncio also uses. Risk: tombstones
+  are bounded by the question calls in one turn and cleared at turn end; no new input
+  reaches a shell or the log unredacted; the MCP server's exposure is unchanged and now
+  tested.
+- Merge risk: Low: the only production change is the Kiro question path; a wrong match
+  falls back to the existing turn-end clear, and the rest of the diff is tests.
 
 ## Outcome
 

@@ -168,14 +168,13 @@ class AbandonedQuestions:
         self._texts.clear()
 
 
-def kiro_question_tool(broker: QuestionBroker, abandoned: AbandonedQuestions | None = None):
+def kiro_question_tool(broker: QuestionBroker, abandoned: AbandonedQuestions):
     """The ``question`` tool for Kiro's MCP server, with a fresh id per call (091 D9).
 
     The MCP handler never sees ACP's ``toolCallId``; the TUI treats the id as opaque. A
     question whose call Kiro already failed returns at once without being asked (K0).
     """
     base = create_question_tool(broker)
-    abandoned = abandoned if abandoned is not None else AbandonedQuestions()
 
     async def handler(**kwargs):
         kwargs.pop("_tool_use_id", None)
