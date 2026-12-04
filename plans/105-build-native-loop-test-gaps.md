@@ -1,6 +1,6 @@
 # 105 — Test gaps: native agent loop, harness and compaction
 
-Status: building
+Status: reviewing
 Branch: build-it/105-native-loop-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/105-native-loop-test-gaps
 
