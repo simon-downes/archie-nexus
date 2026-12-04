@@ -105,7 +105,7 @@ mutation breaks.
 
 ## Milestones
 
-### [ ] M1 — Loop and session bus gaps
+### [x] M1 — Loop and session bus gaps
 
 - **Approach:** Add tests to `tests/test_loop.py` using `FakeLLMClient` and `_collect`, with a
   `request_context_factory` returning fixed `RequestContext`s. Add a bus test following
@@ -114,7 +114,13 @@ mutation breaks.
 - **Test seam:** `run_loop` events; `SessionEventBus.emit`.
 - **Deliverable:** loop8, loop9, bus2 killed; loop6 removed.
 - **Verify:** targeted row passes; each mutation re-applied fails its test.
-- **Outcome:**
+- **Outcome:** Added `test_request_finished_status_per_outcome` (completed, no_usage, error after
+  usage, interrupted) and `test_tool_use_without_tool_use_stop_reason_runs_no_tools` to
+  `tests/test_loop.py`, and `test_persisted_event_cannot_be_targeted` to
+  `tests/test_session_bus.py`. loop6: the two dead appends and their import are gone; the
+  cancelled `ToolResult` events are still yielded; harness comment updated. `scripts/dev test
+  tests/test_loop.py tests/test_session_bus.py`: 39 passed. Mutations re-applied by hand (script
+  restores the file and checks it is byte-identical): loop8, loop9, bus2 each failed its test.
 
 ### [ ] M2 — Harness gaps
 

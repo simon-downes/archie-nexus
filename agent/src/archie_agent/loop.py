@@ -240,24 +240,11 @@ async def run_loop(
             return
         if result.interrupted:
             if result.tool_use_blocks and execute_tool:
-                from archie_agent.session import Turn as TurnType
-
-                repair_results = [
-                    ToolResultBlock(
+                # The caller rebuilds history from these events; run_loop ends here.
+                for block in result.tool_use_blocks:
+                    yield ToolResult(
                         tool_use_id=block.tool_use_id, content="cancelled", is_error=True
                     )
-                    for block in result.tool_use_blocks
-                ]
-                for repair_result in repair_results:
-                    yield ToolResult(
-                        tool_use_id=repair_result.tool_use_id,
-                        content=repair_result.content,
-                        is_error=repair_result.is_error,
-                    )
-                working_messages.append(
-                    TurnType(role="assistant", content=result.text_blocks + result.tool_use_blocks)
-                )
-                working_messages.append(TurnType(role="user", content=repair_results))
             yield TurnInterrupted()
             return
         has_tool_use = bool(result.tool_use_blocks)

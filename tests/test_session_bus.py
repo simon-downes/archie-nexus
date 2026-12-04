@@ -177,6 +177,40 @@ async def test_live_event_is_queued_without_persistence(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_persisted_event_cannot_be_targeted(tmp_path):
+    path = tmp_path / "session.jsonl"
+    bus = SessionEventBus(path)
+    target = FakeWebSocket()
+    other = FakeWebSocket()
+    await bus.register_client(target, ())
+    await bus.register_client(other, ())
+    event = UserMessage(id="01J00000000000000000000001", turn=1, scope=None, content="hello")
+
+    with pytest.raises(TypeError, match="persisted events cannot be targeted"):
+        await bus.emit(event, target=target)
+    await asyncio.sleep(0)
+
+    assert not path.exists()
+    assert target.messages == []
+    assert other.messages == []
+    # A live event can be targeted, and reaches only its target.
+    delta = TextDelta(
+        id="01J00000000000000000000002",
+        turn=1,
+        iteration=0,
+        scope=None,
+        request_id="request",
+        text="hi",
+    )
+    assert await bus.emit(delta, target=target) is True
+    await asyncio.sleep(0)
+    assert [json.loads(line)["text"] for line in target.messages] == ["hi"]
+    assert other.messages == []
+    bus.discard_client(target)
+    bus.discard_client(other)
+
+
+@pytest.mark.asyncio
 async def test_identical_publish_retry_is_not_rebroadcast(tmp_path):
     bus = SessionEventBus(tmp_path / "session.jsonl")
     client = FakeWebSocket()

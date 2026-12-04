@@ -9,6 +9,8 @@ from archie_agent.llm.fake import FakeLLMClient
 from archie_agent.loop import PreRequest, run_loop
 from archie_agent.loop_events import (
     IterationStart,
+    RequestContext,
+    RequestFinished,
     ToolCall,
     ToolResult,
     TurnComplete,
@@ -906,3 +908,95 @@ async def test_max_tokens_without_tool_use_is_terminal():
     events = await _collect(gen)
 
     assert events[-1] == TurnComplete(stop_reason="max_tokens")
+
+
+@pytest.mark.asyncio
+async def test_tool_use_without_tool_use_stop_reason_runs_no_tools():
+    """A tool call cut off by max_tokens is not executed and ends the turn."""
+    llm = FakeLLMClient(
+        responses=[
+            [
+                ToolUseStart(tool_use_id="tu_1", name="exec"),
+                ToolUseEvent(tool_use_id="tu_1", name="exec", input={"source": "x"}),
+                Usage(input_tokens=100, output_tokens=4096),
+                Done(stop_reason="max_tokens"),
+            ],
+            [TextDelta(text="should not run"), Done(stop_reason="end_turn")],
+        ]
+    )
+    executed: list[str] = []
+
+    async def execute_tool(block):
+        executed.append(block.tool_use_id)
+        return ToolResultBlock(tool_use_id=block.tool_use_id, content="ok")
+
+    events = await _collect(
+        run_loop(
+            messages=_make_messages(),
+            system="test",
+            llm=llm,
+            interrupt=threading.Event(),
+            tool_config=[{"name": "exec", "description": "test", "input_schema": {}}],
+            execute_tool=execute_tool,
+        )
+    )
+
+    assert executed == []
+    assert not any(isinstance(e, ToolCall | ToolResult) for e in events)
+    assert events[-1] == TurnComplete(stop_reason="max_tokens")
+    assert len(llm.calls) == 1
+
+
+class _UsageThenErrorLLM:
+    """Reports usage, then fails mid-stream."""
+
+    model_id = "usage-then-error"
+
+    def stream(self, messages, system, tool_config=None):
+        yield Usage(input_tokens=10, output_tokens=2)
+        raise RuntimeError("provider failed")
+
+
+async def _request_finished(llm, interrupt: threading.Event | None = None) -> RequestFinished:
+    events = await _collect(
+        run_loop(
+            messages=_make_messages(),
+            system="test",
+            llm=llm,
+            interrupt=interrupt or threading.Event(),
+            request_context_factory=lambda: RequestContext("req-1", "2025-01-01T00:00:00Z"),
+        )
+    )
+    (finished,) = [e for e in events if isinstance(e, RequestFinished)]
+    assert finished.context == RequestContext("req-1", "2025-01-01T00:00:00Z")
+    return finished
+
+
+@pytest.mark.asyncio
+async def test_request_finished_status_per_outcome():
+    completed = await _request_finished(
+        FakeLLMClient(responses=[[Usage(input_tokens=5, output_tokens=1), Done("end_turn")]])
+    )
+    assert (completed.status, completed.stop_reason, completed.error) == (
+        "completed",
+        "end_turn",
+        None,
+    )
+    assert completed.usage == AgentUsage(input_tokens=5, output_tokens=1)
+
+    no_usage = await _request_finished(FakeLLMClient(responses=[[Done("end_turn")]]))
+    assert (no_usage.status, no_usage.usage) == ("no_usage", None)
+
+    # A failure after usage arrived is still an error, not a completed request.
+    failed = await _request_finished(_UsageThenErrorLLM())
+    assert failed.status == "error"
+    assert failed.error == "RuntimeError: provider failed"
+    assert failed.usage == AgentUsage(input_tokens=10, output_tokens=2)
+
+    interrupt = threading.Event()
+    interrupt.set()
+    interrupted = await _request_finished(
+        FakeLLMClient(responses=[[Usage(input_tokens=5, output_tokens=1), Done("end_turn")]]),
+        interrupt,
+    )
+    assert interrupted.status == "interrupted"
