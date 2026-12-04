@@ -398,6 +398,18 @@ async def test_broker_cancel_fails_the_waiter_and_clears_at_once():
     assert broker.pending is None and changes[-1] is None
 
 
+async def test_broker_rejects_an_option_one_past_the_last():
+    """kr70: ``option == len(options)`` is out of range and leaves the question pending."""
+    broker = QuestionBroker()
+    waiter = asyncio.create_task(broker.ask(_question("q1")))
+    await asyncio.sleep(0)
+    with pytest.raises(QuestionError) as exc:
+        broker.answer("q1", Answer(option=2))
+    assert (exc.value.kind, str(exc.value)) == ("invalid_answer", "Option 2 is out of range")
+    broker.answer("q1", Answer(option=1))
+    assert (await waiter).option == 1
+
+
 async def test_broker_status_failure_does_not_block_answer():
     async def on_change():
         raise RuntimeError("bus down")
