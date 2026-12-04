@@ -212,6 +212,6 @@ on current code). Full suite `scripts/dev test`: 6352 passed in 214 s; `scripts/
 check .` clean. Not verified: behaviour on a host other than this Linux container.
 
 PR: https://github.com/simon-downes/archie-nexus/pull/70
-CI: pending
+CI: none (the PR reports no CI checks)
 
 ## Follow-ups
