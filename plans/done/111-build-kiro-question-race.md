@@ -239,7 +239,7 @@ full suite 6358 passed in 222 s; ruff check and format clean on every changed fi
 Not verified: that real Kiro passes MCP arguments identical to the frame's `rawInput`
 (frame logs show identical objects; MCP traffic not captured).
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/72
 CI: pending
 
 ## Follow-ups
