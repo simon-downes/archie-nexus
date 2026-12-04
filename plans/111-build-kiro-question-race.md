@@ -1,6 +1,6 @@
 # 111 — Fix the Kiro question race; close test gaps in the Kiro backend
 
-Status: building
+Status: reviewing
 Branch: build-it/111-kiro-question-race (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/111-kiro-question-race
 
