@@ -1,6 +1,6 @@
 # 106 — Test gaps: exec runner, file and web tools, and plugin policy
 
-Status: planning
+Status: building
 Branch: build-it/106-exec-tools-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/106-exec-tools-test-gaps
 
@@ -122,7 +122,7 @@ mutated line: `run_exec`/`format_result`, the runner's `run()` envelope, the `re
 - **Approach:** gate2: manifest `write: {enabled: false}`, snapshot write block with a scope and
   no `enabled` → `PolicyBlock(False, scope)`. gate5: mutate the snapshot's nested scope after
   `build_context`; the context's scope keeps the original literal. np1: read scope
-  `databases: [DB]`; `get_page` on a `page` whose ancestors are `[ITEM, DB]` raises
+  `databases: [DB]` set with the `policy` fixture (`plugins/notion/tests/notion_fakes.py`); `get_page` on a `page` whose ancestors are `[ITEM, DB]` raises
   `NotionPolicyError`; a `database_item` with ancestors `[DB]` is returned.
 - **Test seam:** `build_context`; Notion `get_page`.
 - **Deliverable:** gate2, gate5, np1 killed.
@@ -137,6 +137,17 @@ mutated line: `run_exec`/`format_result`, the runner's `run()` envelope, the `re
 - t7 spawns a real runner process; a test-level `finally` kills it so a mutation can't leak it.
 
 ## Review
+
+- Plan review: self-review (no subagent tool in this session), one pass against
+  `PLAN-REVIEW.md`, codebase claims checked by reading the named files.
+  - ℹ️ Milestones are grouped by test area, not vertical slices: accepted, the change is
+    test-only and each milestone has its own observable kill set and Verify.
+  - ⚠️ D1 still patches `httpx.AsyncClient`: accepted and recorded. The patch is
+    test-scoped (`monkeypatch`) and installs a real client subclass, so the defect the issue
+    names (MagicMocks skipping redirect, status and header logic) is gone.
+  - ℹ️ M3 np1 should use the Notion `policy` fixture rather than patching `require_read`, so
+    scope parsing runs too: fixed in M3 Approach.
+  - No ❌, so no second pass.
 
 ## Outcome
 
