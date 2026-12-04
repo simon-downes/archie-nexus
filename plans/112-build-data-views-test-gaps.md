@@ -117,7 +117,7 @@ in the test file the issue's Scope names.
   test failed (1 failed), files restored with `git checkout`. Both files: 65 passed; ruff
   check and format clean.
 
-### [ ] M2 — Insights and stats figures
+### [x] M2 — Insights and stats figures
 
 - **Approach:** dt03: `cache_hit(10, 80, 10) == 80.0`; overview totals for the `db` fixture
   give a literal cache-hit worked by hand from the fixture (the `llm` helper defaults to
@@ -135,7 +135,14 @@ in the test file the issue's Scope names.
   via `CliRunner`; stats formatter functions.
 - **Deliverable:** tests that fail under dt03, dt04, dt07, dt12, dt16, dt17, dt18.
 - **Verify:** `scripts/dev test tests/test_insights.py tests/test_cli_stats.py tests/test_web_insights.py` passes.
-- **Outcome:**
+- **Outcome:** `test_overview_totals` now asserts cache-hit 57.1, `m1` 66.7 and
+  workspace sessions; added `test_cache_hit_counts_cache_writes_as_prompt_tokens`,
+  `test_overview_daily_cost_groups_models_past_the_top_five_as_other`,
+  `test_stats_models_prompt_tokens_include_cache`, parametrised `test_stats_formatters`;
+  `ac0` got `context_tokens=5000`; the stats `home` fixture's `r1` got input 100 / cache
+  read 2000 / cache write 300. All pass on current code. Mutations dt03, dt04, dt07,
+  dt12, dt16, dt17, dt18 re-applied: each run failed, files restored. Verify: 118 passed;
+  ruff clean.
 
 ### [ ] M3 — Metrics backfill and title edges
 
