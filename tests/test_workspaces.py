@@ -261,6 +261,27 @@ def test_a_fifo_in_place_of_head_does_not_block(workspace):
     assert (repo.branch, repo.commit) == (None, None)
 
 
+def test_a_fifo_with_a_writer_in_place_of_head_is_not_read(workspace):
+    make_repo(workspace / "app")
+    head = workspace / "app" / ".git" / "HEAD"
+    head.unlink()
+    os.mkfifo(head)
+    # Held open read-write, so the FIFO has a writer and a fake ref waiting to be read.
+    writer = os.open(head, os.O_RDWR | os.O_NONBLOCK)
+    try:
+        os.write(writer, b"ref: refs/heads/fake\n")
+        result: list[list[Repo]] = []
+        scan = threading.Thread(target=lambda: result.append(scan_repos(workspace)), daemon=True)
+        scan.start()
+        scan.join(timeout=5)
+    finally:
+        os.close(writer)
+
+    assert not scan.is_alive(), "scan blocked on the FIFO"
+    [[repo]] = result
+    assert (repo.branch, repo.commit) == (None, None)
+
+
 def test_an_oversized_head_is_ignored(workspace):
     make_repo(workspace / "app")
     (workspace / "app" / ".git" / "HEAD").write_text("ref: refs/heads/" + "x" * 70_000)
@@ -437,6 +458,26 @@ def test_resolve_workspace_rejects_a_link_out_of_the_root(tmp_path):
 
     with pytest.raises(ValueError, match="resolves outside workspace_root"):
         resolve_workspace(tmp_path / "root", "escape")
+
+
+def test_a_link_to_the_root_itself_is_not_a_workspace(tmp_path):
+    # Otherwise a session started in it would mount all of workspace_root.
+    root = tmp_path / "root"
+    (root / "alpha").mkdir(parents=True)
+    (root / "all").symlink_to(".")
+
+    with pytest.raises(ValueError, match="resolves outside workspace_root"):
+        resolve_workspace(root, "all")
+    assert [w.name for w in list_workspaces(root)] == ["alpha"]
+
+
+def test_locate_refuses_paths_that_only_start_with_the_workspace_prefix(workspace):
+    make_repo(workspace / "foo")
+    make_repo(workspace / "-x")
+
+    assert workspaces.locate(workspace, "/workspace/foo").repo == "foo"
+    assert workspaces.locate(workspace, "/workspacefoo") is None
+    assert workspaces.locate(workspace, "/workspace-x/y") is None
 
 
 # ---------------------------------------------------------------------------

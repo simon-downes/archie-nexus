@@ -150,7 +150,7 @@ at its public seam (HTTP through the ASGI app, or the module function).
   `test_decide_refuses_a_grant_at_its_expiry`. No bug: all new tests passed on the current
   code.
 
-### [ ] M3 — Workspace gaps (oa69, oa72, oa73)
+### [x] M3 — Workspace gaps (oa69, oa72, oa73)
 
 - **Approach:** in `tests/test_workspaces.py`, add a `root/all -> root` symlink case for
   `resolve_workspace` and `list_workspaces`; a FIFO HEAD held open `O_RDWR` with a fake ref
@@ -162,7 +162,11 @@ at its public seam (HTTP through the ASGI app, or the module function).
 - **Deliverable:** the three mutations fail tests.
 - **Verify:** `scripts/dev test tests/test_workspaces.py` passes; each mutation re-applied
   fails its test.
-- **Outcome:**
+- **Outcome:** `tests/test_workspaces.py`: 67 passed. Re-applied: oa69 failed
+  `test_a_link_to_the_root_itself_is_not_a_workspace` (did not raise); oa72 failed
+  `test_a_fifo_with_a_writer_in_place_of_head_is_not_read` (branch `fake` read from the
+  FIFO); oa73 failed `test_locate_refuses_paths_that_only_start_with_the_workspace_prefix`
+  (`/workspacefoo` located repo `foo`). No bug.
 
 ## Deviations
 
