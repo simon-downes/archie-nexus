@@ -240,7 +240,7 @@ Not verified: that real Kiro passes MCP arguments identical to the frame's `rawI
 (frame logs show identical objects; MCP traffic not captured).
 
 PR: https://github.com/simon-downes/archie-nexus/pull/72
-CI: pending
+CI: none (the repository has no CI checks on this PR)
 
 ## Follow-ups
 
