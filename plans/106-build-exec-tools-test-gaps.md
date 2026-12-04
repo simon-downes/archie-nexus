@@ -92,7 +92,7 @@ mutated line: `run_exec`/`format_result`, the runner's `run()` envelope, the `re
 
 ## Milestones
 
-### [ ] M1 — Exec, runner and file tool tests
+### [x] M1 — Exec, runner and file tool tests
 
 - **Approach:** add the tests listed for `test_exec_tool.py`, `test_runner.py` and
   `test_exec_tools.py`. t7: start `run_exec` (with `python=sys.executable`, `run_root` in
@@ -103,7 +103,16 @@ mutated line: `run_exec`/`format_result`, the runner's `run()` envelope, the `re
 - **Deliverable:** t7, t5, t3, run3, fs2, fs7, fs5 each killed.
 - **Verify:** `scripts/dev test tests/test_exec_tool.py tests/test_runner.py tests/test_exec_tools.py`
   passes; each mutation re-applied fails a new test.
-- **Outcome:**
+- **Outcome:** Added `test_cancelled_run_exec_kills_the_runner`,
+  `test_run_exec_removes_the_run_directory`, `test_format_result_includes_stderr`,
+  `test_format_result_error_includes_stderr` (test_exec_tool.py);
+  `test_failed_tool_call_is_recorded_as_not_ok` (test_runner.py; `main()` catches the error so
+  the envelope is ok and only the audit record shows the failure);
+  `test_read_page_header_names_the_next_offset`, `test_read_truncates_long_lines_at_500_characters`,
+  `test_write_reports_the_line_count` (test_exec_tools.py). The three files: 101 passed in 5.8 s.
+  Mutations re-applied with `/tmp/build106-mutate.py` (edit, run the named test, `git checkout`):
+  t7 (kill and wait replaced by `pass`; fails `assert None == -SIGKILL`), t5, t3, run3, fs2, fs7,
+  fs5 all failed; `git status` showed only test files afterwards.
 
 ### [ ] M2 — web_fetch on httpx.MockTransport
 

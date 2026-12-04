@@ -203,6 +203,27 @@ def test_tool_error_surfaces(run_dir):
     assert "FileNotFoundError" in env.error.type
 
 
+def test_failed_tool_call_is_recorded_as_not_ok(run_dir):
+    """A tool call that raises is audited with ok=False, even when main() catches it."""
+    workspace = run_dir / "workspace"
+    workspace.mkdir()
+    _write_source(
+        run_dir,
+        "async def main():\n"
+        "    try:\n"
+        '        await read(path="missing.txt")\n'
+        "    except Exception:\n"
+        '        return "caught"\n',
+    )
+    with patch("archie_agent.exec.tools.fs.WORKSPACE", workspace):
+        run(run_dir)
+
+    env = _read_envelope(run_dir)
+    assert env.ok is True
+    assert env.return_value == "caught"
+    assert [(c.fn, c.args, c.ok) for c in env.calls] == [("read", "path='missing.txt'", False)]
+
+
 def test_duration_not_in_envelope(run_dir):
     _write_source(run_dir, "async def main():\n    return 1\n")
     run(run_dir)

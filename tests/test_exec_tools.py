@@ -90,6 +90,27 @@ async def test_read_with_offset_and_limit(workspace):
     assert "1| a" not in result
 
 
+async def test_read_page_header_names_the_next_offset(workspace):
+    (workspace / "hello.txt").write_text("a\nb\nc\nd\ne\n")
+    result = await get_all_tools()["read"](path="hello.txt", offset=2, limit=2)
+    assert result == (
+        "File: hello.txt (5 lines)\n"
+        "Showing lines 2-3 of 5\n"
+        "Use offset=4 to continue reading\n"
+        "\n"
+        "    2| b\n"
+        "    3| c"
+    )
+
+
+async def test_read_truncates_long_lines_at_500_characters(workspace):
+    (workspace / "long.txt").write_text("x" * 501 + "\n" + "y" * 500 + "\n")
+    result = await get_all_tools()["read"](path="long.txt")
+    assert result == (
+        "File: long.txt (2 lines)\n\n    1| " + "x" * 500 + "...[truncated]\n    2| " + "y" * 500
+    )
+
+
 async def test_read_raw(workspace):
     f = workspace / "hello.txt"
     f.write_text("raw content\n")
@@ -133,6 +154,15 @@ async def test_write_creates_parents(workspace):
     tools = get_all_tools()
     await tools["write"](path="a/b/c.txt", content="deep")
     assert (workspace / "a" / "b" / "c.txt").read_text() == "deep"
+
+
+@pytest.mark.parametrize(
+    ("content", "lines"), [("a\nb", 2), ("a\nb\n", 2), ("a", 1), ("", 0), ("\n", 1)]
+)
+async def test_write_reports_the_line_count(workspace, content, lines):
+    result = await get_all_tools()["write"](path="count.txt", content=content)
+    assert result == f"Written: count.txt ({lines} lines)"
+    assert (workspace / "count.txt").read_text() == content
 
 
 # --- edit ---
