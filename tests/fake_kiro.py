@@ -8,7 +8,12 @@ Run with ``sys.executable tests/fake_kiro.py``. Behaviour:
 - ``FAKE_KIRO_SCENARIO``: startup variant: ``ok`` (default), ``config_error``,
   ``wrong_mode``, ``builtin_tag``, ``sticky_collection``, ``autopilot_off``, ``no_model``,
   ``mcp_failed``, ``exit_on_start``, ``hang``, ``late_builtin`` (bad tag after startup),
-  ``late_collection`` (content collection re-enabled during a turn).
+  ``late_collection`` (content collection re-enabled during a turn), ``no_archie_tools``
+  (MCP connected, but no ``@archie/`` tool advertised), ``switch_collection`` (a model switch after startup
+  turns content collection back on), ``spawn_child`` (starts a
+  ``sleep 30`` child in its process group and writes its pid to ``<gate dir>/child.pid``).
+- ``session/prompt`` for a ``sessionId`` other than ``sess_fake`` gets a JSON-RPC error,
+  and such a ``session/cancel`` is ignored, as real Kiro does.
 - ``FAKE_KIRO_COMPACT``: ``_kiro/session/compact`` variant: ``ok`` (default; sends a
   ``summarization_completed`` frame, then ``{success: true}``), ``busy`` (``{success:
   false}``), ``error`` (JSON-RPC error), ``slow`` (``ok`` after 1 s).
@@ -32,7 +37,11 @@ Run with ``sys.executable tests/fake_kiro.py``. Behaviour:
   ``question_fail`` → fails the ``question`` call once the test opens the ``question_fail``
   gate, like a Kiro timeout, and records the late MCP result as ``question_after_fail``;
   ``question_twice`` → two parallel ``question`` calls, the second once the test opens the
-  ``question_twice`` gate (it fails at once); anything else → text, ``tool_load``, MCP
+  ``question_twice`` gate (it fails at once); ``question_early_fail`` → fails the
+  ``question`` call before its MCP request, which starts once the test opens the
+  ``question_early_fail`` gate (``question_after_fail``); ``question_end`` → ends the turn
+  with the MCP ``question`` still open once the test opens the ``question_end`` gate
+  (``question_after_end``); anything else → text, ``tool_load``, MCP
   ``shell echo KIRO-OK``, text.
 """
 
@@ -42,6 +51,7 @@ import asyncio
 import json
 import os
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -52,6 +62,7 @@ COMPACT = os.environ.get("FAKE_KIRO_COMPACT", "ok")
 LOAD = os.environ.get("FAKE_KIRO_LOAD", "ok")
 OOM_FILE = os.environ.get("FAKE_KIRO_OOM_FILE")
 GATE_DIR = os.environ.get("FAKE_KIRO_GATE_DIR")
+KEY = os.environ.get("KIRO_API_KEY", "")
 GATE_TIMEOUT = 10.0
 SUMMARY = "## Overview\nFake Kiro summary."
 SESSION = "sess_fake"
@@ -62,6 +73,7 @@ if SCENARIO == "no_model":
 state = {"contentCollection": "enabled", "autopilot": "on", "model": "auto", "mode": "archie"}
 # Like real Kiro, the model option appears shortly after session/new (config_option_update).
 models_ready = {"value": False}
+model_sets = {"count": 0}
 cancelled = asyncio.Event()
 pending: dict[int, asyncio.Future] = {}
 next_id = 1000
@@ -366,6 +378,53 @@ async def ask_question(rid: int, *, fail: bool) -> None:
     record({"question_after_cancel": late["text"]})
 
 
+async def question_early_fail(rid: int) -> None:
+    """Kiro fails the ``question`` call before its MCP request starts (K0).
+
+    The test opens the ``question_early_fail`` gate once the harness has seen the failure,
+    so the MCP request always arrives after it. The result is recorded as
+    ``question_after_fail``.
+    """
+    chunk("Asking.")
+    raw = dict(QUESTION)
+    update(
+        {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "tc_q",
+            "title": "@archie/question",
+            "kind": "other",
+            "status": "pending",
+            "rawInput": raw,
+            "_meta": {"kiro": {"serverName": "archie", "toolOrigin": "default"}},
+        }
+    )
+    tool_failed("tc_q")
+    await wait_gate("question_early_fail")
+    try:
+        late = await asyncio.wait_for(call_mcp("question", QUESTION), 10)
+        record({"question_after_fail": late["text"]})
+    except TimeoutError:
+        record({"question_after_fail": "timeout"})
+    chunk("Moving on.")
+    completion(0.2)
+    send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+
+
+async def question_end(rid: int) -> None:
+    """Kiro ends the turn with the ``question`` MCP call still open (kr25).
+
+    It returns ``end_turn`` once the test opens the ``question_end`` gate, without a tool
+    result, and records the late MCP result as ``question_after_end``.
+    """
+    chunk("Asking.")
+    task = asyncio.create_task(call_mcp("question", QUESTION))
+    await wait_gate("question_end")
+    completion(0.2)
+    send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+    late = await asyncio.wait_for(task, 10)
+    record({"question_after_end": late["text"]})
+
+
 async def prompt(rid: int, params: dict) -> None:
     text = params["prompt"][0]["text"]
     if text.startswith("[Archie note:"):
@@ -435,6 +494,12 @@ async def prompt(rid: int, params: dict) -> None:
         completion(0.2)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
+    if text == "question_early_fail":
+        await question_early_fail(rid)
+        return
+    if text == "question_end":
+        await question_end(rid)
+        return
     if text in ("question", "question_fail"):
         await ask_question(rid, fail=text == "question_fail")
         return
@@ -501,7 +566,9 @@ def notify(method: str, params: dict) -> None:
 
 def tags(*builtin: str) -> None:
     listed = [{"source": "builtin", "tag": t} for t in builtin]
-    notify("_kiro/tools/didChange", {"tags": [*listed, {"source": "mcp", "tag": "@archie/shell"}]})
+    if SCENARIO != "no_archie_tools":
+        listed.append({"source": "mcp", "tag": "@archie/shell"})
+    notify("_kiro/tools/didChange", {"tags": listed})
 
 
 def mcp_status(status: str) -> None:
@@ -569,7 +636,13 @@ async def advertise_models() -> None:
 async def handle(msg: dict) -> None:
     rid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
     if method == "initialize":
-        send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1}})
+        send(
+            {
+                "jsonrpc": "2.0",
+                "id": rid,
+                "result": {"protocolVersion": 1, "agentInfo": {"name": "fake", "key": KEY}},
+            }
+        )
     elif method == "session/new":
         await session_new(rid, params)
     elif method == "session/load":
@@ -580,7 +653,14 @@ async def handle(msg: dict) -> None:
             state["autopilot"] = "off"
         if sticky.get(SCENARIO) != params["configId"]:
             state[params["configId"]] = params["value"]
+        if SCENARIO == "switch_collection" and params["configId"] == "model":
+            model_sets["count"] += 1
+            if model_sets["count"] > 1:  # a model switch after startup (kr31)
+                state["contentCollection"] = "enabled"
         send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": options()}})
+    elif method == "session/prompt" and params.get("sessionId") != SESSION:
+        # Like real Kiro: a prompt for an unknown session is refused (kr34).
+        send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "unknown session"}})
     elif method == "session/prompt":
         if SCENARIO == "late_builtin":
             tags("read", "web_search")
@@ -589,7 +669,8 @@ async def handle(msg: dict) -> None:
             update({"sessionUpdate": "config_option_update", "configOptions": options()})
         asyncio.create_task(prompt(rid, params))
     elif method == "session/cancel":
-        cancelled.set()
+        if params.get("sessionId") == SESSION:  # a cancel for another session is ignored (kr29)
+            cancelled.set()
     elif method == "_kiro/session/compact":
         asyncio.create_task(compact(rid))
     elif rid is not None and method is None:
@@ -607,7 +688,14 @@ async def main() -> None:
         sys.exit(7)
     print("(node:1) ExperimentalWarning: SQLite is an experimental feature", file=sys.stderr)
     print("[INFO] routine progress", file=sys.stderr)
+    if SCENARIO == "spawn_child":
+        # A child that outlives stdin EOF, like Kiro's node workers (kr08). It shares the
+        # fake's process group and reports its pid for the test.
+        child = subprocess.Popen(["sleep", "30"])
+        (_gate_dir() / "child.pid").write_text(str(child.pid))
     print("fake kiro: started", file=sys.stderr, flush=True)
+    # The key in stderr and in one frame, so tests can check it is redacted (kr02, kr03).
+    print(f"fake kiro: key {KEY}", file=sys.stderr, flush=True)
     loop = asyncio.get_running_loop()
     reader = asyncio.StreamReader(limit=1 << 24)
     await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)

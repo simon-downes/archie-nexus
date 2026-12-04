@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
+import signal
 import sys
 import time
 from pathlib import Path
@@ -111,6 +113,9 @@ async def test_startup_sets_config_and_passes_key_only_to_kiro(harness, home, tm
     frames = (home / "logs" / "kiro" / "kirotest-01.acp.jsonl").read_text()
     assert SECRET not in frames
     parsed = [json.loads(line) for line in frames.splitlines()]
+    # The fake echoes the key in its initialize result (kr03, kr11).
+    init = next(f["msg"] for f in parsed if f["dir"] == "in" and f["msg"].get("id") == 1)
+    assert init["result"]["agentInfo"] == {"name": "fake", "key": "[redacted]"}
     assert any(f["dir"] == "out" and f["msg"].get("method") == "initialize" for f in parsed)
     assert any(
         f["dir"] == "in" and (f["msg"].get("result") or {}).get("sessionId") == "sess_fake"
@@ -122,13 +127,13 @@ async def test_stderr_filter(home, tmp_path, caplog):
     caplog.set_level(logging.WARNING, logger="archie_agent.kiro.acp")
     h = _harness(home, tmp_path)
     await h.start()
-    deadline = time.monotonic() + 5
-    while "fake kiro: started" not in caplog.text and time.monotonic() < deadline:
-        await asyncio.sleep(0.05)
+    await _until(lambda: "fake kiro: key" in caplog.text)
     await h.close()
     assert "fake kiro: started" in caplog.text
     assert "ExperimentalWarning" not in caplog.text
     assert "routine progress" not in caplog.text
+    # The fake prints the key to stderr (kr02, kr11).
+    assert "kiro-cli stderr: fake kiro: key [redacted]" in caplog.text
     assert SECRET not in caplog.text
 
 
@@ -364,6 +369,161 @@ async def test_restart_kills_orphaned_tool_processes(home, tmp_path):
         await _until(lambda: _pid_gone(pid))
     finally:
         await h.close()
+    # kr42: the orphaned call still gets a result in the log.
+    events = _log(home)
+    calls = [e.tool_use_id for e in events if isinstance(e, ToolCall)]
+    results = [(e.tool_use_id, e.content) for e in events if isinstance(e, ToolResult)]
+    assert calls == ["tc_sleep"]
+    assert results == [("tc_sleep", "Tool call ended without a result")]
+
+
+def test_restarts_outside_the_window_are_forgotten(home, tmp_path, monkeypatch):
+    """kr13: restarts older than RESTART_WINDOW_S no longer count towards the limit."""
+    monkeypatch.setattr(kiro_harness, "RESTART_LIMIT", 1)
+    h = _harness(home, tmp_path)
+    now = time.monotonic()
+    h._restarts.append(now - kiro_harness.RESTART_WINDOW_S - 1)
+    assert h._can_restart()
+    assert list(h._restarts) == []
+    h._restarts.append(now - kiro_harness.RESTART_WINDOW_S + 60)
+    assert not h._can_restart()
+
+
+async def test_restart_reloads_the_switched_model(home, tmp_path):
+    """kr87: after a switch_model, a restart sets that model again, not default_model."""
+    h = _harness(home, tmp_path)
+    await h.start()
+    try:
+        assert await h.switch_model("kiro/claude-sonnet-5.5") is None
+        await h.handle_message("exit")
+        await _finish_restart(h)
+        assert not h.dead
+    finally:
+        await h.close()
+    assert _config_sets_after_load(tmp_path)["model"] == "claude-sonnet-5.5"
+    assert h.session.model_id == "kiro/claude-sonnet-5.5"
+
+
+async def test_close_kills_kiros_whole_process_group(home, tmp_path, monkeypatch):
+    """kr08: Kiro runs in its own process group, so close() also kills its children."""
+    monkeypatch.setenv("FAKE_KIRO_SCENARIO", "spawn_child")
+    h = _harness(home, tmp_path)
+    await h.start()
+    path = tmp_path / "gates" / "child.pid"
+    child = int(await _until(lambda: path.exists() and path.read_text().strip()))
+    try:
+        assert os.getpgid(h.pid) == h.pid != os.getpgid(0)
+        assert os.getpgid(child) == h.pid
+    finally:
+        await h.close()
+    try:
+        await _until(lambda: _pid_gone(child))
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(child, signal.SIGKILL)
+
+
+async def _kill_kiro_while_idle(h: KiroHarness) -> None:
+    """SIGKILL the Kiro process between turns and wait for the restart to finish."""
+    pid = h.pid
+    os.kill(pid, signal.SIGKILL)
+    await _until(lambda: h._restart_task is not None and h.pid != pid)
+    await _finish_restart(h)
+
+
+async def test_an_exit_between_turns_adds_no_resume_note(home, tmp_path):
+    """kr15: only a turn that Kiro's exit cut off gets the resume note."""
+    h = _harness(home, tmp_path)
+    await h.start()
+    try:
+        await _kill_kiro_while_idle(h)
+        assert not h.dead
+        await h.handle_message("run it")
+    finally:
+        await h.close()
+    prompts = [
+        r["in"]["params"]["prompt"][0]["text"]
+        for r in _record(tmp_path)
+        if r.get("in", {}).get("method") == "session/prompt"
+    ]
+    assert prompts == ["run it"]
+
+
+async def test_an_oom_kill_in_a_finished_turn_is_not_blamed_on_a_later_exit(
+    home, tmp_path, oom_events
+):
+    """kr23: the OOM baseline is read again at turn end, so an idle exit counts no kills."""
+    h = _harness(home, tmp_path)
+    await h.start()
+    seen: list = []
+    original = h.event_bus.emit
+
+    async def emit(event, target=None):
+        if isinstance(event, ToolCall):  # a tool OOM during the turn; Kiro survives it
+            oom_events.write_text("oom 0\noom_kill 6\n")
+        seen.append(event)
+        return await original(event, target)
+
+    h.event_bus.emit = emit
+    try:
+        await h.handle_message("run it")
+        await _kill_kiro_while_idle(h)
+    finally:
+        await h.close()
+    exits = [f["msg"] for f in _frames(home) if f["dir"] == "exit"]
+    assert exits[0] == {"code": -9, "oom_kills": 0}
+    restarted = next(
+        e for e in seen if isinstance(e, ErrorNotice) and e.kind == "backend_restarted"
+    )
+    assert restarted.message.startswith("Kiro backend stopped (exit code -9). Kiro was restarted")
+
+
+async def test_a_model_switch_that_breaks_the_agent_kills_the_backend(home, tmp_path, monkeypatch):
+    """kr31: switch_model checks the agent config again, like startup does."""
+    monkeypatch.setenv("FAKE_KIRO_SCENARIO", "switch_collection")
+    h = _harness(home, tmp_path)
+    await h.start()
+    try:
+        result = await h.switch_model("kiro/claude-sonnet-5.5")
+        assert h.dead
+    finally:
+        await h.close()
+    assert result == "Kiro contentCollection changed to 'enabled'; start a new session"
+    assert h.session.model_id == "kiro/gpt-5.6-luna"
+
+
+async def test_app_refuses_a_kiro_model_switch_during_a_turn(harness, tmp_path):
+    """kr132: a switch_model command mid-turn is refused and changes nothing."""
+    from archie_agent import app as app_module
+    from archie_shared.commands import SwitchModelCommand
+
+    seen = _capture(harness)
+    harness._turn_active = True
+    await app_module._handle_kiro_model_switch(
+        harness, SwitchModelCommand(model_key="kiro/claude-sonnet-5.5"), object()
+    )
+    harness._turn_active = False
+    assert [(e.kind, e.message) for e in seen if isinstance(e, ErrorNotice)] == [
+        ("switch_during_turn", "Cannot switch model during active turn")
+    ]
+    assert harness.session.model_id == "kiro/gpt-5.6-luna"
+    assert ("model", "claude-sonnet-5.5") not in _config_sets(tmp_path)
+
+
+def test_the_stored_kiro_key_wins_over_the_environment(home, monkeypatch):
+    """kr63: KIRO_API_KEY is only a fallback for a session with no stored key."""
+    monkeypatch.setenv("KIRO_API_KEY", "env-key")
+    assert kiro_harness.resolve_api_key() == SECRET
+
+
+async def test_another_mcp_servers_status_is_ignored(harness):
+    """kr68: only the archie server's status counts towards the tools being ready."""
+    frame = {
+        "method": "_kiro/mcp/status",
+        "params": {"servers": [{"name": "other", "status": "failed"}]},
+    }
+    await harness._on_notification(frame, time.time())
+    assert harness.mcp_status == {"name": "archie", "status": "connected"}
 
 
 async def test_restart_limit_leaves_the_backend_dead(home, tmp_path, monkeypatch):
@@ -496,9 +656,12 @@ def _frames(home: Path) -> list[dict]:
 
 @pytest.fixture
 def oom_events(tmp_path, monkeypatch) -> Path:
-    """A ``memory.events`` stand-in that the fake's ``exit`` turn bumps (094)."""
+    """A ``memory.events`` stand-in that the fake's ``exit`` turn bumps (094).
+
+    It starts at 5 kills, so only kills after the baseline count (kr80).
+    """
     path = tmp_path / "memory.events"
-    path.write_text("oom 0\noom_kill 0\n")
+    path.write_text("oom 0\noom_kill 5\n")
     monkeypatch.setattr(oom, "MEMORY_EVENTS", path)
     monkeypatch.setenv("FAKE_KIRO_OOM_FILE", str(path))
     return path
@@ -531,12 +694,11 @@ async def test_kiro_exit_without_oom_kill_keeps_the_plain_reason(harness, home):
 async def test_kiro_stderr_goes_to_the_frame_log(home, tmp_path):
     h = _harness(home, tmp_path)
     await h.start()
-    deadline = time.monotonic() + 5
-    while not any(f["dir"] == "err" for f in _frames(home)) and time.monotonic() < deadline:
-        await asyncio.sleep(0.05)
+    await _until(lambda: "fake kiro: key [redacted]" in [f["msg"] for f in _frames(home)])
     await h.close()
     errs = [f["msg"] for f in _frames(home) if f["dir"] == "err"]
     assert "fake kiro: started" in errs and "[INFO] routine progress" in errs
+    assert SECRET not in json.dumps(_frames(home))
     assert not any("ExperimentalWarning" in line for line in errs)
 
 
@@ -826,6 +988,22 @@ async def test_a_second_question_does_not_cancel_the_first(harness, home, tmp_pa
     assert results == ["Error: another question is already waiting", "User selected option 1: Blue"]
 
 
+async def test_each_kiro_question_gets_a_new_id(harness):
+    """kr73: a stale answer to an earlier question can't resolve a later one."""
+    first = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    one = await _until(lambda: harness.pending_question)
+    assert harness.answer_question(AnswerCommand(question_id=one.id, option=0)) is None
+    assert await asyncio.wait_for(first, 5) == "User selected option 1: Red"
+    second = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    two = await _until(lambda: harness.pending_question)
+    assert two.id != one.id
+    stale = harness.answer_question(AnswerCommand(question_id=one.id, option=1))
+    assert stale.kind == "question_not_pending"
+    assert harness.pending_question == two
+    assert harness.answer_question(AnswerCommand(question_id=two.id, option=1)) is None
+    assert await asyncio.wait_for(second, 5) == "User selected option 2: Blue"
+
+
 async def test_question_call_failed_by_kiro_clears_it(harness, home, tmp_path):
     """091 D10: a question tool call Kiro ends (a timeout) doesn't leave a stale question."""
     task = asyncio.create_task(harness.handle_message("question_fail"))
@@ -837,6 +1015,119 @@ async def test_question_call_failed_by_kiro_clears_it(harness, home, tmp_path):
     assert late == "Error: Kiro ended the question tool call before an answer"
     result = next(e for e in _log(home) if isinstance(e, ToolResult))
     assert result.is_error
+
+
+ABANDONED = "Error: Kiro ended the question tool call before an answer"
+QUESTION_A = {"question": "Which colour?", "options": [{"label": "Red"}, {"label": "Blue"}]}
+QUESTION_B = {"question": "Which size?", "options": [{"label": "S"}, {"label": "L"}]}
+
+
+def _question_update(call_id: str, status: str, raw: dict | None = None) -> dict:
+    """A ``tool_call`` (with ``raw``) or a bare ``failed`` update for ``@archie/question``."""
+    update: dict = {
+        "sessionUpdate": "tool_call" if status == "pending" else "tool_call_update",
+        "toolCallId": call_id,
+        "status": status,
+    }
+    if status == "pending":
+        update.update(title="@archie/question", kind="other", rawInput=raw)
+    else:
+        update["rawOutput"] = "This tool was interrupted before it reported a result."
+    return {"method": "session/update", "params": {"sessionId": "sess_fake", "update": update}}
+
+
+def _in_turn(harness: KiroHarness) -> None:
+    """Put the harness in a turn, as ``_run_turn`` does, so frames reach a translator."""
+    from archie_agent.kiro.translate import TurnTranslator
+
+    harness._turn_active = True
+    harness._translator = TurnTranslator(harness.log_path, harness.session.model_id, 1)
+
+
+async def _mcp_text(harness: KiroHarness, arguments: dict) -> str:
+    result = await harness._mcp.call("question", dict(arguments))
+    return result.content[0].text
+
+
+async def test_question_failed_before_it_registers_ends_at_once(harness):
+    """K0: Kiro fails the call before the MCP request arrives; the late ask doesn't wait."""
+    _in_turn(harness)
+    await harness._on_notification(_question_update("tc_q", "pending", QUESTION_A), time.time())
+    await harness._on_notification(_question_update("tc_q", "failed"), time.time())
+    assert harness.pending_question is None
+    assert await asyncio.wait_for(_mcp_text(harness, QUESTION_A), 5) == ABANDONED
+    assert harness.pending_question is None
+    # The tombstone is used up: the next identical question waits for an answer.
+    task = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    pending = await _until(lambda: harness.pending_question)
+    assert harness.answer_question(AnswerCommand(question_id=pending.id, option=1)) is None
+    assert await asyncio.wait_for(task, 5) == "User selected option 2: Blue"
+
+
+async def test_a_failed_call_for_another_question_leaves_the_pending_one(harness):
+    """K0: with question A waiting, Kiro failing B (not yet registered) only abandons B."""
+    _in_turn(harness)
+    await harness._on_notification(_question_update("tc_a", "pending", QUESTION_A), time.time())
+    first = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    pending = await _until(lambda: harness.pending_question)
+    await harness._on_notification(_question_update("tc_b", "pending", QUESTION_B), time.time())
+    await harness._on_notification(_question_update("tc_b", "failed"), time.time())
+    assert harness.pending_question == pending
+    assert await asyncio.wait_for(_mcp_text(harness, QUESTION_B), 5) == ABANDONED
+    assert harness.pending_question == pending
+    assert harness.answer_question(AnswerCommand(question_id=pending.id, option=0)) is None
+    assert await asyncio.wait_for(first, 5) == "User selected option 1: Red"
+
+
+async def test_a_failed_registered_question_is_cancelled(harness):
+    """kr26: Kiro failing the call of the waiting question ends the wait at once."""
+    _in_turn(harness)
+    await harness._on_notification(_question_update("tc_q", "pending", QUESTION_A), time.time())
+    task = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    await _until(lambda: harness.pending_question)
+    await harness._on_notification(_question_update("tc_q", "failed"), time.time())
+    assert harness.pending_question is None
+    assert await asyncio.wait_for(task, 5) == ABANDONED
+
+
+async def test_an_abandoned_question_does_not_reach_the_next_turn(harness):
+    """K0: a tombstone left at turn end never abandons a later turn's question."""
+    _in_turn(harness)
+    await harness._on_notification(_question_update("tc_q", "pending", QUESTION_A), time.time())
+    await harness._on_notification(_question_update("tc_q", "failed"), time.time())
+    harness._turn_active = False
+    await asyncio.wait_for(harness.handle_message("run it"), 10)
+    task = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    pending = await _until(lambda: harness.pending_question)
+    assert harness.answer_question(AnswerCommand(question_id=pending.id, text="Green")) is None
+    assert await asyncio.wait_for(task, 5) == "User answered: Green"
+
+
+async def test_question_failed_by_kiro_before_the_mcp_call(harness, home, tmp_path):
+    """K0 end to end: Kiro fails the call, then its MCP request arrives."""
+    seen = _capture(harness)
+    task = asyncio.create_task(harness.handle_message("question_early_fail"))
+    await _until(lambda: harness._abandoned)  # the harness has seen the failure
+    _open_gate(tmp_path, "question_early_fail")  # only now does the MCP call start
+    await asyncio.wait_for(task, 10)
+    assert _recorded(tmp_path, "question_after_fail") == ABANDONED
+    assert not any(isinstance(e, SessionStatus) and e.state == "blocked" for e in seen)
+    assert isinstance(_log(home)[-1], TurnComplete)
+    assert not harness._abandoned
+
+
+async def test_question_left_open_at_turn_end_is_cleared(harness, tmp_path):
+    """kr25: Kiro ends the turn without the MCP result; the turn end clears the question."""
+    seen = _capture(harness)
+    task = asyncio.create_task(harness.handle_message("question_end"))
+    await _until(lambda: harness.pending_question)
+    _open_gate(tmp_path, "question_end")
+    await asyncio.wait_for(task, 10)
+    assert harness.pending_question is None
+    last = [e for e in seen if isinstance(e, SessionStatus)][-1]
+    assert (last.state, last.question) == ("idle", None)
+    late = await _until(lambda: _recorded(tmp_path, "question_after_end"))
+    assert late == "Error: the turn ended before an answer"
 
 
 async def test_compaction_cancelled_by_shutdown_still_completes(home, tmp_path, monkeypatch):
@@ -929,6 +1220,37 @@ async def test_app_lifespan_on_kiro(home, tmp_path, monkeypatch):
     app_module._agent = None
 
 
+async def test_app_shutdown_on_kiro_interrupts_the_turn(home, tmp_path, monkeypatch):
+    """kr131: a turn running at shutdown is interrupted and logs its end before Kiro stops."""
+    from unittest.mock import patch
+
+    from archie_agent import app as app_module
+
+    monkeypatch.setenv("ARCHIE_BACKEND", "kiro")
+    monkeypatch.setenv("ARCHIE_SESSION_ID", "kirotest-01")
+    real = app_module.KiroHarness
+
+    def make(config, **kwargs):
+        kwargs.update(kiro_home=tmp_path / "kiro", command=[sys.executable, str(FAKE)])
+        kwargs["workspace"] = str(tmp_path)
+        return real(config, **kwargs)
+
+    with (
+        patch.object(app_module, "run_startup_hooks", lambda *a, **k: None),
+        patch.object(app_module, "KiroHarness", make),
+    ):
+        async with app_module.lifespan(app_module.app):
+            agent = app_module._agent
+            assert agent.try_begin_turn()
+            task = asyncio.create_task(agent.handle_message("sleep"))
+            monkeypatch.setattr(app_module, "_active_tasks", {task})
+            await _tool_pid(tmp_path)  # the turn is running a tool
+        await asyncio.wait_for(task, 5)
+    app_module._agent = None
+    terminal = [e for e in _log(home) if isinstance(e, TurnComplete | TurnError | TurnInterrupted)]
+    assert [type(e) for e in terminal] == [TurnInterrupted]
+
+
 async def test_app_lifespan_unknown_backend_exits(monkeypatch):
     from archie_agent import app as app_module
 
@@ -975,6 +1297,7 @@ async def test_app_lifespan_startup_failure_writes_error_file(home, tmp_path, mo
         ("autopilot_off", "autopilot is 'off'"),
         ("no_model", "does not offer model 'gpt-5.6-luna'"),
         ("mcp_failed", "archie MCP server is connecting"),
+        ("no_archie_tools", "archie MCP server is connected; no Archie tools advertised"),
         ("exit_on_start", "Kiro backend stopped (exit code 7)"),
         ("hang", "timed out"),
     ],

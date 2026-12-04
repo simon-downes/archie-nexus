@@ -141,7 +141,10 @@ to re-check that later.
   or when it fails the tool call itself (for example after the MCP `requestTimeout`, 600 s),
   so the agent clears the question on interrupt, when Kiro ends the `question` tool call,
   and at the end of every turn; the abandoned call returns an `Error:` text that Kiro
-  discards.
+  discards. The ACP and MCP calls are matched by the question text: if Kiro fails a call
+  before its MCP request arrives, the agent remembers that text for the rest of the turn,
+  and the late request returns the error at once instead of showing a question nobody
+  will see answered. A failed call never clears a different pending question.
 - **Permission requests** are answered `cancelled`, with a warning. The agent rules allow
   every Archie tool, skill and tier worker, so Kiro shouldn't ask.
 - **Kiro exits mid-session:** the harness restarts it (094). The active turn ends with a

@@ -243,6 +243,126 @@ def test_error_without_completion_is_no_usage_turn_error():
     assert any(isinstance(e, AssistantMessage) and e.content == "hi" for e in events)
 
 
+def _shell_call(call_id: str = "tc1", **meta) -> dict:
+    update = {
+        "sessionUpdate": "tool_call",
+        "toolCallId": call_id,
+        "title": "@archie/shell",
+        "kind": "other",
+        "status": "pending",
+        "rawInput": {"command": "sleep 30"},
+    }
+    if meta:
+        update["_meta"] = {"kiro": meta}
+    return update
+
+
+def test_finish_closes_tool_calls_that_never_got_a_result():
+    """kr42: Kiro exiting or cancelling mid-call still pairs every tool_call with a result."""
+    for stop, error, reason in (
+        (None, "Kiro backend stopped (exit code 3)", "Tool call ended without a result"),
+        ("cancelled", None, "Tool call was cancelled"),
+    ):
+        tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
+        events = tr.feed(_shell_call(), 1.0)
+        events += tr.finish(stop_reason=stop, error=error, sent_at=0.0, at=2.0, price=lambda c: c)
+        results = [e for e in events if isinstance(e, ToolResult)]
+        assert [(r.tool_use_id, r.content, r.is_error) for r in results] == [("tc1", reason, True)]
+
+
+def _dispatch(status: str = "pending", subtask: str = "sub-1") -> dict:
+    update = {
+        "sessionUpdate": "tool_call" if status == "pending" else "tool_call_update",
+        "toolCallId": "disp1",
+        "title": "Sub-agent: archie-worker-light",
+        "kind": "other",
+        "status": status,
+        "rawInput": {"name": "archie-worker-light", "prompt": "Do it."},
+        "_meta": {"kiro": {"kind": "agent-subtask", "agentSubtaskId": subtask}},
+    }
+    if status == "failed":
+        update["rawOutput"] = "Subagent failed"
+    return update
+
+
+def _completion(credits: float, status: str = "success", **meta) -> dict:
+    return {
+        "sessionUpdate": "session_info_update",
+        "_meta": {
+            "kiro": {
+                "kind": "turn_completion",
+                "status": status,
+                "elapsedTime": 1000,
+                "promptTurnSummaries": [{"unit": "credit", "usage": credits}],
+                **meta,
+            }
+        },
+    }
+
+
+def test_a_subagents_turn_completion_does_not_replace_the_roots():
+    """kr48: the root llm_request carries the root's credits and status, not a worker's."""
+    tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
+    events = tr.feed(_dispatch(), 1.0)
+    events += tr.feed(_completion(0.5), 2.0)
+    events += tr.feed(_completion(9.0, "error", agentSubtaskId="sub-1"), 3.0)
+    events += _finish(tr)
+    request = next(e for e in events if isinstance(e, LLMRequest))
+    assert (request.credits, request.status) == (0.5, "completed")
+
+
+def test_a_failed_dispatch_interrupts_its_child_scope():
+    """kr43: a dispatch Kiro fails ends the worker's scope as interrupted, not end_turn."""
+    tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
+    events = tr.feed(_dispatch(), 1.0)
+    events += tr.feed(
+        {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "Working"},
+            "_meta": {"kiro": {"agentSubtaskId": "sub-1"}},
+        },
+        1.5,
+    )
+    events += tr.feed(_dispatch("failed"), 2.0)
+    child = [e for e in events if e.scope == "disp1"]
+    assert [type(e) for e in child if isinstance(e, TurnComplete | TurnInterrupted)] == [
+        TurnInterrupted
+    ]
+    assert next(e for e in child if isinstance(e, AssistantMessage)).interrupted is True
+    result = next(e for e in events if isinstance(e, ToolResult))
+    assert (result.tool_use_id, result.content, result.is_error) == (
+        "disp1",
+        "Subagent failed",
+        True,
+    )
+
+
+def test_only_credit_units_count_as_credits():
+    """kr40: other units in the turn summary are not added to the credits."""
+    tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
+    completion = _completion(0.5)
+    completion["_meta"]["kiro"]["promptTurnSummaries"].append({"unit": "token", "usage": 1200})
+    tr.feed(completion, 1.0)
+    request = next(e for e in _finish(tr) if isinstance(e, LLMRequest))
+    assert (request.credits, request.cost_usd) == (0.5, 0.5)
+
+
+def test_frames_from_an_unknown_subagent_are_logged_at_root():
+    """kr47: a subtask id with no dispatch maps to the root scope, not a scope of its own."""
+    tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
+    events = tr.feed(
+        {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "stray"},
+            "_meta": {"kiro": {"agentSubtaskId": "ghost"}},
+        },
+        1.0,
+    )
+    events += _finish(tr)
+    assert {e.scope for e in events} == {None}
+    assert [e.content for e in events if isinstance(e, AssistantMessage)] == ["stray"]
+
+
 def test_missing_completion_on_success_records_reason():
     tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
     events = tr.finish(stop_reason="end_turn", error=None, sent_at=0.0, at=1.0, price=lambda c: 0)
