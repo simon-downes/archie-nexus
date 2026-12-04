@@ -227,7 +227,7 @@ clean and 436 files formatted; full suite 6494 passed; the ShellCheck step passe
 worktree and failed on a bad script and on an empty repo. Not verified locally: the run on
 GitHub's runner (see CI below).
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/73
 CI: pending
 
 ## Follow-ups
