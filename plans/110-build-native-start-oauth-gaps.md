@@ -55,7 +55,7 @@ test.
 |----|----------|--------|----------|-----|--------|
 | D1 | How `_run` cleans up a failed readiness wait | One `except BaseException` that stops the container, then (Kiro + `DockerError` only) adds the recorded reason and re-raises | Add `DockerError` next to the dead `RuntimeError` branch | `wait_for_ready` raises `DockerError`, the issue asks for cleanup on *any* failure for both backends, and `run_start` already uses `except BaseException` for scratch cleanup | self |
 | D2 | Whether a failed `docker run` is also cleaned up | No: cleanup starts once `run_container` returned | Stop after a `run_container` error too | `docker run -d` failing leaves no running container to stop; the issue's bug is readiness | self |
-| D3 | rf3–rf5 | Delete `credentials/refresh.py`, its re-exports, `oauth.refresh_token`, `tests/test_refresh.py` and the `extract_nested` tests in `tests/test_oauth.py` | Wire `refresh_credential` into the sweep; keep `is_expired` | No production callers; `AuthService.refresh` + `credential_refresh.py` already do refresh; wiring would be new behaviour the issue doesn't ask for | self |
+| D3 | rf3–rf5 | Delete `credentials/refresh.py`, its re-exports, `tests/test_refresh.py` and the `extract_nested` tests in `tests/test_oauth.py`; leave `oauth.py` alone | Wire `refresh_credential` into the sweep; keep `is_expired` | No production callers; `AuthService.refresh` + `credential_refresh.py` already do refresh; wiring would be new behaviour the issue doesn't ask for | self |
 | D4 | Deterministic `expires_at` in auth tests | Monkeypatch `archie_orchestrator.auth.datetime` with a `datetime` subclass whose `now()` is fixed | Recompute from real `now()`; add freezegun | The issue forbids recomputed expected values; time is a true boundary; no new dependency | self |
 | D5 | Where the cs4/cs6 tests live | `tests/test_credential_store.py`, against the real store; cs6 fails `os.replace` by making the store path a non-empty directory | Through the API (no static provider has optional fields, so a replace can't drop a key); mock `os.replace` | The store is the unit that owns replace and temp-file cleanup; a real filesystem failure needs no mock. Same CONTRIBUTING row as the Scope files | self |
 | D6 | dt82 test shape | Real routes: log in through a client on `http://test`, call back through a client on `http://other`, with a recording transport | Call `auth_callback` with a hand-built request | Exercises the route and proves the token endpoint is never called | self |
@@ -107,7 +107,7 @@ route, `refresh_expiring_credentials` and the store functions.
 - `orchestrator/src/archie_orchestrator/lifecycle.py`: `_run` (D1), the comment above it and
   `_release_scratch_dir_after_failed_start`'s docstring.
 - `shared/src/archie_shared/credentials/refresh.py`: deleted. `__init__.py`: drop its
-  re-exports and docstring line. `oauth.py`: drop `refresh_token`.
+  re-exports and docstring line.
 - `CONTRIBUTING.md`: drop `tests/test_refresh.py` from the OAuth row.
 - Tests: `tests/test_orchestrator_lifecycle.py`, `tests/test_orchestrator_auth_oauth.py`,
   `tests/test_orchestrator_routes.py`, `tests/test_credential_refresh.py`,
@@ -168,15 +168,23 @@ route, `refresh_expiring_credentials` and the store functions.
   57 passed across the three files, ruff clean. dt81, dt82, cr4, cs4, cs6 each re-applied and
   failed.
 
-### [ ] M4 — Remove the unused refresh engine
+### [x] M4 — Remove the unused refresh engine
 
 - **Approach:** D3. Re-run `rg` for every removed name across the repo afterwards.
 - **Test seam:** imports (`archie_shared.credentials` still imports); suite.
 - **Deliverable:** `refresh.py` and its tests gone.
 - **Verify:** `rg 'refresh_credential|is_expired\(|InteractiveReauthRequired|extract_nested|credentials\.refresh|oauth_refresh'` finds nothing outside plans; OAuth row passes.
-- **Outcome:**
+- **Outcome:** `refresh.py` and `tests/test_refresh.py` deleted, re-exports and the
+  `extract_nested` tests removed, CONTRIBUTING's OAuth row updated. `rg -w` for every removed
+  name finds nothing outside `plans/`; OAuth row + `tests/test_host_file_guard.py`: 127 passed;
+  ruff clean.
 
 ## Deviations
+
+- M4: `oauth.refresh_token` is kept. It loses its only caller, but `oauth.py` holds three
+  other primitives that are already unused (`discover_endpoints`, `register_client`,
+  `exchange_code`); removing one of four is an arbitrary line. All four go to Follow-ups.
+  Scope shrinks; no behaviour change.
 
 ## Risks
 
@@ -194,3 +202,7 @@ PR: pending
 CI: pending
 
 ## Follow-ups
+
+- `shared/src/archie_shared/credentials/oauth.py`: `discover_endpoints`, `register_client`,
+  `exchange_code` and `refresh_token` have no production callers (the orchestrator's
+  `AuthService` does these itself). Delete them with their tests, if any.
