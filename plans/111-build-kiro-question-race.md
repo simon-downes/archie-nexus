@@ -142,7 +142,7 @@ asking the broker. Everything else is tests, plus small fake extensions.
   bug: a failed call cancelled a *different* pending question. After: Kiro row + agent-app
   row + `test_oom_tools.py` 297 passed in 55 s; ruff clean.
 
-### [ ] M2 — Cover the P1 gaps (kr02, kr03, kr11, kr55, kr54, kr42, kr52, kr24)
+### [x] M2 — Cover the P1 gaps (kr02, kr03, kr11, kr55, kr54, kr42, kr52, kr24)
 
 - **Approach:** fake `secret` turn prints `KIRO_API_KEY` to stderr and puts it in one
   frame; assert `[redacted]` in caplog and the frame log. MCP tests for the loopback bind
@@ -154,7 +154,14 @@ asking the broker. Everything else is tests, plus small fake extensions.
   `TurnTranslator`.
 - **Deliverable:** P1 mutations killed, or fixed if a test shows a bug.
 - **Verify:** Kiro row passes.
-- **Outcome:**
+- **Outcome:** the fake prints the key to stderr and echoes it in its `initialize` result;
+  `test_stderr_filter`, `test_startup_sets_config_…` and `test_kiro_stderr_goes_to_the_frame_log`
+  assert `[redacted]`. New `test_serves_on_loopback_only`, `test_rejects_another_host_or_origin`
+  (421 / 403; the current code was already correct), `test_a_call_after_cancel_all_dies_until_reset`,
+  `test_finish_closes_tool_calls_that_never_got_a_result`; the restart-orphan test now
+  checks call/result pairing. Mutations kr02, kr03, kr11, kr55, kr54, kr42, kr52 each
+  re-applied and failed; kr24 re-applied and failed 5 of 5 runs. Three rows: 301 passed
+  in 53 s.
 
 ### [ ] M3 — Cover the P2 gaps
 
