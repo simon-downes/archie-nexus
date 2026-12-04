@@ -151,7 +151,7 @@ Add focused tests next to the existing ones for each area (D1), one per gap or a
 
 Tests only; no TUI source bug found, so `cli/src/archie_cli/tui/` is unchanged. Every listed mutation (tu65; the ten P2 IDs and tu90; the 38 P3 IDs) was re-applied by `/tmp/b108-mut/run.py` and failed its named test, with the source tree clean after each run; tu07 (fixed by #53) was re-checked and fails too. `tests/test_tui_input.py` now drives a mounted `MessageInput`; 9 `input.py` mutations fail it. Dropped as equivalent per the report: tu01, tu04, tu15, tu19, tu24, tu42, tu113, tu122, tu123, tu124, tu143, tu183. Final checks: TUI row 2428 passed; full suite `scripts/dev test` 6385 passed in 229 s; ruff check and format clean on the touched files. Not verified: an independent reviewer (self-review only).
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/68
 CI: pending
 
 ## Follow-ups
