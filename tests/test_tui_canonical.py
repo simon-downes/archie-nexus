@@ -33,6 +33,7 @@ from archie_shared.events import (
     TurnComplete,
     UserMessage,
 )
+from archie_shared.protocol import PROTOCOL_VERSION
 from archie_shared.transcript import TranscriptBuilder
 
 from tests.tui_fakes import (
@@ -541,6 +542,51 @@ def test_context_compaction_updates_display_and_ends_manual_turn():
     assert marker.summary == "## Goal\nKeep going"
     assert controller.ledger.context_tokens == 120
     assert controller.turn_active is False
+
+
+def _joined_working(controller) -> None:
+    """A turn this client did not start: the agent says it is working."""
+    controller.apply(Handshake(id="h-join", protocol_version=PROTOCOL_VERSION, session_id="s1"))
+    controller.apply(SessionStatus(id="st-join", model_key="m", git_branch="main", state="working"))
+    assert controller.turn_active and controller.input_locked
+
+
+def test_manual_compaction_complete_ends_the_turn():
+    """The native and Kiro harnesses end /compact with compaction_complete, not a turn end."""
+    controller, _ = make_controller()
+    _joined_working(controller)
+    controller.apply(_compaction_start(reason="manual"))
+    controller.apply(_compaction_complete(reason="manual"))
+    assert controller.turn_active is False
+    assert controller.input_locked is False
+    assert controller.turns_ended == 1
+    assert controller.ledger.context_tokens == 4563
+
+
+def test_a_joined_turn_sums_its_request_durations():
+    controller, _ = make_controller()
+    _joined_working(controller)
+    for event_id in ("d1", "d2"):
+        controller.apply(msgspec.structs.replace(_llm_request(event_id, 0.01), duration_ms=1500))
+    assert controller.turn.duration_s == 3.0
+
+
+@pytest.mark.asyncio
+async def test_submit_during_a_joined_turn_sends_nothing():
+    """Typing before a session_status locks the input must not start a second turn."""
+    client = FakeOrchestrator()
+    controller, _ = make_controller(client)
+    await controller.start()
+    _joined_working(controller)
+    turn = controller.turn
+    controller.submit("again")
+    assert controller.turn is turn
+    assert controller.thinking is False
+    # A later interrupt is the first thing the stream gets.
+    assert controller.cancel() == "interrupt"
+    await _until(lambda: client.latest.sent)
+    assert client.latest.sent == [("interrupt", None)]
+    await controller.close()
 
 
 def _compacted(reason="threshold", tokens_after=50_000, model_key="bedrock-openai-gpt-6-luna"):

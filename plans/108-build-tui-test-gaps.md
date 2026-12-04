@@ -83,7 +83,7 @@ Add focused tests next to the existing ones for each area (D1), one per gap or a
 - **Verify:** `scripts/dev test tests/test_tui_app.py -k 4004` passes; the tu65 mutation makes it fail.
 - **Outcome:** `test_reconnect_stops_on_a_4004_close` now drops the feed after the 4004 and waits for a second stream and a live user row. Passes (0.8 s); with tu65 applied it fails (`_until` times out). TUI row: 2366 passed in 92 s.
 
-### [ ] M2 — P2 gaps: questions, double Esc, compaction, fetch errors, backend list, subagent cost
+### [x] M2 — P2 gaps: questions, double Esc, compaction, fetch errors, backend list, subagent cost
 
 - **Approach:**
   - `test_tui_question.py`: tu62 (blocked session, `app.action_compact()`; assert a "Not compacted" notice via the sidebar's `notices` and that the question is still shown; then press `1` and wait for `AnswerCommand(option=0)` as the only command); tu100/tu103 (`recommended=1`: `"❯ 2. SQLite (recommended)"`, `"  1. Postgres"` without badge; Enter sends `option=1`); tu104 (Down twice, re-apply `blocked` with the same question and a new event id; `panel.selected == 2`; Enter sends `option=2`); tu82/tu29/tu90 double Esc on an idle pane with `pane.time` replaced (D2): quick double Esc clears the draft and sends no interrupt; slow double Esc keeps it; Esc, open a tool view (`pane.open_tool`), Esc (closes it), Esc keeps it.
@@ -93,7 +93,7 @@ Add focused tests next to the existing ones for each area (D1), one per gap or a
 - **Test seam:** app over the fake client; `SessionController.apply`; `render_subagent_row`.
 - **Deliverable:** each P2 mutation fails a test.
 - **Verify:** the touched files pass; the mutation script reports all 11 killed.
-- **Outcome:**
+- **Outcome:** 11 new tests (question panel x3, double Esc x3, manual compaction, 503 fetch, backend list, subagent cost) plus tu27 and tu30 from M3/M4, written here because they share the `_joined_working` helper in `test_tui_canonical.py`. `_blocked` in `test_tui_question.py` now waits for the options to render instead of one pause. Mutation script: tu62, tu100, tu103, tu104, tu82, tu29, tu90, tu40, tu69, tu157, tu16, tu27, tu30 all killed; source status clean after. TUI row: 2378 passed in 105 s. No source bug found.
 
 ### [ ] M3 — P3 display: numeric edges, plurals, colours, badges, panels
 

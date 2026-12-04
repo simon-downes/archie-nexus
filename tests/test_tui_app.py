@@ -1438,6 +1438,28 @@ async def test_reconnect_fetches_an_on_screen_session_missing_from_a_snapshot(fa
         assert posted == []
 
 
+async def test_a_failed_fetch_that_is_not_a_404_keeps_the_session_live(fast_retries):
+    """A 503 while the orchestrator restarts says nothing about the session: keep it."""
+    client = _client(make_record("ws-a", started_at=_at(1)), make_record("ws-b", started_at=_at(2)))
+    fetched: list[str] = []
+
+    async def unavailable(session_id: str):
+        fetched.append(session_id)
+        raise OrchestratorError("session request failed: 503", 503)
+
+    client.session = unavailable
+    app = make_app(client, focus="ws-a")
+    async with app.run_test(size=SIZE) as pilot:
+        pane = await attached(app, pilot, "ws-a")
+        client.drop_feed()
+        del client.records["ws-a"]  # missing from the re-sync snapshot: fetched on its own
+        await _until(lambda: fetched == ["ws-a"])
+        await pilot.pause()
+        assert app.records["ws-a"].status == "idle"
+        assert "READY" in pane.header.render().plain and not pane.input.disabled
+        assert app.controller.live
+
+
 async def test_reconnect_when_the_feed_is_silent_for_the_dead_feed_timeout(monkeypatch):
     from archie_cli.tui.client import HttpOrchestrator
 
@@ -1557,6 +1579,26 @@ async def test_new_session_dialog_kiro_choice_and_a_failed_start_shows_its_error
         assert pane.input.disabled
         assert ("ws-new01", None) not in client.requests  # it never ran: nothing to load
         assert "ws-new01" in app.sidebar.sessions.rows  # ended, but on screen
+
+
+async def test_enter_in_the_open_backend_list_picks_and_the_next_enter_starts():
+    from archie_cli.tui.dialogs import NewSessionDialog
+
+    client = _client(make_record("ws-a"))
+    app = make_app(client, focus="ws-a")
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "ws-a")
+        dialog = await _open_new_session_dialog(app, pilot)
+        dialog.backend.focus()
+        await pilot.press("space")  # opens the list
+        await settle(pilot, lambda: dialog.backend.expanded)
+        await pilot.press("down", "enter")
+        await settle(pilot, lambda: not dialog.backend.expanded)
+        assert _screen_is(app, NewSessionDialog) and dialog.backend.value == "kiro"
+        assert client.created == []
+        await pilot.press("enter")
+        await settle(pilot, lambda: app.current == "ws-new01")
+        assert client.created == [{"workspace": "ws", "backend": "kiro"}]
 
 
 async def test_new_session_dialog_defaults_to_the_on_screen_kiro_backend_and_cancels():

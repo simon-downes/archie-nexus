@@ -106,6 +106,12 @@ def test_subagent_row_renders_agent_and_status_glyphs():
     assert any(span.style == "bold #ff6d67" for span in rendered.spans)
 
 
+def test_subagent_row_cost_shows_four_decimals():
+    """Subagent costs are often under a cent: two decimals would read $0.00."""
+    sub = SubagentNode("sub-x", "task-1", 1, agent="reviewer", cost_usd=0.0042)
+    assert "$0.0042" in render_subagent_row(sub).plain
+
+
 def test_tool_error_does_not_make_child_terminal():
     controller = _controller()
     model = _apply(
