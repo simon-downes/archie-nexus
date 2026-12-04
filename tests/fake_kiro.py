@@ -9,7 +9,8 @@ Run with ``sys.executable tests/fake_kiro.py``. Behaviour:
   ``wrong_mode``, ``builtin_tag``, ``sticky_collection``, ``autopilot_off``, ``no_model``,
   ``mcp_failed``, ``exit_on_start``, ``hang``, ``late_builtin`` (bad tag after startup),
   ``late_collection`` (content collection re-enabled during a turn), ``no_archie_tools``
-  (MCP connected, but no ``@archie/`` tool advertised), ``spawn_child`` (starts a
+  (MCP connected, but no ``@archie/`` tool advertised), ``switch_collection`` (a model switch after startup
+  turns content collection back on), ``spawn_child`` (starts a
   ``sleep 30`` child in its process group and writes its pid to ``<gate dir>/child.pid``).
 - ``session/prompt`` for a ``sessionId`` other than ``sess_fake`` gets a JSON-RPC error,
   and such a ``session/cancel`` is ignored, as real Kiro does.
@@ -72,6 +73,7 @@ if SCENARIO == "no_model":
 state = {"contentCollection": "enabled", "autopilot": "on", "model": "auto", "mode": "archie"}
 # Like real Kiro, the model option appears shortly after session/new (config_option_update).
 models_ready = {"value": False}
+model_sets = {"count": 0}
 cancelled = asyncio.Event()
 pending: dict[int, asyncio.Future] = {}
 next_id = 1000
@@ -651,6 +653,10 @@ async def handle(msg: dict) -> None:
             state["autopilot"] = "off"
         if sticky.get(SCENARIO) != params["configId"]:
             state[params["configId"]] = params["value"]
+        if SCENARIO == "switch_collection" and params["configId"] == "model":
+            model_sets["count"] += 1
+            if model_sets["count"] > 1:  # a model switch after startup (kr31)
+                state["contentCollection"] = "enabled"
         send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": options()}})
     elif method == "session/prompt" and params.get("sessionId") != SESSION:
         # Like real Kiro: a prompt for an unknown session is refused (kr34).

@@ -423,6 +423,109 @@ async def test_close_kills_kiros_whole_process_group(home, tmp_path, monkeypatch
             os.kill(child, signal.SIGKILL)
 
 
+async def _kill_kiro_while_idle(h: KiroHarness) -> None:
+    """SIGKILL the Kiro process between turns and wait for the restart to finish."""
+    pid = h.pid
+    os.kill(pid, signal.SIGKILL)
+    await _until(lambda: h._restart_task is not None and h.pid != pid)
+    await _finish_restart(h)
+
+
+async def test_an_exit_between_turns_adds_no_resume_note(home, tmp_path):
+    """kr15: only a turn that Kiro's exit cut off gets the resume note."""
+    h = _harness(home, tmp_path)
+    await h.start()
+    try:
+        await _kill_kiro_while_idle(h)
+        assert not h.dead
+        await h.handle_message("run it")
+    finally:
+        await h.close()
+    prompts = [
+        r["in"]["params"]["prompt"][0]["text"]
+        for r in _record(tmp_path)
+        if r.get("in", {}).get("method") == "session/prompt"
+    ]
+    assert prompts == ["run it"]
+
+
+async def test_an_oom_kill_in_a_finished_turn_is_not_blamed_on_a_later_exit(
+    home, tmp_path, oom_events
+):
+    """kr23: the OOM baseline is read again at turn end, so an idle exit counts no kills."""
+    h = _harness(home, tmp_path)
+    await h.start()
+    seen: list = []
+    original = h.event_bus.emit
+
+    async def emit(event, target=None):
+        if isinstance(event, ToolCall):  # a tool OOM during the turn; Kiro survives it
+            oom_events.write_text("oom 0\noom_kill 6\n")
+        seen.append(event)
+        return await original(event, target)
+
+    h.event_bus.emit = emit
+    try:
+        await h.handle_message("run it")
+        await _kill_kiro_while_idle(h)
+    finally:
+        await h.close()
+    exits = [f["msg"] for f in _frames(home) if f["dir"] == "exit"]
+    assert exits[0] == {"code": -9, "oom_kills": 0}
+    restarted = next(
+        e for e in seen if isinstance(e, ErrorNotice) and e.kind == "backend_restarted"
+    )
+    assert restarted.message.startswith("Kiro backend stopped (exit code -9). Kiro was restarted")
+
+
+async def test_a_model_switch_that_breaks_the_agent_kills_the_backend(home, tmp_path, monkeypatch):
+    """kr31: switch_model checks the agent config again, like startup does."""
+    monkeypatch.setenv("FAKE_KIRO_SCENARIO", "switch_collection")
+    h = _harness(home, tmp_path)
+    await h.start()
+    try:
+        result = await h.switch_model("kiro/claude-sonnet-5.5")
+        assert h.dead
+    finally:
+        await h.close()
+    assert result == "Kiro contentCollection changed to 'enabled'; start a new session"
+    assert h.session.model_id == "kiro/gpt-5.6-luna"
+
+
+async def test_app_refuses_a_kiro_model_switch_during_a_turn(harness, tmp_path):
+    """kr132: a switch_model command mid-turn is refused and changes nothing."""
+    from archie_agent import app as app_module
+    from archie_shared.commands import SwitchModelCommand
+
+    seen = _capture(harness)
+    harness._turn_active = True
+    await app_module._handle_kiro_model_switch(
+        harness, SwitchModelCommand(model_key="kiro/claude-sonnet-5.5"), object()
+    )
+    harness._turn_active = False
+    assert [(e.kind, e.message) for e in seen if isinstance(e, ErrorNotice)] == [
+        ("switch_during_turn", "Cannot switch model during active turn")
+    ]
+    assert harness.session.model_id == "kiro/gpt-5.6-luna"
+    assert ("model", "claude-sonnet-5.5") not in _config_sets(tmp_path)
+
+
+def test_the_stored_kiro_key_wins_over_the_environment(home, monkeypatch):
+    """kr63: KIRO_API_KEY is only a fallback for a session with no stored key."""
+    monkeypatch.setenv("KIRO_API_KEY", "env-key")
+    assert kiro_harness.resolve_api_key() == SECRET
+
+
+async def test_another_mcp_servers_status_is_ignored(harness):
+    """kr68: only the archie server's status counts towards the tools being ready."""
+    frame = {
+        "method": "_kiro/mcp/status",
+        "params": {"servers": [{"name": "other", "status": "failed"}]},
+    }
+    await harness._on_notification(frame, time.time())
+    assert harness.mcp_status == {"name": "archie", "status": "connected"}
+
+
 async def test_restart_limit_leaves_the_backend_dead(home, tmp_path, monkeypatch):
     monkeypatch.setattr(kiro_harness, "RESTART_LIMIT", 1)
     h = _harness(home, tmp_path)

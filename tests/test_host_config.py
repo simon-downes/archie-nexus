@@ -345,6 +345,33 @@ def test_a_credential_far_from_expiry_or_without_one_never_syncs_early():
     assert len(source.requests) == 3  # start and the two misses
 
 
+def test_a_credential_just_outside_the_window_does_not_sync_early():
+    """kr92: 240 s before expiry is outside the 180 s window; 179 s is inside."""
+    clock = Clock()
+    source = CountingSource({"notion": _oauth(clock.now + timedelta(seconds=240))})
+    host = _started(source, now=clock)
+    host.get_credential("notion")  # miss
+    host.get_credential("notion")
+    assert len(source.asked_for("notion")) == 1
+    clock.now += timedelta(seconds=61)
+    host.get_credential("notion")
+    assert len(source.asked_for("notion")) == 2
+
+
+def test_the_orchestrators_error_for_a_new_credential_is_reported():
+    """kr93: an error for a credential that isn't held yet reaches the caller as given."""
+    source = ScriptedSource(
+        _config_reply(NexusConfig()),
+        SyncResponse(credential_errors={"notion": "the stored entry is not a mapping"}),
+    )
+    host = _started(source)
+    with pytest.raises(HostConfigError) as exc:
+        host.credential_entry("notion")
+    assert str(exc.value) == (
+        "the orchestrator can't send the 'notion' credential: the stored entry is not a mapping"
+    )
+
+
 def test_refresh_syncs_the_named_credential(monkeypatch):
     source = CountingSource({"bedrock": {"aws_access_key_id": "A", "aws_secret_access_key": "S"}})
     host_config.install(_started(source))

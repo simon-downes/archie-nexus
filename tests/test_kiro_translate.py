@@ -337,6 +337,32 @@ def test_a_failed_dispatch_interrupts_its_child_scope():
     )
 
 
+def test_only_credit_units_count_as_credits():
+    """kr40: other units in the turn summary are not added to the credits."""
+    tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
+    completion = _completion(0.5)
+    completion["_meta"]["kiro"]["promptTurnSummaries"].append({"unit": "token", "usage": 1200})
+    tr.feed(completion, 1.0)
+    request = next(e for e in _finish(tr) if isinstance(e, LLMRequest))
+    assert (request.credits, request.cost_usd) == (0.5, 0.5)
+
+
+def test_frames_from_an_unknown_subagent_are_logged_at_root():
+    """kr47: a subtask id with no dispatch maps to the root scope, not a scope of its own."""
+    tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
+    events = tr.feed(
+        {
+            "sessionUpdate": "agent_message_chunk",
+            "content": {"type": "text", "text": "stray"},
+            "_meta": {"kiro": {"agentSubtaskId": "ghost"}},
+        },
+        1.0,
+    )
+    events += _finish(tr)
+    assert {e.scope for e in events} == {None}
+    assert [e.content for e in events if isinstance(e, AssistantMessage)] == ["stray"]
+
+
 def test_missing_completion_on_success_records_reason():
     tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
     events = tr.finish(stop_reason="end_turn", error=None, sent_at=0.0, at=1.0, price=lambda c: 0)

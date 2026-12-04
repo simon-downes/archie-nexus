@@ -37,6 +37,22 @@ async def test_serves_credentials_and_settings_over_the_socket(monkeypatch):
     assert not path.exists()
 
 
+async def test_a_stale_socket_and_an_open_directory_are_fixed_at_start():
+    """kr76, kr100: a restart in the same container replaces the old socket and tightens
+    a directory something else created 0755."""
+    import asyncio
+
+    path = local_api.socket_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.chmod(0o755)
+    path.write_text("")  # left by an earlier server
+    async with local_api.serve_local() as served:
+        assert stat.S_IMODE(served.parent.stat().st_mode) == 0o700
+        assert stat.S_ISSOCK(served.stat().st_mode)
+        absent = await asyncio.to_thread(local_api.fetch, "/credentials/notion")
+    assert absent == {"value": None}
+
+
 async def test_reads_go_through_the_cache(monkeypatch):
     import asyncio
 

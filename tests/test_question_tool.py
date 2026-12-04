@@ -410,6 +410,44 @@ async def test_broker_rejects_an_option_one_past_the_last():
     assert (await waiter).option == 1
 
 
+async def test_an_old_waiter_does_not_clear_a_newer_question():
+    """kr72: a cancelled ask that wakes after a new question was asked leaves it pending."""
+    release = asyncio.Event()
+    calls: list = []
+
+    async def on_change():
+        calls.append(broker.pending)
+        if len(calls) == 1:
+            await release.wait()  # the first ask is held in its own publication
+
+    broker = QuestionBroker(on_change=on_change)
+    first = asyncio.create_task(broker.ask(_question("q1")))
+    while not calls:
+        await asyncio.sleep(0)
+    broker.cancel("gone")
+    second = asyncio.create_task(broker.ask(_question("q2")))
+    while len(calls) < 2:
+        await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(QuestionError):
+        await first
+    assert broker.pending is not None and broker.pending.id == "q2"
+    broker.answer("q2", Answer(text="still here"))
+    assert (await second).text == "still here"
+
+
+async def test_a_second_answer_before_the_waiter_wakes_is_rejected():
+    """kr74: answering twice in a row raises question_not_pending, not InvalidStateError."""
+    broker = QuestionBroker()
+    waiter = asyncio.create_task(broker.ask(_question("q1")))
+    await asyncio.sleep(0)
+    broker.answer("q1", Answer(option=0))
+    with pytest.raises(QuestionError) as exc:
+        broker.answer("q1", Answer(option=1))
+    assert exc.value.kind == "question_not_pending"
+    assert (await waiter).option == 0
+
+
 async def test_broker_status_failure_does_not_block_answer():
     async def on_change():
         raise RuntimeError("bus down")
