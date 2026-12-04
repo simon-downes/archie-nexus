@@ -233,7 +233,7 @@ K0 fixed: a question call Kiro fails before its MCP request arrives now ends at 
 with the abandoned error, matched by question text and scoped to the turn; a failed call
 no longer cancels a different pending question (a second bug, found by
 `test_a_failed_call_for_another_question_leaves_the_pending_one`). Every listed mutation
-(K0, kr25, kr26, 9 P1, 14 P2, 15 P3) was re-applied by hand and failed at least one test;
+(K0, kr25, kr26, 8 P1, 15 P2, 15 P3: 41 IDs) was re-applied by hand and failed at least one test;
 none was dropped. kr24 failed 5 of 5 runs. Evidence: the three targeted rows 326 passed;
 full suite 6358 passed in 222 s; ruff check and format clean on every changed file.
 Not verified: that real Kiro passes MCP arguments identical to the frame's `rawInput`
