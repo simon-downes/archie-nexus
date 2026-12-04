@@ -128,7 +128,7 @@ mutation is then re-applied by hand, the test seen failing, and the file restore
 
 All twelve mutation IDs (log3, log4, acc4, cost1, cost4, cost6, cache5, br3, br4, br5, si1, si6) are now killed: each was re-applied by hand, its test failed, and the file was restored with `git checkout` (per-milestone Outcomes). None dropped; no bugs found, so no production code changed. Literal at the old `test_models_catalog.py:315` (`1.0935`); six legacy round-trips collapsed to one; tautology removed. Full suite: `scripts/dev test` 6334 passed, 1 warning (215 s); `scripts/dev ruff check .` and `ruff format --check tests` clean.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/65
 CI: pending
 
 ## Follow-ups
