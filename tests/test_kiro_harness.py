@@ -111,6 +111,9 @@ async def test_startup_sets_config_and_passes_key_only_to_kiro(harness, home, tm
     frames = (home / "logs" / "kiro" / "kirotest-01.acp.jsonl").read_text()
     assert SECRET not in frames
     parsed = [json.loads(line) for line in frames.splitlines()]
+    # The fake echoes the key in its initialize result (kr03, kr11).
+    init = next(f["msg"] for f in parsed if f["dir"] == "in" and f["msg"].get("id") == 1)
+    assert init["result"]["agentInfo"] == {"name": "fake", "key": "[redacted]"}
     assert any(f["dir"] == "out" and f["msg"].get("method") == "initialize" for f in parsed)
     assert any(
         f["dir"] == "in" and (f["msg"].get("result") or {}).get("sessionId") == "sess_fake"
@@ -122,13 +125,13 @@ async def test_stderr_filter(home, tmp_path, caplog):
     caplog.set_level(logging.WARNING, logger="archie_agent.kiro.acp")
     h = _harness(home, tmp_path)
     await h.start()
-    deadline = time.monotonic() + 5
-    while "fake kiro: started" not in caplog.text and time.monotonic() < deadline:
-        await asyncio.sleep(0.05)
+    await _until(lambda: "fake kiro: key" in caplog.text)
     await h.close()
     assert "fake kiro: started" in caplog.text
     assert "ExperimentalWarning" not in caplog.text
     assert "routine progress" not in caplog.text
+    # The fake prints the key to stderr (kr02, kr11).
+    assert "kiro-cli stderr: fake kiro: key [redacted]" in caplog.text
     assert SECRET not in caplog.text
 
 
@@ -364,6 +367,12 @@ async def test_restart_kills_orphaned_tool_processes(home, tmp_path):
         await _until(lambda: _pid_gone(pid))
     finally:
         await h.close()
+    # kr42: the orphaned call still gets a result in the log.
+    events = _log(home)
+    calls = [e.tool_use_id for e in events if isinstance(e, ToolCall)]
+    results = [(e.tool_use_id, e.content) for e in events if isinstance(e, ToolResult)]
+    assert calls == ["tc_sleep"]
+    assert results == [("tc_sleep", "Tool call ended without a result")]
 
 
 async def test_restart_limit_leaves_the_backend_dead(home, tmp_path, monkeypatch):
@@ -531,12 +540,11 @@ async def test_kiro_exit_without_oom_kill_keeps_the_plain_reason(harness, home):
 async def test_kiro_stderr_goes_to_the_frame_log(home, tmp_path):
     h = _harness(home, tmp_path)
     await h.start()
-    deadline = time.monotonic() + 5
-    while not any(f["dir"] == "err" for f in _frames(home)) and time.monotonic() < deadline:
-        await asyncio.sleep(0.05)
+    await _until(lambda: "fake kiro: key [redacted]" in [f["msg"] for f in _frames(home)])
     await h.close()
     errs = [f["msg"] for f in _frames(home) if f["dir"] == "err"]
     assert "fake kiro: started" in errs and "[INFO] routine progress" in errs
+    assert SECRET not in json.dumps(_frames(home))
     assert not any("ExperimentalWarning" in line for line in errs)
 
 

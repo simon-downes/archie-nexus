@@ -6,7 +6,9 @@ import asyncio
 import io
 import os
 import time
+from urllib.parse import urlparse
 
+import httpx
 import pytest
 from archie_agent.exec.tool import create_registry
 from archie_agent.kiro.mcp_server import KIRO_RESULT_CHARS, ArchieMcpServer
@@ -122,6 +124,54 @@ async def test_cancel_all_kills_running_shell(server, tmp_path):
     assert result.isError is True
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
+
+
+async def test_serves_on_loopback_only(server):
+    """kr55: the server runs shell and exec without auth, so it must never leave 127.0.0.1."""
+    assert urlparse(server.url).hostname == "127.0.0.1"
+    sockets = [s for srv in server._server.servers for s in srv.sockets]
+    assert [s.getsockname()[0] for s in sockets] == ["127.0.0.1"]
+
+
+_INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-06-18",
+        "capabilities": {},
+        "clientInfo": {"name": "test", "version": "1"},
+    },
+}
+_MCP_HEADERS = {"Accept": "application/json, text/event-stream"}
+
+
+async def test_rejects_another_host_or_origin(server):
+    """kr54: DNS-rebinding protection turns away a page that resolved its name to 127.0.0.1."""
+    port = urlparse(server.url).port
+    async with httpx.AsyncClient() as client:
+        evil_host = await client.post(
+            server.url, json=_INITIALIZE, headers={**_MCP_HEADERS, "Host": f"evil.example:{port}"}
+        )
+        evil_origin = await client.post(
+            server.url, json=_INITIALIZE, headers={**_MCP_HEADERS, "Origin": "http://evil.example"}
+        )
+        own = await client.post(server.url, json=_INITIALIZE, headers=_MCP_HEADERS)
+    assert (evil_host.status_code, evil_host.text) == (421, "Invalid Host header")
+    assert (evil_origin.status_code, evil_origin.text) == (403, "Invalid Origin header")
+    assert own.status_code == 200
+
+
+async def test_a_call_after_cancel_all_dies_until_reset(server):
+    """kr52: a tool that starts after an interrupt is killed at once, until the next turn."""
+    server.cancel_all()
+    args = {"command": "exec sleep 30", "description": "Sleep"}
+    result = await asyncio.wait_for(_call(server.url, "shell", args), 5)
+    assert result.isError is True
+    assert result.content[0].text.startswith("[exit: -15]")
+    server.reset()
+    result = await _call(server.url, "shell", {"command": "echo back", "description": "Echo"})
+    assert (result.isError, result.content[0].text) == (False, "[exit: 0]\nback")
 
 
 async def test_stop_closes_port():

@@ -243,6 +243,33 @@ def test_error_without_completion_is_no_usage_turn_error():
     assert any(isinstance(e, AssistantMessage) and e.content == "hi" for e in events)
 
 
+def _shell_call(call_id: str = "tc1", **meta) -> dict:
+    update = {
+        "sessionUpdate": "tool_call",
+        "toolCallId": call_id,
+        "title": "@archie/shell",
+        "kind": "other",
+        "status": "pending",
+        "rawInput": {"command": "sleep 30"},
+    }
+    if meta:
+        update["_meta"] = {"kiro": meta}
+    return update
+
+
+def test_finish_closes_tool_calls_that_never_got_a_result():
+    """kr42: Kiro exiting or cancelling mid-call still pairs every tool_call with a result."""
+    for stop, error, reason in (
+        (None, "Kiro backend stopped (exit code 3)", "Tool call ended without a result"),
+        ("cancelled", None, "Tool call was cancelled"),
+    ):
+        tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
+        events = tr.feed(_shell_call(), 1.0)
+        events += tr.finish(stop_reason=stop, error=error, sent_at=0.0, at=2.0, price=lambda c: c)
+        results = [e for e in events if isinstance(e, ToolResult)]
+        assert [(r.tool_use_id, r.content, r.is_error) for r in results] == [("tc1", reason, True)]
+
+
 def test_missing_completion_on_success_records_reason():
     tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
     events = tr.finish(stop_reason="end_turn", error=None, sent_at=0.0, at=1.0, price=lambda c: 0)

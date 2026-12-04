@@ -56,6 +56,7 @@ COMPACT = os.environ.get("FAKE_KIRO_COMPACT", "ok")
 LOAD = os.environ.get("FAKE_KIRO_LOAD", "ok")
 OOM_FILE = os.environ.get("FAKE_KIRO_OOM_FILE")
 GATE_DIR = os.environ.get("FAKE_KIRO_GATE_DIR")
+KEY = os.environ.get("KIRO_API_KEY", "")
 GATE_TIMEOUT = 10.0
 SUMMARY = "## Overview\nFake Kiro summary."
 SESSION = "sess_fake"
@@ -626,7 +627,13 @@ async def advertise_models() -> None:
 async def handle(msg: dict) -> None:
     rid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
     if method == "initialize":
-        send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1}})
+        send(
+            {
+                "jsonrpc": "2.0",
+                "id": rid,
+                "result": {"protocolVersion": 1, "agentInfo": {"name": "fake", "key": KEY}},
+            }
+        )
     elif method == "session/new":
         await session_new(rid, params)
     elif method == "session/load":
@@ -665,6 +672,8 @@ async def main() -> None:
     print("(node:1) ExperimentalWarning: SQLite is an experimental feature", file=sys.stderr)
     print("[INFO] routine progress", file=sys.stderr)
     print("fake kiro: started", file=sys.stderr, flush=True)
+    # The key in stderr and in one frame, so tests can check it is redacted (kr02, kr03).
+    print(f"fake kiro: key {KEY}", file=sys.stderr, flush=True)
     loop = asyncio.get_running_loop()
     reader = asyncio.StreamReader(limit=1 << 24)
     await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
