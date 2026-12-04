@@ -39,3 +39,108 @@ least one test fail, and the `web_fetch` tests run the real `httpx` client over
 - Failing before this work: none. Targeted rows (exec/core tools, plugin SDK/runner/policy,
   notion plugin): 731 passed in 20.6 s.
 - Not included: none
+## Decisions
+
+| #  | Decision | Chosen | Rejected | Why | Source |
+|----|----------|--------|----------|-----|--------|
+| D1 | How `web_fetch` tests reach a fake server | Monkeypatch `httpx.AsyncClient` with a subclass that passes `transport=httpx.MockTransport(handler)` to the real client | Add a `transport` argument or module hook to `web.py`; keep `MagicMock` clients | `web_fetch` builds its client inside the function and its signature is model-facing, so a test seam would change production; the subclass runs the real redirect, status, header and timeout logic, which the `MagicMock`s skipped | self |
+| D2 | Which `web_fetch` tests move | Every test in `TestWebFetch`, and the `_client_returning` helper is replaced | Only the two weak mode tests | The issue names global `MagicMock` patching as the defect; one transport helper avoids two styles in one class | self |
+| D3 | np1: bug or pin | Pin: current `in_scope` refuses a `page` under a scoped database | Change `policy.py` | Line 94 grants page roots to database resources only; the README contract is already met | self |
+| D4 | Where np1 is tested | `plugins/notion/tests/test_notion_reads.py`, through `get_page` with a scoped read policy, plus the database item under the same root allowed | A bare `in_scope` unit test | The public tool is the boundary users hit; the paired allowed case proves the denial is about type, not ancestry parsing | self |
+| D5 | Where gate2/gate5 tests live | `tests/test_plugin_sdk.py`, through `build_context` | `tests/test_plugin_enabled.py`, `tests/test_plugin_manifest.py` | Open PR #64 edits those two files; `test_plugin_sdk.py` already tests `build_context` | self |
+| D6 | How t7 cancels exec | Cancel a `run_exec` task once `on_start` has fired, then assert the runner's return code is `-SIGKILL`; a test `finally` kills the process if it is still alive | Drive cancellation through the harness | `run_exec` is the unit that owns the kill; the harness is #57's file | self |
+
+## Requirements
+
+- MUST kill each mutation listed in the issue: t7, t5, t3, web1, web2, web4, web5, web6, fs2, fs7,
+  fs5, gate2, gate5, run3, np1.
+  - AC: re-applying each mutation by hand makes at least one named test fail (table in the PR).
+- MUST run the `web_fetch` tests through `httpx.MockTransport`, with exact-length assertions, and
+  cover redirects, the size header and the generic `HTTPError` mapping.
+  - AC: `tests/test_web_tools.py` has no `patch("httpx.AsyncClient", return_value=...)`; a
+    redirect test, an exact `· 8000 chars` header test and an `httpx.ReadError` test pass.
+- MUST assert literal values (no values recomputed with the production formula), use no fixed
+  sleeps, and depend on no machine-wide state.
+  - AC: review of the diff; targeted rows pass.
+- MUST NOT change production code unless a test exposes a bug.
+  - AC: `git diff main --stat` lists only tests and the plan (np1 is a pin, D3).
+
+Out of scope: other mutation IDs (#57, #59, #61 own them), `exec/tools/cache.py`,
+`conftest.py`, `tests/test_plugin_enabled.py`, `tests/test_plugin_manifest.py`.
+
+## Design
+
+### Overview
+
+Test-only change. Each mutation gets an exact assertion at the public seam that executes the
+mutated line: `run_exec`/`format_result`, the runner's `run()` envelope, the `read`/`write` tools,
+`web_fetch`, `build_context`, and Notion `get_page`.
+
+### Code structure
+
+- `tests/test_exec_tool.py`: t7 (cancel kills runner), t3 (run root empty after success), t5
+  (exact `format_result` with stderr).
+- `tests/test_runner.py`: run3 (failing tool call recorded with `ok=False`), following
+  `test_tool_error_surfaces`.
+- `tests/test_exec_tools.py`: fs2 (exact paged `read` output), fs7 (exact 500-char cap), fs5
+  (exact `write` line counts with and without a trailing newline).
+- `tests/test_web_tools.py`: a `mock_http` fixture installing the D1 subclass; `TestWebFetch`
+  rewritten on it; new redirect, generic-error and request-shape tests.
+- `tests/test_plugin_sdk.py`: gate2 and gate5 via `build_context`, using its `_manifest` helper.
+- `plugins/notion/tests/test_notion_reads.py`: np1 via `get_page`, following
+  `test_get_page_denies_unrelated_resource`.
+
+## Milestones
+
+### [ ] M1 — Exec, runner and file tool tests
+
+- **Approach:** add the tests listed for `test_exec_tool.py`, `test_runner.py` and
+  `test_exec_tools.py`. t7: start `run_exec` (with `python=sys.executable`, `run_root` in
+  `tmp_path`) on `await asyncio.sleep(60)`, wait on an `asyncio.Event` set by `on_start`, cancel,
+  await with `asyncio.wait_for(..., 10)`, assert `proc.returncode == -signal.SIGKILL`. ⚠️
+  `argv_wrapper` runs `sh -c '...; exec "$@"'`, so the pid becomes Python and the code is -9.
+- **Test seam:** `run_exec`, `format_result`, `run(run_dir)`, the `read` and `write` tools.
+- **Deliverable:** t7, t5, t3, run3, fs2, fs7, fs5 each killed.
+- **Verify:** `scripts/dev test tests/test_exec_tool.py tests/test_runner.py tests/test_exec_tools.py`
+  passes; each mutation re-applied fails a new test.
+- **Outcome:**
+
+### [ ] M2 — web_fetch on httpx.MockTransport
+
+- **Approach:** per D1/D2. Handlers return `httpx.Response`; errors are raised from the handler
+  (`httpx.ReadTimeout`, `httpx.ConnectError`, `httpx.ReadError`). Assert whole results for text
+  modes, e.g. `"URL: https://example.com\nType: text/plain · 8000 chars\n\n" + "x" * 8000`.
+  Redirect: `302` with `Location` to a second path that returns the body. Request shape: the
+  handler records the `User-Agent` and `request.extensions["timeout"]`.
+- **Test seam:** `web_fetch` with the real `httpx.AsyncClient` over a mock transport.
+- **Deliverable:** web1, web2, web4, web5, web6 killed; no `MagicMock` HTTP clients remain.
+- **Verify:** `scripts/dev test tests/test_web_tools.py` passes; mutations re-applied fail.
+- **Outcome:**
+
+### [ ] M3 — Plugin gate and Notion scope pins
+
+- **Approach:** gate2: manifest `write: {enabled: false}`, snapshot write block with a scope and
+  no `enabled` → `PolicyBlock(False, scope)`. gate5: mutate the snapshot's nested scope after
+  `build_context`; the context's scope keeps the original literal. np1: read scope
+  `databases: [DB]`; `get_page` on a `page` whose ancestors are `[ITEM, DB]` raises
+  `NotionPolicyError`; a `database_item` with ancestors `[DB]` is returned.
+- **Test seam:** `build_context`; Notion `get_page`.
+- **Deliverable:** gate2, gate5, np1 killed.
+- **Verify:** `scripts/dev test tests/test_plugin_sdk.py plugins/notion/tests` passes; mutations
+  re-applied fail.
+- **Outcome:**
+
+## Deviations
+
+## Risks
+
+- t7 spawns a real runner process; a test-level `finally` kills it so a mutation can't leak it.
+
+## Review
+
+## Outcome
+
+PR: pending
+CI: pending
+
+## Follow-ups
