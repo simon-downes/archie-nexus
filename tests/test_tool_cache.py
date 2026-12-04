@@ -54,6 +54,16 @@ def test_cache_enforces_serialized_size(tmp_path):
         ToolCache(tmp_path).set("google.labels", {"value": "x" * (256 * 1024)}, 60)
 
 
+def test_cache_size_limit_includes_exactly_max_bytes(tmp_path):
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    value = {"v": "x" * 45}  # serialises to a 100-byte envelope
+
+    ToolCache(tmp_path, lambda: now, max_bytes=100).set("google.labels", value, 60)
+    assert (tmp_path / "google.labels.json").stat().st_size == 100
+    with pytest.raises(ValueError, match="too large"):
+        ToolCache(tmp_path, lambda: now, max_bytes=99).set("google.labels", value, 60)
+
+
 def test_cache_exists_valid_and_del(tmp_path):
     now = datetime(2026, 1, 1, tzinfo=UTC)
     current = [now]

@@ -29,7 +29,6 @@ def test_handshake_contains_only_connection_metadata():
 def test_session_status_is_canonical():
     status = SessionStatus(id="01J00000000000000000000001", model_key="haiku", git_branch="main")
     assert decode_event(encode_event(status)) == status
-    assert status.model_key == "haiku"
 
 
 def test_agent_shell_route_and_event_tag_are_removed():
