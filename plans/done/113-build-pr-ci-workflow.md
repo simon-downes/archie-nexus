@@ -1,6 +1,6 @@
 # 113 — GitHub Actions CI for pull requests
 
-Status: reviewing
+Status: done
 Branch: build-it/113-pr-ci-workflow (base: main @ 466f597)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/113-pr-ci-workflow
 
@@ -66,6 +66,7 @@ Facts found during discovery (466f597):
 | D5 | How CI invokes the tools | `scripts/dev` commands, with `scripts/dev sync --locked` first. CI variants of the documented ones: `ruff check --output-format=github .` (inline annotations) and `ruff format --check .` (report, don't rewrite) | Raw `uv`/`uvx` commands | One entry point for agents, humans and CI; `--locked` fails on a stale `uv.lock` | self |
 | D6 | Python and uv install | `astral-sh/setup-uv` with its cache keyed on `uv.lock`; uv installs Python 3.13 from `.python-version`. Accept that each PR's first run is cold: Actions caches are scoped per ref, and with no run on `main` (D2) nothing seeds a cache other PRs can read. Later pushes to the same PR hit the cache | `actions/setup-python` + pip; a `push: main` or scheduled run to warm the cache | uv installs 98 locked packages in well under a minute cold, which is small next to the 4-minute suite; a warming run is what D2 declined | self |
 | D7 | Which files ShellCheck checks | Every tracked file whose first line is a shebang naming `sh`, `bash` or `dash`, directly (`#!/bin/sh`) or through `env` (`#!/usr/bin/env bash`); found at run time; fail if none are found | A fixed list in the workflow | A fixed list silently misses new scripts | self |
+| D12 | uv version in CI | Pin `UV_VERSION` (0.13.13, the latest release) in the workflow env, passed to setup-uv's `version` | setup-uv's default (latest uv on every run); `required-version` in `pyproject.toml` | Without a pin, a uv release could change `sync --locked` results under an unchanged PR, and Dependabot only bumps the action SHA. A `required-version` would also constrain every local uv (the container has 0.13.7) | self (code review) |
 | D11 | ShellCheck version | The runner image's preinstalled ShellCheck (0.9.0 on ubuntu-24.04) | Download a pinned 0.10.0 release | No install step or extra pin; the scripts are clean on 0.10.0, and 0.9.0 has a subset of its checks. A version mismatch can only make CI more lenient than the container, not stricter | self |
 | D8 | The baseline format failure | Wrap the palette block in `output.py` in `# fmt: off` / `# fmt: on` | Reformat it; exclude the file in `pyproject.toml` | The aligned comments are deliberate in a starter asset that gets copied into projects; the markers travel with the copy, an exclude wouldn't | self |
 | D9 | Local guidance | Keep the local commands as they are (`ruff format .` still rewrites locally; "run the full suite once before a PR" stays) and add a paragraph saying what CI runs; add `ruff format --check .` to the Review checklist line | Switch local guidance to `--check`; drop the local full run | Changing agents' local workflow wasn't asked for; the checklist must name every check CI enforces | self |
@@ -180,6 +181,11 @@ One workflow, `.github/workflows/ci.yml`, with three independent jobs that call 
 
 ## Deviations
 
+- Review: D9 now also adds a local `shellcheck <each shell script you changed>` line to the
+  Checks block and to the Review checklist, because CI enforces ShellCheck and the
+  checklist must name every CI check. New D12 pins uv in CI. `cache-dependency-glob` was
+  dropped (the action's default glob already covers `uv.lock` and `pyproject.toml`).
+
 ## Risks
 
 - The runner image may lack a tool some test expects without a skip guard, or a test may
@@ -201,10 +207,25 @@ One workflow, `.github/workflows/ci.yml`, with three independent jobs that call 
   D3 and D5 wording, the shebang rule, the requirement wording and the negative ShellCheck
   test (a `/tmp` repo). Rejected: opening the PR during M1. `pr.py open` belongs to
   stage 4, and the CI-fix allowance under Risks covers the late first run.
-- Code review:
-- Merge risk:
+- Code review: one round, `general` and `risk` (run because the diff adds shell code and
+  sets the token permissions that fork PRs run under). 0 ❌. Fixed: ⚠️ the checklist
+  missed ShellCheck (deviation above, which also answers the ❓); ℹ️ the CONTRIBUTING
+  "same checks" wording, the workflow header's parity claim, `sync --locked` being listed
+  for one job only, the unpinned uv binary (both reviewers; D12), and the narrowed cache
+  glob. Rejected: caching Python (`cache-python`). It saves a few seconds a run but adds a
+  second cache that D6's cold first run would miss anyway. The risk reviewer found the
+  token, `persist-credentials`, cache scoping, pins and the ShellCheck `run:` block clean.
+- Merge risk: Low: the change adds CI and docs only, and cannot affect the product. The
+  worst case is a failing or flaky check that blocks nothing until it's made required.
 
 ## Outcome
+
+Delivered `.github/workflows/ci.yml` (Ruff, ShellCheck and Tests jobs, in parallel, on
+PRs to `main`), `.github/dependabot.yml`, the `output.py` format markers, and the
+CONTRIBUTING updates. Local evidence: actionlint clean; `sync --locked` exit 0; Ruff check
+clean and 436 files formatted; full suite 6494 passed; the ShellCheck step passed in the
+worktree and failed on a bad script and on an empty repo. Not verified locally: the run on
+GitHub's runner (see CI below).
 
 PR: pending
 CI: pending

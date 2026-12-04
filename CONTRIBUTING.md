@@ -22,17 +22,18 @@ These are the authoritative completion checks:
 scripts/dev test
 scripts/dev ruff check .
 scripts/dev ruff format .
+shellcheck <each shell script you changed>
 ```
 
 Prefer scoping Ruff commands to files you touched to avoid unrelated churn.
 
-CI (`.github/workflows/ci.yml`) runs the same checks on every pull request to `main`, as three parallel jobs:
+CI (`.github/workflows/ci.yml`) runs these checks on every pull request to `main`, as three parallel jobs. The Ruff and Tests jobs first run `scripts/dev sync --locked`, which fails if `uv.lock` is stale.
 
 - **Ruff:** `scripts/dev ruff check --output-format=github .` and `scripts/dev ruff format --check .`, which reports unformatted files instead of rewriting them.
 - **ShellCheck:** every tracked file whose first line is an `sh`, `bash` or `dash` shebang.
-- **Tests:** `scripts/dev sync --locked`, which fails if `uv.lock` is stale, then `scripts/dev test`.
+- **Tests:** `scripts/dev test`.
 
-The suite needs `rg` (ripgrep) on PATH; CI installs it. Dependabot (`.github/dependabot.yml`) opens a weekly PR to update the pinned actions.
+The suite needs `rg` (ripgrep) on PATH; CI installs it. CI pins uv with `UV_VERSION` in the workflow; bump it by hand. Dependabot (`.github/dependabot.yml`) opens a weekly PR to update the pinned actions.
 
 The session log viewer's syntax-highlighting stylesheet is generated. After a Pygments upgrade, regenerate it with `uv run python -m archie_orchestrator.transcript --pygments-css > orchestrator/src/archie_orchestrator/static/viewer/pygments.css` (`tests/test_web_session_detail.py` checks that it is current). Ruff is configured in `pyproject.toml` with line length 100 and rules `E W F I B C4 N UP` (`E501` is ignored).
 
@@ -115,4 +116,4 @@ Before submitting a change:
 - schema/protocol compatibility has been considered;
 - docs and examples match the current code;
 - secrets and generated artifacts are absent;
-- `scripts/dev test`, `scripts/dev ruff check .` and `scripts/dev ruff format --check .` pass (or failures are explained).
+- `scripts/dev test`, `scripts/dev ruff check .`, `scripts/dev ruff format --check .`, and `shellcheck` on any shell script you changed, pass (or failures are explained).
