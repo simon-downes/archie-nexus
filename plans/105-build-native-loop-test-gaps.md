@@ -122,7 +122,7 @@ mutation breaks.
   tests/test_loop.py tests/test_session_bus.py`: 39 passed. Mutations re-applied by hand (script
   restores the file and checks it is byte-identical): loop8, loop9, bus2 each failed its test.
 
-### [ ] M2 — Harness gaps
+### [x] M2 — Harness gaps
 
 - **Approach:** `tests/test_harness.py` with `_make_harness`; register a `ToolSpec` over `task`
   and a generic tool; FakeLLM issues the tool call. h15 per D5. `tests/test_compaction_harness.py`
@@ -132,7 +132,15 @@ mutation breaks.
   `handle_message` with the injected clock.
 - **Deliverable:** h2, h3, h4, h8, h9, h15 killed; literal fixed.
 - **Verify:** targeted row passes; each mutation re-applied fails its test.
-- **Outcome:**
+- **Outcome:** `tests/test_harness.py`: `test_task_error_result_is_flagged` (both an `Error:`
+  result and one that only contains it), `test_tool_result_bytes_count_utf8_bytes` (7 chars,
+  10 bytes), `test_interrupt_kills_tool_process_that_ignores_sigterm` (2.0 s, the grace period).
+  `tests/test_compaction_harness.py`: `test_over_limit_includes_the_boundary`,
+  `test_output_reserve_is_capped_at_16384`, `test_cold_at_exactly_ttl_does_not_compact`, and
+  `test_cold_cache_start_carries_next_request_estimate` now asserts `tokens_before == 200_006`
+  and `$1.2500375`. `scripts/dev test tests/test_harness.py tests/test_compaction_harness.py`:
+  69 passed. Re-applied and failed: h2, h3, h4, h8, h9, h15; dropping the cache-write rate from
+  the estimate also fails the literal test.
 
 ### [ ] M3 — Compaction gaps
 
