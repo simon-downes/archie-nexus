@@ -1,6 +1,6 @@
 # 110 — Fix native start cleanup; test gaps in OAuth, credentials and lifecycle
 
-Status: planning
+Status: building
 Branch: build-it/110-native-start-oauth-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/110-native-start-oauth-gaps
 
@@ -80,8 +80,11 @@ test.
   - AC: mismatched origin → 400 "Callback URI mismatch", flow `failed`, no token request.
   - AC: provider `error_description` `<script>…` → body escaped, exact literal.
 - MUST test that an invalid stored expiry triggers a refresh (cr4).
+  - AC: `expires_at="not-a-date"` with a refresh token → `refresh_expiring_credentials` returns `["google"]`.
 - MUST test that `replace_credential` replaces rather than merges (cs4) and that a failed
   write removes its temp file (cs6).
+  - AC: replacing `{a, b}` with `{c}` stores exactly `{c}` and keeps other services.
+  - AC: a `save_store` whose rename fails raises and leaves no `.credentials-*.tmp` file.
 - MUST remove `credentials/refresh.py` and its tests, with no remaining imports (rf3–rf5).
   - AC: `rg` finds no reference; the full suite passes.
 - MUST: each listed mutation, re-applied by hand, fails at least one test. New tests use
@@ -172,7 +175,7 @@ route, `refresh_expiring_credentials` and the store functions.
 
 ## Review
 
-- Plan review:
+- Plan review: no subagent tool in this session, so a self-review against `PLAN-REVIEW.md` (1 pass). Fixed: the cr4 and cs4/cs6 requirements had no AC (added). Codebase claims rechecked: every named file exists; `scripts/dev` commands exist; `FakeTransport` is imported by `tests/test_orchestrator_routes.py`, so it stays unchanged. An independent review follows after delivery.
 - Code review:
 - Merge risk:
 
