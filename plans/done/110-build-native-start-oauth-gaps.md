@@ -1,6 +1,6 @@
 # 110 — Fix native start cleanup; test gaps in OAuth, credentials and lifecycle
 
-Status: reviewing
+Status: done
 Branch: build-it/110-native-start-oauth-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/110-native-start-oauth-gaps
 
@@ -193,10 +193,49 @@ route, `refresh_expiring_credentials` and the store functions.
 ## Review
 
 - Plan review: no subagent tool in this session, so a self-review against `PLAN-REVIEW.md` (1 pass). Fixed: the cr4 and cs4/cs6 requirements had no AC (added). Codebase claims rechecked: every named file exists; `scripts/dev` commands exist; `FakeTransport` is imported by `tests/test_orchestrator_routes.py`, so it stays unchanged. An independent review follows after delivery.
-- Code review:
-- Merge risk:
+- Code review: no subagent tool in this session, so a self-review against `CODE-REVIEW.md`
+  in both roles (`general`, and `risk` because the diff covers OAuth/XSS tests and removes
+  public names from `archie_shared.credentials`), 1 round. No findings needed a fix. Checked:
+  `except BaseException` re-raises after a best-effort stop, matching `run_start`'s own
+  `except BaseException`; `run_start`'s docstring ("a container that fails to become ready
+  is stopped") is now true; `rg -w` finds no consumer of any removed name; `fixed_clock`
+  does not affect `_expired`, so no test asserts a clock-dependent `state`. The lifecycle
+  Kiro tests (`_fail_ready` callers) changed only to assert the stopped name. An
+  independent review follows after delivery.
+- Merge risk: Low: the one behaviour change stops a container whose start already failed and
+  was reported as failed; the deletion removes code with no callers, and the full suite
+  passes.
 
 ## Outcome
+
+Delivered: lc1 fixed (`_run` stops the container on any readiness failure, both backends),
+tests for au1–au5, au7, dt81, dt82, cr4, cs4, cs6, and the unused `credentials/refresh.py`
+removed. Full suite: 6317 passed (213 s); ruff check and format clean on every touched
+file.
+
+Mutations, each applied by hand on the committed code, run, then restored with
+`git checkout -- <file>` (tree clean after each):
+
+| ID | Mutation | Killing test | Result |
+|----|----------|--------------|--------|
+| lc1 | `except BaseException` → `except RuntimeError` | `test_orchestrator_lifecycle.py::test_start_session_native_readiness_failure_stops_the_container` (+6) | re-applied and failed |
+| lc1b | drop `_cleanup_failed_start(cname)` | same, plus `test_start_session_container_crash_propagates` (8 failed) | re-applied and failed |
+| au1 | drop the refresh `expires_at` update | `test_orchestrator_auth_oauth.py::test_refresh_stores_rotated_tokens_and_new_expiry_and_keeps_client_fields` | re-applied and failed |
+| au2 | store only the new fields on refresh | same | re-applied and failed |
+| au3 | don't send `client_secret` on refresh | same | re-applied and failed |
+| au4 | ignore the config `client_id` override | same | re-applied and failed |
+| au5 | drop the non-dict response check | `test_refresh_rejects_a_non_object_token_response_and_keeps_the_credential` (both params) | re-applied and failed |
+| au7 | `complete()` drops existing fields | `test_login_completion_keeps_stored_fields_and_sends_the_flow_secret` | re-applied and failed |
+| dt82 | `if flow.redirect_uri != expected_uri:` → `if False:` | `test_orchestrator_routes.py::test_root_callback_on_another_origin_fails_without_a_token_request` | re-applied and failed |
+| dt81 | `html.escape(str(exc))` → `str(exc)` | `test_orchestrator_routes.py::test_root_callback_escapes_the_provider_error` | re-applied and failed |
+| cr4 | invalid expiry → `return None` (skip) | `test_credential_refresh.py::test_refresh_sweep_refreshes_a_credential_with_an_invalid_expiry` | re-applied and failed |
+| cs4 | replace merges (`setdefault(...).update`) | `test_credential_store.py::test_replace_credential_drops_fields_missing_from_the_new_entry` | re-applied and failed |
+| cs6 | drop the temp-file `os.unlink` | `test_credential_store.py::test_save_store_removes_its_temp_file_when_the_rename_fails` | re-applied and failed |
+
+Dropped: rf3, rf4, rf5 (`refresh.py:112,117-118,123`): the code is deleted (D3), so there is
+nothing to mutate.
+
+Not verified: a real Docker start that times out (the tests patch the Docker boundary).
 
 PR: pending
 CI: pending
