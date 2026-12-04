@@ -114,7 +114,7 @@ mutated line: `run_exec`/`format_result`, the runner's `run()` envelope, the `re
   t7 (kill and wait replaced by `pass`; fails `assert None == -SIGKILL`), t5, t3, run3, fs2, fs7,
   fs5 all failed; `git status` showed only test files afterwards.
 
-### [ ] M2 — web_fetch on httpx.MockTransport
+### [x] M2 — web_fetch on httpx.MockTransport
 
 - **Approach:** per D1/D2. Handlers return `httpx.Response`; errors are raised from the handler
   (`httpx.ReadTimeout`, `httpx.ConnectError`, `httpx.ReadError`). Assert whole results for text
@@ -124,7 +124,14 @@ mutated line: `run_exec`/`format_result`, the runner's `run()` envelope, the `re
 - **Test seam:** `web_fetch` with the real `httpx.AsyncClient` over a mock transport.
 - **Deliverable:** web1, web2, web4, web5, web6 killed; no `MagicMock` HTTP clients remain.
 - **Verify:** `scripts/dev test tests/test_web_tools.py` passes; mutations re-applied fail.
-- **Outcome:**
+- **Outcome:** `tests/test_web_tools.py` gained a `mock_http` fixture (`_MockHttp` handler plus
+  an `httpx.AsyncClient` subclass over `httpx.MockTransport`); every `TestWebFetch` test uses it
+  and `_client_returning` and `AsyncMock` are gone (`rg 'AsyncMock|_client_returning|patch("httpx'`
+  finds nothing). Text-mode tests assert the whole result, e.g. `· 8000 chars` plus
+  `"x" * 8000`. New: `test_sends_user_agent_and_30s_timeout`, `test_follows_redirects`,
+  `test_other_http_error_raises_connection_error`. 80 passed in 0.5 s. Re-applied web1, web2,
+  web4 (fails with the real `HTTPStatusError` for the 302), web5 and web6 (fails with the raw
+  `httpx.ReadError`): all failed.
 
 ### [ ] M3 — Plugin gate and Notion scope pins
 
