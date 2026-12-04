@@ -10,6 +10,7 @@ dev = [
     "httpx>=0.27",
     "pytest>=9",
     "pytest-asyncio>=0.24",
+    "pytest-timeout>=2.4,<3",
     "ruff>=0.15",
 ]
 
@@ -33,6 +34,9 @@ ignore = ["E501"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "plugins"]
 asyncio_mode = "auto"
+# pytest-timeout: a hung test fails with a traceback and the run goes on (plan 103).
+# Raise it for one test with @pytest.mark.timeout(n).
+timeout = 60
 markers = [
     "title_calls: allow archie_orchestrator.titles to call its (patched) model clients and kiro_titles its (patched) docker run",
     "real_auth: run the orchestrator's real login and access checks instead of the test admin bypass",

@@ -79,18 +79,21 @@ def _async_http(monkeypatch, handler) -> list[httpx.Request]:
     return seen
 
 
-def _grant(interval: int = 5) -> dict:
-    return {
+def _grant(interval: int | None = 5) -> dict:
+    """A device grant; ``interval=None`` leaves the field out."""
+    grant = {
         "device_code": "dev-code",
         "user_code": "BCDF-GHJK",
         "verification_uri": f"{BASE}/device",
         "verification_uri_complete": f"{BASE}/device?code=BCDF-GHJK",
         "expires_in": 600,
-        "interval": interval,
     }
+    if interval is not None:
+        grant["interval"] = interval
+    return grant
 
 
-def _device_server(polls: list[httpx.Response], *, interval: int = 5):
+def _device_server(polls: list[httpx.Response], *, interval: int | None = 5):
     """A handler for the device endpoints: the grant, then ``polls`` in order."""
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -169,6 +172,34 @@ def test_device_login_polls_until_approved_and_stores_the_token(monkeypatch, _no
     assert json.loads(path.read_text()) == {BASE: {"token": TOKEN, "expires_at": FUTURE}}
     assert login.load_token(BASE) == TOKEN
     assert [p.name for p in path.parent.iterdir()] == ["tokens.json"]  # no temp file left
+
+
+def test_device_login_polls_at_once_when_the_interval_is_zero(monkeypatch, _no_browser):
+    _sync_http(
+        monkeypatch, _device_server([_error("authorization_pending"), _issued()], interval=0)
+    )
+    sleeps: list[float] = []
+
+    login.device_login(BASE, "x", sleep=sleeps.append, echo=lambda s: None)
+
+    assert sleeps == [0, 0]
+
+
+def test_device_login_waits_five_seconds_when_the_grant_has_no_interval(monkeypatch, _no_browser):
+    """RFC 8628 section 3.2: without ``interval`` the client waits 5 s between polls."""
+    _sync_http(monkeypatch, _device_server([_issued()], interval=None))
+    sleeps: list[float] = []
+
+    login.device_login(BASE, "x", sleep=sleeps.append, echo=lambda s: None)
+
+    assert sleeps == [5]
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("", 5.0), ("soon", 5.0), ([1], 5.0), (-3, 0.0), ("2", 2.0)]
+)
+def test_an_unreadable_or_negative_interval_is_safe(value, expected):
+    assert login._poll_interval(value) == expected
 
 
 def test_device_login_ignores_a_browser_that_fails(monkeypatch):

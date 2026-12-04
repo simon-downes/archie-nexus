@@ -93,6 +93,11 @@ def _table(title: str, columns: list[tuple[str, str]]) -> Table:
     return table
 
 
+def _wait_notice() -> None:
+    """Tell the user the index is locked by another sync (a hook for tests)."""
+    click.echo("Waiting for index sync…", err=True)
+
+
 def _sync_index():
     """Sync the index, telling the user on stderr if another sync holds the lock.
 
@@ -102,9 +107,7 @@ def _sync_index():
     from archie_orchestrator.metrics import default_index
 
     index = default_index()
-    timer = threading.Timer(
-        _WAIT_NOTICE_AFTER, lambda: click.echo("Waiting for index sync…", err=True)
-    )
+    timer = threading.Timer(_WAIT_NOTICE_AFTER, lambda: _wait_notice())
     timer.daemon = True
     timer.start()
     try:

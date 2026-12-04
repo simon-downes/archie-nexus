@@ -22,6 +22,7 @@ This file is the short session-start guide. Use the linked documents for detail 
 
 - Keep changes scoped to the requested behavior; preserve existing patterns.
 - Run focused tests while iterating, then use the complete checks in [CONTRIBUTING.md](CONTRIBUTING.md) for a completed change.
+- Don't run the full suite for a small change such as a skill, prompt or plugin edit. [Choosing tests](CONTRIBUTING.md#choosing-tests) maps each area to the tests that cover it, and says when the full suite is needed.
 - Update architecture documentation when a route, mount, event, persisted format, accounting rule, or component boundary changes.
 - Do not silently change canonical event or WebSocket wire schemas. Add/update tests and document compatibility implications.
 - Never commit credentials, tokens, generated session data, `.venv`, caches, or local Docker artifacts.

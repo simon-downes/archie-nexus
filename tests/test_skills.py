@@ -242,6 +242,24 @@ def test_repo_plugin_skills_are_discovered(tmp_path, monkeypatch):
         assert catalog[entry.name].path == path, entry.name
 
 
+def test_repo_persona_skills_are_discovered(tmp_path, monkeypatch):
+    """Every skill under the repo's persona/skills parses and is discovered from that path.
+
+    The targeted test for an edit to a persona skill (CONTRIBUTING.md, Choosing tests).
+    """
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setenv("ARCHIE_PERSONA_DIR", str(REPO_ROOT / "persona"))
+    monkeypatch.setenv("ARCHIE_PLUGINS_DIR", str(tmp_path / "no-plugins"))
+    catalog = discover_skills(enabled=[])
+    skill_files = sorted((REPO_ROOT / "persona" / "skills").glob("*/SKILL.md"))
+    assert skill_files
+    for path in skill_files:
+        entry = _parse_skill_file(path)
+        assert entry is not None, f"{path}: needs frontmatter with name and description"
+        assert entry.name == path.parent.name, path
+        assert catalog[entry.name].path == path, entry.name
+
+
 def _write_plugin(root: Path, name: str, *, context: tuple[str, ...] = ()) -> Path:
     plugin = root / name
     plugin.mkdir(parents=True)

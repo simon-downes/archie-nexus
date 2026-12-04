@@ -41,11 +41,27 @@ def _add(view: TranscriptView, count: int) -> None:
         view.add_local(lambda i=i: Static(f"line {i}\n" * 3))
 
 
+async def _quiet(pilot, view: TranscriptView) -> None:
+    """Pause until the view stops changing: the same state after two pauses in a row.
+
+    A page-in and its anchor restore can land a pause apart, so one unchanged pause isn't
+    enough. This stops as soon as the view has settled instead of after a fixed count,
+    and waits longer on a loaded machine (plan 103).
+    """
+    last = None
+    for _ in range(40):
+        await pilot.pause()
+        state = (view.window, view.scroll_y, view.max_scroll_y, len(_mounted_keys(view)))
+        if state == last:
+            return
+        last = state
+    raise AssertionError(f"view never settled: {last}")
+
+
 async def _page(pilot, view: TranscriptView, direction: str) -> None:
     """Page the window and let the anchor restore land."""
     view.shift_window(direction)
-    for _ in range(3):
-        await pilot.pause()
+    await _quiet(pilot, view)
 
 
 async def _filled(pilot, view: TranscriptView, count: int) -> None:
@@ -61,6 +77,15 @@ async def test_replay_mounts_only_the_latest_window():
     async with app.run_test(size=(80, 20)) as pilot:
         view = app.query_one(TranscriptView)
         await _filled(pilot, view, 100)
+        await _settled(
+            pilot,
+            view,
+            lambda: (
+                view.window == (80, 100)
+                and len(_mounted_keys(view)) == WINDOW
+                and view.is_vertical_scroll_end
+            ),
+        )
         assert len(view.rows) == 100
         assert view.window == (80, 100)
         assert len(_mounted_keys(view)) == WINDOW
@@ -123,10 +148,12 @@ async def test_live_rows_while_following_trim_the_top_beyond_the_overscan():
         await pilot.pause()
         assert view.window == (0, WINDOW + OVERSCAN)
         _add(view, 1)
-        await pilot.pause()
-        assert view.window == (WINDOW + OVERSCAN + 1 - WINDOW, WINDOW + OVERSCAN + 1)
-        assert len(_mounted_keys(view)) == WINDOW
-        assert view.is_vertical_scroll_end
+        # Adding a row sets the window at once; the mounts and the scroll follow.
+        assert view.window == (OVERSCAN + 1, WINDOW + OVERSCAN + 1)
+        await _settled(
+            pilot, view, lambda: len(_mounted_keys(view)) == WINDOW and view.is_vertical_scroll_end
+        )
+        assert view.window == (OVERSCAN + 1, WINDOW + OVERSCAN + 1)
 
 
 @pytest.mark.asyncio
@@ -388,8 +415,7 @@ async def _wheel(pilot, view: TranscriptView, event: type, times: int = 1) -> No
                 screen_y=region.y + 2,
             )
         )
-    for _ in range(4):
-        await pilot.pause()
+    await _quiet(pilot, view)
 
 
 async def _scroll(pilot, view: TranscriptView, how: str, direction: str) -> None:
@@ -399,8 +425,7 @@ async def _scroll(pilot, view: TranscriptView, how: str, direction: str) -> None
         return
     view.focus()
     await pilot.press(how)
-    for _ in range(4):
-        await pilot.pause()
+    await _quiet(pilot, view)
 
 
 def _top_row(view: TranscriptView) -> tuple[int, int]:
@@ -660,8 +685,11 @@ async def test_a_grown_window_following_the_end_trims_on_append_or_resize(how):
         else:
             await pilot.resize_terminal(80, 15)  # the input grew
             total = 100
-        for _ in range(4):
-            await pilot.pause()
+        await _settled(
+            pilot,
+            view,
+            lambda: view.window == (total - WINDOW, total) and len(_mounted_keys(view)) == WINDOW,
+        )
         assert view.window == (total - WINDOW, total)
         assert len(_mounted_keys(view)) == WINDOW
         assert view.is_vertical_scroll_end and view.following

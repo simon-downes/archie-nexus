@@ -28,6 +28,56 @@ Prefer scoping Ruff commands to files you touched to avoid unrelated churn.
 
 The session log viewer's syntax-highlighting stylesheet is generated. After a Pygments upgrade, regenerate it with `uv run python -m archie_orchestrator.transcript --pygments-css > orchestrator/src/archie_orchestrator/static/viewer/pygments.css` (`tests/test_web_session_detail.py` checks that it is current). Ruff is configured in `pyproject.toml` with line length 100 and rules `E W F I B C4 N UP` (`E501` is ignored).
 
+`scripts/dev test` runs the whole suite: about 6,300 tests in about 3.5 minutes serially on a 4-CPU machine. While you work, run only the tests for the area you changed (see [Choosing tests](#choosing-tests)). Run the full suite once before you open a PR.
+
+## Choosing tests
+
+Pass test paths to `scripts/dev test`. Extra arguments go to pytest, so `-k <expr>`, `-x` and `--lf` (rerun the last failures) work as usual.
+
+**Run the full suite** before a PR, and whenever you change any of these:
+
+- `shared/` (cross-package contracts);
+- `conftest.py` or `tests/conftest.py`;
+- `pyproject.toml`, `uv.lock` or `scripts/dev`;
+- anything you can't place in the table below.
+
+**Run nothing** for changes to `docs/`, `plans/` or `README.md` only. Do check that they match the code. The one exception: if you rename or move a file under `docs/`, run `tests/test_plugin_layout.py`, which checks that plugin READMEs link to `docs/plugins.md`.
+
+Otherwise, run the row for each area you touched:
+
+| You changed | Run |
+|---|---|
+| A persona skill (`persona/skills/`) | `scripts/dev test tests/test_skills.py tests/test_plugin_layout.py tests/test_build_it_worktree.py` |
+| Persona prompts or agents (`persona/prompts/`, `persona/agents/`) | `scripts/dev test tests/test_prompt.py tests/test_prompt_structured.py tests/test_prompt_subagent.py tests/test_agents.py tests/test_environment.py tests/test_kiro_agent_files.py` |
+| A plugin (`plugins/<id>/`) | `scripts/dev test plugins/<id>/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py` (see the note below) |
+| The plugin SDK, loader, runner or tool policy (`agent/src/archie_agent/exec/plugin*.py`, `exec/runner.py`, `tool_policy_live.py`) | `scripts/dev test tests/test_plugin_*.py tests/test_runner.py tests/test_native.py tests/test_tool_policy_live.py tests/test_tool_policy_live_exec.py tests/test_nexus_config.py` |
+| Exec and the core tools (`agent/src/archie_agent/exec/`, `tools.py`) | `scripts/dev test tests/test_exec_tool.py tests/test_exec_tools.py tests/test_code_tool.py tests/test_tool_cache.py tests/test_web_tools.py tests/test_brain.py tests/test_images.py tests/test_oom_tools.py tests/test_tools.py` |
+| Container scripts (`container/bin/`) | `scripts/dev test tests/test_gh_wrapper.py plugins/aws/tests` |
+| The native agent loop, harness, compaction or LLM clients (`agent/src/archie_agent/loop.py`, `harness.py`, `compaction*.py`, `session_bus.py`, `llm/`) | `scripts/dev test tests/test_loop.py tests/test_harness.py tests/test_compaction.py tests/test_compaction_harness.py tests/test_session_bus.py tests/test_native_dispatch.py tests/test_task_tool.py tests/test_subagent_interrupt.py tests/test_prompt_caching.py tests/test_bedrock.py tests/test_bedrock_openai.py tests/test_openai_api.py tests/test_ollama.py` |
+| The Kiro backend (`agent/src/archie_agent/kiro/`, `question.py`) | `scripts/dev test tests/test_kiro_*.py tests/test_question_tool.py tests/test_host_config.py` |
+| The agent app, host config or local API (`agent/src/archie_agent/app.py`, `host_config.py`, `local_api.py`) | `scripts/dev test tests/test_host_config.py tests/test_local_api.py tests/test_ws_integration.py tests/test_agent_shutdown.py tests/test_host_file_guard.py tests/test_runtime_env_live.py tests/test_question_tool.py` |
+| The TUI (`cli/src/archie_cli/tui/`) | `scripts/dev test tests/test_tui_*.py tests/test_markup.py tests/test_cli_attach.py tests/test_model_switch.py tests/test_orchestrator_bounce.py` |
+| Other CLI code (`cli/src/archie_cli/`, outside `tui/`) | `scripts/dev test tests/test_cli_*.py tests/test_ws_client.py tests/test_config_migrate.py tests/test_orchestrator_cli.py tests/test_orchestrator_remote.py` |
+| Login, access and the agent gateway (`orchestrator/src/archie_orchestrator/access.py`, `login*.py`, `users.py`, `device.py`, `agent_api.py`, `agent_gateway.py`) | `scripts/dev test tests/test_access.py tests/test_login_web.py tests/test_logout.py tests/test_users.py tests/test_device_flow.py tests/test_agent_sync_api.py tests/test_agent_gateway.py tests/test_cli_login.py` |
+| OAuth and credentials (`orchestrator/src/archie_orchestrator/auth.py`, `credential_refresh.py`) | `scripts/dev test tests/test_orchestrator_auth_*.py tests/test_oauth.py tests/test_credential*.py tests/test_orchestrator_credentials.py tests/test_refresh.py tests/test_providers.py tests/test_plugin_credentials.py tests/test_cli_auth_*.py` |
+| Session start and stop, Docker and workspaces (`lifecycle.py`, `docker.py`, `workspaces.py`) | `scripts/dev test tests/test_orchestrator_lifecycle.py tests/test_orchestrator_docker.py tests/test_orchestrator_mounts.py tests/test_workspaces.py tests/test_orchestrator_app_lifecycle.py tests/test_cli_start_stop.py` |
+| Orchestrator pages, API and proxy (`api.py`, `pages.py`, `web*.py`, `proxy.py`, `templates/`, `static/`) | `scripts/dev test tests/test_web_*.py tests/test_sessions_api.py tests/test_orchestrator_routes.py tests/test_orchestrator_app.py tests/test_orchestrator_proxy.py tests/test_orchestrator_ws_proxy.py tests/test_orchestrator_errors.py` |
+| Metrics, insights, titles, the tracker or the store (`metrics.py`, `insights*.py`, `titles.py`, `kiro_titles.py`, `tracker.py`, `store.py`) | `scripts/dev test tests/test_orchestrator_metrics.py tests/test_orchestrator_metrics_api.py tests/test_insights.py tests/test_web_insights.py tests/test_cli_stats.py tests/test_session_titles.py tests/test_kiro_titles.py tests/test_session_title_tracking.py tests/test_session_tracker.py tests/test_sessions_feed.py tests/test_session_store.py` |
+
+Note on plugins: `github`, `openai`, `kiro` and `scalr` have no `tests/` directory, so drop `plugins/<id>/tests` from that command. Their behaviour is tested in `tests/test_gh_wrapper.py` (github) and `tests/test_openai_api.py` (openai).
+
+The rows name no `shared/` paths, because a `shared/` change needs the full suite. While iterating on one, the row for the area that uses it is a good first check: for example, the OAuth row for `shared/src/archie_shared/credentials/`.
+
+If a change spans rows, run each row. Most rows take under 10 s. The Kiro row takes about 45 s and the TUI row about 100 s. While iterating on those, run the one file for the part you changed (for example `tests/test_tui_window.py` for `transcript_view.py`), then the whole row before you finish. If a test you didn't expect fails, check whether your change caused it before calling it unrelated. To find more tests for a module, search for its imports: `rg -l 'archie_agent.kiro' tests plugins`.
+
+## Writing reliable tests
+
+- **Timeouts.** Every test has a 60 s timeout (pytest-timeout, set in `pyproject.toml`). A hung test fails with a traceback and the run goes on. Raise it for one test with `@pytest.mark.timeout(120)` only when the test really needs longer.
+- **No fixed sleeps.** Wait on a condition with a deadline instead of sleeping and hoping. Examples are `_until` in `tests/test_kiro_harness.py`, `_settled` and `_quiet` in `tests/test_tui_window.py`, and `_run_loop(until=...)` in `tests/test_host_config.py`. When a fake must not act until the test is ready, gate it, as `tests/fake_kiro.py` does with `FAKE_KIRO_GATE_DIR`.
+- **No machine-wide state.** Don't use `pgrep` or fixed `/tmp` names. Have the process report its pid or path, as the fake Kiro's `tool.pid` does.
+- **No environment from the session.** The root `conftest.py` removes every `ARCHIE_*` variable, `KIRO_API_KEY` and `OPENAI_API_KEY` at import, so tests behave the same inside an Archie session and on a host. Set what a test needs with `monkeypatch.setenv`.
+- **Cheap fixtures.** Autouse fixtures run for every test. Make per-test directories with `tempfile.mkdtemp(dir=per_test_dirs)`, not `tmp_path_factory.mktemp`, which slows down as the run goes on.
+
 ## Change guidance
 
 - Put behavior tests in `tests/` and update tests with behavior changes. A plugin's own tests live in `plugins/<id>/tests/`.

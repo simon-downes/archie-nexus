@@ -12,6 +12,9 @@ Run with ``sys.executable tests/fake_kiro.py``. Behaviour:
 - ``FAKE_KIRO_COMPACT``: ``_kiro/session/compact`` variant: ``ok`` (default; sends a
   ``summarization_completed`` frame, then ``{success: true}``), ``busy`` (``{success:
   false}``), ``error`` (JSON-RPC error), ``slow`` (``ok`` after 1 s).
+- ``FAKE_KIRO_GATE_DIR``: a directory for steps the test must order (plan 103). The fake
+  waits for ``<dir>/<name>.go`` (written by the test) before a gated step. Required by the
+  turns that use a gate.
 - ``FAKE_KIRO_OOM_FILE``: a ``memory.events``-style file whose ``oom_kill`` count the
   ``exit`` and ``exit_tool`` turns bump before they exit, like the kernel's OOM killer.
 - ``FAKE_KIRO_LOAD``: ``session/load`` variant (094): ``ok`` (default; replays a frame,
@@ -20,15 +23,16 @@ Run with ``sys.executable tests/fake_kiro.py``. Behaviour:
   after 0.5 s, so a test can act while the restart is in flight).
 - The prompt text (its last paragraph, so a resume-note prefix doesn't change it) picks the
   turn: ``error`` → JSON-RPC error; ``exit`` → exit 3 mid-turn; ``exit_tool`` → start
-  ``shell sleep 30`` then exit 3 (an orphaned tool); ``sleep`` → MCP ``shell sleep 30`` until
-  ``session/cancel``;
-  ``permission`` → ask permission; ``autocompact`` → text, an automatic compaction
-  (started, completed, placeholder context 20, real context 4.2), text;
+  ``shell sleep 30`` and exit 3 once it runs (an orphaned tool); ``sleep`` → MCP
+  ``shell sleep 30`` until ``session/cancel`` (both tools write their pid to
+  ``<gate dir>/tool.pid``); ``permission`` → ask permission; ``autocompact`` → text, an
+  automatic compaction (started, completed, placeholder context 20, real context 4.2), text;
   ``autocompact_fail`` → a compaction that fails; ``question`` → MCP ``question`` until it
   returns or ``session/cancel`` (then the result is recorded as ``question_after_cancel``);
-  ``question_fail`` → fails the ``question`` call after 0.5 s, like a Kiro timeout, and
-  records the late MCP result as ``question_after_fail``; ``question_twice`` → two parallel
-  ``question`` calls (the second fails at once); anything else → text, ``tool_load``, MCP
+  ``question_fail`` → fails the ``question`` call once the test opens the ``question_fail``
+  gate, like a Kiro timeout, and records the late MCP result as ``question_after_fail``;
+  ``question_twice`` → two parallel ``question`` calls, the second once the test opens the
+  ``question_twice`` gate (it fails at once); anything else → text, ``tool_load``, MCP
   ``shell echo KIRO-OK``, text.
 """
 
@@ -37,6 +41,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -46,6 +51,8 @@ SCENARIO = os.environ.get("FAKE_KIRO_SCENARIO", "ok")
 COMPACT = os.environ.get("FAKE_KIRO_COMPACT", "ok")
 LOAD = os.environ.get("FAKE_KIRO_LOAD", "ok")
 OOM_FILE = os.environ.get("FAKE_KIRO_OOM_FILE")
+GATE_DIR = os.environ.get("FAKE_KIRO_GATE_DIR")
+GATE_TIMEOUT = 10.0
 SUMMARY = "## Overview\nFake Kiro summary."
 SESSION = "sess_fake"
 MODELS = ["auto", "claude-opus-5.5", "claude-sonnet-5.5", "gpt-5.6-luna", "gpt-5.6-sol"]
@@ -72,6 +79,43 @@ def oom_kill() -> None:
         path = Path(OOM_FILE)
         count = int(path.read_text().split()[-1]) if path.exists() else 0
         path.write_text(f"oom 0\noom_kill {count + 1}\n")
+
+
+def _gate_dir() -> Path:
+    if not GATE_DIR:
+        raise RuntimeError("FAKE_KIRO_GATE_DIR is not set")
+    return Path(GATE_DIR)
+
+
+async def wait_gate(name: str) -> None:
+    """Wait until the test writes ``<gate dir>/<name>.go``; raise after 10 s."""
+    path = _gate_dir() / f"{name}.go"
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + GATE_TIMEOUT
+    while not path.exists():
+        if loop.time() > deadline:
+            raise RuntimeError(f"gate {name} was never opened")
+        await asyncio.sleep(0.01)
+
+
+def tool_pid_command() -> str:
+    """A ``sleep 30`` shell command that first writes its pid to ``<gate dir>/tool.pid``.
+
+    There is one pid file, so a turn may start only one such tool.
+    """
+    return f"echo $$ > {shlex.quote(str(_gate_dir() / 'tool.pid'))}; exec sleep 30"
+
+
+async def wait_tool_pid() -> None:
+    """Wait until the tool from :func:`tool_pid_command` has written its pid; raise after 10 s."""
+    path = _gate_dir() / "tool.pid"
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + GATE_TIMEOUT
+    # ``echo $$ >`` creates the file before it writes, so wait for content.
+    while not (path.exists() and path.read_text().strip()):
+        if loop.time() > deadline:
+            raise RuntimeError("the tool never started")
+        await asyncio.sleep(0.01)
 
 
 def send(msg: dict) -> None:
@@ -297,7 +341,9 @@ async def ask_question(rid: int, *, fail: bool) -> None:
     chunk("Asking.")
     task = asyncio.create_task(archie_tool("tc_q", "question", QUESTION))
     if fail:
-        await asyncio.sleep(0.5)
+        # The test opens the gate once the harness shows the question as pending, so the
+        # failure always lands after the MCP call registered it (plan 103).
+        await wait_gate("question_fail")
         tool_failed("tc_q")
         late = await asyncio.wait_for(task, 5)
         record({"question_after_fail": late["text"]})
@@ -339,15 +385,19 @@ async def prompt(rid: int, params: dict) -> None:
     if text == "exit_tool":
         chunk("Starting")
         asyncio.create_task(
-            archie_tool("tc_sleep", "shell", {"command": "sleep 30", "description": "Sleep"})
+            archie_tool(
+                "tc_sleep", "shell", {"command": tool_pid_command(), "description": "Sleep"}
+            )
         )
-        await asyncio.sleep(0.3)
+        await wait_tool_pid()  # exit only once the tool is really running
         oom_kill()
         os._exit(3)
     if text == "sleep":
         chunk("Sleeping.")
         task = asyncio.create_task(
-            archie_tool("tc_sleep", "shell", {"command": "sleep 30", "description": "Sleep"})
+            archie_tool(
+                "tc_sleep", "shell", {"command": tool_pid_command(), "description": "Sleep"}
+            )
         )
         await cancelled.wait()
         completion(0.25, "aborted")
@@ -379,7 +429,7 @@ async def prompt(rid: int, params: dict) -> None:
         return
     if text == "question_twice":
         first = asyncio.create_task(archie_tool("tc_q1", "question", QUESTION))
-        await asyncio.sleep(0.2)
+        await wait_gate("question_twice")  # the test opens it once the first is pending
         await archie_tool("tc_q2", "question", QUESTION)
         chunk(f"Got: {(await first)['text']}")
         completion(0.2)

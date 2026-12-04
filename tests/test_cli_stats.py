@@ -203,15 +203,24 @@ def test_waits_for_lock_with_notice(home, monkeypatch):
 
     monkeypatch.setattr(stats_module, "_WAIT_NOTICE_AFTER", 0.05)
     index = MetricsIndex(home / "archie.db", home / "sessions")
+    held = threading.Event()
     release = threading.Event()
+    notice = stats_module._wait_notice
+
+    def notice_then_release():
+        notice()
+        release.set()  # the CLI is waiting and has told the user; let it through
+
+    monkeypatch.setattr(stats_module, "_wait_notice", notice_then_release)
 
     def hold():
         with index._locked(wait=True):
+            held.set()
             release.wait(5)
 
     holder = threading.Thread(target=hold)
     holder.start()
-    threading.Timer(0.3, release.set).start()
+    assert held.wait(5)
     try:
         result = _invoke("--since", "all", "--json")
     finally:
