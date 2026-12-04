@@ -211,7 +211,7 @@ hand and each made its new test fail; none dropped; no bugs found (every new tes
 on current code). Full suite `scripts/dev test`: 6352 passed in 214 s; `scripts/dev ruff
 check .` clean. Not verified: behaviour on a host other than this Linux container.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/70
 CI: pending
 
 ## Follow-ups
