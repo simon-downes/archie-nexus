@@ -144,7 +144,7 @@ in the test file the issue's Scope names.
   dt12, dt16, dt17, dt18 re-applied: each run failed, files restored. Verify: 118 passed;
   ruff clean.
 
-### [ ] M3 — Metrics backfill and title edges
+### [x] M3 — Metrics backfill and title edges
 
 - **Approach:** dt23 per D7. dt48: `clean_title("x"*43 + " abcd more words")` →
   `"x"*43 + " abcd"` (48 chars). dt56: `parse_stream` with two `_completion` records (0.1,
@@ -152,7 +152,12 @@ in the test file the issue's Scope names.
 - **Test seam:** `MetricsIndex.sync` + `metrics_tool_calls` rows; `clean_title`; `parse_stream`.
 - **Deliverable:** tests that fail under dt23, dt48, dt56, dt59.
 - **Verify:** `scripts/dev test tests/test_orchestrator_metrics.py tests/test_session_titles.py tests/test_kiro_titles.py` passes.
-- **Outcome:**
+- **Outcome:** Added `test_kiro_backfill_leaves_tool_calls_that_resolved_to_a_request`,
+  a `clean_title` case for a word ending at character 48,
+  `test_parse_sums_credits_over_turn_completions` and
+  `test_parse_prefers_the_final_text_over_chunks`. All pass on current code. Mutations
+  dt23, dt48, dt56, dt59 re-applied: each named test failed, files restored. Verify:
+  122 passed; ruff clean.
 
 ### [ ] M4 — CLI token store and Datadog filter
 

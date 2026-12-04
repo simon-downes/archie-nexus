@@ -166,6 +166,7 @@ def test_a_missing_log_raises_oserror(tmp_path):
             "Session titles design and implementation",
         ),
         ("x" * 60, "x" * 48),
+        ("x" * 43 + " abcd more words", "x" * 43 + " abcd"),  # a word ending at 48 stays
         ("", None),
         ("   \n  ", None),
         ('""', None),
