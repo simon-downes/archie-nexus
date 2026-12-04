@@ -716,6 +716,49 @@ def test_turn_request_after_tool_calls_backfills_timestamp(session_logs, tmp_pat
     ]
 
 
+def test_kiro_backfill_leaves_tool_calls_that_resolved_to_a_request(session_logs, tmp_path):
+    """A child's native request times its own tool call; the Kiro turn request doesn't."""
+    w = session_logs
+    w.write(
+        "kiro-01k0000000",
+        [
+            w.session_started(model_key="kiro/gpt-5.6-luna"),
+            w.user("go", turn=1),
+            w.tool_call("task", {}, tool_use_id="k1", request_id="seg-0"),
+            w.llm(
+                event_id="child-req",
+                scope="k1",
+                index=0,
+                model_key="m2",
+                sent_at="2026-10-01T09:59:00+00:00",
+            ),
+            w.tool_call(
+                "read", {"path": "x"}, tool_use_id="k2", request_id="child-req", scope="k1", index=0
+            ),
+            w.tool_result("ok", tool_use_id="k1"),
+            w.llm(
+                event_id="turn-req",
+                model_key="kiro/gpt-5.6-luna",
+                iteration=0,
+                sent_at="2026-10-01T10:00:00+00:00",
+            ),
+            w.turn_complete(turn=1),
+        ],
+    )
+    _index(tmp_path).sync()
+    rows = _rows(
+        tmp_path, "SELECT tool_use_id, timestamp, model_key FROM metrics_tool_calls ORDER BY 1"
+    )
+    assert rows == [
+        {
+            "tool_use_id": "k1",
+            "timestamp": "2026-10-01T10:00:00+00:00",
+            "model_key": "kiro/gpt-5.6-luna",
+        },
+        {"tool_use_id": "k2", "timestamp": "2026-10-01T09:59:00+00:00", "model_key": "m2"},
+    ]
+
+
 def test_kiro_context_columns_indexed_native_null(session_logs, tmp_path):
     """Kiro requests index their context fields; native requests store NULL (089)."""
     w = session_logs

@@ -318,6 +318,22 @@ def test_an_expired_token_is_no_token():
     assert login.load_token(BASE) == TOKEN
 
 
+def test_an_expiry_without_an_offset_is_utc():
+    login.save_token(BASE, TOKEN, "2999-01-01T00:00:00")
+    assert login.load_token(BASE) == TOKEN
+    login.save_token(BASE, TOKEN, "2000-01-01T00:00:00")
+    assert login.load_token(BASE) is None
+
+
+def test_saving_a_token_makes_an_existing_directory_private():
+    directory = _tokens_file().parent
+    directory.mkdir(parents=True)
+    directory.chmod(0o755)
+    login.save_token(BASE, TOKEN, FUTURE)
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert stat.S_IMODE(_tokens_file().stat().st_mode) == 0o600
+
+
 # --- auth_headers -------------------------------------------------------------------------
 
 

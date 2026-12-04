@@ -114,7 +114,14 @@ async def test_list_log_pipelines_returns_processing_order_with_summaries(dd_fak
 
 @pytest.mark.parametrize(
     ("query", "expected"),
-    [("APACHE", ["aaa"]), ("service:wrappr", ["bbb"]), ("  ", ["bbb", "aaa"]), ("x", [])],
+    [
+        ("APACHE", ["aaa"]),
+        ("wrappr app", ["bbb"]),  # the name is "Wrappr app"; the filter doesn't match
+        ("WRAPPR App", ["bbb"]),
+        ("service:wrappr", ["bbb"]),
+        ("  ", ["bbb", "aaa"]),
+        ("x", []),
+    ],
 )
 async def test_list_log_pipelines_filters_on_name_or_filter_query(dd_fake, query, expected):
     dd_fake(

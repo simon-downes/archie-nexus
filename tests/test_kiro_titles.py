@@ -127,6 +127,17 @@ def test_parse_the_captured_run_error_stream():
     assert (result.text, result.credits) == ("", 0.0)
 
 
+def test_parse_sums_credits_over_turn_completions():
+    stream = "\n".join([_chunk("Title"), _completion(0.1), _completion(0.2)])
+    assert parse_stream(stream).credits == pytest.approx(0.3)
+
+
+def test_parse_prefers_the_final_text_over_chunks():
+    finished = {"sessionId": "sess_fixture", "status": "success", "finalText": "Final"}
+    stream = "\n".join([_chunk("draft"), _record("runFinished", finished)])
+    assert parse_stream(stream).text == "Final"
+
+
 def test_parse_joins_chunks_without_a_final_text_and_skips_junk():
     stream = "\n".join(["not json", "[1, 2]", _chunk("Work"), _chunk("spaces API")])
     assert parse_stream(stream).text == "Workspaces API"

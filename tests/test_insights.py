@@ -6,7 +6,7 @@ from datetime import date
 
 import pytest
 from archie_orchestrator import insights
-from archie_orchestrator.insights import InsightsError, parse_filters, percentile
+from archie_orchestrator.insights import InsightsError, cache_hit, parse_filters, percentile
 from archie_orchestrator.metrics import MetricsIndex, connect
 from archie_orchestrator.store import SessionStore, db_path
 
@@ -64,6 +64,7 @@ def db(session_logs, tmp_path):
                 cost_usd=0.2,
                 sent_at="2026-07-01T10:00:05+00:00",
                 duration_ms=3000,
+                context_tokens=5000,  # a child's context is not the turn's
             ),
             w.turn_complete(scope="tu-task", index=0),
             w.llm(
@@ -187,9 +188,21 @@ def test_overview_totals(db):
     assert t["no_usage_requests"] == 1
     assert t["turn_errors"] == 1
     assert t["interruptions"] == 1
-    assert t["cache_hit_pct"] is not None
+    # Five requests at 10 input tokens each; a1 adds 80 cache read and 10 cache write.
+    assert t["cache_hit_pct"] == 57.1  # 80 / (50 + 80 + 10)
     assert [w["workspace"] for w in data["top_workspaces"]] == ["beta", "alpha"]
+    # alpha has four requests in one session.
+    assert {w["workspace"]: w["sessions"] for w in data["top_workspaces"]} == {
+        "beta": 1,
+        "alpha": 1,
+    }
     assert data["top_models"][0]["model"] == "m1"
+    assert data["top_models"][0]["cache_hit_pct"] == 66.7  # 80 / (30 + 80 + 10)
+
+
+def test_cache_hit_counts_cache_writes_as_prompt_tokens():
+    assert cache_hit(10, 80, 10) == 80.0
+    assert cache_hit(0, 0, 0) is None
 
 
 def test_overview_daily_cost_one_entry_per_day(db):
@@ -197,6 +210,34 @@ def test_overview_daily_cost_one_entry_per_day(db):
     assert daily["days"] == ["2026-07-01", "2026-07-02", "2026-07-03"]
     m1 = next(s for s in daily["series"] if s["model"] == "m1")
     assert m1["values"] == [1.0, 0.5, 2.5]
+
+
+def test_overview_daily_cost_groups_models_past_the_top_five_as_other(session_logs, tmp_path):
+    w = session_logs
+    costs = {"ma": 7.0, "mb": 6.0, "mc": 5.0, "md": 4.0, "me": 3.0, "mf": 2.0, "mg": 1.0}
+    w.write(
+        "many-01k0000000",
+        [
+            w.llm(
+                model_key=model,
+                cost_usd=cost,
+                sent_at="2026-07-02T10:00:00+00:00"
+                if model == "mg"
+                else "2026-07-01T10:00:00+00:00",
+            )
+            for model, cost in costs.items()
+        ],
+    )
+    conn = _sync(tmp_path)
+    try:
+        data = insights.overview(conn, ALL)
+    finally:
+        conn.close()
+    series = {s["model"]: s["values"] for s in data["daily_cost"]["series"]}
+    assert list(series) == ["ma", "mb", "mc", "md", "me", "other"]
+    assert series["other"] == [2.0, 1.0]  # mf on day one, mg on day two
+    assert sum(sum(values) for values in series.values()) == 28.0
+    assert data["totals"]["cost"] == 28.0
 
 
 def test_overview_scope_root_excludes_children(db):

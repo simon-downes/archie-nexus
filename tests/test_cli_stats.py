@@ -6,6 +6,7 @@ import json
 import sqlite3
 
 import pytest
+from archie_cli import stats
 from archie_cli.cli import main
 from click.testing import CliRunner
 
@@ -21,7 +22,13 @@ def home(session_logs, tmp_path):
             w.session_started(),
             w.user("Fix the parser", turn=1),
             w.llm(
-                event_id="r1", model_key="m1", cost_usd=1.25, sent_at="2026-07-01T10:00:00+00:00"
+                event_id="r1",
+                model_key="m1",
+                cost_usd=1.25,
+                sent_at="2026-07-01T10:00:00+00:00",
+                input_tokens=100,
+                cache_read_tokens=2000,
+                cache_write_tokens=300,
             ),
             w.tool_call("shell", {"command": "ls"}, tool_use_id="tu1", request_id="r1"),
             w.tool_result("[exit: 2]\nls: nope", tool_use_id="tu1", is_error=True, duration_ms=30),
@@ -106,6 +113,39 @@ def test_stats_subcommands_render(home, args, expected):
     result = _invoke(*args)
     assert result.exit_code == 0, result.output
     assert expected in result.output
+
+
+def test_stats_models_prompt_tokens_include_cache(home):
+    result = _invoke("models", "--since", "all")
+    assert result.exit_code == 0, result.output
+    row = next(line for line in result.output.splitlines() if " m1 " in line)
+    cells = [cell.strip() for cell in row.split("│") if cell.strip()]
+    # r1: 100 input + 2,000 cache read + 300 cache write; the other request: 10 input.
+    assert cells[:5] == ["m1", "2", "$1.75", "2,410", "10"]
+
+
+@pytest.mark.parametrize(
+    ("func", "value", "expected"),
+    [
+        (stats._bytes, None, "—"),
+        (stats._bytes, 512, "512B"),
+        (stats._bytes, 2048, "2.0KB"),
+        (stats._bytes, 5 * 1024 * 1024, "5.0MB"),
+        (stats._bytes, 3 * 1024**3, "3072.0MB"),
+        (stats._duration, None, "—"),
+        (stats._duration, 7, "7s"),
+        (stats._duration, 125, "2m05s"),
+        (stats._duration, 3725, "1h02m"),
+        (stats._duration, 90002, "25h00m"),
+        (stats._ms, None, "—"),
+        (stats._ms, 999, "999ms"),
+        (stats._ms, 1500, "1.5s"),
+        (stats._money, None, "—"),
+        (stats._money, 1234.5, "$1,234.50"),
+    ],
+)
+def test_stats_formatters(func, value, expected):
+    assert func(value) == expected
 
 
 def test_stats_tools_shows_exit_header_literally(home):

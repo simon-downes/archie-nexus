@@ -422,6 +422,16 @@ async def test_search_excerpt_marks_never_split_entities(brain):
 
 
 @pytest.mark.asyncio
+async def test_search_excerpt_escapes_the_marked_text(brain):
+    _write(brain, "m.md", _entry("Markup", body="see <b>bold</b> here\n"))
+
+    resp = await _get("/brain?q=%3Cb%3Ebold%3C%2Fb%3E")
+
+    assert "<mark>&lt;b&gt;bold&lt;/b&gt;</mark>" in _main(resp.text)
+    assert "<b>bold</b>" not in resp.text
+
+
+@pytest.mark.asyncio
 async def test_search_hits_the_browser_cannot_show_are_unlinked(brain, tmp_path):
     _search_fixture(brain, tmp_path)
 
