@@ -1,6 +1,6 @@
 # 111 — Fix the Kiro question race; close test gaps in the Kiro backend
 
-Status: reviewing
+Status: done
 Branch: build-it/111-kiro-question-race (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/111-kiro-question-race
 
@@ -229,7 +229,21 @@ asking the broker. Everything else is tests, plus small fake extensions.
 
 ## Outcome
 
+K0 fixed: a question call Kiro fails before its MCP request arrives now ends at once
+with the abandoned error, matched by question text and scoped to the turn; a failed call
+no longer cancels a different pending question (a second bug, found by
+`test_a_failed_call_for_another_question_leaves_the_pending_one`). Every listed mutation
+(K0, kr25, kr26, 9 P1, 14 P2, 15 P3) was re-applied by hand and failed at least one test;
+none was dropped. kr24 failed 5 of 5 runs. Evidence: the three targeted rows 326 passed;
+full suite 6358 passed in 222 s; ruff check and format clean on every changed file.
+Not verified: that real Kiro passes MCP arguments identical to the frame's `rawInput`
+(frame logs show identical objects; MCP traffic not captured).
+
 PR: pending
 CI: pending
 
 ## Follow-ups
+
+- Rebase on PR #64 when it merges: it touches `kiro/harness.py`, `host_config.py`,
+  `tests/test_kiro_harness.py`, `test_host_config.py`, `test_local_api.py` and
+  `test_kiro_credits.py`.
