@@ -133,7 +133,7 @@ mutated line: `run_exec`/`format_result`, the runner's `run()` envelope, the `re
   web4 (fails with the real `HTTPStatusError` for the 302), web5 and web6 (fails with the raw
   `httpx.ReadError`): all failed.
 
-### [ ] M3 — Plugin gate and Notion scope pins
+### [x] M3 — Plugin gate and Notion scope pins
 
 - **Approach:** gate2: manifest `write: {enabled: false}`, snapshot write block with a scope and
   no `enabled` → `PolicyBlock(False, scope)`. gate5: mutate the snapshot's nested scope after
@@ -144,7 +144,13 @@ mutated line: `run_exec`/`format_result`, the runner's `run()` envelope, the `re
 - **Deliverable:** gate2, gate5, np1 killed.
 - **Verify:** `scripts/dev test tests/test_plugin_sdk.py plugins/notion/tests` passes; mutations
   re-applied fail.
-- **Outcome:**
+- **Outcome:** Added `test_build_context_block_without_enabled_keeps_the_manifest_default` and
+  `test_build_context_scope_is_a_copy_of_the_snapshot` (`tests/test_plugin_sdk.py`), and
+  `test_database_root_authorises_its_items_but_not_pages_below_them`
+  (`plugins/notion/tests/test_notion_reads.py`). np1 passed on unchanged code, confirming D3 (no
+  bug). 120 passed in 2.4 s. Re-applied gate2 (`True if enabled is None`), gate5 (no
+  `deepcopy`) and np1 (`policy.py:94` also matching `databases` roots for pages): all failed
+  (np1 with `DID NOT RAISE NotionPolicyError`).
 
 ## Deviations
 
