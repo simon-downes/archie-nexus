@@ -1,6 +1,6 @@
 # 112 — Data views test gaps (issue #60)
 
-Status: planning
+Status: building
 Branch: build-it/112-data-views-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/112-data-views-test-gaps
 
@@ -115,12 +115,14 @@ in the test file the issue's Scope names.
 ### [ ] M2 — Insights and stats figures
 
 - **Approach:** dt03: `cache_hit(10, 80, 10) == 80.0`; overview totals for the `db` fixture
-  give a literal cache-hit (only `a1` has prompt tokens: 80.0). dt12: top-workspace
+  give a literal cache-hit worked by hand from the fixture (the `llm` helper defaults to
+  10 input tokens, so every request adds input: 80 / (50 + 80 + 10) = 57.1), and the `m1`
+  top-model row 80 / (30 + 80 + 10) = 66.7. dt12: top-workspace
   sessions `{"beta": 1, "alpha": 1}` in `test_overview_totals`. dt07: `ac0` gets
   `context_tokens=5000`; `test_session_detail_turn_cost_includes_children` already asserts
-  turn 1 `context_tokens == 500`. dt04: seven models with distinct costs in one session;
-  assert series names are the five dearest plus `other`, `other`'s values hold the sum of
-  the two cheapest, and the series sum equals `totals["cost"]`. dt16/dt17: parametrised
+  turn 1 `context_tokens == 500`. dt04: seven models with distinct costs (7.0 .. 1.0) in one session over two days
+  (the two cheapest on different days); assert series names are the five dearest plus
+  `other`, `other` is `[2.0, 1.0]`, and the series sum equals `totals["cost"]` (28.0). dt16/dt17: parametrised
   literals for `_bytes`, `_duration`, `_ms`, `_money`. dt18: give the stats `home`
   fixture's `r1` input 100 / cache read 2000 / cache write 300; assert the models row shows
   `2,400` for prompt tokens.
@@ -145,8 +147,9 @@ in the test file the issue's Scope names.
 - **Approach:** dt85: `save_token(BASE, TOKEN, "2999-01-01T00:00:00")` then
   `load_token(BASE) == TOKEN`, plus a naive past value → None. dt87: create
   `$XDG_CONFIG_HOME/archie` at 0o755, `save_token`, assert the directory mode is 0o700.
-  dt99: add `("Apache"-style mixed-case name, lowercase query)` and the reverse to the
-  parametrised filter test, checking the fixture names first.
+  dt99: add `("wrappr app", ["bbb"])` (lowercase query, name "Wrappr app") and
+  `("WRAPPR App", ["bbb"])` to the parametrised filter test. The existing `APACHE` case
+  survives dt99 because the filter `source:apache` is already lowercase.
 - **Test seam:** `login.save_token`/`load_token`; `list_log_pipelines(query)` with `dd_fake`.
 - **Deliverable:** tests that fail under dt85, dt87, dt99.
 - **Verify:** `scripts/dev test tests/test_cli_login.py plugins/datadog/tests` passes.
@@ -163,7 +166,11 @@ in the test file the issue's Scope names.
 
 ## Review
 
-- Plan review:
+- Plan review: one self-review pass against `PLAN-REVIEW.md` (no subagent tool in this
+  run, D10). Findings fixed: ⚠️ M2 dt03 literal assumed only `a1` has prompt tokens, but
+  the `llm` helper defaults to 10 input tokens (now worked by hand); ℹ️ M2 dt04 named no
+  concrete costs (now 7.0..1.0 over two days); ⚠️ M4 dt99 "Apache" case would not kill
+  the mutant because the filter text is lowercase (now `Wrappr app`). No ❌, so one pass.
 - Code review:
 - Merge risk:
 
