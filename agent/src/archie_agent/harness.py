@@ -904,9 +904,9 @@ class AgentHarness:
                             interrupted=True,
                         )
                         await self._event_bus.emit(assistant)
-                    # Flush the final (unterminated) iteration. The loop already
-                    # appends "cancelled" repair results on interrupt, but those
-                    # live only inside run_loop; reconstruct here from events.
+                    # Flush the final (unterminated) iteration. The loop yields
+                    # "cancelled" tool results on interrupt; history is rebuilt
+                    # here from those events.
                     _flush_iteration()
                     if iter_text:
                         self.session.add_turn(

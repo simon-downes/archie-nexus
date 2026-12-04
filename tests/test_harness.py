@@ -1,10 +1,13 @@
 """Tests for the AgentHarness — full path from message to wire events + persistence."""
 
+import asyncio
 import json
+import signal
+import sys
 
 import pytest
 from archie_agent.harness import AgentHarness, _shell_result_is_error
-from archie_agent.llm._types import Done, TextDelta, Usage
+from archie_agent.llm._types import Done, TextDelta, ToolUseEvent, ToolUseStart, Usage
 from archie_agent.llm.fake import FakeLLMClient
 from archie_agent.loop_events import (
     IterationStart as AgentIterationStart,
@@ -23,6 +26,7 @@ from archie_agent.loop_events import (
     TurnInterrupted as AgentTurnInterrupted,
 )
 from archie_agent.session import Session
+from archie_agent.tools import ToolSpec
 from archie_shared.events import (
     AssistantMessage,
     LLMRequest,
@@ -812,3 +816,79 @@ async def test_terminal_publish_conflict_falls_back_to_one_error(tmp_path):
     assert len(_of(events, TurnError)) == 1
     assert "injected terminal conflict" in _of(events, TurnError)[0].message
     assert harness.turn_active is False
+
+
+# --- Tool result flags and cancellation ---
+
+
+async def _tool_turn_result(tmp_path, name: str, output: str) -> ToolResult:
+    """Run one turn whose model calls ``name``, which returns ``output``."""
+    harness = _make_harness(
+        tmp_path,
+        responses=[
+            [
+                ToolUseStart(tool_use_id="tu_1", name=name),
+                ToolUseEvent(tool_use_id="tu_1", name=name, input={}),
+                Usage(input_tokens=10, output_tokens=5),
+                Done(stop_reason="tool_use"),
+            ],
+            [TextDelta(text="done"), Usage(input_tokens=20, output_tokens=5), Done("end_turn")],
+        ],
+    )
+
+    async def handler(**kwargs) -> str:
+        return output
+
+    harness._registry.register(ToolSpec(name, "test tool", {"type": "object"}, handler))
+    await harness.handle_message("go")
+    (result,) = _of(_read_events(harness.log_path), ToolResult)
+    return result
+
+
+@pytest.mark.asyncio
+async def test_task_error_result_is_flagged(tmp_path):
+    failed = await _tool_turn_result(tmp_path / "failed", "task", "Error: unknown agent")
+    assert (failed.content, failed.is_error) == ("Error: unknown agent", True)
+
+    ok = await _tool_turn_result(tmp_path / "ok", "task", "All tasks finished. Error: none")
+    assert (ok.content, ok.is_error) == ("All tasks finished. Error: none", False)
+
+
+@pytest.mark.asyncio
+async def test_tool_result_bytes_count_utf8_bytes(tmp_path):
+    # 7 characters, 10 UTF-8 bytes ("é" is 2, "✓" is 3).
+    result = await _tool_turn_result(tmp_path, "probe", "héllo ✓")
+    assert (result.result_bytes, result.result_lines, result.is_error) == (10, 1, False)
+
+
+_IGNORE_SIGTERM = (
+    "import signal, time\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+    "print('ready', flush=True)\n"
+    "time.sleep(60)\n"
+)
+
+
+@pytest.mark.asyncio
+async def test_interrupt_kills_tool_process_that_ignores_sigterm(tmp_path):
+    harness = _make_harness(tmp_path, responses=[])
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        _IGNORE_SIGTERM,
+        stdout=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        # The child reports once SIGTERM is ignored, so the signal can't race the handler.
+        assert await asyncio.wait_for(proc.stdout.readline(), 10) == b"ready\n"
+        harness._on_proc_start(proc)
+
+        harness.interrupt()
+
+        # SIGTERM is ignored; only the scheduled SIGKILL (after a 2 s grace) ends it.
+        assert await asyncio.wait_for(proc.wait(), 10) == -signal.SIGKILL
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()

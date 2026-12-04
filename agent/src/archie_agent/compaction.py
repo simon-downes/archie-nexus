@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import html
 import json
-import logging
 import math
 import re
 import threading
@@ -35,7 +34,6 @@ _TOOL_RESULT_LIMIT = 65_536
 _SUMMARY_RESERVE = 16_384
 _TRANSCRIPT_OPEN = "<transcript>\n"
 _TRANSCRIPT_CLOSE = "\n</transcript>"
-log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -63,14 +61,10 @@ def is_compact_command(text: str) -> bool:
 
 
 def effective_limit(model: ModelEntry, cfg: CompactionConfig) -> int:
+    # ``percent`` is at most 95 (CompactionConfig), so the limit never exceeds 95% of context.
     limit = int(model.context * cfg.percent / 100)
     if cfg.tokens is not None:
-        maximum = int(model.context * 0.95)
-        if cfg.tokens > maximum:
-            log.warning(
-                "agent.compaction.tokens exceeds 95%% of model context; clamping to %d", maximum
-            )
-        limit = min(limit, min(cfg.tokens, maximum))
+        limit = min(limit, cfg.tokens)
     return limit
 
 

@@ -25,7 +25,11 @@ from archie_shared.types import TextBlock
 
 
 def _session_model(
-    *, cache_ttl: int | None = None, context: int = 200_000, cache_write: float = 6.25
+    *,
+    cache_ttl: int | None = None,
+    context: int = 200_000,
+    cache_write: float = 6.25,
+    max_output_tokens: int = 1000,
 ) -> ModelEntry:
     return ModelEntry(
         name="Session",
@@ -34,7 +38,7 @@ def _session_model(
         can_cache=cache_ttl is not None,
         cache_ttl_seconds=cache_ttl,
         cost=CostConfig(rates=[Rate(input=5, output=25, cache_read=0.5, cache_write=cache_write)]),
-        max_output_tokens=1000,
+        max_output_tokens=max_output_tokens,
     )
 
 
@@ -392,6 +396,20 @@ async def test_below_limit_does_not_compact(tmp_path):
     assert not _of(_events(harness), CompactionComplete)
 
 
+def test_over_limit_includes_the_boundary(tmp_path):
+    harness, _, _ = _harness(tmp_path, [])
+    # The limit is 50% of 200,000 = 100,000; the output reserve is the model's 1,000.
+    assert harness._over_limit(99_000) is True
+    assert harness._over_limit(98_999) is False
+
+
+def test_output_reserve_is_capped_at_16384(tmp_path):
+    harness, _, _ = _harness(tmp_path, [], model=_session_model(max_output_tokens=20_000))
+    # 100,000 - 16,384 = 83,616; an uncapped 20,000 reserve would trip at 80,000.
+    assert harness._over_limit(83_616) is True
+    assert harness._over_limit(83_615) is False
+
+
 async def test_over_limit_at_turn_start_compacts_and_keeps_user_message(tmp_path):
     harness, llm, compaction = _harness(
         tmp_path, [_reply(150_000), _reply(500, "answer")], [_summary()]
@@ -619,6 +637,15 @@ async def test_cold_within_ttl_does_not_compact(tmp_path):
     assert not compaction.calls
 
 
+async def test_cold_at_exactly_ttl_does_not_compact(tmp_path):
+    harness, compaction, clock = _cold_harness(tmp_path)
+    await harness.handle_message("first")
+    clock.now += 300
+    await harness.handle_message("second")
+
+    assert not compaction.calls
+
+
 async def test_cold_past_ttl_below_threshold_does_not_compact(tmp_path):
     harness, compaction, clock = _cold_harness(tmp_path, threshold=100.0)
     await harness.handle_message("first")
@@ -646,11 +673,12 @@ async def test_cold_cache_start_carries_next_request_estimate(tmp_path):
 
     (start,) = _of(_events(harness), CompactionStart)
     (complete,) = _of(_events(harness), CompactionComplete)
-    # The session model writes cache at $6.25/M; this is the decision estimate.
-    expected = start.tokens_before * 6.25 / 1_000_000
-    assert expected > 0.5
-    assert start.estimated_next_request_cost_usd == pytest.approx(expected)
-    assert complete.estimated_next_request_cost_usd == pytest.approx(expected)
+    # The provider reported 200,000 input tokens and the turns since add 6 estimated tokens.
+    # At the session model's $6.25/M cache-write rate that is $1.2500375, over the $0.50
+    # threshold.
+    assert start.tokens_before == 200_006
+    assert start.estimated_next_request_cost_usd == pytest.approx(1.2500375)
+    assert complete.estimated_next_request_cost_usd == pytest.approx(1.2500375)
 
 
 async def test_threshold_start_has_no_next_request_estimate(tmp_path):
