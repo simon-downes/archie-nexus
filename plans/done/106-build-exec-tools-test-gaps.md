@@ -1,6 +1,6 @@
 # 106 — Test gaps: exec runner, file and web tools, and plugin policy
 
-Status: reviewing
+Status: done
 Branch: build-it/106-exec-tools-test-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/106-exec-tools-test-gaps
 
@@ -170,8 +170,25 @@ mutated line: `run_exec`/`format_result`, the runner's `run()` envelope, the `re
   - ℹ️ M3 np1 should use the Notion `policy` fixture rather than patching `require_read`, so
     scope parsing runs too: fixed in M3 Approach.
   - No ❌, so no second pass.
+- Code review: self-review (no subagent tool in this session), `general` role against
+  `CODE-REVIEW.md` over `132c2a6...HEAD` (7 files). `risk` skipped: the diff is tests and the
+  plan only, with no external input, shell or SQL construction, public interface or hot path.
+  One round, no ❌ or ⚠️. Checked: each new test asserts literals at a public seam
+  (`run_exec`, `format_result`, `run()`, `read`/`write`, `web_fetch`, `build_context`,
+  `get_page`); deadlines are condition waits (`asyncio.wait_for` on an `Event` and on the task),
+  not sleeps; the t7 test kills a leaked runner in `finally`; `mock_http` is undone by
+  `monkeypatch`. The run3 test pins the audit `args` summary (`path='missing.txt'`), which is
+  the record's format, not private state: kept.
+- Merge risk: Low: only tests change; the worst case is a flaky new test, and the one that
+  spawns a process waits on conditions with 10 s deadlines and cleans up after itself.
 
 ## Outcome
+
+Tests now kill all 15 listed mutations; no production code changed (np1 was already correct,
+D3). Evidence: each mutation re-applied by hand failed its named test (Outcome lines in M1-M3);
+targeted rows passed after each milestone; `scripts/dev test` 6341 passed, 1 warning in
+212 s; `scripts/dev ruff check .` clean. Dropped items: none, every cited line still matched at
+`132c2a6`. Not verified: nothing.
 
 PR: pending
 CI: pending
