@@ -9,8 +9,10 @@ import time
 import pytest
 from archie_agent.exec.tools.fs import edit, write
 from archie_shared.brain import (
+    BrainError,
     _lock_path,
     brain_root,
+    mutate,
     parse_entry,
     rebuild_index,
     search,
@@ -255,3 +257,65 @@ def test_search_without_rg_matches_rg(monkeypatch, tmp_path):
     assert next(h for h in with_rg if h["path"] == "body/one.md")["excerpt"] == (
         "We DEPLOY on Fridays"
     )
+
+
+def _frontmatter(name: str, summary: str, tags: str, body: str = "x") -> str:
+    return (
+        f"---\nname: {name}\nsummary: {summary}\ntags: {tags}\n"
+        f"updated: '2000-01-01T00:00:00+00:00'\n---\n{body}"
+    )
+
+
+def test_index_write_failure_rolls_back_file_and_index(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARCHIE_BRAIN_DIR", str(tmp_path))
+    existing = tmp_path / "entry.md"
+    existing.write_text(_entry("entry", body="old body"))
+    rebuild_index()
+    entry_before = existing.read_bytes()
+    index_before = (tmp_path / "index.yaml").read_bytes()
+
+    def fail(root, records):
+        raise OSError("index disk full")
+
+    monkeypatch.setattr("archie_shared.brain._write_index", fail)
+    with pytest.raises(OSError, match="index disk full"):
+        mutate(existing, _entry("entry", body="new body"))
+    assert existing.read_bytes() == entry_before
+    assert (tmp_path / "index.yaml").read_bytes() == index_before
+
+    created = tmp_path / "created.md"
+    with pytest.raises(OSError, match="index disk full"):
+        mutate(created, _entry("created"))
+    assert not created.exists()
+    assert (tmp_path / "index.yaml").read_bytes() == index_before
+
+
+@pytest.mark.parametrize("tags", ["solo", "[1]"])
+def test_entries_whose_tags_are_not_a_list_of_strings_are_rejected(monkeypatch, tmp_path, tags):
+    monkeypatch.setenv("ARCHIE_BRAIN_DIR", str(tmp_path))
+    (tmp_path / "bad.md").write_text(_frontmatter("bad", "s", tags))
+    assert rebuild_index() == []
+
+    existing = tmp_path / "entry.md"
+    original = _entry("entry")
+    existing.write_text(original)
+    with pytest.raises(BrainError, match="remove required brain frontmatter"):
+        mutate(existing, _frontmatter("entry", "s", tags))
+    assert existing.read_text() == original
+
+
+def test_search_weights_name_over_tags_over_summary(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARCHIE_BRAIN_DIR", str(tmp_path))
+    (tmp_path / "name.md").write_text(_frontmatter("alpha", "s", "[t]"))
+    (tmp_path / "tags.md").write_text(_frontmatter("n", "s", "[alpha]"))
+    (tmp_path / "summary.md").write_text(_frontmatter("n", "alpha", "[t]"))
+    rebuild_index()
+
+    hits = search("alpha")
+
+    # Dated 2000, so the recency bonus has decayed to ~0 and only the weights remain.
+    assert [(h["path"], round(h["score"], 6)) for h in hits] == [
+        ("name.md", 3.0),
+        ("tags.md", 2.0),
+        ("summary.md", 1.0),
+    ]

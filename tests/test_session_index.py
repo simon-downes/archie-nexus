@@ -1,9 +1,10 @@
 """Tests for the orchestrator session-log index (models, usage, search text)."""
 
+import os
 from datetime import UTC, datetime
 
 from archie_orchestrator.session_index import SessionIndex, session_start, summarize_log
-from archie_shared.session.log import session_accounting
+from archie_shared.session.log import SessionLog, session_accounting
 
 
 def test_session_start_decodes_ulid_timestamp():
@@ -153,3 +154,34 @@ def test_index_drops_deleted_files(session_logs):
 
 def test_index_missing_directory(tmp_path):
     assert SessionIndex().summaries(tmp_path / "absent") == []
+
+
+def test_index_rereads_a_file_whose_size_changes_at_the_same_mtime(session_logs):
+    w = session_logs
+    path = w.write("a-01kx5yc7g0", [w.llm(input_tokens=1)])
+    stamp = 1_700_000_000_000_000_000
+    os.utime(path, ns=(stamp, stamp))
+    index = SessionIndex()
+    assert index.summaries(w.dir)[0].input_tokens == 1
+
+    SessionLog(path).append(w.llm(input_tokens=5))
+    os.utime(path, ns=(stamp, stamp))
+
+    assert index.summaries(w.dir)[0].input_tokens == 6
+
+
+def test_undated_sessions_sort_after_dated_ones_newest_mtime_first(session_logs):
+    w = session_logs
+    mtimes = {
+        "a-01kx5yc7g0": 100,  # dated, older
+        "b-01kx77jkz8": 100,  # dated, newer
+        "notes": 3_000,  # undated, newest file
+        "scratch": 2_000,  # undated
+    }
+    for session_id, mtime in mtimes.items():
+        path = w.write(session_id, [w.llm()])
+        os.utime(path, (mtime, mtime))
+
+    order = [s.session_id for s in SessionIndex().summaries(w.dir)]
+
+    assert order == ["b-01kx77jkz8", "a-01kx5yc7g0", "notes", "scratch"]

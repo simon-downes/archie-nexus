@@ -104,19 +104,19 @@ mutation is then re-applied by hand, the test seen failing, and the file restore
 - **Verify:** `scripts/dev test tests/test_models_catalog.py tests/test_tool_cache.py` passes; mutations fail.
 - **Outcome:** done; 40 passed. No bug: negative rates were already rejected (D1). Mutations re-applied and restored: cost1 (threshold comparison dropped) fails `test_rate_selection_picks_highest_threshold_regardless_of_order`; cost4 (`>=`) fails `test_responses_usage_fully_cached_input_keeps_cache_categories`; cost6 (`value < 0` dropped) fails all four `test_negative_rate_is_rejected` cases; cache5 (`> max_bytes + 1`) and the `>=` variant both fail `test_cache_size_limit_includes_exactly_max_bytes`. The `:315` literal (`1.0935`) fails when `cache_write` is billed at the `cache_read` rate.
 
-### [ ] M3 — Brain and session index
+### [x] M3 — Brain and session index
 
-- **Approach:** in `tests/test_brain.py`: `test_index_write_failure_rolls_back_file_and_index` (monkeypatch `archie_shared.brain._write_index` to raise `OSError`; for an existing entry the file and `index.yaml` bytes are restored; for a new file it is removed); parametrised tags tests for `rebuild_index` (tags `solo` and `[1]` excluded) and `mutate` (on an existing valid entry, both raise `BrainError` and leave the file unchanged); `test_search_weights_name_over_tags_over_summary` (entries dated 2000 so recency ≈ 0; scores ≈ 3, 2, 1 with `pytest.approx(abs=0.01)`). In `tests/test_session_index.py`: `test_index_rereads_file_when_only_size_changes` (D6) and `test_undated_sessions_sort_after_dated_by_mtime` (two dated, two undated IDs, explicit mtimes; order b, a, newer-undated, older-undated).
+- **Approach:** in `tests/test_brain.py`: `test_index_write_failure_rolls_back_file_and_index` (monkeypatch `archie_shared.brain._write_index` to raise `OSError`; for an existing entry the file and `index.yaml` bytes are restored; for a new file it is removed); parametrised `test_entries_whose_tags_are_not_a_list_of_strings_are_rejected` for `rebuild_index` (tags `solo` and `[1]` excluded) and `mutate` (on an existing valid entry, both raise `BrainError` and leave the file unchanged); `test_search_weights_name_over_tags_over_summary` (entries dated 2000 so recency ≈ 0; scores rounded to 6 places equal 3.0, 2.0, 1.0). In `tests/test_session_index.py`: `test_index_rereads_a_file_whose_size_changes_at_the_same_mtime` (D6) and `test_undated_sessions_sort_after_dated_ones_newest_mtime_first` (two dated, two undated IDs, explicit mtimes; order b, a, newer-undated, older-undated).
 - **Test seam:** `archie_shared.brain.mutate/rebuild_index/search`, `SessionIndex.summaries`.
 - **Deliverable:** br3, br4 (both sites), br5, si1, si6 killed.
 - **Verify:** `scripts/dev test tests/test_brain.py tests/test_session_index.py tests/test_exec_tools.py` passes; mutations fail.
-- **Outcome:**
+- **Outcome:** done; with `tests/test_web_session_detail.py` added, 114 passed; the new tests passed 5/5 repeated runs. No bug. Mutations re-applied and restored: br3 (rollback skipped) fails `test_index_write_failure_rolls_back_file_and_index`; br4 at parse (whole check, or only the item check) and br4b at mutate (list check, or item check) each fail a case of `test_entries_whose_tags_are_not_a_list_of_strings_are_rejected`; br5 (weights 1/1/1) fails `test_search_weights_name_over_tags_over_summary`; si1 (stamp without size) fails `test_index_rereads_a_file_whose_size_changes_at_the_same_mtime`; si6 (undated first, and the reversed-mtime variant) fails `test_undated_sessions_sort_after_dated_ones_newest_mtime_first`.
 
 ## Deviations
 
 ## Risks
 
-- br5 relies on recency decaying to ≈0 for entries dated 2000; `abs=0.01` tolerates it on any clock after 2001.
+- br5 relies on the recency bonus `2*exp(-age/30)` being below 5e-7 for entries dated 2000 (true for any clock after mid-2001).
 
 ## Review
 
