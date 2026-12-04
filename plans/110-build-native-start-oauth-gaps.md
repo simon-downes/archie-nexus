@@ -140,7 +140,7 @@ route, `refresh_expiring_credentials` and the store functions.
   scratch-cleanup tests once they asserted the stop. After: Lifecycle row 177 passed, ruff
   clean. Mutation results are in the Outcome table.
 
-### [ ] M2 — OAuth refresh and login persistence
+### [x] M2 — OAuth refresh and login persistence
 
 - **Approach:** In `tests/test_orchestrator_auth_oauth.py` add a recording transport and a
   fixed-clock fixture (D4). Google refresh test: stored `{access_token, refresh_token,
@@ -151,7 +151,9 @@ route, `refresh_expiring_credentials` and the store functions.
   faked; the store read back with `load_store()`.
 - **Deliverable:** exact refresh/login persistence tests.
 - **Verify:** OAuth row passes; au1–au5 and au7 each fail a test.
-- **Outcome:**
+- **Outcome:** Three tests (one parametrised) in `tests/test_orchestrator_auth_oauth.py`
+  with `RecordingTransport` and a `fixed_clock` fixture; 10 passed, ruff clean. au1–au5 and
+  au7 each re-applied and failed (see the Outcome table).
 
 ### [ ] M3 — Callback page, refresh sweep and store gaps
 
