@@ -1,6 +1,6 @@
 # 110 — Fix native start cleanup; test gaps in OAuth, credentials and lifecycle
 
-Status: building
+Status: reviewing
 Branch: build-it/110-native-start-oauth-gaps (base: main @ 132c2a6)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/110-native-start-oauth-gaps
 
