@@ -112,7 +112,7 @@ Add focused tests next to the existing ones for each area (D1), one per gap or a
 - **Verify:** the touched files pass; the mutation script reports these killed.
 - **Outcome:** Tests added in `test_tui_app.py` (age boundaries, badges, row animation, band redraw read from `render_lines` so a stale cache shows, notice body, clock interval and detached widgets with a fake timer, context colour and token edges on an unmounted `StatusBar`, dialog width over a narrow region), `test_tui_subagents.py`, `test_tui_canonical.py` (`TurnStatus` in a host app), `test_tui_commands.py`, `test_tui_window.py` (singular boundary, and tu09 pulled forward from M4) and `test_tui_detail.py`. The dialog test must build `ConfirmDialog` inside the running `ArchieApp`: a bare `App` lacks the `$muted` CSS variable. Mutation script: tu17, tu177, tu173, tu170, tu171, tu130, tu132, tu10, tu18, tu176, tu185, tu114, tu134, tu136, tu142, tu145, tu159, tu165, tu166, tu126, tu125, tu187, tu09 all killed; source clean after. TUI row: 2416 passed in 104 s.
 
-### [ ] M4 — P3 behaviour: notices, feed back-off, outages, input and navigation
+### [x] M4 — P3 behaviour: notices, feed back-off, outages, input and navigation
 
 - **Approach:**
   - `test_tui_app.py`: tu50 add a second `blocked` record (new location) to `test_notice_per_transition_...` with the expected list unchanged; tu56 feed fails 4 times then connects, with `app.py`'s `asyncio` proxied (D3): delays `[0.5, 1.0, 2.0, 4.0]`, then after a drop the next delay is `0.5`; tu70 a `create` fake that publishes `starting` then `idle` and waits for the app to hold `idle` before returning `starting`; after `create_session`, the record is `idle`; tu53 no session on screen, two published, `alt+up` shows the last in sidebar order; tu66 an ended session on screen: Tab from the transcript goes to the filter; tu63 `switch_model(current key)` then `switch_model(other)`: only the second command is sent (barrier, D6); tu64 change `ws-b` in the quit test to `blocked` and expect `2 of them mid-turn`; tu158 clicking the rename dialog's input keeps the dialog; tu150/tu151 `name_error` of 80 chars is None, of `"\tname"` and `"name\n"` is the control-character error.
@@ -121,7 +121,7 @@ Add focused tests next to the existing ones for each area (D1), one per gap or a
 - **Test seam:** app over the fake client; `SessionController`; `TranscriptView.apply_changes`.
 - **Deliverable:** each listed P3 behaviour mutation fails a test.
 - **Verify:** the touched files pass; the mutation script reports these killed.
-- **Outcome:**
+- **Outcome:** `test_tui_app.py`: a second `blocked` step in the notice test; feed back-off with `app.py`'s `asyncio` proxied (`_SleepRecorder`): 6 failed connects wait `[0.5, 1.0, 2.0, 4.0, 8.0, 8.0]`, then a drop waits `0.5`; a `create` fake that lets the feed's `idle` land first; alt+up/alt+down with nothing on screen (parametrized); Tab on an ended session; re-picking the current model; `ws-b` now `blocked` in the quit test (`2 of them`); click inside vs outside the rename dialog; `name_error` limits. `test_tui_canonical.py`: failed first replay shown/quiet (parametrized), an ended session leaves its outage. tu30 and tu09 were done in M2 and M3. Mutation script: tu50, tu56, tu70, tu43, tu44, tu35, tu53, tu66, tu63, tu64, tu158, tu150, tu151 killed, plus tu07 (#53's fix) re-checked and killed. TUI row: 2427 passed in 107 s.
 
 ### [ ] M5 — `MessageInput` history tested on the real widget
 

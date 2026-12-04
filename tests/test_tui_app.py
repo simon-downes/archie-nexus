@@ -536,6 +536,36 @@ async def test_sidebar_click_alt_keys_and_numbers_switch():
         assert not app.sidebar.sessions.rows["ws-a"].current
 
 
+@pytest.mark.parametrize(("key", "shown"), [("alt+up", "ws-b"), ("alt+down", "ws-a")])
+async def test_alt_arrows_with_no_session_on_screen_start_from_the_end_they_point_at(key, shown):
+    app = make_app(FakeOrchestrator(), focus=None)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot, lambda: app._snapshot_seen)
+        app._client.publish(make_record("ws-a", started_at=_at(1)))
+        app._client.publish(make_record("ws-b", started_at=_at(2)))
+        await settle(pilot, lambda: app.sidebar.sessions.order == ["ws-a", "ws-b"])
+        assert app.current is None
+        await pilot.press(key)
+        await attached(app, pilot, shown)
+
+
+async def test_tab_skips_the_input_of_an_ended_session():
+    client = _client(make_record("ws-a", status="stopped"))
+    app = make_app(client, focus=None)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot, lambda: app._snapshot_seen)
+        app.records["ws-a"] = client.records["ws-a"]
+        await app.switch_to("ws-a")
+        pane = await attached(app, pilot, "ws-a")
+        assert pane.input.disabled
+        pane.conversation.focus()
+        await pilot.pause()
+        await pilot.press("tab")
+        assert app.focused is app.sidebar.filter
+        await pilot.press("shift+tab")
+        assert app.focused is pane.conversation
+
+
 async def test_sixth_visited_session_evicts_the_least_recent_evictable_controller():
     records = [make_record(f"ws-{n}", started_at=_at(n)) for n in range(1, 8)]
     client = _client(*records)
@@ -738,6 +768,39 @@ async def test_feed_reconnects_and_its_snapshot_resyncs(monkeypatch):
         await settle(pilot, lambda: app.sidebar.sessions.rows["ws-b"].record.status == "blocked")
         assert app.current == "ws-a"
         assert len(app.query(SessionPane)) == 1
+
+
+class _SleepRecorder:
+    """Stands in for ``app.py``'s ``asyncio``: ``sleep`` records its delay and only yields.
+
+    Only that module's name is replaced, so Textual and the controllers keep the real
+    ``asyncio``. ``app.py`` sleeps in one place: between feed reconnects.
+    """
+
+    def __init__(self) -> None:
+        self.delays: list[float] = []
+
+    def __getattr__(self, name):
+        return getattr(asyncio, name)
+
+    async def sleep(self, delay: float) -> None:
+        self.delays.append(delay)
+        await asyncio.sleep(0)
+
+
+async def test_feed_reconnects_back_off_and_start_over_after_a_connect(monkeypatch):
+    sleeps = _SleepRecorder()
+    monkeypatch.setattr(tui_app, "asyncio", sleeps)
+    client = _client(make_record("s1"))
+    client.fail_feed(*(OrchestratorError("refused") for _ in range(6)))
+    app = make_app(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "s1")
+        assert client.feed_connects == 7
+        assert sleeps.delays == [0.5, 1.0, 2.0, 4.0, 8.0, 8.0]
+        client.drop_feed()  # once connected, the next outage starts from the first delay
+        await settle(pilot, lambda: client.feed_connects == 8)
+        assert sleeps.delays[6:] == [0.5]
 
 
 # --- TranscriptView.load ----------------------------------------------------------------
@@ -1224,6 +1287,15 @@ async def test_notice_per_transition_and_none_for_the_on_screen_session():
                 name="Fix the parser",
                 status="blocked",
                 question=_question(long_question),
+            ),
+            # Still blocked (a feed update while it waits): no second notice.
+            make_record(
+                "ws-b",
+                started_at=_at(2),
+                name="Fix the parser",
+                status="blocked",
+                question=_question(long_question),
+                location=SessionLocation(repo="app", branch="fix"),
             ),
             make_record("ws-b", started_at=_at(2), name="Fix the parser", status="error"),
             make_record("ws-b", started_at=_at(2), name="Fix the parser", status="stopped"),
@@ -1713,6 +1785,27 @@ async def test_enter_in_the_open_backend_list_picks_and_the_next_enter_starts():
         assert client.created == [{"workspace": "ws", "backend": "kiro"}]
 
 
+async def test_a_started_session_keeps_the_newer_record_the_feed_sent_first():
+    """A quick start can be idle in the feed before the 202 ``starting`` reply lands."""
+    client = _client(make_record("ws-a"))
+    app = make_app(client, focus="ws-a")
+    starting = make_record("ws-new01", status="starting", started_at=_at(30))
+
+    async def create(workspace: str, backend: str):
+        client.publish(starting)
+        client.publish(msgspec.structs.replace(starting, status="idle"))
+        await _until(lambda: getattr(app.records.get("ws-new01"), "status", None) == "idle")
+        return starting
+
+    client.create = create
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "ws-a")
+        await app.create_session("ws", "native")
+        await attached(app, pilot, "ws-new01")
+        assert app.records["ws-new01"].status == "idle"
+        assert "READY" in app.pane.header.render().plain
+
+
 async def test_new_session_dialog_defaults_to_the_on_screen_kiro_backend_and_cancels():
     from archie_cli.tui.dialogs import NewSessionDialog
 
@@ -1823,6 +1916,33 @@ async def test_rename_dialog_starts_empty_for_an_id_name_and_shows_a_refusal_in_
         await pilot.press("enter")
         await settle(pilot, lambda: bool(_error_rows(pane)))
         assert _error_rows(pane) == ["Rename failed: Session store unavailable"]
+
+
+async def test_a_click_inside_a_dialog_keeps_it_and_a_click_outside_cancels():
+    from archie_cli.tui.dialogs import RenameDialog
+
+    client = _client(make_record("s1"))
+    app = make_app(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "s1")
+        dialog = await _open_rename_dialog(app, pilot)
+        await pilot.click(dialog.input)
+        await pilot.pause()
+        assert _screen_is(app, RenameDialog)
+        await pilot.click(dialog, offset=(1, 1))  # the dimmed backdrop, outside the frame
+        await settle(pilot, lambda: not _screen_is(app, RenameDialog))
+        assert client.patches == []
+
+
+def test_name_rules_match_the_orchestrators():
+    from archie_cli.tui.dialogs import name_error
+
+    assert name_error("x" * 80) is None
+    assert name_error("  " + "x" * 80 + "  ") is None  # measured once trimmed
+    assert name_error("x" * 81) == "Names are at most 80 characters; this one has 81."
+    control = "Names can't contain control characters such as tabs or line breaks."
+    for value in ("\tname", "name\n", "na\tme"):
+        assert name_error(value) == control, repr(value)
 
 
 async def _open_stop_dialog(app, pilot):
@@ -2002,6 +2122,23 @@ async def test_model_picker_palette_marks_the_current_model_and_switches(monkeyp
         assert kind == "command" and command == SwitchModelCommand(model_key="model-haiku")
 
 
+async def test_picking_the_current_model_sends_nothing():
+    from archie_shared.commands import SwitchModelCommand
+
+    client = _client(make_record("s1"))
+    app = make_app(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "s1")
+        app.controller.model_key = "model-sonnet"
+        app.switch_model("model-sonnet")
+        app.switch_model("model-haiku")  # a real switch, so there is a send to wait for
+        await settle(pilot, lambda: bool(client.stream_for("s1").sent))
+        await pilot.pause()
+        assert client.stream_for("s1").sent == [
+            ("command", SwitchModelCommand(model_key="model-haiku"))
+        ]
+
+
 async def test_compact_palette_action_sends_compact_for_native_and_kiro_sessions():
     """091 D12: Kiro sessions compact through Kiro, so the palette sends /compact too."""
     client = _client(
@@ -2060,14 +2197,18 @@ async def test_filter_matches_by_branch_workspace_name_and_id():
 async def test_ctrl_q_opens_the_quit_dialog_and_confirming_exits_without_delete():
     from archie_cli.tui.dialogs import QuitDialog
 
-    client = _client(make_record("ws-a", status="working"), make_record("ws-b", started_at=_at(5)))
+    client = _client(
+        make_record("ws-a", status="working"),
+        make_record("ws-b", started_at=_at(5), status="blocked"),
+    )
     app = make_app(client, focus="ws-a")
     async with app.run_test(size=SIZE) as pilot:
         await attached(app, pilot, "ws-a")
         await pilot.press("ctrl+q")
         await settle(pilot, lambda: _screen_is(app, QuitDialog))
         message = str(app.screen.message)
-        assert "2 sessions keep running" in message and "1 of them mid-turn" in message
+        # Working and waiting for an answer both count as busy.
+        assert "2 sessions keep running" in message and "2 of them mid-turn" in message
         await pilot.press("escape")
         await settle(pilot, lambda: not _screen_is(app, QuitDialog))
         assert app.return_code is None

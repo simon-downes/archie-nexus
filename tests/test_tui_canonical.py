@@ -1106,6 +1106,46 @@ async def test_first_connect_failure_is_retried_as_an_outage():
     await controller.close()
 
 
+INITIAL_REPLAY_FAILED = "Initial event replay failed; retrying connection."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("quiet", "entries"), [(False, [INITIAL_REPLAY_FAILED]), (True, [])], ids=["shown", "quiet"]
+)
+async def test_a_failed_first_replay_is_the_outages_one_entry(quiet, entries):
+    client = FakeOrchestrator({"s1": [_user("hi")]})
+    client.reply(OrchestratorError("events failed: 503", 503))
+    controller, _ = make_controller(client)
+    controller.RECONNECT_DELAYS = (0.0,)
+    controller.quiet = quiet
+
+    await controller.start()
+    assert await controller.wait_connected() is True
+    assert controller.loaded and client.opened("s1") == 2
+    # The reconnect's wait marks an outage; it is the same outage, so no second entry.
+    assert local_texts(controller) == entries
+    await controller.close()
+
+
+@pytest.mark.asyncio
+async def test_an_ended_session_is_not_in_an_outage():
+    """Attaching to a session that ended mid-outage must not say it is reconnecting."""
+    client = FakeOrchestrator({"s1": [_user("hi")]})
+    controller, _ = make_controller(client)
+    controller.RECONNECT_DELAYS = (0.0,)
+    await controller.start()
+    controller.detach()  # in the background: the outage adds no entry yet
+    client.fail_connects(*(OSError("refused") for _ in range(1000)))
+    client.latest.drop(1006)
+    await _until(lambda: controller.outage)
+    controller.end()
+    assert controller.outage is False
+    controller.attach(RecordingListener())
+    assert local_texts(controller) == []
+    await controller.close()
+
+
 async def _until(predicate, tries: int = 200) -> None:
     for _ in range(tries):
         if predicate():
