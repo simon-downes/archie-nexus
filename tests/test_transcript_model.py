@@ -21,6 +21,7 @@ from archie_shared.transcript import (
     ToolNode,
     TranscriptBuilder,
     build,
+    dom_id,
     source_preview,
     subagent_status_text,
     tool_crumb,
@@ -192,6 +193,18 @@ def test_subagent_nests_under_task_with_agent_status_and_cost(session_logs):
     assert sub.status == "complete" and subagent_status_text(sub) == "Completed"
 
 
+def test_subagent_cost_sums_its_requests_and_context_is_the_latest(session_logs):
+    w = session_logs
+    b = TranscriptBuilder()
+    b.apply(w.user("go"))
+    b.apply(w.tool_call("task", {"tasks": [{"agent": "general", "prompt": "p"}]}, tool_use_id="tk"))
+    b.apply(w.llm(scope="tk", index=0, cost_usd=0.25, context_tokens=900))
+    b.apply(w.llm(scope="tk", index=0, iteration=2, cost_usd=0.5, context_tokens=1200))
+    sub = b.subagents[("tk", 0)]
+    assert sub.cost_usd == 0.75
+    assert sub.context_tokens == 1200
+
+
 def test_subagent_error_and_interrupt(session_logs):
     b = TranscriptBuilder()
     b.apply(session_logs.user("go"))
@@ -274,6 +287,11 @@ def test_compaction_start_then_complete_updates_one_node(session_logs):
 
 
 # -- presentation helpers -----------------------------------------------------
+
+
+def test_dom_id_replaces_unsafe_characters_and_skips_none():
+    assert dom_id("tool", "a.b:c d") == "tool-a_b_c_d"
+    assert dom_id("sub", None, "tk/0#x", 3) == "sub-tk_0_x-3"
 
 
 def test_source_preview_caps_lines():

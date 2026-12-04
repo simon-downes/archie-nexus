@@ -98,7 +98,7 @@ in the test file the issue's Scope names.
 
 ## Milestones
 
-### [ ] M1 — Escaping, subagent cost and DOM id guards
+### [x] M1 — Escaping, subagent cost and DOM id guards
 
 - **Approach:** dt77: `_write(brain, "x.md", _entry("X", body="see <b>bold</b> here"))`, GET
   `/brain?q=<b>bold</b>` (URL-encoded); assert `<mark>&lt;b&gt;bold&lt;/b&gt;</mark>` in the
@@ -110,7 +110,12 @@ in the test file the issue's Scope names.
 - **Test seam:** `/brain` HTTP page via ASGI; `TranscriptBuilder.apply`; `dom_id`.
 - **Deliverable:** three tests that pass on current code and fail under dt70/dt74/dt77.
 - **Verify:** `scripts/dev test tests/test_web_brain.py tests/test_transcript_model.py` passes.
-- **Outcome:**
+- **Outcome:** Added `test_search_excerpt_escapes_the_marked_text`,
+  `test_subagent_cost_sums_its_requests_and_context_is_the_latest`,
+  `test_dom_id_replaces_unsafe_characters_and_skips_none`. All pass on current code (no
+  bug: dt70 sums and dt77 escapes correctly). Mutations dt77, dt70, dt74 re-applied: each
+  test failed (1 failed), files restored with `git checkout`. Both files: 65 passed; ruff
+  check and format clean.
 
 ### [ ] M2 — Insights and stats figures
 
