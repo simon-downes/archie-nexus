@@ -538,11 +538,12 @@ async def test_sidebar_click_alt_keys_and_numbers_switch():
 
 @pytest.mark.parametrize(("key", "shown"), [("alt+up", "ws-b"), ("alt+down", "ws-a")])
 async def test_alt_arrows_with_no_session_on_screen_start_from_the_end_they_point_at(key, shown):
-    app = make_app(FakeOrchestrator(), focus=None)
+    client = FakeOrchestrator()
+    app = make_app(client, focus=None)
     async with app.run_test(size=SIZE) as pilot:
         await settle(pilot, lambda: app._snapshot_seen)
-        app._client.publish(make_record("ws-a", started_at=_at(1)))
-        app._client.publish(make_record("ws-b", started_at=_at(2)))
+        client.publish(make_record("ws-a", started_at=_at(1)))
+        client.publish(make_record("ws-b", started_at=_at(2)))
         await settle(pilot, lambda: app.sidebar.sessions.order == ["ws-a", "ws-b"])
         assert app.current is None
         await pilot.press(key)
