@@ -195,6 +195,6 @@ between `77c3f66` and `132c2a6`. Full `scripts/dev test`: 6,334 passed, 1 warnin
 flakes. Not verified: nothing.
 
 PR: https://github.com/simon-downes/archie-nexus/pull/66
-CI: pending
+CI: none (no checks reported on the PR)
 
 ## Follow-ups
