@@ -32,7 +32,11 @@ Run with ``sys.executable tests/fake_kiro.py``. Behaviour:
   ``question_fail`` → fails the ``question`` call once the test opens the ``question_fail``
   gate, like a Kiro timeout, and records the late MCP result as ``question_after_fail``;
   ``question_twice`` → two parallel ``question`` calls, the second once the test opens the
-  ``question_twice`` gate (it fails at once); anything else → text, ``tool_load``, MCP
+  ``question_twice`` gate (it fails at once); ``question_early_fail`` → fails the
+  ``question`` call before its MCP request, which starts once the test opens the
+  ``question_early_fail`` gate (``question_after_fail``); ``question_end`` → ends the turn
+  with the MCP ``question`` still open once the test opens the ``question_end`` gate
+  (``question_after_end``); anything else → text, ``tool_load``, MCP
   ``shell echo KIRO-OK``, text.
 """
 
@@ -366,6 +370,53 @@ async def ask_question(rid: int, *, fail: bool) -> None:
     record({"question_after_cancel": late["text"]})
 
 
+async def question_early_fail(rid: int) -> None:
+    """Kiro fails the ``question`` call before its MCP request starts (K0).
+
+    The test opens the ``question_early_fail`` gate once the harness has seen the failure,
+    so the MCP request always arrives after it. The result is recorded as
+    ``question_after_fail``.
+    """
+    chunk("Asking.")
+    raw = dict(QUESTION)
+    update(
+        {
+            "sessionUpdate": "tool_call",
+            "toolCallId": "tc_q",
+            "title": "@archie/question",
+            "kind": "other",
+            "status": "pending",
+            "rawInput": raw,
+            "_meta": {"kiro": {"serverName": "archie", "toolOrigin": "default"}},
+        }
+    )
+    tool_failed("tc_q")
+    await wait_gate("question_early_fail")
+    try:
+        late = await asyncio.wait_for(call_mcp("question", QUESTION), 10)
+        record({"question_after_fail": late["text"]})
+    except TimeoutError:
+        record({"question_after_fail": "timeout"})
+    chunk("Moving on.")
+    completion(0.2)
+    send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+
+
+async def question_end(rid: int) -> None:
+    """Kiro ends the turn with the ``question`` MCP call still open (kr25).
+
+    It returns ``end_turn`` once the test opens the ``question_end`` gate, without a tool
+    result, and records the late MCP result as ``question_after_end``.
+    """
+    chunk("Asking.")
+    task = asyncio.create_task(call_mcp("question", QUESTION))
+    await wait_gate("question_end")
+    completion(0.2)
+    send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+    late = await asyncio.wait_for(task, 10)
+    record({"question_after_end": late["text"]})
+
+
 async def prompt(rid: int, params: dict) -> None:
     text = params["prompt"][0]["text"]
     if text.startswith("[Archie note:"):
@@ -434,6 +485,12 @@ async def prompt(rid: int, params: dict) -> None:
         chunk(f"Got: {(await first)['text']}")
         completion(0.2)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        return
+    if text == "question_early_fail":
+        await question_early_fail(rid)
+        return
+    if text == "question_end":
+        await question_end(rid)
         return
     if text in ("question", "question_fail"):
         await ask_question(rid, fail=text == "question_fail")

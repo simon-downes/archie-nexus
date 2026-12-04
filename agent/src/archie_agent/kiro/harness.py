@@ -127,16 +127,68 @@ def resolve_api_key() -> str | None:
     return key or os.environ.get("KIRO_API_KEY") or None
 
 
-def kiro_question_tool(broker: QuestionBroker):
+def question_text(arguments: Any) -> str | None:
+    """The question a ``question`` call asks, as the broker stores it, or None.
+
+    It is what links Kiro's ACP tool call to the MCP call, which never sees the
+    ``toolCallId`` (K0).
+    """
+    text = arguments.get("question") if isinstance(arguments, dict) else None
+    return (text.strip() or None) if isinstance(text, str) else None
+
+
+class AbandonedQuestions:
+    """Question calls Kiro failed before their MCP request asked them, this turn (K0).
+
+    Kiro fails a call (a timeout, say) without cancelling its MCP request, which can still
+    be on its way. Each failed call leaves a tombstone keyed by its question text; the
+    request that arrives later uses it up and ends at once instead of waiting for an
+    answer nobody will read.
+    """
+
+    def __init__(self) -> None:
+        self._texts: list[str] = []
+        # Question id -> text for asks waiting in the broker (at most one is pending).
+        self.asking: dict[str, str] = {}
+
+    def __bool__(self) -> bool:
+        return bool(self._texts)
+
+    def add(self, text: str) -> None:
+        self._texts.append(text)
+
+    def take(self, text: str) -> bool:
+        """Use up one tombstone for ``text``; False if there is none."""
+        if text in self._texts:
+            self._texts.remove(text)
+            return True
+        return False
+
+    def clear(self) -> None:
+        self._texts.clear()
+
+
+def kiro_question_tool(broker: QuestionBroker, abandoned: AbandonedQuestions | None = None):
     """The ``question`` tool for Kiro's MCP server, with a fresh id per call (091 D9).
 
-    The MCP handler never sees ACP's ``toolCallId``; the TUI treats the id as opaque.
+    The MCP handler never sees ACP's ``toolCallId``; the TUI treats the id as opaque. A
+    question whose call Kiro already failed returns at once without being asked (K0).
     """
     base = create_question_tool(broker)
+    abandoned = abandoned if abandoned is not None else AbandonedQuestions()
 
     async def handler(**kwargs):
         kwargs.pop("_tool_use_id", None)
-        return await base.handler(**kwargs, _tool_use_id=str(ULID()))
+        text = question_text(kwargs)
+        if text is not None and abandoned.take(text):
+            return f"Error: {QUESTION_ABANDONED}"
+        question_id = str(ULID())
+        if text is not None:
+            abandoned.asking[question_id] = text
+        try:
+            return await base.handler(**kwargs, _tool_use_id=question_id)
+        finally:
+            abandoned.asking.pop(question_id, None)
 
     return dataclasses.replace(base, handler=handler)
 
@@ -190,8 +242,9 @@ class KiroHarness:
             exec_kwargs["run_root"] = exec_run_root
         # Root-only, like native sessions: the worker's agent file leaves it out (091 D11).
         self._questions = QuestionBroker(self._emit_status)
+        self._abandoned = AbandonedQuestions()
         registry = create_registry()
-        registry.register(kiro_question_tool(self._questions))
+        registry.register(kiro_question_tool(self._questions, self._abandoned))
         self._mcp = ArchieMcpServer(registry, self._current_runner_context, exec_kwargs=exec_kwargs)
         self._acp: AcpClient | None = None
         self._kiro_session_id: str | None = None
@@ -553,9 +606,9 @@ class KiroHarness:
                         and event.is_error
                         and translator.tool_name(event.tool_use_id) == QUESTION_TOOL
                     ):
-                        # Kiro failed the call (or timed it out) while it still waits. A
-                        # second question's own error result comes back ``completed``.
-                        self._questions.cancel(QUESTION_ABANDONED)
+                        # Kiro failed the call (or timed it out). A second question's own
+                        # error result comes back ``completed``.
+                        self._question_failed(translator.tool_input(event.tool_use_id))
             pct = self._root_context.feed(update)
             if pct is not None and pct != self._context_pct:
                 self._context_pct = pct
@@ -582,6 +635,22 @@ class KiroHarness:
             problem = self._agent_problem()
             if problem:
                 self._fail(problem)
+
+    def _question_failed(self, arguments: dict | None) -> None:
+        """End the wait of a question call Kiro failed, even one not asked yet (K0).
+
+        The pending question is cancelled when it is the failed call's. Otherwise the
+        failed call's MCP request may still arrive, so it leaves a tombstone. A call whose
+        question text is unknown cancels whatever is pending, as before.
+        """
+        text = question_text(arguments)
+        pending = self._questions.pending
+        if text is None:
+            self._questions.cancel(QUESTION_ABANDONED)
+        elif pending is not None and self._abandoned.asking.get(pending.id) == text:
+            self._questions.cancel(QUESTION_ABANDONED)
+        else:
+            self._abandoned.add(text)
 
     def _fail(self, reason: str) -> None:
         """Fail closed after startup: mark the backend dead and kill Kiro (D17)."""
@@ -635,6 +704,7 @@ class KiroHarness:
         # Unexpected exit after a working session: recover if we can (094).
         log.error("%s", reason)
         self._questions.cancel()
+        self._abandoned.clear()
         self._mcp.cancel_all()
         if not self._can_restart():
             minutes = int(RESTART_WINDOW_S // 60)
@@ -732,6 +802,7 @@ class KiroHarness:
             self._translator = None
             # Kiro doesn't cancel an MCP call when the turn ends (091 D10).
             self._questions.cancel()
+            self._abandoned.clear()
             self._turn_active = False
             await self._emit_status()
 

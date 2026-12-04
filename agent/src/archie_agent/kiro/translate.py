@@ -285,6 +285,11 @@ class TurnTranslator:
         tool = self._tools.get(call_id)
         return tool.name if tool is not None and tool.kind == "archie" else None
 
+    def tool_input(self, call_id: str) -> dict | None:
+        """The input of an Archie tool call this turn (its first ``rawInput``), or None."""
+        tool = self._tools.get(call_id)
+        return tool.input if tool is not None and tool.kind == "archie" else None
+
     # -- automatic compaction (091 D7) -------------------------------------------
 
     def _summarization(

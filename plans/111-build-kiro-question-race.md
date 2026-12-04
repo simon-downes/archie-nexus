@@ -119,7 +119,7 @@ asking the broker. Everything else is tests, plus small fake extensions.
 
 ## Milestones
 
-### [ ] M1 — Fix the Kiro question race (K0, kr25, kr26)
+### [x] M1 — Fix the Kiro question race (K0, kr25, kr26)
 
 - **Approach:** write the failing `_on_notification` unit test first (pattern:
   `test_subagent_context_frame_is_ignored`), then implement D1–D5. Add fake turns
@@ -133,7 +133,14 @@ asking the broker. Everything else is tests, plus small fake extensions.
 - **Deliverable:** K0 fixed; K0, kr25, kr26 killed.
 - **Verify:** `scripts/dev test tests/test_kiro_harness.py tests/test_question_tool.py` passes;
   new K0 test fails on `main`'s harness.
-- **Outcome:**
+- **Outcome:** `AbandonedQuestions` and `question_text` in `harness.py`,
+  `KiroHarness._question_failed`, `TurnTranslator.tool_input`; fake turns
+  `question_early_fail` and `question_end`; docs/kiro.md updated. Before the fix, 3 of the
+  6 new tests failed: `test_question_failed_before_it_registers_ends_at_once` (timed out
+  waiting), `test_question_failed_by_kiro_before_the_mcp_call`, and
+  `test_a_failed_call_for_another_question_leaves_the_pending_one`, which shows a second
+  bug: a failed call cancelled a *different* pending question. After: Kiro row + agent-app
+  row + `test_oom_tools.py` 297 passed in 55 s; ruff clean.
 
 ### [ ] M2 — Cover the P1 gaps (kr02, kr03, kr11, kr55, kr54, kr42, kr52, kr24)
 

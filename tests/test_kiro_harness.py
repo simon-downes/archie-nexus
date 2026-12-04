@@ -839,6 +839,119 @@ async def test_question_call_failed_by_kiro_clears_it(harness, home, tmp_path):
     assert result.is_error
 
 
+ABANDONED = "Error: Kiro ended the question tool call before an answer"
+QUESTION_A = {"question": "Which colour?", "options": [{"label": "Red"}, {"label": "Blue"}]}
+QUESTION_B = {"question": "Which size?", "options": [{"label": "S"}, {"label": "L"}]}
+
+
+def _question_update(call_id: str, status: str, raw: dict | None = None) -> dict:
+    """A ``tool_call`` (with ``raw``) or a bare ``failed`` update for ``@archie/question``."""
+    update: dict = {
+        "sessionUpdate": "tool_call" if status == "pending" else "tool_call_update",
+        "toolCallId": call_id,
+        "status": status,
+    }
+    if status == "pending":
+        update.update(title="@archie/question", kind="other", rawInput=raw)
+    else:
+        update["rawOutput"] = "This tool was interrupted before it reported a result."
+    return {"method": "session/update", "params": {"sessionId": "sess_fake", "update": update}}
+
+
+def _in_turn(harness: KiroHarness) -> None:
+    """Put the harness in a turn, as ``_run_turn`` does, so frames reach a translator."""
+    from archie_agent.kiro.translate import TurnTranslator
+
+    harness._turn_active = True
+    harness._translator = TurnTranslator(harness.log_path, harness.session.model_id, 1)
+
+
+async def _mcp_text(harness: KiroHarness, arguments: dict) -> str:
+    result = await harness._mcp.call("question", dict(arguments))
+    return result.content[0].text
+
+
+async def test_question_failed_before_it_registers_ends_at_once(harness):
+    """K0: Kiro fails the call before the MCP request arrives; the late ask doesn't wait."""
+    _in_turn(harness)
+    await harness._on_notification(_question_update("tc_q", "pending", QUESTION_A), time.time())
+    await harness._on_notification(_question_update("tc_q", "failed"), time.time())
+    assert harness.pending_question is None
+    assert await asyncio.wait_for(_mcp_text(harness, QUESTION_A), 5) == ABANDONED
+    assert harness.pending_question is None
+    # The tombstone is used up: the next identical question waits for an answer.
+    task = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    pending = await _until(lambda: harness.pending_question)
+    assert harness.answer_question(AnswerCommand(question_id=pending.id, option=1)) is None
+    assert await asyncio.wait_for(task, 5) == "User selected option 2: Blue"
+
+
+async def test_a_failed_call_for_another_question_leaves_the_pending_one(harness):
+    """K0: with question A waiting, Kiro failing B (not yet registered) only abandons B."""
+    _in_turn(harness)
+    await harness._on_notification(_question_update("tc_a", "pending", QUESTION_A), time.time())
+    first = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    pending = await _until(lambda: harness.pending_question)
+    await harness._on_notification(_question_update("tc_b", "pending", QUESTION_B), time.time())
+    await harness._on_notification(_question_update("tc_b", "failed"), time.time())
+    assert harness.pending_question == pending
+    assert await asyncio.wait_for(_mcp_text(harness, QUESTION_B), 5) == ABANDONED
+    assert harness.pending_question == pending
+    assert harness.answer_question(AnswerCommand(question_id=pending.id, option=0)) is None
+    assert await asyncio.wait_for(first, 5) == "User selected option 1: Red"
+
+
+async def test_a_failed_registered_question_is_cancelled(harness):
+    """kr26: Kiro failing the call of the waiting question ends the wait at once."""
+    _in_turn(harness)
+    await harness._on_notification(_question_update("tc_q", "pending", QUESTION_A), time.time())
+    task = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    await _until(lambda: harness.pending_question)
+    await harness._on_notification(_question_update("tc_q", "failed"), time.time())
+    assert harness.pending_question is None
+    assert await asyncio.wait_for(task, 5) == ABANDONED
+
+
+async def test_an_abandoned_question_does_not_reach_the_next_turn(harness):
+    """K0: a tombstone left at turn end never abandons a later turn's question."""
+    _in_turn(harness)
+    await harness._on_notification(_question_update("tc_q", "pending", QUESTION_A), time.time())
+    await harness._on_notification(_question_update("tc_q", "failed"), time.time())
+    harness._turn_active = False
+    await asyncio.wait_for(harness.handle_message("run it"), 10)
+    task = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    pending = await _until(lambda: harness.pending_question)
+    assert harness.answer_question(AnswerCommand(question_id=pending.id, text="Green")) is None
+    assert await asyncio.wait_for(task, 5) == "User answered: Green"
+
+
+async def test_question_failed_by_kiro_before_the_mcp_call(harness, home, tmp_path):
+    """K0 end to end: Kiro fails the call, then its MCP request arrives."""
+    seen = _capture(harness)
+    task = asyncio.create_task(harness.handle_message("question_early_fail"))
+    await _until(lambda: harness._abandoned)  # the harness has seen the failure
+    _open_gate(tmp_path, "question_early_fail")  # only now does the MCP call start
+    await asyncio.wait_for(task, 10)
+    assert _recorded(tmp_path, "question_after_fail") == ABANDONED
+    assert not any(isinstance(e, SessionStatus) and e.state == "blocked" for e in seen)
+    assert isinstance(_log(home)[-1], TurnComplete)
+    assert not harness._abandoned
+
+
+async def test_question_left_open_at_turn_end_is_cleared(harness, tmp_path):
+    """kr25: Kiro ends the turn without the MCP result; the turn end clears the question."""
+    seen = _capture(harness)
+    task = asyncio.create_task(harness.handle_message("question_end"))
+    await _until(lambda: harness.pending_question)
+    _open_gate(tmp_path, "question_end")
+    await asyncio.wait_for(task, 10)
+    assert harness.pending_question is None
+    last = [e for e in seen if isinstance(e, SessionStatus)][-1]
+    assert (last.state, last.question) == ("idle", None)
+    late = await _until(lambda: _recorded(tmp_path, "question_after_end"))
+    assert late == "Error: the turn ended before an answer"
+
+
 async def test_compaction_cancelled_by_shutdown_still_completes(home, tmp_path, monkeypatch):
     """Every compaction_start gets a compaction_complete, even when the task is cancelled."""
     monkeypatch.setenv("FAKE_KIRO_COMPACT", "slow")
