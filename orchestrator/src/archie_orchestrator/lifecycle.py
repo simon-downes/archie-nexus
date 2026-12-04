@@ -282,19 +282,16 @@ def _run(prepared: PreparedStart) -> int:
         docker_cmd, env={TOKEN_ENV: prepared.agent_token} if prepared.agent_token else None
     )
 
-    # Wait for ready; raises RuntimeError on crash or timeout.
-    # On failure, tear down the container we started so a stuck/timed-out
-    # container is not left running (--rm only covers exit/crash).
+    # Wait for ready; raises DockerError on crash or timeout. On any failure, stop the
+    # container we started so a stuck or timed-out one is not left running (--rm only
+    # covers exit/crash), for both backends.
     try:
         port_str = wait_for_ready(cname, docker_cmd, timeout=READY_TIMEOUT_S[backend])
-    except RuntimeError:
+    except BaseException as exc:
         _cleanup_failed_start(cname)
-        raise
-    except DockerError as exc:
-        if backend != "kiro":
+        if backend != "kiro" or not isinstance(exc, DockerError):
             raise
         # The container runs with --rm, so the agent leaves the reason on the host mount.
-        _cleanup_failed_start(cname)
         reason = _kiro_startup_error(prepared.nexus_home, prepared.session_id)
         if reason is None:
             raise
@@ -369,8 +366,9 @@ def _create_scratch_dir(directory: Path, agents_md: Path | None) -> None:
 def _release_scratch_dir_after_failed_start(prepared: PreparedStart) -> None:
     """Remove a failed start's unused scratch directory unless its container still runs.
 
-    A native readiness timeout leaves the container running, and the tracker can adopt
-    it later, so the directory is kept unless Docker says the container isn't running.
+    The failed start has already tried to stop the container, but that can fail, and a
+    container left running can be adopted by the tracker later, so the directory is kept
+    unless Docker says the container isn't running.
     """
     try:
         running = container_running(prepared.container_name)

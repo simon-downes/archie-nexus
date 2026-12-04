@@ -121,7 +121,7 @@ route, `refresh_expiring_credentials` and the store functions.
 
 ## Milestones
 
-### [ ] M1 — Stop the container on any failed start
+### [x] M1 — Stop the container on any failed start
 
 - **Approach:** First replace `test_start_session_native_docker_error_unchanged` with a test
   asserting `mock_stop.assert_called_once_with("archie-<id>")` (container name from the
@@ -134,7 +134,11 @@ route, `refresh_expiring_credentials` and the store functions.
 - **Deliverable:** a native session that fails readiness is stopped.
 - **Verify:** Lifecycle row passes; the new test failed before the fix; lc1 (restore the
   `except RuntimeError`-only form) and lc1b (drop the cleanup call) fail tests.
-- **Outcome:**
+- **Outcome:** `_run` now has one `except BaseException` that stops the container and
+  re-raises (Kiro still adds its recorded reason). Before the fix 5 tests failed, including
+  `test_start_session_native_readiness_failure_stops_the_container` ("Called 0 times") and the
+  scratch-cleanup tests once they asserted the stop. After: Lifecycle row 177 passed, ruff
+  clean. Mutation results are in the Outcome table.
 
 ### [ ] M2 — OAuth refresh and login persistence
 
