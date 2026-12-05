@@ -115,33 +115,47 @@ def _fmt_activity(value: str | None) -> str:
     return when.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+# Each session record status as a badge: its label and tone (docs/web-ui.md).
+STATUS_TONES: dict[str, tuple[str, str]] = {
+    "starting": ("Starting", "neutral"),
+    "idle": ("Idle", "neutral"),
+    "working": ("Working", "info"),
+    "blocked": ("Waiting for input", "warn"),
+    "error": ("Error", "err"),
+    "stopping": ("Stopping", "neutral"),
+    "stopped": ("Stopped", "neutral"),
+    "exited": ("Exited", "neutral"),
+    "failed": ("Failed", "err"),
+}
+
+
 async def sessions_page(request: Request) -> HTMLResponse:
-    """GET / — render the session list as HTML.
+    """GET / — render the running sessions page.
 
     Lists every session that has not ended, whoever started it, with its
     name (unless it is only the ID), workspace, status and last activity, from the
-    tracker's records (no Docker call). Auto-refreshes every 5 seconds via
-    <meta http-equiv="refresh">.
+    tracker's records (no Docker call). A session whose log exists links to the log
+    viewer. Auto-refreshes every 5 seconds via <meta http-equiv="refresh">.
     """
     records = await request.app.state.tracker.list()
     session_data = [
         {
             "session_id": r.session_id,
+            "has_log": session_log_path(r.session_id) is not None,
             "name": r.name if r.name_source != "id" else "",
             "workspace": r.workspace,
-            "status": r.status,
+            "status": STATUS_TONES.get(r.status, (r.status, "neutral")),
             "last_activity": _fmt_activity(r.last_activity_at),
         }
         for r in records
     ]
 
-    return templates.TemplateResponse(
+    return _viewer_response(
         request,
         "sessions.html",
         {
             "sessions": session_data,
             "uptime": _uptime(request.app.state.start_time),
-            "version": _get_version(),
             "user": access.current_user(request),
         },
     )

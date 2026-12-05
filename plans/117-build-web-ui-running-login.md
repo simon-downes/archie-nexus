@@ -1,6 +1,6 @@
 # 117 — Running and login pages on the new shell
 
-Status: planning
+Status: building
 Branch: build-it/117-web-ui-running-login (base: main @ 0904d03)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/117-web-ui-running-login
 
@@ -88,13 +88,13 @@ Template moves plus one small Python change: `sessions_page` renders through
 
 ## Milestones
 
-### [ ] M1 — Running page on the shell
+### [x] M1 — Running page on the shell
 
 - **Approach:** add the `head` block to `ui/base.html`; `STATUS_TONES` and the new context in `sessions_page`; rewrite `sessions.html` with `ui.page_header`, `ui.table`, `ui.badge`, `ui.empty`; update `test_web_console.py`.
 - **Test seam:** `GET /` through the ASGI app with `tests.session_fakes.serve` (pattern in `tests/test_web_console.py`).
 - **Deliverable:** `/` shows running sessions on the new shell.
 - **Verify:** `scripts/dev test tests/test_web_console.py tests/test_web_design.py` passes; browser (`agent-browser set media dark` for dark mode): `/` shows the empty state, and with `PREVIEW_FAKE_RUNNING=1` (the preview script then patches `SessionTracker.list` to return sample records of several statuses) the table, with readable badges in both schemes and no CSP errors in the console.
-- **Outcome:**
+- **Outcome:** `sessions_page` renders `sessions.html` on `ui/base.html` through `_viewer_response` with `STATUS_TONES` badges and a log link only when the log exists; `ui/base.html` gained a `head` block; `test_web_console.py`'s page tests were rewritten for the new markup (the `style.css` token tests stay). `scripts/dev test tests/test_web_console.py tests/test_web_design.py`: 68 passed. Browser (preview with `PREVIEW_FAKE_RUNNING=1`, light and dark): table with links, the em dash for unset names and activity, readable badges for working, waiting, idle, error and starting; no CSP errors. Small change after the screenshots: the uptime sits in the page description instead of a separate line, which left a gap.
 
 ### [ ] M2 — Login pages on the minimal shell
 
@@ -111,6 +111,8 @@ Template moves plus one small Python change: `sessions_page` renders through
 - The login tests use the real access checks; a template change that drops a hidden field breaks login, which those tests cover.
 
 ## Review
+
+- Plan review: 1 pass (0 ❌, 4 ⚠️, 9 ℹ️); all agreed and fixed: concrete browser pass criteria and dark mode via `set media dark`; a preview switch for sample running records; the full list of `test_web_console.py` assertions to rewrite; link the session ID only when its log exists (D4); all nine status labels (D3); last activity isn't `.num`; uptime placement; why a new `head` block; `admin_web.py` needs no change; the five templates that render errors, plus `removal_error`; keep input ids and list every attribute (D5); titles; extend the no-inline test to the moved templates.
 
 ## Outcome
 
