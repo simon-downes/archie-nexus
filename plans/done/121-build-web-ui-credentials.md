@@ -125,6 +125,6 @@ A template rewrite onto the shell, a static script, one context helper for badge
 
 Delivered #92: `/auth` on the shared shell under `VIEWER_CSP`, one action per row with dialogs, state badges, a static `auth.js`, and `ui.dialog`'s `submit_variant`. Evidence: full suite (`scripts/dev test`) 6,862 passed before the review fixes; after them, `tests/test_web_auth_status.py` 26 passed; ruff clean. Browser checks as recorded under M1. Pressing Connect in the preview started a real Google OAuth flow with the deployment's client (it stopped at Google's redirect-URI error); later checks avoided Connect. Not verified: Refresh's reload (needs a refreshable token), Firefox and Safari.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/97
 
 ## Follow-ups
