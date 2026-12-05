@@ -127,7 +127,7 @@ async def test_cancelled_run_exec_kills_the_runner(run_root):
         procs.append(proc)
         started.set()
 
-    task = asyncio.create_task(
+    running = asyncio.create_task(
         run_exec(
             "async def main():\n    await asyncio.sleep(60)\n",
             run_root=run_root,
@@ -137,9 +137,9 @@ async def test_cancelled_run_exec_kills_the_runner(run_root):
     )
     try:
         await asyncio.wait_for(started.wait(), 10)
-        task.cancel()
+        running.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, 10)
+            await asyncio.wait_for(running, 10)
         assert procs[0].returncode == -signal.SIGKILL
     finally:
         # Don't leak the runner if the kill under test is missing.

@@ -30,6 +30,15 @@ SCANNED = (
     "tests/test_login_web.py",
     "tests/test_orchestrator_metrics.py",
     "tests/test_session_location.py",
+    "agent",
+    "tests/fake_kiro.py",
+    "tests/test_agent_shutdown.py",
+    "tests/test_exec_tool.py",
+    "tests/test_exec_tools.py",
+    "tests/test_harness.py",
+    "tests/test_host_config.py",
+    "tests/test_kiro_harness.py",
+    "tests/test_question_tool.py",
 )
 
 _HANDLE_CALLS = {"create_task", "ensure_future"}

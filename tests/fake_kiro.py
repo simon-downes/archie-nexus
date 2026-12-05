@@ -351,30 +351,30 @@ def tool_failed(call_id: str) -> None:
 async def ask_question(rid: int, *, fail: bool) -> None:
     """Like Kiro 3.1.0: a cancel or a failed call doesn't cancel the MCP request."""
     chunk("Asking.")
-    task = asyncio.create_task(archie_tool("tc_q", "question", QUESTION))
+    call = asyncio.create_task(archie_tool("tc_q", "question", QUESTION))
     if fail:
         # The test opens the gate once the harness shows the question as pending, so the
         # failure always lands after the MCP call registered it (plan 103).
         await wait_gate("question_fail")
         tool_failed("tc_q")
-        late = await asyncio.wait_for(task, 5)
+        late = await asyncio.wait_for(call, 5)
         record({"question_after_fail": late["text"]})
         chunk("Moving on.")
         completion(0.2)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     waiter = asyncio.create_task(cancelled.wait())
-    done, _ = await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED)
+    done, _ = await asyncio.wait({call, waiter}, return_when=asyncio.FIRST_COMPLETED)
     waiter.cancel()
-    if task in done:
-        chunk(f"Got: {task.result()['text']}")
+    if call in done:
+        chunk(f"Got: {call.result()['text']}")
         completion(0.2)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         return
     completion(0.1, "aborted")
     tool_failed("tc_q")
     send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
-    late = await asyncio.wait_for(task, 5)
+    late = await asyncio.wait_for(call, 5)
     record({"question_after_cancel": late["text"]})
 
 
@@ -417,11 +417,11 @@ async def question_end(rid: int) -> None:
     result, and records the late MCP result as ``question_after_end``.
     """
     chunk("Asking.")
-    task = asyncio.create_task(call_mcp("question", QUESTION))
+    call = asyncio.create_task(call_mcp("question", QUESTION))
     await wait_gate("question_end")
     completion(0.2)
     send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
-    late = await asyncio.wait_for(task, 10)
+    late = await asyncio.wait_for(call, 10)
     record({"question_after_end": late["text"]})
 
 
@@ -453,7 +453,7 @@ async def prompt(rid: int, params: dict) -> None:
         os._exit(3)
     if text == "sleep":
         chunk("Sleeping.")
-        task = asyncio.create_task(
+        call = asyncio.create_task(
             archie_tool(
                 "tc_sleep", "shell", {"command": tool_pid_command(), "description": "Sleep"}
             )
@@ -468,7 +468,7 @@ async def prompt(rid: int, params: dict) -> None:
                 "rawOutput": "This tool was interrupted before it reported a result.",
             }
         )
-        await asyncio.wait({task}, timeout=5)
+        await asyncio.wait({call}, timeout=5)
         send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "cancelled"}})
         return
     if text in ("autocompact", "autocompact_fail"):

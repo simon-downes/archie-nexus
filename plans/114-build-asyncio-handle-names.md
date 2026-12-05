@@ -130,7 +130,7 @@ milestone so every commit is green; M3 removes the restriction.
   saying "Metrics writer" for all three loops); proxy `relay`; web `reading`. M1 Verify: 993
   passed in 15 s; ruff check and format clean.
 
-### [ ] M2 — Agent rename
+### [x] M2 — Agent rename
 
 - **Approach:** add `agent` to `SCANNED`. Rename in `agent/src/archie_agent/` (`app.py`,
   `local_api.py`, `loop.py`, `session_bus.py`, `kiro/acp.py`, `kiro/harness.py`,
@@ -144,7 +144,12 @@ milestone so every commit is green; M3 removes the restriction.
 - **Deliverable:** the guard passes over the agent package and its tests.
 - **Verify:** `scripts/dev test tests/test_naming.py`, the native loop, Kiro, agent app and exec
   rows pass; ruff clean.
-- **Outcome:**
+- **Outcome:** agent `app.py` `_active_turns`/`syncing`/`turn`; `local_api` `serving`;
+  `session_bus` `sender`; `loop.py` `runs`/`run_positions`/`run`; Kiro `acp` `_readers`,
+  `mcp_server` `_serving`/`uvicorn_serving`, `harness` `_background`/`_restart_job`/`job`/
+  `restart`/`closing`. Eight agent-side test files renamed (`turn`, `call`, `asking`,
+  `running`, `syncing`, `restart`) and added to `SCANNED`. M2 Verify: 817 passed in 74 s
+  (native loop, Kiro, agent app and exec rows plus the guard); ruff check and format clean.
 
 ### [ ] M3 — CLI, remaining tests, whole-repo guard
 

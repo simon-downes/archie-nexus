@@ -62,8 +62,8 @@ _agent: "AgentHarness | KiroHarness | None" = None
 _catalog: dict[str, "ModelEntry"] | None = None
 _config: "NexusConfig | None" = None
 
-# Strong references to active tasks (prevents GC of fire-and-forget coroutines)
-_active_tasks: set[asyncio.Task] = set()
+# Strong references to running turns (prevents GC of fire-and-forget coroutines)
+_active_turns: set[asyncio.Task] = set()
 
 SHUTDOWN_GRACE_S = 8.0
 """How long shutdown waits for an interrupted turn to log its end (under docker
@@ -105,16 +105,16 @@ async def _end_active_turn(agent: "AgentHarness | KiroHarness", grace: float) ->
     session log ends consistent. A turn still running after ``grace`` seconds is
     cancelled, and its own cleanup writes a fallback terminal event.
     """
-    tasks = [task for task in _active_tasks if not task.done()]
-    if not tasks:
+    turns = [turn for turn in _active_turns if not turn.done()]
+    if not turns:
         return
     log.info("Interrupting the active turn before shutdown")
     agent.interrupt()
-    _, pending = await asyncio.wait(tasks, timeout=grace)
+    _, pending = await asyncio.wait(turns, timeout=grace)
     if pending:
         log.warning("Turn did not end within %.0fs of shutdown; cancelling it", grace)
-        for task in pending:
-            task.cancel()
+        for turn in pending:
+            turn.cancel()
         await asyncio.wait(pending, timeout=1.0)
 
 
@@ -150,13 +150,13 @@ def _host_config(backend: str) -> "NexusConfig":
 @asynccontextmanager
 async def _periodic_sync():
     """Keep the host config current while the block runs (``host_config.sync_loop``)."""
-    task = asyncio.create_task(host_config.sync_loop(host_config.current()))
+    syncing = asyncio.create_task(host_config.sync_loop(host_config.current()))
     try:
         yield
     finally:
-        task.cancel()
+        syncing.cancel()
         with contextlib.suppress(asyncio.CancelledError):
-            await task
+            await syncing
 
 
 @asynccontextmanager
@@ -458,15 +458,15 @@ async def stream(websocket: WebSocket) -> None:
 
             if isinstance(command, MessageCommand):
                 if _agent.try_begin_turn():
-                    # Store task reference to prevent garbage collection.
-                    # Task removes itself from the set on completion.
-                    task = asyncio.create_task(
+                    # Keep a reference so the turn isn't garbage-collected;
+                    # it removes itself from the set when it finishes.
+                    turn = asyncio.create_task(
                         _agent.run_manual_compaction()
                         if is_compact_command(command.content)
                         else _agent.handle_message(command.content)
                     )
-                    task.add_done_callback(lambda t: _active_tasks.discard(t))
-                    _active_tasks.add(task)
+                    turn.add_done_callback(lambda done: _active_turns.discard(done))
+                    _active_turns.add(turn)
                 else:
                     await _agent.event_bus.emit(
                         ErrorNotice(

@@ -252,11 +252,11 @@ async def test_prompt_error_is_turn_error(harness, home):
 
 
 async def test_interrupt_cancels_turn_and_kills_tool(harness, home, tmp_path):
-    task = asyncio.create_task(harness.handle_message("sleep"))
+    turn = asyncio.create_task(harness.handle_message("sleep"))
     pid = await _tool_pid(tmp_path)  # the shell tool is running
     started = time.monotonic()
     harness.interrupt()
-    await asyncio.wait_for(task, 5)
+    await asyncio.wait_for(turn, 5)
     assert time.monotonic() - started < 3
     await _until(lambda: _pid_gone(pid))
     events = _log(home)
@@ -281,9 +281,9 @@ async def test_permission_request_is_cancelled(harness, tmp_path, caplog):
 
 
 async def _finish_restart(h: KiroHarness) -> None:
-    task = h._restart_task
-    if task is not None:
-        await asyncio.wait_for(asyncio.shield(task), 10)
+    restart = h._restart_job
+    if restart is not None:
+        await asyncio.wait_for(asyncio.shield(restart), 10)
 
 
 def _config_sets_after_load(tmp_path: Path) -> dict[str, str]:
@@ -427,7 +427,7 @@ async def _kill_kiro_while_idle(h: KiroHarness) -> None:
     """SIGKILL the Kiro process between turns and wait for the restart to finish."""
     pid = h.pid
     os.kill(pid, signal.SIGKILL)
-    await _until(lambda: h._restart_task is not None and h.pid != pid)
+    await _until(lambda: h._restart_job is not None and h.pid != pid)
     await _finish_restart(h)
 
 
@@ -541,7 +541,7 @@ async def test_restart_limit_leaves_the_backend_dead(home, tmp_path, monkeypatch
         )
     finally:
         await h.close()
-    assert h.dead and h._restart_task is not None
+    assert h.dead and h._restart_job is not None
 
 
 async def test_failed_restart_is_dead_and_later_messages_say_so(home, tmp_path, monkeypatch):
@@ -586,7 +586,7 @@ async def test_message_during_restart_waits_then_runs(home, tmp_path, monkeypatc
     await h.start()
     try:
         await h.handle_message("exit")
-        assert h._restart_task is not None and not h._restart_task.done()
+        assert h._restart_job is not None and not h._restart_job.done()
         await h.handle_message("run it")  # parks in _await_restart, then runs
     finally:
         await h.close()
@@ -601,7 +601,7 @@ async def test_switch_model_during_restart_waits_then_switches(home, tmp_path, m
     await h.start()
     try:
         await h.handle_message("exit")
-        assert not h._restart_task.done()
+        assert not h._restart_job.done()
         result = await h.switch_model("kiro/claude-sonnet-5.5")
     finally:
         await h.close()
@@ -617,12 +617,12 @@ async def test_interrupt_during_restart_wait_drops_the_message(home, tmp_path, m
     seen = _capture(h)
     try:
         await h.handle_message("exit")
-        task = asyncio.create_task(h.handle_message("run it"))
+        turn = asyncio.create_task(h.handle_message("run it"))
         await _until(
-            lambda: h.turn_active and h._restart_task is not None and not h._restart_task.done()
+            lambda: h.turn_active and h._restart_job is not None and not h._restart_job.done()
         )
         h.interrupt()
-        await asyncio.wait_for(task, 5)
+        await asyncio.wait_for(turn, 5)
     finally:
         await h.close()
     dropped = next(e for e in seen if isinstance(e, ErrorNotice) and e.kind == "turn_error")
@@ -798,12 +798,12 @@ async def test_interrupt_during_compaction_sends_no_cancel(home, tmp_path, monke
         await h.handle_message("run it")
         seen = _capture(h)
         assert h.try_begin_turn()
-        task = asyncio.create_task(h.run_manual_compaction())
+        turn = asyncio.create_task(h.run_manual_compaction())
         deadline = time.monotonic() + 5
         while not _compact_requests(tmp_path) and time.monotonic() < deadline:
             await asyncio.sleep(0.02)
         h.interrupt()
-        await task
+        await turn
     finally:
         await h.close()
     methods = [r.get("in", {}).get("method") for r in _record(tmp_path)]
@@ -939,7 +939,7 @@ async def test_startup_fails_when_kiro_does_not_offer_a_tier_model(home, tmp_pat
 async def test_question_blocks_until_answered(harness, home):
     """091 D9: a Kiro question waits for the answer and shows as live state."""
     seen = _capture(harness)
-    task = asyncio.create_task(harness.handle_message("question"))
+    turn = asyncio.create_task(harness.handle_message("question"))
     pending = await _until(lambda: harness.pending_question)
     assert [o.label for o in pending.options] == ["Blue", "Red"]  # recommended first
     status = harness.status_event()
@@ -947,7 +947,7 @@ async def test_question_blocks_until_answered(harness, home):
     wrong = harness.answer_question(AnswerCommand(question_id="nope", option=0))
     assert wrong.kind == "question_not_pending"
     assert harness.answer_question(AnswerCommand(question_id=pending.id, option=0)) is None
-    await task
+    await turn
     events = _log(home)
     call = next(e for e in events if isinstance(e, ToolCall))
     result = next(e for e in events if isinstance(e, ToolResult))
@@ -961,10 +961,10 @@ async def test_question_blocks_until_answered(harness, home):
 async def test_interrupt_clears_a_pending_question(harness, home, tmp_path):
     """091 D10: Kiro doesn't cancel the MCP call, so the harness ends the wait."""
     seen = _capture(harness)
-    task = asyncio.create_task(harness.handle_message("question"))
+    turn = asyncio.create_task(harness.handle_message("question"))
     await _until(lambda: harness.pending_question)
     harness.interrupt()
-    await task
+    await turn
     assert isinstance(_log(home)[-1], TurnInterrupted)
     assert harness.pending_question is None
     last = [e for e in seen if isinstance(e, SessionStatus)][-1]
@@ -977,13 +977,13 @@ async def test_interrupt_clears_a_pending_question(harness, home, tmp_path):
 
 async def test_a_second_question_does_not_cancel_the_first(harness, home, tmp_path):
     """Only a failed question call clears the wait; a rejected second call doesn't."""
-    task = asyncio.create_task(harness.handle_message("question_twice"))
+    turn = asyncio.create_task(harness.handle_message("question_twice"))
     first = await _until(lambda: harness.pending_question)
     _open_gate(tmp_path, "question_twice")  # the second call starts only now
     await _until(lambda: sum(isinstance(e, ToolResult) for e in _safe_log(home)) == 1)
     assert harness.pending_question == first
     assert harness.answer_question(AnswerCommand(question_id=first.id, option=0)) is None
-    await task
+    await turn
     results = sorted(e.content for e in _log(home) if isinstance(e, ToolResult))
     assert results == ["Error: another question is already waiting", "User selected option 1: Blue"]
 
@@ -1006,10 +1006,10 @@ async def test_each_kiro_question_gets_a_new_id(harness):
 
 async def test_question_call_failed_by_kiro_clears_it(harness, home, tmp_path):
     """091 D10: a question tool call Kiro ends (a timeout) doesn't leave a stale question."""
-    task = asyncio.create_task(harness.handle_message("question_fail"))
+    turn = asyncio.create_task(harness.handle_message("question_fail"))
     await _until(lambda: harness.pending_question)
     _open_gate(tmp_path, "question_fail")
-    await asyncio.wait_for(task, 10)
+    await asyncio.wait_for(turn, 10)
     assert harness.pending_question is None
     late = _recorded(tmp_path, "question_after_fail")
     assert late == "Error: Kiro ended the question tool call before an answer"
@@ -1058,10 +1058,10 @@ async def test_question_failed_before_it_registers_ends_at_once(harness):
     assert await asyncio.wait_for(_mcp_text(harness, QUESTION_A), 5) == ABANDONED
     assert harness.pending_question is None
     # The tombstone is used up: the next identical question waits for an answer.
-    task = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    call = asyncio.create_task(_mcp_text(harness, QUESTION_A))
     pending = await _until(lambda: harness.pending_question)
     assert harness.answer_question(AnswerCommand(question_id=pending.id, option=1)) is None
-    assert await asyncio.wait_for(task, 5) == "User selected option 2: Blue"
+    assert await asyncio.wait_for(call, 5) == "User selected option 2: Blue"
 
 
 async def test_a_failed_call_for_another_question_leaves_the_pending_one(harness):
@@ -1083,11 +1083,11 @@ async def test_a_failed_registered_question_is_cancelled(harness):
     """kr26: Kiro failing the call of the waiting question ends the wait at once."""
     _in_turn(harness)
     await harness._on_notification(_question_update("tc_q", "pending", QUESTION_A), time.time())
-    task = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    call = asyncio.create_task(_mcp_text(harness, QUESTION_A))
     await _until(lambda: harness.pending_question)
     await harness._on_notification(_question_update("tc_q", "failed"), time.time())
     assert harness.pending_question is None
-    assert await asyncio.wait_for(task, 5) == ABANDONED
+    assert await asyncio.wait_for(call, 5) == ABANDONED
 
 
 async def test_an_abandoned_question_does_not_reach_the_next_turn(harness):
@@ -1097,19 +1097,19 @@ async def test_an_abandoned_question_does_not_reach_the_next_turn(harness):
     await harness._on_notification(_question_update("tc_q", "failed"), time.time())
     harness._turn_active = False
     await asyncio.wait_for(harness.handle_message("run it"), 10)
-    task = asyncio.create_task(_mcp_text(harness, QUESTION_A))
+    call = asyncio.create_task(_mcp_text(harness, QUESTION_A))
     pending = await _until(lambda: harness.pending_question)
     assert harness.answer_question(AnswerCommand(question_id=pending.id, text="Green")) is None
-    assert await asyncio.wait_for(task, 5) == "User answered: Green"
+    assert await asyncio.wait_for(call, 5) == "User answered: Green"
 
 
 async def test_question_failed_by_kiro_before_the_mcp_call(harness, home, tmp_path):
     """K0 end to end: Kiro fails the call, then its MCP request arrives."""
     seen = _capture(harness)
-    task = asyncio.create_task(harness.handle_message("question_early_fail"))
+    turn = asyncio.create_task(harness.handle_message("question_early_fail"))
     await _until(lambda: harness._abandoned)  # the harness has seen the failure
     _open_gate(tmp_path, "question_early_fail")  # only now does the MCP call start
-    await asyncio.wait_for(task, 10)
+    await asyncio.wait_for(turn, 10)
     assert _recorded(tmp_path, "question_after_fail") == ABANDONED
     assert not any(isinstance(e, SessionStatus) and e.state == "blocked" for e in seen)
     assert isinstance(_log(home)[-1], TurnComplete)
@@ -1119,10 +1119,10 @@ async def test_question_failed_by_kiro_before_the_mcp_call(harness, home, tmp_pa
 async def test_question_left_open_at_turn_end_is_cleared(harness, tmp_path):
     """kr25: Kiro ends the turn without the MCP result; the turn end clears the question."""
     seen = _capture(harness)
-    task = asyncio.create_task(harness.handle_message("question_end"))
+    turn = asyncio.create_task(harness.handle_message("question_end"))
     await _until(lambda: harness.pending_question)
     _open_gate(tmp_path, "question_end")
-    await asyncio.wait_for(task, 10)
+    await asyncio.wait_for(turn, 10)
     assert harness.pending_question is None
     last = [e for e in seen if isinstance(e, SessionStatus)][-1]
     assert (last.state, last.question) == ("idle", None)
@@ -1131,18 +1131,18 @@ async def test_question_left_open_at_turn_end_is_cleared(harness, tmp_path):
 
 
 async def test_compaction_cancelled_by_shutdown_still_completes(home, tmp_path, monkeypatch):
-    """Every compaction_start gets a compaction_complete, even when the task is cancelled."""
+    """Every compaction_start gets a compaction_complete, even when the turn is cancelled."""
     monkeypatch.setenv("FAKE_KIRO_COMPACT", "slow")
     h = _harness(home, tmp_path)
     await h.start()
     try:
         await h.handle_message("run it")
         assert h.try_begin_turn()
-        task = asyncio.create_task(h.run_manual_compaction())
+        turn = asyncio.create_task(h.run_manual_compaction())
         await _until(lambda: _compact_requests(tmp_path))
-        task.cancel()
+        turn.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await task
+            await turn
     finally:
         await h.close()
     (complete,) = [e for e in _log(home) if isinstance(e, CompactionComplete)]
@@ -1242,10 +1242,10 @@ async def test_app_shutdown_on_kiro_interrupts_the_turn(home, tmp_path, monkeypa
         async with app_module.lifespan(app_module.app):
             agent = app_module._agent
             assert agent.try_begin_turn()
-            task = asyncio.create_task(agent.handle_message("sleep"))
-            monkeypatch.setattr(app_module, "_active_tasks", {task})
+            turn = asyncio.create_task(agent.handle_message("sleep"))
+            monkeypatch.setattr(app_module, "_active_turns", {turn})
             await _tool_pid(tmp_path)  # the turn is running a tool
-        await asyncio.wait_for(task, 5)
+        await asyncio.wait_for(turn, 5)
     app_module._agent = None
     terminal = [e for e in _log(home) if isinstance(e, TurnComplete | TurnError | TurnInterrupted)]
     assert [type(e) for e in terminal] == [TurnInterrupted]

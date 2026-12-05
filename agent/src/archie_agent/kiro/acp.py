@@ -62,7 +62,7 @@ class AcpClient:
         self._next_id = 0
         self._pending: dict[int, asyncio.Future] = {}
         self._proc: asyncio.subprocess.Process | None = None
-        self._tasks: list[asyncio.Task] = []
+        self._readers: list[asyncio.Task] = []
         self._finalized = False
         self.permission_requests: list[dict] = []
 
@@ -92,7 +92,7 @@ class AcpClient:
             start_new_session=True,
             limit=_READ_LIMIT,
         )
-        self._tasks = [
+        self._readers = [
             asyncio.create_task(self._read_stdout()),
             asyncio.create_task(self._read_stderr()),
         ]
@@ -150,7 +150,7 @@ class AcpClient:
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(self._proc.wait(), 5)
             finally:
-                # Runs even when close() cancels this task mid-wait.
+                # Runs even when close() cancels this reader mid-wait.
                 self._finalize()
 
     def _finalize(self) -> None:
@@ -277,12 +277,12 @@ class AcpClient:
             else:
                 # The leader is gone; descendants may still hold the group.
                 _signal_group(proc.pid, signal.SIGKILL)
-        for task in self._tasks:
-            if not task.done():
-                task.cancel()
-        for task in self._tasks:
+        for reader in self._readers:
+            if not reader.done():
+                reader.cancel()
+        for reader in self._readers:
             with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+                await reader
         if proc is not None:
             self._finalize()
         if self._frame_log is not None:

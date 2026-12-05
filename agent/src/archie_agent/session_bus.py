@@ -98,11 +98,11 @@ class SessionEventBus:
         self._senders[websocket] = asyncio.create_task(self._sender(websocket, queue))
 
     def discard_client(self, websocket: Any) -> None:
-        """Remove a client and cancel its sender task."""
+        """Remove a client and cancel its sender."""
         self._clients.pop(websocket, None)
-        task = self._senders.pop(websocket, None)
-        if task is not None and task is not asyncio.current_task():
-            task.cancel()
+        sender = self._senders.pop(websocket, None)
+        if sender is not None and sender is not asyncio.current_task():
+            sender.cancel()
 
     def _enqueue_all(self, line: str) -> None:
         for websocket, queue in list(self._clients.items()):

@@ -220,9 +220,9 @@ async def test_interrupt_mid_stream(tmp_path):
 
     import asyncio
 
-    task = asyncio.create_task(_interrupt_soon())
+    interrupter = asyncio.create_task(_interrupt_soon())
     await harness.handle_message("Tell me a story")
-    await task
+    await interrupter
 
     events = ws.parsed_events()
     event_types = [e["type"] for e in events]
@@ -300,14 +300,14 @@ async def test_turn_already_active(tmp_path):
     import asyncio
 
     # Start first message (will be slow due to delay)
-    task = asyncio.create_task(harness.handle_message("first"))
+    turn = asyncio.create_task(harness.handle_message("first"))
     await asyncio.sleep(0.02)  # Let it start
 
     # Admission is owned by the WebSocket stream, not handle_message.
     assert harness.turn_active is True
     assert harness.try_begin_turn() is False
 
-    await task
+    await turn
 
 
 @pytest.mark.asyncio
@@ -660,11 +660,11 @@ async def test_cancellation_after_terminal_append_does_not_duplicate(tmp_path):
         return line
 
     harness.event_bus.emit = delayed_publish
-    task = asyncio.create_task(harness.handle_message("hello"))
+    turn = asyncio.create_task(harness.handle_message("hello"))
     await appended.wait()
-    task.cancel()
+    turn.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await turn
     release.set()
     await asyncio.sleep(0)
 

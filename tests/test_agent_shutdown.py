@@ -83,14 +83,14 @@ async def test_interrupt_ends_a_request_while_the_provider_is_silent():
 async def test_shutdown_interrupts_the_turn_and_logs_its_end(tmp_path, monkeypatch):
     llm = SilentLLM()
     harness = _harness(tmp_path, llm)
-    task = asyncio.create_task(harness.handle_message("go"))
-    monkeypatch.setattr(app_module, "_active_tasks", {task})
+    turn = asyncio.create_task(harness.handle_message("go"))
+    monkeypatch.setattr(app_module, "_active_turns", {turn})
     while not any(isinstance(e, UserMessage) for e in _events(tmp_path)):
         await asyncio.sleep(0.01)
     await asyncio.sleep(0.05)  # the request is now waiting on the silent provider
 
     await asyncio.wait_for(app_module._end_active_turn(harness, grace=5), timeout=3)
-    assert task.done()
+    assert turn.done()
     terminal = [e for e in _events(tmp_path) if isinstance(e, TurnInterrupted | TurnError)]
     assert [type(e) for e in terminal] == [TurnInterrupted]
     assert not harness.turn_active
@@ -105,16 +105,16 @@ async def test_shutdown_cancels_a_turn_that_ignores_the_interrupt(tmp_path, monk
         started.set()
         await asyncio.sleep(3600)
 
-    task = asyncio.create_task(stuck())
-    monkeypatch.setattr(app_module, "_active_tasks", {task})
+    turn = asyncio.create_task(stuck())
+    monkeypatch.setattr(app_module, "_active_turns", {turn})
     await started.wait()
     await app_module._end_active_turn(harness, grace=0.05)
-    assert task.cancelled()
+    assert turn.cancelled()
 
 
 async def test_shutdown_with_no_turn_does_nothing(tmp_path, monkeypatch):
     harness = _harness(tmp_path, SilentLLM())
-    monkeypatch.setattr(app_module, "_active_tasks", set())
+    monkeypatch.setattr(app_module, "_active_turns", set())
     calls = []
     monkeypatch.setattr(harness, "interrupt", lambda *a: calls.append(a))
     await app_module._end_active_turn(harness, grace=1)

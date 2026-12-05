@@ -268,9 +268,9 @@ class KiroHarness:
         self._root_context = RootContext()  # live figure without placeholders (091 D8)
         self._compacting = False  # a manual ``_kiro/session/compact`` is in flight (091)
         self._compaction_summary: str | None = None
-        self._tasks: set[asyncio.Task] = set()
+        self._background: set[asyncio.Task] = set()
         self._restoring = False  # a restart's ``_launch`` is replaying history (094)
-        self._restart_task: asyncio.Task | None = None
+        self._restart_job: asyncio.Task | None = None
         self._restarts: deque[float] = deque()  # monotonic times of recent restarts (D8)
         self._resume_note: str | None = None  # prefix for the next prompt after a cut-off turn
         self._dead_reason: str | None = None  # why the backend is dead, for the user
@@ -657,9 +657,9 @@ class KiroHarness:
         self._dead = True
         self._dead_reason = reason
         if self._acp is not None:
-            task = asyncio.get_running_loop().create_task(self._acp.close())
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            closing = asyncio.get_running_loop().create_task(self._acp.close())
+            self._background.add(closing)
+            closing.add_done_callback(self._background.discard)
 
     def _mark_oom_baseline(self) -> None:
         self._oom_baseline = (oom_kill_count(), datetime.now(UTC))
@@ -713,9 +713,9 @@ class KiroHarness:
             return
         self._restarts.append(time.monotonic())
         self._resume_note = reason if (self._turn_active and not self._compacting) else None
-        self._restart_task = asyncio.get_running_loop().create_task(self._restart(reason))
-        self._tasks.add(self._restart_task)
-        self._restart_task.add_done_callback(self._tasks.discard)
+        self._restart_job = asyncio.get_running_loop().create_task(self._restart(reason))
+        self._background.add(self._restart_job)
+        self._restart_job.add_done_callback(self._background.discard)
 
     def _mark_dead(self, reason: str) -> None:
         """Mark the backend dead and tell the user, from a sync context (094)."""
@@ -767,9 +767,9 @@ class KiroHarness:
 
     async def _await_restart(self) -> None:
         """Block until any in-flight restart finishes (shielded from the caller's cancel)."""
-        task = self._restart_task
-        if task is not None and not task.done():
-            await asyncio.shield(task)
+        restart = self._restart_job
+        if restart is not None and not restart.done():
+            await asyncio.shield(restart)
 
     # -- turns -------------------------------------------------------------------
 
@@ -837,7 +837,7 @@ class KiroHarness:
         except AcpError as exc:
             # Kiro died: say why, with the OOM kills seen during the turn (094).
             error = self._exit_reason if not acp.alive and self._exit_reason else str(exc)
-            if not acp.alive and self._restart_task is not None and not self._restart_task.done():
+            if not acp.alive and self._restart_job is not None and not self._restart_job.done():
                 error = f"{error}; restarting Kiro"
         except Exception as exc:  # noqa: BLE001 — every turn ends with a terminal event
             log.exception("Kiro turn failed")
@@ -873,7 +873,7 @@ class KiroHarness:
         """Cancel the whole Kiro turn and kill running Archie tool processes (D22)."""
         if not self._turn_active or self._acp is None or self._kiro_session_id is None:
             return
-        if self._restart_task is not None and not self._restart_task.done():
+        if self._restart_job is not None and not self._restart_job.done():
             # A message is waiting for the restart; drop it without touching Kiro (D17).
             self._interrupted_wait = True
             return
@@ -887,9 +887,9 @@ class KiroHarness:
         self._spawn(self._send_cancel())
 
     def _spawn(self, coro) -> None:
-        task = asyncio.get_running_loop().create_task(coro)
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        job = asyncio.get_running_loop().create_task(coro)
+        self._background.add(job)
+        job.add_done_callback(self._background.discard)
 
     async def _send_cancel(self) -> None:
         assert self._acp is not None
@@ -1066,17 +1066,17 @@ class KiroHarness:
     async def close(self) -> None:
         """Kill Kiro's process group and stop the MCP server."""
         self._closing = True
-        task = self._restart_task
-        if task is not None and not task.done():
+        restart = self._restart_job
+        if restart is not None and not restart.done():
             # Cancel and await before closing _acp, so a restart can't spawn kiro-cli after.
-            task.cancel()
+            restart.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+                await restart
         if self._acp is not None:
             await self._acp.close()
         await self._mcp.stop()
-        for task in list(self._tasks):
-            task.cancel()
+        for job in list(self._background):
+            job.cancel()
 
     def model_options(self) -> list[str]:
         option = config_option(self.config_options, "model") or {}
