@@ -42,7 +42,7 @@ and #94 (brain) are open and touch other templates; #94 adds `.prose` and
 - Check commands: `scripts/dev test`, `scripts/dev ruff check .`, `scripts/dev ruff format --check .`
 - Setup: `scripts/dev sync`
 - Setup leftovers: none
-- Failing before this work: none (insights and design rows: 121 passed; main's CI ran the full suite green at 0904d03)
+- Failing before this work: none (`tests/test_web_insights.py`, `tests/test_insights.py` and `tests/test_web_design.py`: 121 passed; main's CI ran the full suite green at 0904d03)
 - Browser checks: `agent-browser` against `/tmp/preview-tools/restart.sh <worktree>` (outside the repo; login bypassed; copied sessions and `metrics.db` in `/tmp/preview-tools/home`), port 8765; dark mode via `agent-browser set media dark`. Evidence screenshots use a sample home, not real usage data.
 - Not included: `plans/060-spec-container-aws-profiles.md`, `plans/070-build-nexus-plugins.md` (untracked in the user's checkout, unrelated)
 
@@ -50,12 +50,13 @@ and #94 (brain) are open and touch other templates; #94 adds `.prose` and
 
 | #  | Decision | Chosen | Rejected | Why | Source |
 |----|----------|--------|----------|-----|--------|
-| D1 | Shell | `insights/base.html` and `not_found.html` extend `ui/base.html` with `active_nav = "insights"`; a page header "Insights" with a one-line description; the views as `ui.subnav` (items `(label, link(path))`, current is the item whose key is `view`); titles keep today's text ("Sessions — Insights") and the shell appends " — Archie" | keep `viewer/base.html` | `viewer.css` is unlayered and styles through `body.viewer`, so it can't sit beside `ui.css` | self |
-| D2 | Filter bar | `ui.filter_bar` with `ui.field` selects for since (presets plus the custom value when it isn't one), workspace, model and scope, and date fields for from and until; the hidden `sort` input stays; ids are the macro's `field-<name>` | today's label-wrapped controls | The shared bar gives one control height and the select fix (both measured on `/design`) | self |
-| D3 | Stats and tables | tiles become `<dl class="stats">` of `ui.stat(label, value)` with the formatted values; tables keep their markup and gain `class="data-table insights"` inside `.table-wrap`, so `ui.css` styles them and the tests' cell pins hold; IDs keep `.mono`; dates, numbers, errors and names are sans; empty-table rows become `<td colspan=… class="muted">` with today's text | rebuild every table through `ui.table` | The tables carry per-cell classes (`num`, `err`, `title`) and links; the class swap gets the shared look with far less churn | self |
-| D4 | Statuses | turn and subagent status cells become `ui.badge` with label and tone from a template map: completed "Completed" ok, error "Error" err, interrupted "Interrupted" warn, anything else its own text, neutral | coloured text (today) | Badges are the shared status display | self |
-| D5 | Chart colours | six categorical tokens `--ui-chart-1` … `--ui-chart-6` (light-dark pairs) in `ui.css` `archie.tokens`; `insights.js` resolves each to an rgb value through a hidden probe element (`probe.style.color = "var(--ui-chart-N)"`, then `getComputedStyle`), and takes tick text from `--ui-muted` and grid lines from `--ui-border` the same way; the errors chart uses err, warn and neutral tone tokens for request errors, turn errors and interruptions | the fixed `PALETTE` and grid colour | Chart.js can't parse `light-dark()` values; a probe resolves them in the current scheme; CSSOM writes are allowed under the CSP | self |
+| D1 | Shell | `insights/base.html` and `not_found.html` extend `ui/base.html` with `active_nav = "insights"`. Order: page header (`ui.page_header("Insights", …)`, in a `page_head` block that the session and not-found pages empty, because they have their own `h1`), the sub-nav, the filter bar, notices, then the view. The sub-nav is `ui.subnav(items, current, label="Insights views")` with items `(label, link(path))` and `current = link(<path of the item whose key is view>)`; `not_found.html` renders it too, so `insights_web._not_found` passes `link` and `raw` (a small Python change); titles keep today's text ("Sessions — Insights") and the shell appends " — Archie" | keep `viewer/base.html` | `viewer.css` is unlayered and styles through `body.viewer`, so it can't sit beside `ui.css` | self |
+| D2 | Filter bar | `ui.filter_bar` with `ui.field` selects for "Since" (presets plus the custom value when it isn't one), "Workspace" and "Model" (each with "All" for `""`) and "Scope" (the existing labels: Main + subagents, Main agent, Subagents), and date fields "Or from" and "Until"; the hidden `sort` input stays; ids are the macro's `field-<name>` | today's label-wrapped controls | The shared bar gives one control height and the select fix (both measured on `/design`) | self |
+| D3 | Stats and tables | tiles become `<dl class="stats">` of `ui.stat(label, value)` with the formatted values; tables keep their markup and gain `class="data-table insights"` inside `.table-wrap`, so `ui.css` styles them and the tests' cell pins hold; session IDs get `class="mono"` on the ID link in `m.session_links` (today the mono comes from `td.id` in `insights.css`); dates, numbers, errors and names are sans; `chrome` and `dim` (from `viewer.css`) go everywhere, `dim` becoming `muted`; empty-table rows become `<td colspan=… class="muted">` with today's text; error counts keep their highlight through a `td.err` rule in `insights.css` using `--ui-err` | rebuild every table through `ui.table` | The tables carry per-cell classes (`num`, `err`, `title`) and links; the class swap gets the shared look with far less churn | self |
+| D4 | Statuses | turn and subagent status cells become `ui.badge` through a `status(value)` macro in `_macros.html` with a label and tone map: completed "Completed" ok, error "Error" err, interrupted "Interrupted" warn, anything else its own text, neutral; a subagent's error stays as the `<td>`'s `title` | coloured text (today) | Badges are the shared status display | self |
+| D5 | Chart colours | six categorical tokens `--ui-chart-1` … `--ui-chart-6` (light-dark pairs) in `ui.css` `archie.tokens`; `insights.js` resolves each to an rgb value: a hidden probe element gets `style.color = "var(--ui-chart-N)"`, `getComputedStyle` gives the resolved colour (which may serialise as `oklch()`/`oklab()`), and painting that onto a 1×1 canvas and reading the pixel back gives `rgb()`, which Chart.js parses; tick text comes from `--ui-muted` and grid lines from `--ui-border` the same way; colours are read once on load (a scheme change while the page is open keeps the old colours until reload); the errors chart uses err, warn and neutral tone tokens for request errors, turn errors and interruptions | the fixed `PALETTE` and grid colour | Chart.js can't parse `light-dark()` values; a probe resolves them in the current scheme; CSSOM writes are allowed under the CSP | self |
 | D6 | Session page header | `ui.crumbs` (Insights, Sessions, the ID), `h1` with the session ID in mono and a "Transcript" link button (`ui.button(…, "secondary outline", href=…)`), the title as `<p class="title">`, then a `.cluster` of facts ("Workspace x", "Started … UTC", …) in sentence case | today's lowercase facts | Sentence case and shared components | self |
+| D8 | Notices and empty state | notices as `ui.notice(text, "info")` (they are index status and ignored-filter messages); "No data yet." as `ui.empty("No data yet", "Figures appear once sessions record requests.")` | today's `p.notice`/`p.empty` | The shared components; without `viewer.css` the old classes render half-styled | self |
 | D7 | Page CSS | `static/insights/insights.css` rewritten in `@layer archie.pages` with tokens only: chart figure, two-column grid, the sessions table's title truncation, error text wrapping, the session header | merge into `ui.css` | Page rules live in the page stylesheet | self |
 
 ## Requirements
@@ -68,7 +69,7 @@ and #94 (brain) are open and touch other templates; #94 adds `.prose` and
   - AC: tests: the overview has `<dl class="stats">` and `<dt>Cost</dt>`; a table has `class="data-table insights"`; a turn status renders `<span class="badge tone-ok">Completed</span>`; existing cell pins pass.
   - AC: `insights.css` has no `--ui-mono` or `font-family`, and no `text-transform`; test reads the file.
 - MUST draw charts with token colours (D5).
-  - AC: `ui.css` defines `--ui-chart-1` … `--ui-chart-6` as `light-dark(` values; `insights.js` has no hex colour literals (test reads the file); browser: the overview chart renders in light and dark with readable ticks and no console errors.
+  - AC: `ui.css` defines `--ui-chart-1` … `--ui-chart-6` as `light-dark(` values and `/design`'s colour section shows them; `insights.js` has no hex colour literals (test reads the file); browser: the overview chart renders in light and dark with bar colours that differ between the schemes, readable ticks and no console errors.
 - MUST build the session page header from the shared components (D6).
   - AC: test: the session page has `<nav class="crumbs"`, the ID in `class="mono"`, a link to `/sessions/<id>` labelled "Transcript", and `Workspace`/`Started` facts in sentence case; the `<p class="title">` pins pass.
 
@@ -78,24 +79,25 @@ Out of scope: insights queries and figures, the session log viewer (#84), filter
 
 ### Overview
 
-Template, stylesheet and chart-script work on the Insights pages; no Python changes
-expected. `ui.css` gains the six chart tokens.
+Template, stylesheet and chart-script work on the Insights pages; the only Python change
+is `_not_found` passing `link` and `raw`. `ui.css` gains the six chart tokens.
 
 ### Code structure
 
 - `templates/insights/base.html`, `_filters.html`, `_nav.html` (now a `ui.subnav` call), `_macros.html` (chart figure and session links), `_tool_table.html`, the seven view templates and `not_found.html`.
 - `static/insights/insights.css` (rewritten), `static/insights/insights.js` (colour resolution).
-- `static/ui/ui.css`: `--ui-chart-1` … `--ui-chart-6`; `docs/web-ui.md`: the chart tokens under Colour.
+- `static/ui/ui.css`: `--ui-chart-1` … `--ui-chart-6`; `templates/ui/design.html` and `static/ui/design.css`: chart swatches; `docs/web-ui.md`: the chart tokens under Colour.
+- `insights_web.py`: `_not_found` passes `link` and `raw`.
 - `tests/test_web_insights.py`: new assertions per the ACs.
 
 ## Milestones
 
 ### [ ] M1 — Shell, sub-nav, filter bar and overview
 
-- **Approach:** base, nav and filters on the shell and macros; overview stats and tables; chart tokens and `insights.js` colours; `insights.css` rewrite; tests for the shell, filter bar, stats and JS/CSS checks.
+- **Approach:** base, nav and filters on the shell and macros; overview stats and tables; chart tokens and `insights.js` colours; `insights.css` rewrite (it restyles every view, so the other views look unfinished until M2; both land in one PR); tests for the shell, filter bar, stats and JS/CSS checks.
 - **Test seam:** the Insights routes through the ASGI app (patterns in `tests/test_web_insights.py`).
 - **Deliverable:** `/insights` renders on the new shell with the shared filter bar, stats and token-coloured chart.
-- **Verify:** `scripts/dev test tests/test_web_insights.py tests/test_web_design.py` passes; browser: `/insights` in light and dark, filter control heights equal, chevron position closed and open, chart readable.
+- **Verify:** `scripts/dev test tests/test_web_insights.py tests/test_web_design.py` passes; browser: `/insights` in light and dark, filter control heights equal, chevron right of the value closed and open, chart bars coloured from the tokens, no console errors.
 - **Outcome:**
 
 ### [ ] M2 — The other views
@@ -103,7 +105,7 @@ expected. `ui.css` gains the six chart tokens.
 - **Approach:** sessions, session (header per D6, status badges), models, tools, subagents, errors and not found on the shared classes; remaining tests.
 - **Test seam:** as M1.
 - **Deliverable:** every Insights view uses the shell and shared components.
-- **Verify:** `scripts/dev test tests/test_web_insights.py tests/test_insights.py tests/test_web_design.py` passes; ruff passes; browser: each view in light and dark.
+- **Verify:** `scripts/dev test tests/test_web_insights.py tests/test_insights.py tests/test_web_design.py` passes; `scripts/dev ruff check .` and `ruff format --check .` pass; browser: each view in light and dark with no console errors and no leftover `chrome`/`dim` classes (`document.querySelectorAll('.chrome, .dim').length === 0`).
 - **Outcome:**
 
 ## Deviations
@@ -113,6 +115,8 @@ expected. `ui.css` gains the six chart tokens.
 - #94 and #93 also edit `ui.css`; whichever merges later may need a rebase of the token block.
 
 ## Review
+
+- Plan review: 1 pass (3 ❌, 6 ⚠️, 4 ℹ️); all agreed and fixed: the not-found sub-nav (`_not_found` passes `link` and `raw`); one `h1` per page through a `page_head` block, and the order of header, sub-nav, filters and notices (D1); `subnav`'s `current` href and label; notices and the empty state (new D8); mono on the ID link, `chrome`/`dim` removal and the error highlight (D3); the subagent error title and where the status map lives (D4); colour resolution through a canvas pixel, since computed colours may be oklch (D5); the field labels and options (D2); the baseline's files; chart swatches on `/design`; M1's restyle of every view; concrete pass conditions for the browser checks. A second pass ran for the ❌s.
 
 ## Outcome
 
