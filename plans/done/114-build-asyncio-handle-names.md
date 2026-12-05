@@ -228,7 +228,7 @@ repo-wide, and `CONTRIBUTING.md` documents it. Evidence: full suite 6514 passed 
 changed Python file. Not verified: external consumers of the reworded log lines.
 
 PR: https://github.com/simon-downes/archie-nexus/pull/75
-CI: pending
+CI: none (no checks reported on the PR)
 
 ## Follow-ups
 
