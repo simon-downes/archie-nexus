@@ -72,8 +72,8 @@ errors, and every error names the plugin directory.
 
 `kind` is `static` or `oauth`. The provider id is the plugin id.
 
-A provider has no scope: every credential belongs to the home and is stored once per
-provider (see [Home credentials](auth-credentials.md#home-credentials)). A `credential.scope`
+A provider has no scope: every credential is stored once per provider
+and used by every session (see [Who credentials belong to](auth-credentials.md#who-credentials-belong-to)). A `credential.scope`
 key is an unknown key and a load error.
 
 Static fields:

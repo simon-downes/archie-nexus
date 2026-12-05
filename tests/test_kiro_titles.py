@@ -314,21 +314,21 @@ def test_no_key_fails_before_docker_runs(docker, monkeypatch, caplog):
 
 
 @pytest.mark.title_calls
-def test_the_homes_stored_key_wins_over_the_environment(docker):
+def test_the_stored_key_wins_over_the_environment(docker):
     """The stored ``kiro`` key is used, not ``KIRO_API_KEY``."""
-    seed_credential("kiro", {"api_key": "home-key"})
+    seed_credential("kiro", {"api_key": "stored-key"})
     Titler(lambda: _config()).generate(SID, UNTITLED)
-    assert [call["env"]["KIRO_API_KEY"] for call in docker.calls] == ["home-key"]
+    assert [call["env"]["KIRO_API_KEY"] for call in docker.calls] == ["stored-key"]
 
 
 @pytest.mark.title_calls
 @pytest.mark.parametrize("owner_id", ["root", "alice", None], ids=["admin", "member", "unowned"])
-async def test_every_session_is_titled_with_the_homes_kiro_key(docker, session_logs, owner_id):
+async def test_every_session_is_titled_with_the_stored_kiro_key(docker, session_logs, owner_id):
     """An admin's, a member's and an unowned session all use the
     stored ``kiro`` key, through the tracker as in ``archie serve``."""
     from tests.session_fakes import make_tracker, record, user_frame
 
-    seed_credential("kiro", {"api_key": "home-key"})
+    seed_credential("kiro", {"api_key": "stored-key"})
     session_logs.write(
         SID, [session_logs.user(REQUEST, turn=1), session_logs.assistant("Done.", turn=1)]
     )
@@ -340,7 +340,7 @@ async def test_every_session_is_titled_with_the_homes_kiro_key(docker, session_l
     while tracker._title_jobs:
         await asyncio.sleep(0.01)
 
-    assert [call["env"]["KIRO_API_KEY"] for call in docker.calls] == ["home-key"]
+    assert [call["env"]["KIRO_API_KEY"] for call in docker.calls] == ["stored-key"]
     assert tracker.live(SID).name == "Kiro session title generation"
     await tracker.close()
 

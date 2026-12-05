@@ -14,7 +14,7 @@ unchanged. The backend is chosen per session.
   orchestrator answers `POST /api/sessions` with 200 once it has started a session, perhaps
   a native one; `archie start` takes that 200 as the sign of an older orchestrator, stops the
   session it names and fails, asking you to restart `archie serve`.
-- A Kiro API key: the home's `kiro` credential (`api_key`), set on the orchestrator's
+- A Kiro API key: the stored `kiro` credential (`api_key`), set on the orchestrator's
   credentials page (`/auth`) or with `KIRO_API_KEY=... archie auth login kiro` (see
   `plugins/kiro/README.md`). An admin sets it, and every session uses it. The agent passes the
   key only to the `kiro-cli` process, never into the agent environment, tool commands or logs.
@@ -173,7 +173,7 @@ Kiro, on the light tier's model (`agent.subagents.kiro.light`). The orchestrator
 host, where there is no `kiro-cli`, so each title is one `docker run --rm -i --pull never
 archie:latest` container running `kiro-cli chat --v3 --no-interactive --agent archie-title
 --output-format stream-json`. `archie-title` is written inside the container: the title
-prompt, `tools: []`, the light model. The key is the home's stored `kiro`
+prompt, `tools: []`, the light model. The key is the stored `kiro`
 credential, for every session whether or not it has an owner; with no key stored, a session keeps its name. A title costs about 0.03 credits on `gpt-5.6-luna`; Kiro
 still counts about 5k tokens of built-in tool definitions in its context. The orchestrator log
 line shows `model=kiro/<id>` and `credits=`, and errors (a missing image, Docker, Kiro's

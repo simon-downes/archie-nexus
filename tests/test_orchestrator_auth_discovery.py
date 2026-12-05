@@ -81,7 +81,7 @@ async def test_discovery_and_registration_are_used_for_server_url_provider(monke
 
 
 @pytest.mark.asyncio
-async def test_a_second_login_reuses_the_homes_registration(monkeypatch, tmp_path):
+async def test_a_second_login_reuses_the_stored_registration(monkeypatch, tmp_path):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     transport = Transport()
     service = AuthService(NexusConfig(), transport=transport)

@@ -17,7 +17,7 @@ are relative to the mount:
   GET    /workspaces                      — workspaces and their git repos
   GET    /workspaces/{name}               — one workspace and its git repos
   GET    /auth/providers                  — provider definitions
-  GET    /auth/status                     — redacted status of the home's credentials
+  GET    /auth/status                     — redacted status of the stored credentials
   GET    /auth/flow/{flow_id}             — OAuth flow status (the caller's flows only)
   POST   /auth/login/{provider}           — start OAuth login (admin)
   POST   /auth/refresh/{provider}         — refresh OAuth credentials (admin)

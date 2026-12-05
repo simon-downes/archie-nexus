@@ -549,7 +549,7 @@ class Titler:
         }
 
     def _kiro_key(self) -> str | None:
-        """The home's stored ``kiro.api_key``, else ``KIRO_API_KEY``; as the agent's
+        """The stored ``kiro.api_key``, else ``KIRO_API_KEY``; as the agent's
         ``resolve_api_key``.
 
         A credential that can't be read (no key loaded, a row that doesn't decrypt, or

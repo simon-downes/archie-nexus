@@ -394,7 +394,7 @@ github:
 """
 
 
-async def test_setup_imports_credentials_yaml_into_home_rows_and_deletes_it(tracker):
+async def test_setup_imports_credentials_yaml_into_credential_rows_and_deletes_it(tracker):
     """The import joins the setup transaction, and every provider becomes a
     ``credentials`` row."""
     from archie_orchestrator.credential_store import CredentialStore

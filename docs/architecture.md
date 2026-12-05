@@ -123,7 +123,7 @@ The image contains dependencies and system tools. `gh` on `PATH` is a repository
 
 Agent containers don't read `config.yaml` or the credential store. The orchestrator generates a random agent token for each session in `prepare_start`, stores only its SHA-256 in the session row (`sessions.agent_token_hash`, migration 4) and passes the value to the container as `-e ARCHIE_AGENT_TOKEN` with the value in the `docker` CLI's environment, so it never appears in argv or a `DockerError`. The agent (`agent/src/archie_agent/host_config.py`) reads the token and `ARCHIE_ORCHESTRATOR_URL` (`http://host.docker.internal:<default profile port+1>`, the agent gateway) at startup and removes the token from its environment, so shells don't inherit it.
 
-- **Sync:** the agent sends `POST /api/agent/sync` with the versions it holds and gets back only what changed. A version is 16 hex of SHA-256 over sorted-key JSON, so hand edits on the host count as changes. The full validated config comes back as `msgspec.to_builtins(NexusConfig)`; a credential is the provider's stored fields or `null`: the home's row for the provider, the same for every session whether or not it has an owner. While no credentials key is loaded each requested credential comes back in `credential_errors`. An invalid host config comes back as `config_error` and the agent keeps its last valid config.
+- **Sync:** the agent sends `POST /api/agent/sync` with the versions it holds and gets back only what changed. A version is 16 hex of SHA-256 over sorted-key JSON, so hand edits on the host count as changes. The full validated config comes back as `msgspec.to_builtins(NexusConfig)`; a credential is the provider's stored fields or `null`, the same for every session whether or not it has an owner. While no credentials key is loaded each requested credential comes back in `credential_errors`. An invalid host config comes back as `config_error` and the agent keeps its last valid config.
 - **Cache:** `HostConfig` holds the config and every credential it has been asked for, including absent ones, so repeated reads make no request. A miss fetches the one credential. The agent syncs every 300 s; a read of a held OAuth credential within 180 s of its `expires_at` syncs first, at most once per 30 s; Bedrock syncs after an expired-token error. A failed sync keeps the held values and logs a warning.
 - **Startup:** the agent exits 1 if `ARCHIE_AGENT_CONTAINER` isn't `1`, the URL or token is missing, the orchestrator can't be asked, or the host config is invalid; a Kiro session writes the reason to its startup-error file.
 - **Subprocesses:** the agent serves a local API on a Unix socket, `ARCHIE_AGENT_SOCKET` (default `/tmp/archie-agent/agent.sock`, directory `0700`): `GET /credentials/{provider}` returns `{"value": <entry or null>}` and `GET /plugins/{plugin_id}/settings` returns resolved settings. The exec runner's `CredentialSource.get()`, the `gh` wrapper and AWS `credential-process` use it. These routes are never on port 8080, which Docker publishes to host loopback.
@@ -159,8 +159,8 @@ Pages:
 | `GET` | `/brain?q=<terms>` | brain browser: the brain's file tree beside a landing pane, or `brain_search` results for `q` (`HX-Request` gets the `#brain-main` fragment) |
 | `GET` | `/brain/{path}` | brain browser: one file (Markdown rendered, other text highlighted) or directory listing; 404 for dot-names, symlinks, the root `index.yaml` or a missing path |
 | `GET` | `/auth` | credentials page: every provider's credential status for any logged-in user (forms for admins) and, for admins, OAuth clients (see [Credentials page](auth-credentials.md#credentials-page)) |
-| `POST` | `/auth/credentials/{provider}` | save the home's static credential; admin, else 403; 303 `/auth` |
-| `POST` | `/auth/credentials/{provider}/delete` | remove the home's credential; admin, else 403; 303 `/auth` |
+| `POST` | `/auth/credentials/{provider}` | save the provider's static credential; admin, else 403; 303 `/auth` |
+| `POST` | `/auth/credentials/{provider}/delete` | remove the provider's credential; admin, else 403; 303 `/auth` |
 | `POST` | `/auth/clients/{provider}` | set an OAuth client (`client_id`, `client_secret`); admin; 303 `/auth` |
 | `POST` | `/auth/clients/{provider}/delete` | remove an OAuth client; admin; 303 `/auth` |
 | `GET` | `/auth/callback/{provider}` | complete browser OAuth callback (registered as the provider redirect URI); public |
@@ -194,9 +194,9 @@ JSON API:
 | `GET` | `/api/workspaces` | every workspace under `global.workspace_root` with its git repos, sorted by name (see [Workspaces](#workspaces)) |
 | `GET` | `/api/workspaces/{name}` | one workspace; 404 for a name that is missing, hidden or resolves outside `workspace_root` |
 | `GET` | `/api/auth/providers` | typed, secret-free provider definitions |
-| `GET` | `/api/auth/status` | redacted credential status of the home, for any logged-in user |
-| `PUT` | `/api/auth/credential/{provider}` | replace the home's static credential; admin |
-| `DELETE` | `/api/auth/credential/{provider}` | remove the home's credential; admin |
+| `GET` | `/api/auth/status` | redacted status of the stored credentials, for any logged-in user |
+| `PUT` | `/api/auth/credential/{provider}` | replace the provider's static credential; admin |
+| `DELETE` | `/api/auth/credential/{provider}` | remove the provider's credential; admin |
 | `GET` | `/api/auth/clients` | admin-managed OAuth clients as `{provider, client_id, has_secret}`; admin |
 | `PUT` | `/api/auth/clients/{provider}` | set an OAuth client `{client_id, client_secret?}`; admin |
 | `DELETE` | `/api/auth/clients/{provider}` | remove an OAuth client; admin |
@@ -229,7 +229,7 @@ Everything is read from the filesystem on each request and nothing is stored; on
 
 ### Authentication API security
 
-The orchestrator owns credential storage, static credential updates, OAuth callbacks and refresh. Credentials live in `archie.db`, encrypted with a key supplied at each start (`ARCHIE_CREDENTIALS_KEY` or a prompt) and never stored; every credential belongs to the home, one per provider, and only an admin writes them. Responses and logs are redacted. These routes need a logged-in user like the rest of the orchestrator, apart from the public OAuth callback (see [Login and access control](#login-and-access-control)). `bedrock` and `aws` are separate provider entries. See [Authentication and credentials](auth-credentials.md) for the complete provider, storage, CLI, OAuth, and agent-access contract.
+The orchestrator owns credential storage, static credential updates, OAuth callbacks and refresh. Credentials live in `archie.db`, encrypted with a key supplied at each start (`ARCHIE_CREDENTIALS_KEY` or a prompt) and never stored; there is one credential per provider, every session uses it, and only an admin writes it. Responses and logs are redacted. These routes need a logged-in user like the rest of the orchestrator, apart from the public OAuth callback (see [Login and access control](#login-and-access-control)). `bedrock` and `aws` are separate provider entries. See [Authentication and credentials](auth-credentials.md) for the complete provider, storage, CLI, OAuth, and agent-access contract.
 
 ### Login and access control
 

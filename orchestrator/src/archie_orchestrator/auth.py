@@ -554,7 +554,7 @@ class AuthService:
         return [name for name in PROVIDERS if is_enabled(name, self.config)]
 
     def providers(self, redirect_uri: str | None = None):
-        """Provider definitions; OAuth endpoints and client IDs include what the home's
+        """Provider definitions; OAuth endpoints and client IDs include what earlier
         logins discovered."""
         result = []
         for name in self.provider_names():
@@ -620,7 +620,7 @@ class AuthService:
         return result
 
     def status(self, name: str) -> CredentialStatus:
-        """The redacted status of the home's ``name`` credential."""
+        """The redacted status of the ``name`` credential."""
         provider = self.provider(name)
         auth_type = "oauth" if isinstance(provider, OAuthProvider) else "static"
         try:
@@ -651,7 +651,7 @@ class AuthService:
         return CredentialStatus(name, auth_type, True, state, expires_at=expires_at)
 
     def replace_static(self, name: str, body: bytes) -> CredentialStatus:
-        """Replace the home's static credential ``name``; the caller checks for ADMIN."""
+        """Replace the static credential ``name``; the caller checks for ADMIN."""
         provider = self.provider(name)
         if not isinstance(provider, StaticProvider):
             raise CredentialValidationError(f"Provider '{name}' requires OAuth login")
@@ -669,7 +669,7 @@ class AuthService:
         return self.status(name)
 
     def delete(self, name: str) -> CredentialStatus:
-        """Delete the home's ``name`` credential; the caller checks for ADMIN."""
+        """Delete the ``name`` credential; the caller checks for ADMIN."""
         self.provider(name)
         self.credentials.delete(name)
         return self.status(name)

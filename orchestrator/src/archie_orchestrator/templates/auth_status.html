@@ -58,7 +58,7 @@
 
 <section class="credential-group">
     <h3 id="credentials-heading">Credentials</h3>
-    <p class="hint">The home's credentials: every session uses them.{% if is_admin %} Saving a form replaces every field; stored values are never shown.{% else %} Only an admin can change them.{% endif %}</p>
+    <p class="hint">Every session uses these credentials.{% if is_admin %} Saving a form replaces every field; stored values are never shown.{% else %} Only an admin can change them.{% endif %}</p>
     {% if credentials %}{{ credential_table(credentials, "credentials-heading") }}{% else %}<p class="empty">No providers are enabled.</p>{% endif %}
 </section>
 

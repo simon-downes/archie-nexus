@@ -36,12 +36,12 @@ def credential_store(home: Path | None = None) -> CredentialStore:
 
 
 def seed_credential(provider: str, fields: dict[str, Any], *, home: Path | None = None) -> None:
-    """Store ``fields`` as the home's ``provider`` credential."""
+    """Store ``fields`` as the stored ``provider`` credential."""
     credential_store(home).put(provider, fields)
 
 
 def stored_credential(provider: str, *, home: Path | None = None) -> dict[str, Any] | None:
-    """The home's stored ``provider`` fields, or None."""
+    """The stored ``provider`` fields, or None."""
     return credential_store(home).get(provider)
 
 

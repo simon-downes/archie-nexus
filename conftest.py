@@ -84,7 +84,7 @@ class FileSource:
     """A ``host_config`` source answered from the test's ``ARCHIE_HOME_DIR``.
 
     It runs the orchestrator's own :func:`~archie_orchestrator.agent_api.answer_sync` over
-    ``config.yaml`` and the home's credentials in the temp home's ``archie.db``, with the
+    ``config.yaml`` and the stored credentials in the temp home's ``archie.db``, with the
     test key (``tests/credential_fakes.py``), so agent tests that write ``config.yaml`` or
     seed credentials keep working while versions and replies follow the real rules.
     Requests are recorded in :attr:`requests`.

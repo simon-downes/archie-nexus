@@ -137,7 +137,7 @@ async def test_token_exchange_preserves_sanitized_provider_error():
 
 
 @pytest.mark.asyncio
-async def test_login_callback_contract_persists_normalized_tokens_in_the_home_row():
+async def test_login_callback_contract_persists_normalized_tokens_in_the_provider_row():
     service = AuthService(GOOGLE, transport=FakeTransport())
     flow, url = await service.start_login("google", "http://test/auth/callback/google", ALICE)
     assert flow.user_id == "alice"
@@ -153,8 +153,8 @@ async def test_login_callback_contract_persists_normalized_tokens_in_the_home_ro
 
 
 @pytest.mark.asyncio
-async def test_the_public_callback_stores_tokens_in_the_home_row(monkeypatch):
-    """The callback carries no login cookie; it replaces the home's google tokens."""
+async def test_the_public_callback_stores_tokens_in_the_provider_row(monkeypatch):
+    """The callback carries no login cookie; it replaces the stored google tokens."""
     service = AuthService(GOOGLE, transport=FakeTransport())
     monkeypatch.setattr(app.state, "auth_service", service, raising=False)
     seed_credential("google", {"access_token": "before"})
@@ -398,7 +398,7 @@ def act_as(monkeypatch):
 async def test_google_login_uses_the_admin_client_and_the_callback_stores_only_tokens(
     monkeypatch,
 ):
-    """An admin starts a login; the public callback writes only token fields to the home row,
+    """An admin starts a login; the public callback writes only token fields to the provider's row,
     and the token endpoint gets the client_secret from oauth_clients."""
     credential_store().put_oauth_client("google", "admin-client", "admin-secret")
     endpoint = TokenEndpoint(
@@ -550,7 +550,7 @@ async def test_a_member_cannot_start_a_login_or_refresh(act_as, monkeypatch, act
 
 
 @pytest.mark.asyncio
-async def test_an_admins_google_login_through_the_api_fills_the_home_row(act_as, monkeypatch):
+async def test_an_admins_google_login_through_the_api_fills_the_google_row(act_as, monkeypatch):
     service = AuthService(GOOGLE, transport=FakeTransport())
     monkeypatch.setattr(app.state, "auth_service", service, raising=False)
     act_as(ALICE)
@@ -564,4 +564,4 @@ async def test_an_admins_google_login_through_the_api_fills_the_home_row(act_as,
         status = {s["provider"]: s for s in (await http.get("/api/auth/status")).json()}
     assert (login.status_code, callback.status_code) == (200, 200)
     assert stored_credential("google")["access_token"] == "access"
-    assert status["google"]["state"] == "valid"  # a member sees the home's credential
+    assert status["google"]["state"] == "valid"  # a member sees the stored credential

@@ -156,7 +156,7 @@ def test_sync_with_a_live_sessions_token_returns_the_host_config():
     assert body.config.value["global"]["model"] == "bedrock-claude-sonnet-4-6"
 
 
-JIRA = {"email": "home@example.com", "token": "jira-tok", "cloud_id": "c1"}
+JIRA = {"email": "ops@example.com", "token": "jira-tok", "cloud_id": "c1"}
 BEDROCK = {"aws_access_key_id": "AKIA-SYS", "aws_secret_access_key": "sys-secret"}
 WANTED = b'{"credentials": {"jira": null, "bedrock": null, "github": null}}'
 
@@ -170,13 +170,13 @@ def _sync_as(owner_id: str | None) -> SyncResponse:
 
 
 @pytest.fixture
-def home_credentials():
+def stored_credentials():
     seed_credential("jira", JIRA)
     seed_credential("bedrock", BEDROCK)
 
 
 @pytest.mark.parametrize("owner_id", ["alice", "bob", None], ids=["alice", "bob", "unowned"])
-def test_every_session_gets_the_homes_credentials(home_credentials, owner_id):
+def test_every_session_gets_the_same_credentials(stored_credentials, owner_id):
     """Whoever owns the session, or nobody, the credentials are the same."""
     body = _sync_as(owner_id)
     assert body.credentials["jira"] == SyncItem(version=version_of(JIRA), value=JIRA)
@@ -186,7 +186,7 @@ def test_every_session_gets_the_homes_credentials(home_credentials, owner_id):
     assert body.credential_errors == {}
 
 
-def test_without_a_key_the_sync_reports_each_credential(home_credentials):
+def test_without_a_key_the_sync_reports_each_credential(stored_credentials):
     crypto.set_key(None)
     body = _sync_as("alice")
     assert body.credentials == {}
@@ -198,7 +198,7 @@ def test_without_a_key_the_sync_reports_each_credential(home_credentials):
     assert body.config is not None  # the config still syncs
 
 
-def test_syncs_reuse_one_credential_store(home_credentials, monkeypatch):
+def test_syncs_reuse_one_credential_store(stored_credentials, monkeypatch):
     from archie_orchestrator import agent_api
 
     built = []

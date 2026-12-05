@@ -99,9 +99,9 @@ An install set up before credentials were encrypted has no key. While none exist
 
 ## Roles and shared access
 
-A home serves one principal: a person, or a team backed by bot identities. Operators each log in individually and share that principal's authority. A session acts as the home, never as the operator who started it. The two roles divide the work:
+An orchestrator acts on behalf of one principal: a person, a team, or an Archie identity backed by machine accounts. Operators each log in individually and share that principal's authority, so a session acts with it, never as the operator who started it. To give people separate authority, run separate orchestrators (see [Who credentials belong to](auth-credentials.md#who-credentials-belong-to)). The two roles divide the work:
 
-- `ADMIN` administers the home: the credentials key (`/admin/key`), credentials and OAuth clients.
+- `ADMIN` administers the orchestrator: the credentials key (`/admin/key`), credentials and OAuth clients.
 - `MEMBER` operates sessions.
 
 Admin-only routes answer members with 403 (`{"error": "admin required"}` on the API, a 403 page otherwise): `/admin/key`, every credential write (static set and remove, OAuth login, refresh and removal) and the OAuth client routes. Members see credential status on `/auth` and `GET /api/auth/status` (see [Authentication and credentials](auth-credentials.md)).
@@ -113,7 +113,7 @@ Every logged-in user, member or admin, has the same access to every session:
 - A session that doesn't exist answers 404 `{"error": "session not found"}`, or a WebSocket close with 4004 before accept.
 - `sessions.owner_id` records who started a session and nothing reads it for access: a session with no owner is reached like any other.
 
-A session's agent gets the home's credentials, whoever owns the session.
+A session's agent gets the stored credentials, whoever owns the session.
 
 ## Login
 

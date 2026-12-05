@@ -133,7 +133,7 @@ async def test_a_put_stores_the_fields_encrypted_and_no_response_holds_a_secret(
 
 
 @pytest.mark.asyncio
-async def test_an_admins_put_of_jira_is_the_home_credential_members_see(act_as):
+async def test_an_admins_put_of_jira_is_the_credential_members_see(act_as):
     act_as(_user("root", role="ADMIN"))
     async with await client() as http:
         put = await http.put("/api/auth/credential/jira", json=JIRA)
@@ -148,7 +148,7 @@ async def test_an_admins_put_of_jira_is_the_home_credential_members_see(act_as):
 
 
 @pytest.mark.asyncio
-async def test_a_second_admins_put_replaces_the_one_home_row(act_as):
+async def test_a_second_admins_put_replaces_the_one_row(act_as):
     second = {"email": "other@example.com", "token": "other-secret", "cloud_id": "c2"}
     async with await client() as http:
         act_as(_user("root", role="ADMIN"))

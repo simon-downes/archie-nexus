@@ -6,7 +6,7 @@ archie-nexus is Archie’s current host/container implementation: a Python 3.13 
 
 - [Architecture](docs/architecture.md) — components, lifecycle, data flows, HTTP/WebSocket routes, event layers, logs, accounting, and security boundaries.
 - [Configuration](docs/config.md) — application settings and host bind mounts, including wildcard Git and SSH mounts.
-- [Authentication and credentials](docs/auth-credentials.md) — provider configuration, encrypted home credential storage (admin-written, used by every session) and its key, the credentials page, CLI workflows, OAuth, and agent access.
+- [Authentication and credentials](docs/auth-credentials.md) — provider configuration, encrypted credential storage (one credential per provider, admin-written, used by every session) and its key, the credentials page, CLI workflows, OAuth, and agent access.
 - [User login](docs/login.md) — first-run setup, password and TOTP login, `archie login`, cookies and tokens, Host/Origin checks, and HTTPS deployment.
 - [Plugins](docs/plugins.md) — integration layout, `plugin.yaml` reference, plugin SDK, and testing.
 - [System prompt](docs/system-prompt.md) — prompt sections and order, how the prompt is built, what varies for subagents, and how to add a tool.

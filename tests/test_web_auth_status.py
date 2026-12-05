@@ -121,7 +121,7 @@ async def test_admin_sees_forms_for_every_provider(act_as):
 
 
 @pytest.mark.asyncio
-async def test_admin_post_saves_the_home_static_credential_encrypted(act_as):
+async def test_admin_post_saves_the_static_credential_encrypted(act_as):
     act_as(ADMIN)
     seed_credential("jira", {"email": "r@x", "token": "old-tok", "cloud_id": "c"})
     fields = {"email": "a@example.com", "token": "new-jira-token", "cloud_id": "cloud-1"}

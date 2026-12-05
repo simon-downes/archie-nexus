@@ -281,7 +281,7 @@ def _rows(tmp_path):
         return [dict(row) for row in conn.execute("SELECT * FROM credentials ORDER BY provider")]
 
 
-def test_every_provider_has_one_home_row(tmp_path):
+def test_every_provider_has_one_row(tmp_path):
     """A second write of a provider replaces its one row."""
     store = _store(tmp_path)
     store.put("bedrock", {"aws_access_key_id": "AKIA-SYS"})
@@ -448,7 +448,7 @@ def _clients(tmp_path) -> list[tuple]:
     )
 
 
-def test_import_maps_every_provider_to_a_home_row(tmp_path, monkeypatch):
+def test_import_maps_every_provider_to_its_row(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     assert _import(tmp_path, LEGACY) == 5
 

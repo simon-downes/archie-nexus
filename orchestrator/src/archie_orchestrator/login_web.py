@@ -362,7 +362,7 @@ def _importer(key: bytes):
     config = config_source.latest()
 
     def on_create(conn: sqlite3.Connection, user_id: str) -> None:
-        del user_id  # the import belongs to the home, not to the new admin
+        del user_id  # the imported credentials belong to no user, not even the new admin
         import_legacy(conn, box, config)
 
     return on_create

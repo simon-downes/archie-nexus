@@ -176,7 +176,7 @@ def _page_data(request: Request) -> dict:
 
 
 async def credentials_page(request: Request) -> HTMLResponse:
-    """GET /auth — the home's credentials and (admins) OAuth clients."""
+    """GET /auth — the stored credentials and (admins) OAuth clients."""
     data = await asyncio.to_thread(_page_data, request)
     response = templates.TemplateResponse(
         request,
@@ -215,7 +215,7 @@ async def _write(provider: str, call, ok: str) -> Response:
 
 
 async def credential_save(request: Request) -> Response:
-    """POST /auth/credentials/{provider} — save the home's static credential. Admins only.
+    """POST /auth/credentials/{provider} — save the provider's static credential. Admins only.
 
     The form has one input per provider field; every field is required, and saving
     replaces the whole stored credential.
@@ -239,7 +239,7 @@ async def credential_save(request: Request) -> Response:
 
 
 async def credential_delete(request: Request) -> Response:
-    """POST /auth/credentials/{provider}/delete — remove the home's credential. Admins only."""
+    """POST /auth/credentials/{provider}/delete — remove the provider's credential. Admins only."""
     if (refused := access.require_admin(request)) is not None:
         return refused
     service = request.app.state.auth_service
