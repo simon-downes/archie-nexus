@@ -43,3 +43,124 @@ Other "task" identifiers are not asyncio handles and stay as they are:
   `ruff check .`: clean.
 - Not included: `plans/060-spec-container-aws-profiles.md`, `plans/070-build-nexus-plugins.md`
   (untracked in the user's checkout, unrelated)
+
+## Decisions
+
+| #  | Decision | Chosen | Rejected | Why | Source |
+|----|----------|--------|----------|-----|--------|
+| D1 | Scope of the rename | Every Python file in the repo, `tests/` included | Production code only, tests changed only where they reach renamed attributes | One rule for the whole repo; a future domain-`Task` test suite lives in `tests/` | user Q1 |
+| D2 | Enforcement | AST guard test `tests/test_naming.py` over every Python file | Docs only | Holds the line once domain `Task` code lands; no new dependency, runs in about 1 s | user Q2 |
+| D3 | How handles are named | For the coroutine's role (`relays`, `heartbeat`, `title_jobs`, `runners`); fall back to `job`/`jobs` for one-off background work and `*_loop` for app-lifetime loops | A generic suffix everywhere (`*_handle`, `*_future`) | Role names read better and the tracker already calls title and location work "jobs" (`_title_job`, `_location_job`) | self |
+| D4 | What the guard flags | Assignment, walrus and `.add`/`.append` targets whose value contains `create_task`/`ensure_future`; names annotated `asyncio.Task`; `from asyncio import Task`. Name match `(?:^|_)tasks?(?:$|_)`, so `subtask` passes | Flag every identifier containing "task" | The `task` tool, Kiro `agentSubtaskId` and Jira `taskItem` legitimately say "task"; only asyncio handles are in scope | self |
+| D5 | Helper names derived from handles (`_background_task`, `_log_metrics_task_done`, `clear_reconnect_task`, `-- tasks --` section comments) | Rename with the handle | Leave them | They are the same concept; leaving them keeps the clash | self |
+| D6 | Comments, docstrings and log text | Reword where they describe a renamed handle ("WS relay task error" becomes "WS relay error") | Identifiers only; a full prose sweep of every "task" | Code next to a renamed handle should not still call it a task; prompt text and the `task` tool's prose mean other things | self |
+| D7 | Where the convention is documented | A "Naming" section in `CONTRIBUTING.md` (reserved word, the rule, the guard) and the asyncio-sense "task" prose in `docs/session-protocol-walkthrough.md` reworded | A glossary in `docs/architecture.md` | CONTRIBUTING.md holds coding rules; architecture.md describes contracts, and the glossary terms (task, subagent rename) don't exist in code yet | self |
+| D8 | `asyncio.Task` annotations | Keep, written in full | Replace with `asyncio.Future` | Makes the guard's annotation rule work and is accurate | self |
+
+## Requirements
+
+- MUST leave no asyncio handle named `task`, `tasks`, `*_task`, `*_tasks` or `task_*` in any
+  Python file under the repo (excluding `.venv*`, `.git`, `__pycache__`).
+  - AC: `scripts/dev test tests/test_naming.py` passes, including
+    `test_no_task_named_asyncio_handles`.
+- MUST have a guard that fails on the old style and accepts role names and non-asyncio "task"
+  identifiers.
+  - AC: the parametrised cases in `tests/test_naming.py` pass (11 flagged snippets, 8 allowed).
+- MUST NOT change behaviour, wire formats, persisted data or the `task` tool.
+  - AC: the full suite passes (6494 baseline + the new guard tests); `git diff main` shows no
+    change to `shared/src/archie_shared/events.py`, `commands.py`, tool schemas or event names.
+- MUST document the convention.
+  - AC: `CONTRIBUTING.md` has a "Naming" section naming the reserved word, the rule and
+    `tests/test_naming.py`; `rg -n -w 'relay tasks?|sender task|background task' docs` finds
+    nothing.
+
+Out of scope: renaming the `task` tool to `subagent`; the login `user_session` rename; any
+domain `Task`; asyncio `name=` strings (they don't say "task"); prompt text that uses "task"
+in its English sense.
+
+## Design
+
+### Overview
+
+A static guard plus a hand rename, package by package. The guard's scanned roots grow each
+milestone so every commit is green; M3 removes the restriction.
+
+### Code structure
+
+- `tests/test_naming.py` (new): `violations(source)` returns `<line>: <name>` per flagged
+  handle; unit cases on snippets; one repo-wide test. Follows the repo-scan pattern in
+  `tests/test_plugin_layout.py` (`ROOT`, `SKIP_PARTS`).
+- Key renames in `orchestrator/src/archie_orchestrator/tracker.py`: `_tasks` → `_runners`
+  (each session's start-then-follow coroutine, via `_spawn`), `_flush_tasks` →
+  `_activity_flushes`, `_title_tasks` → `_title_jobs`, `_location_tasks` → `_location_jobs`,
+  `_background_task()` → `_background_job()`. Others are chosen per D3 while renaming.
+
+## Milestones
+
+### [ ] M1 — Guard and orchestrator rename
+
+- **Approach:** add `tests/test_naming.py` with `SCANNED = ("orchestrator",)` restricting
+  `test_no_task_named_asyncio_handles`. Rename handles in `orchestrator/src/` (`app.py`,
+  `proxy.py`, `tracker.py`, `web.py`) per D3, D5 and D6, and update tests that reach renamed
+  attributes (`rg -n '_flush_tasks|_title_tasks|_location_tasks|_background_task|\._tasks' tests`).
+  Also rename orchestrator-area test locals (`test_session_tracker.py`, `test_sessions_feed.py`,
+  `test_login_web.py`, `test_orchestrator_metrics.py`) and add `tests` files for them to
+  `SCANNED` as explicit paths.
+- **Test seam:** `violations()` on snippets; the repo-wide guard over the scanned roots.
+- **Deliverable:** the guard passes over the orchestrator and its tests.
+- **Verify:** `scripts/dev test tests/test_naming.py` and the CONTRIBUTING rows for
+  orchestrator pages/API/proxy and metrics/tracker/store pass; `scripts/dev ruff check .` clean.
+- **Outcome:**
+
+### [ ] M2 — Agent rename
+
+- **Approach:** add `agent` to `SCANNED`. Rename in `agent/src/archie_agent/` (`app.py`,
+  `local_api.py`, `loop.py`, `session_bus.py`, `kiro/acp.py`, `kiro/harness.py`,
+  `kiro/mcp_server.py`); leave the `task` tool code in `agents.py`, `harness.py`,
+  `kiro/translate.py`. Update agent-area tests and `tests/fake_kiro.py`.
+- **Test seam:** as M1.
+- **Deliverable:** the guard passes over the agent package and its tests.
+- **Verify:** `scripts/dev test tests/test_naming.py`, the native loop, Kiro and agent app rows
+  pass; ruff clean.
+- **Outcome:**
+
+### [ ] M3 — CLI, remaining tests, whole-repo guard
+
+- **Approach:** rename in `cli/src/archie_cli/` (`cli.py`, `tui/app.py`, `tui/session.py`) and
+  every remaining test file the guard lists. Remove `SCANNED` so the guard covers the repo.
+- **Test seam:** as M1.
+- **Deliverable:** `test_no_task_named_asyncio_handles` passes repo-wide.
+- **Verify:** `scripts/dev test` (full suite) passes; ruff clean.
+- **Outcome:**
+
+### [ ] M4 — Docs
+
+- **Approach:** add the "Naming" section to `CONTRIBUTING.md` (after "Change guidance");
+  reword asyncio-sense "task" prose in `docs/session-protocol-walkthrough.md` (lines about the
+  relay, sender and background coroutines). Leave `task` tool references.
+- **Deliverable:** the convention is documented.
+- **Verify:** `rg -n -w 'relay tasks?|sender task|background task' docs` finds nothing; the
+  CONTRIBUTING section names `tests/test_naming.py`.
+- **Outcome:**
+
+## Deviations
+
+## Risks
+
+- The guard misses handles reached only through unannotated loop variables or returns; the
+  documented rule covers those.
+- A missed reference to a renamed private attribute fails at runtime only on that path; the
+  full suite and `rg` for each old name after renaming limit this.
+
+## Review
+
+## Outcome
+
+PR: pending
+CI: pending
+
+## Follow-ups
+
+- Rename the `task` tool to `subagent` (tool spec, Kiro mapping, renderers accepting both
+  names for old logs, persona).
+- Rename the login `user_session` concept to "login".
