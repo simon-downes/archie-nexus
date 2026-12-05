@@ -228,7 +228,7 @@ def test_dash_filter_marks_only_unknown_values(value, shown):
 # --- display components -------------------------------------------------
 
 COMPONENTS = ["button", "page-header", "subnav", "crumbs", "table", "badge", "tag"]
-COMPONENTS += ["notice", "empty", "stat"]
+COMPONENTS += ["notice", "empty", "stat", "field", "filter-bar", "dialog"]
 
 
 def _ui(call: str, **context) -> str:
@@ -356,3 +356,147 @@ def test_empty_state_with_hint():
     assert '<p class="empty-title">No running sessions</p>' in html
     assert '<p class="muted">Start one.</p>' in html
     assert "muted" not in _ui('{{ ui.empty("Nothing") }}')
+
+
+# --- forms, filter bar and dialog ---------------------------------------
+
+
+def _attrs(html: str, tag: str) -> str:
+    return re.search(rf"<{tag}\b[^>]*>", html).group(0)
+
+
+def test_field_links_label_hint_and_error_to_the_control():
+    html = _ui(
+        '{{ ui.field("email", "Email", type="email", value="x", hint="Work address.",'
+        ' error="Enter a valid address.", required=true) }}'
+    )
+    control = _attrs(html, "input")
+
+    assert '<label for="field-email">Email</label>' in html
+    assert 'id="field-email"' in control
+    assert 'name="email"' in control
+    assert 'type="email"' in control
+    assert 'value="x"' in control
+    assert "required" in control
+    assert 'aria-describedby="field-email-hint field-email-error"' in control
+    assert 'aria-invalid="true"' in control
+    assert '<p class="field-hint" id="field-email-hint">Work address.</p>' in html
+    assert '<p class="field-error" id="field-email-error">Enter a valid address.</p>' in html
+    assert "has-error" in html
+
+
+def test_field_without_hint_or_error_has_no_aria_links():
+    control = _attrs(_ui('{{ ui.field("name", "Name", id="n1") }}'), "input")
+
+    assert 'id="n1"' in control
+    assert "aria-describedby" not in control
+    assert "aria-invalid" not in control
+    assert "value=" not in control
+
+
+def test_select_field_marks_the_chosen_option():
+    html = _ui(
+        '{{ ui.field("model", "Model", type="select", value="b",'
+        ' options=[("a", "Alpha"), ("b", "Beta")]) }}'
+    )
+
+    assert '<label for="field-model">Model</label>' in html
+    assert '<option value="a">Alpha</option>' in html
+    assert '<option value="b" selected>Beta</option>' in html
+    assert '<label for="field-model">Model</label>\n    </div>\n    <select' in html
+
+
+def test_textarea_and_toggle_fields():
+    textarea = _ui('{{ ui.field("notes", "Notes", type="textarea", value="<hi>") }}')
+    toggle = _ui('{{ ui.field("on", "Enabled", type="toggle", checked=true) }}')
+    off = _ui('{{ ui.field("on", "Enabled", type="toggle") }}')
+
+    assert re.search(
+        r'<textarea rows="4"[^>]*id="field-notes"[^>]*>&lt;hi&gt;</textarea>', textarea
+    )
+    assert 'type="checkbox" role="switch"' in toggle
+    assert re.search(r'<label for="field-on"><input [^>]*\bchecked>', toggle)
+    assert "checked" not in off
+
+
+@pytest.mark.parametrize("is_set", [True, False])
+def test_secret_field_never_renders_a_value(is_set):
+    html = _ui(
+        '{{ ui.field("token", "Token", type="secret", value="hunter2", is_set=is_set,'
+        " required=true) }}",
+        is_set=is_set,
+    )
+    control = _attrs(html, "input")
+
+    assert "hunter2" not in html
+    assert "value=" not in control
+    assert 'type="password"' in control
+    assert 'autocomplete="off"' in control
+    if is_set:
+        assert '<span class="badge tone-ok">Set</span>' in html
+        assert "Leave it empty to keep the current value." in html
+        assert "required" not in control
+    else:
+        assert '<span class="badge tone-neutral">Not set</span>' in html
+        assert "Leave it empty" not in html
+        assert "required" in control
+
+
+def test_filter_bar_is_a_compact_get_form_with_apply_and_reset():
+    html = _ui(
+        '{% call ui.filter_bar(action="/insights", reset_href="/insights") %}'
+        '{{ ui.field("q", "Search") }}{% endcall %}'
+    )
+
+    assert _attrs(html, "form") == (
+        '<form class="filter-bar compact" method="get" action="/insights" aria-label="Filters">'
+    )
+    assert 'name="q"' in html
+    assert '<button type="submit">Apply</button>' in html
+    assert '<a href="/insights">Reset</a>' in html
+
+
+def test_form_dialog_saves_on_enter_and_cancels_without_validating():
+    html = _ui(
+        '{% call ui.dialog("edit", "Configure", "Why.", action="/save") %}'
+        '{{ ui.field("user", "User", required=true) }}{% endcall %}'
+    )
+
+    assert _attrs(html, "dialog") == (
+        '<dialog id="edit" class="ui-dialog" aria-labelledby="edit-title"'
+        ' aria-describedby="edit-desc">'
+    )
+    assert '<h2 id="edit-title">Configure</h2>' in html
+    assert '<p class="muted" id="edit-desc">Why.</p>' in html
+    assert '<form method="post" action="/save" autocomplete="off">' in html
+    assert html.count("<form") == 1
+    save = html.index('<button type="submit">Save</button>')
+    cancel = html.index(
+        '<button type="submit" class="secondary outline" formmethod="dialog" formnovalidate>'
+        "Cancel</button>"
+    )
+    assert html.index('name="user"') < save < cancel < html.index("</form>")
+
+
+def test_plain_dialog_closes_through_a_dialog_form():
+    html = _ui('{% call ui.dialog("about", "About") %}<p>Hi</p>{% endcall %}')
+
+    assert "aria-describedby" not in _attrs(html, "dialog")
+    assert '<form class="dialog-footer" method="dialog">' in html
+    assert '<button type="submit" class="secondary outline">Close</button>' in html
+    assert "<p>Hi</p>" in html
+
+
+@pytest.mark.asyncio
+async def test_design_page_dialog_buttons_name_their_dialogs():
+    resp = await _get("/design")
+
+    for target in re.findall(r'data-dialog-open="([^"]+)"', resp.text):
+        assert f'<dialog id="{target}"' in resp.text
+
+
+@pytest.mark.asyncio
+async def test_ui_assets_are_served():
+    for path in ("/static/ui/ui.css", "/static/ui/ui.js", "/static/ui/design.css"):
+        resp = await _get(path)
+        assert resp.status_code == 200, path

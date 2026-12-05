@@ -146,13 +146,13 @@ sample data. Later issues move pages onto the shell one area at a time.
 - **Verify:** `scripts/dev test tests/test_web_design.py` passes; browser screenshots in light and dark.
 - **Outcome:** Added the ten display macros to `templates/ui/components.html`, their CSS (plus a neutral `secondary outline` button), and a `/design` section and contents link for each, with sample data including an unknown value through `dash`. `scripts/dev test tests/test_web_design.py`: 36 passed. Browser: buttons, page header, sub-nav, breadcrumbs, table (with the em dash and an empty table), badges, tags, notices, empty state and stats checked in light and dark.
 
-### [ ] M3 — Forms, filter bar, dialog and conventions
+### [x] M3 — Forms, filter bar, dialog and conventions
 
 - **Approach:** add field (types per the requirement; ids from `name` unless given), filter_bar (`caller`, `.compact`, Apply and a Reset link), dialog (`caller` body, footer with Cancel), and `ui.js`; their CSS; `/design` sections, including a dialog holding a form with a secret field; write `docs/web-ui.md` and the architecture rows.
 - **Test seam:** macro renders through `web.templates.env`; `GET /design`; browser check for heights, chevrons and dialog.
 - **Deliverable:** forms, filter bar and dialog work on `/design`, and the conventions are written down.
 - **Verify:** `scripts/dev test tests/test_web_*.py tests/test_orchestrator_routes.py` passes; `scripts/dev ruff check .` and `scripts/dev ruff format --check .` pass; browser: equal control heights, chevron right of the value closed and open in both schemes, dialog opens and closes.
-- **Outcome:**
+- **Outcome:** Added `field`, `filter_bar` and `dialog` macros and their CSS, `/design` sections for each (a dialog form with a secret field and a plain dialog), and `docs/web-ui.md`. Browser findings fixed on the way: a date input's picker made it 2px taller than its neighbours, so `archie.base` now gives single-line controls a fixed `block-size` from nimble's formula; fields in a grid stretched their controls (`align-content: start`); a `.mono` input shrank with the 0.875em code size (mono controls keep the control size); nimble's pill-shaped search input now matches its neighbours. The dialog's Save comes before Cancel in the markup, so Enter saves; `row-reverse` shows Cancel on the left. The dialog `method` parameter lets the style guide demo close instead of posting. Evidence: `scripts/dev test tests/test_web_*.py tests/test_orchestrator_routes.py`: 339 passed; `scripts/dev ruff check .` and `ruff format --check .` clean. Browser (Chromium, light and dark): filter-bar select, date, search and button all measure 33.5px with equal bottoms; default controls and buttons 42px; the select chevron sits right of the value closed and open, and shows light on the dark control; Configure opens the dialog, Esc and Cancel close it, and Close closes the plain dialog.
 
 ## Deviations
 

@@ -113,8 +113,10 @@
         font-family: var(--ui-mono);
     }
 
+    /* Inline code and IDs sit a little smaller than the text around them; mono
+       controls keep the control size, so they stay level with their neighbours. */
     :not(pre) > code,
-    .mono {
+    .mono:not(input, select, textarea) {
         font-size: 0.875em;
     }
 
@@ -160,9 +162,21 @@
             inline-size: 1em;
             block-size: 0.625em;
             background-color: currentColor;
+            align-self: center;
             mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='10' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 2l6 6 6-6'/%3E%3C/svg%3E")
                 no-repeat center / contain;
         }
+    }
+
+    /* One height for every single-line control. nimble sets this as a min-height,
+       which a date input's picker overflows; a fixed block-size holds them level. */
+    :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, button, .nc-button) {
+        block-size: calc(1.5em + 2 * var(--nc-control-padding-block, 0.5em) + 2px);
+    }
+
+    /* nimble rounds search inputs into pills; keep them square like their neighbours. */
+    input[type="search"] {
+        border-radius: var(--ui-radius);
     }
 
     /* Denser controls, for filter bars and toolbars. nimble fixes control font size
@@ -543,5 +557,145 @@
 
     .stat-hint {
         font-size: var(--ui-text-sm);
+    }
+    /* Field: label (with a secret's state), control, hint, error. nimble's own
+       control margins are reset; the field's gap spaces its parts. */
+    .field {
+        display: grid;
+        gap: var(--ui-space-1);
+        align-content: start;
+        margin-block: 0 var(--ui-space-4);
+    }
+
+    .field > *,
+    .field :where(label, input, select, textarea) {
+        margin: 0;
+    }
+
+    .field-label {
+        display: flex;
+        align-items: center;
+        gap: var(--ui-space-2);
+    }
+
+    .field label {
+        font-size: var(--ui-text-sm);
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .field-toggle label {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--ui-space-2);
+        font-weight: 400;
+        font-size: var(--ui-text-md);
+    }
+
+    .field-hint,
+    .field-error {
+        font-size: var(--ui-text-sm);
+    }
+
+    .field-hint {
+        color: var(--ui-muted);
+    }
+
+    .field-error {
+        color: var(--ui-err);
+    }
+
+    .field.has-error :where(input, select, textarea) {
+        border-color: var(--ui-err);
+    }
+
+    /* Filter bar: compact fields in one wrapping row, bottom-aligned so every
+       control shares one baseline whatever its label. */
+    .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: var(--ui-space-3) var(--ui-space-4);
+        margin-block: 0 var(--ui-space-5);
+        padding: var(--ui-space-3) var(--ui-space-4);
+        border: 1px solid var(--ui-border);
+        border-radius: var(--ui-radius);
+        background: var(--ui-surface-2);
+    }
+
+    .filter-bar > *,
+    .filter-bar :where(label, input, select, button) {
+        margin: 0;
+    }
+
+    .filter-bar .field {
+        flex: 0 1 11rem;
+        min-inline-size: 9rem;
+    }
+
+    .filter-bar .field label {
+        font-weight: 400;
+        color: var(--ui-muted);
+    }
+
+    .filter-bar-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--ui-space-3);
+        font-size: var(--ui-text-sm);
+    }
+
+    /* Dialog: nimble draws the native <dialog>; this sets its size and layout. */
+    .ui-dialog {
+        inline-size: min(34rem, calc(100vw - 2rem));
+        background: var(--ui-surface);
+        padding: 0;
+        border: 1px solid var(--ui-border);
+        border-radius: calc(var(--ui-radius) * 2);
+    }
+
+    .ui-dialog::backdrop {
+        background: color-mix(in oklab, black 45%, transparent);
+    }
+
+    .ui-dialog form {
+        margin: 0;
+    }
+
+    .dialog-header {
+        padding: var(--ui-space-5) var(--ui-space-5) 0;
+    }
+
+    .dialog-header h2 {
+        margin: 0;
+        font-size: var(--ui-text-lg);
+    }
+
+    .dialog-header p {
+        margin: var(--ui-space-1) 0 0;
+        font-size: var(--ui-text-sm);
+    }
+
+    .dialog-body {
+        padding: var(--ui-space-4) var(--ui-space-5) 0;
+    }
+
+    .dialog-body > :last-child {
+        margin-block-end: 0;
+    }
+
+    /* Save comes first in the markup (so Enter saves); row-reverse shows it last. */
+    .dialog-footer {
+        display: flex;
+        flex-direction: row-reverse;
+        flex-wrap: wrap;
+        gap: var(--ui-space-2);
+        margin-block-start: var(--ui-space-5);
+        padding: var(--ui-space-3) var(--ui-space-5);
+        border-block-start: 1px solid var(--ui-border);
+        background: var(--ui-surface-2);
+    }
+
+    .dialog-footer button {
+        margin: 0;
     }
 }

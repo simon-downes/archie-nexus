@@ -25,6 +25,13 @@
         margin-block-end: 0;
     }
 
+    .design-form {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+        gap: 0 var(--ui-space-5);
+        max-inline-size: 60rem;
+    }
+
     .design-toc {
         margin-block: var(--ui-space-2);
     }
