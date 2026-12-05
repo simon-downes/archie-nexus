@@ -129,6 +129,6 @@ is `_not_found` passing `link` and `raw`. `ui.css` gains the six chart tokens.
 
 Delivered #85: every Insights page on the shared shell with the sub-nav, the shared filter bar, stats, tables, badges and token-coloured charts. Evidence: full suite (`scripts/dev test`) 6,860 passed with one failure, `tests/test_session_access.py::test_member_sees_the_insights_link`, fixed by accepting the current-page marker; after the review fixes, the insights, session access and design rows passed (120), ruff clean. Browser checks as recorded under M1 and M2, and evidence on generated sample sessions. Not verified: Firefox and Safari; charts redrawing after an OS scheme change while the page is open (they keep the colours read at load).
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/95
 
 ## Follow-ups
