@@ -1,6 +1,6 @@
 # 117 — Running and login pages on the new shell
 
-Status: reviewing
+Status: done
 Branch: build-it/117-web-ui-running-login (base: main @ 0904d03)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/117-web-ui-running-login
 
@@ -122,6 +122,8 @@ Template moves plus one small Python change: `sessions_page` renders through
 - Merge risk: Low: template and markup changes to pages whose flows are covered by the login, admin key, device and access tests (all passing); the only Python change is the Running page's context and CSP.
 
 ## Outcome
+
+Delivered #87: `/` on the full shell under `VIEWER_CSP` with status badges, log links and the empty state; the seven login-family pages on the minimal shell with the shared components; `login/base.html` deleted. Evidence: full suite (`scripts/dev test`) 6,877 passed before the review fixes, and the affected rows (web console, login pages, admin key, login web) passed after them; ruff clean. Browser checks in light and dark as recorded under M1 and M2. Not verified: the `/login` form in a browser (the preview redirects to setup without an admin; render tests cover it).
 
 PR: pending
 
