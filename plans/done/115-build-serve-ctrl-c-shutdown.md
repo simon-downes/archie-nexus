@@ -279,6 +279,7 @@ Failure paths:
 - Merge risk: Medium: the change runs only while `archie serve` stops, and the worst
   failure is a slow request cut off by the 5 s bound or a stream that ends a few
   seconds early; both clients reconnect, and the behaviour is visible in the console.
+
 ## Outcome
 
 One Ctrl+C stops `archie serve` within the 5 s bound: both listeners close at once,
@@ -289,6 +290,11 @@ fix and pass after; full suite 6803 passed; Ruff check and format clean. Not ver
 a real `archie serve` with Docker sessions and a browser live view (no Docker here);
 the subprocess tests use a small app on the real `_serve_servers`.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/89
 
 ## Follow-ups
+
+- Quieter shutdown logs: uvicorn logs a `CancelledError` traceback for each request it
+  cancels at the bound, and the forced exit logs one from the cancelled lifespan.
+- Exit status after Ctrl+C (D9): `archie serve` still ends through `KeyboardInterrupt`
+  (click prints `Aborted!`, exit 1).
