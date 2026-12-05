@@ -1,6 +1,6 @@
 # 116 — Web UI foundations
 
-Status: planning
+Status: building
 Branch: build-it/116-web-ui-foundations (base: main @ cf6a2c2)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/116-web-ui-foundations
 
