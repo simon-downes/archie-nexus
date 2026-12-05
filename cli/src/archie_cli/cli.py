@@ -592,8 +592,11 @@ async def _serve_servers(
     """Run the main orchestrator and agent gateway until either one exits.
 
     A signal stops both together. Each drain is bounded by ``GRACEFUL_SHUTDOWN_SECONDS``.
-    The main server is never cut short here, so its lifespan shutdown always runs; the
-    gateway gets a backstop in case its drain hangs.
+    The main server is never cut short here, so its lifespan shutdown always runs. After
+    a signal, uvicorn re-raises it once the main server's ``serve()`` returns, and
+    asyncio's runner then cancels this coroutine, so a gateway still draining by then is
+    cancelled. The backstop below only applies when a server fails or exits without a
+    signal.
     """
     from archie_orchestrator import stopping
     from archie_orchestrator.agent_gateway import AgentGateway, upstream_url

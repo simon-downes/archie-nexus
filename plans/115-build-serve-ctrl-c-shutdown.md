@@ -266,8 +266,28 @@ Failure paths:
   lists failure paths; the gateway backstop is computed at call time; the app import stays
   inside `_serve_servers` (⚠️); the child gets a temp `ARCHIE_HOME_DIR`; M1 passes the
   app object already.
-
+- Code review: `general` and `risk` (the diff changes signal handling, process shutdown
+  and per-request streaming code), one round. `risk`: no findings. `general`: three
+  items, all accepted and fixed: the `_serve_servers` docstring now says the gateway
+  backstop only applies without a signal (after a signal uvicorn re-raises it and
+  asyncio's runner cancels the supervisor); new
+  `test_a_gateway_that_does_not_stop_is_cancelled_after_the_backstop` covers the
+  backstop branch; the architecture doc says a second Ctrl+C skips the lifespan shutdown
+  only if that hasn't started. Rechecked: `tests/test_agent_gateway.py`,
+  `tests/test_kiro_harness.py`, `tests/test_orchestrator_cli.py`, `tests/test_access.py`
+  231 passed; Ruff clean.
+- Merge risk: Medium: the change runs only while `archie serve` stops, and the worst
+  failure is a slow request cut off by the 5 s bound or a stream that ends a few
+  seconds early; both clients reconnect, and the behaviour is visible in the console.
 ## Outcome
+
+One Ctrl+C stops `archie serve` within the 5 s bound: both listeners close at once,
+the sessions feed and live view streams end with no final event, and slow requests are
+cancelled at the bound. A second Ctrl+C aborts every open connection and exits within
+3 s. Evidence: the subprocess tests in `tests/test_serve_shutdown.py` failed before the
+fix and pass after; full suite 6803 passed; Ruff check and format clean. Not verified:
+a real `archie serve` with Docker sessions and a browser live view (no Docker here);
+the subprocess tests use a small app on the real `_serve_servers`.
 
 PR: pending
 

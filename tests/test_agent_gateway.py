@@ -384,6 +384,28 @@ async def test_main_server_shutdown_is_not_cut_short_when_the_gateway_stops_firs
     assert all(server.finished for server in servers)
 
 
+@pytest.mark.asyncio
+async def test_a_gateway_that_does_not_stop_is_cancelled_after_the_backstop(monkeypatch):
+    from archie_cli import cli
+
+    monkeypatch.setattr(cli, "GRACEFUL_SHUTDOWN_SECONDS", 0.0)
+    monkeypatch.setattr(cli, "GATEWAY_BACKSTOP_SECONDS", 0.05)
+    cancelled = []
+
+    async def run(server):
+        if server.main:
+            return  # the main server exits on its own, with no signal
+        try:
+            await asyncio.Event().wait()  # ignores should_exit
+        except asyncio.CancelledError:
+            cancelled.append(server)
+            raise
+
+    servers = await asyncio.wait_for(_supervise(run), 5)
+    [gateway] = [server for server in servers if not server.main]
+    assert cancelled == [gateway]
+
+
 def test_only_the_main_server_captures_signals_and_it_stops_the_gateway(monkeypatch):
     from archie_cli import cli
 
