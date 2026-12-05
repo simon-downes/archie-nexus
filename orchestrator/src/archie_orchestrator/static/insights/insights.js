@@ -25,7 +25,6 @@
     var PALETTE = [1, 2, 3, 4, 5, 6].map(function (n) { return token("--ui-chart-" + n); });
     var TONES = { err: token("--ui-err"), warn: token("--ui-warn"), neutral: token("--ui-neutral") };
 
-
     function money(value) {
         return "$" + Number(value).toFixed(2);
     }
@@ -139,7 +138,6 @@
             return;
         }
         var text = token("--ui-muted");
-        // A fixed translucent grey reads on both light and dark themes.
         var gridColor = token("--ui-border");
         document.querySelectorAll("canvas[data-chart]").forEach(function (canvas) {
             var d = data(canvas.dataset.chart);

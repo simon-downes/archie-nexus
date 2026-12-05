@@ -3,7 +3,7 @@
 {% set filters_bar = false %}
 {% block title %}Not found — Insights{% endblock %}
 {% block page_head %}
-<h1>Session not found</h1>
-<p>No indexed session named <code>{{ session_id }}</code>. <a href="/insights/sessions">Back to sessions</a>.</p>
+{{ ui.page_header("Session not found", "No indexed session has that ID. It may not have recorded any requests yet.") }}
+<p><code>{{ session_id }}</code> · <a href="/insights/sessions">Back to sessions</a></p>
 {% endblock %}
 {% block body %}{% endblock %}

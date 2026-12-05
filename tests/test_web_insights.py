@@ -358,7 +358,9 @@ async def test_session_page_header_and_status_badges(home):
     assert f'<a class="nc-button secondary outline" href="/sessions/{SID}">Transcript</a>' in html
     assert '<span class="muted">Workspace</span>' in html
     assert '<span class="muted">Started</span>' in html
-    assert re.search(r'<span class="badge tone-(ok|err|warn|neutral)">', html)
+    turns = re.search(r"<h2>Turns</h2>.*?</table>", html, re.S).group(0)
+    first = re.search(r'<tr><td class="num">1</td><td>(.*?)</td>', turns).group(1)
+    assert first == '<span class="badge tone-ok">Completed</span>'
     assert html.count("<h1") == 1
 
 
@@ -368,6 +370,7 @@ async def test_missing_session_keeps_the_sub_nav_and_one_heading(home):
 
     assert resp.status_code == 404
     assert "<h1>Session not found</h1>" in resp.text
+    assert "nope-01k0000009" in resp.text
     assert resp.text.count("<h1") == 1
     assert '<nav class="subnav" aria-label="Insights views">' in resp.text
     assert "filter-bar" not in resp.text
@@ -395,3 +398,16 @@ def test_insights_assets_use_tokens_not_mono_capitals_or_hex_colours():
     assert "text-transform" not in css
     assert not re.search(r"#[0-9a-fA-F]{3,6}\b", js)
     assert 'token("--ui-chart-" + n)' in js
+
+
+def test_chart_tokens_are_light_dark_pairs_shown_on_design():
+    css = (
+        Path(__file__).parents[1] / "orchestrator/src/archie_orchestrator/static/ui/ui.css"
+    ).read_text()
+    design = (
+        Path(__file__).parents[1] / "orchestrator/src/archie_orchestrator/templates/ui/design.html"
+    ).read_text()
+
+    for n in range(1, 7):
+        assert re.search(rf"--ui-chart-{n}: light-dark\(", css)
+        assert f'"chart-{n}"' in design

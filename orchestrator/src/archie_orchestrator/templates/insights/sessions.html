@@ -1,11 +1,10 @@
 {% extends "insights/base.html" %}
 {% import "insights/_macros.html" as m %}
-{% import "ui/components.html" as ui %}
 {% block title %}Sessions — Insights{% endblock %}
 {% block insights %}
 <p class="count muted text-sm">{% if data.sessions|length < data.total %}Showing {{ data.sessions|length }} of {{ data.total }}{% else %}{{ data.total }} session{{ "" if data.total == 1 else "s" }}{% endif %}</p>
 {% macro th(key, label, numeric=true) -%}
-<th{% if numeric %} class="num"{% endif %}>{% if key == sort %}<span aria-sort="descending">{{ label }} ▾</span>{% else %}<a href="{{ link('/insights/sessions', sort=key) }}">{{ label }}</a>{% endif %}</th>
+<th scope="col"{% if numeric %} class="num"{% endif %}>{% if key == sort %}<span aria-sort="descending">{{ label }} ▾</span>{% else %}<a href="{{ link('/insights/sessions', sort=key) }}">{{ label }}</a>{% endif %}</th>
 {%- endmacro %}
 <div class="table-wrap"><table class="data-table insights sessions-table">
     <thead><tr>

@@ -79,7 +79,7 @@
         overflow-wrap: anywhere;
     }
 
-    .title {
+    p.title {
         margin-block: 0 var(--ui-space-2);
         font-size: var(--ui-text-lg);
     }
