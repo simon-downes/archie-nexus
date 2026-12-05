@@ -1,6 +1,6 @@
 # 114 — Asyncio handle names
 
-Status: planning
+Status: building
 Branch: build-it/114-asyncio-handle-names (base: main @ 466f597)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/114-asyncio-handle-names
 
@@ -60,15 +60,27 @@ Other "task" identifiers are not asyncio handles and stay as they are:
 ## Requirements
 
 - MUST leave no asyncio handle named `task`, `tasks`, `*_task`, `*_tasks` or `task_*` in any
-  Python file under the repo (excluding `.venv*`, `.git`, `__pycache__`).
+  Python file under the repo (excluding `.venv`, `.venv-archie`, `.git`, `__pycache__`,
+  `node_modules`).
   - AC: `scripts/dev test tests/test_naming.py` passes, including
     `test_no_task_named_asyncio_handles`.
+  - AC: the guard can't see loop variables, aliases (`handles = (a, b)`) or values read out of
+    collections (`.pop()`, `.values()`), so M3 also runs the audit
+    `rg -n --type py -w '(\w+_)?tasks?(_\w+)?' cli orchestrator agent shared plugins tests scripts persona`
+    and every remaining hit is the `task` tool, an external protocol (Kiro, Jira, Notion), a
+    stdlib name, or English prose; the plan's M3 Outcome records the residual hits by category.
 - MUST have a guard that fails on the old style and accepts role names and non-asyncio "task"
   identifiers.
   - AC: the parametrised cases in `tests/test_naming.py` pass (11 flagged snippets, 8 allowed).
+- MUST rename helpers and reword log text that name a handle as a task (D5, D6).
+  - AC: `rg -n '_background_task|_log_metrics_task_done|clear_reconnect_task|-- tasks --|relay task|sender task|Session task for' --type py`
+    finds nothing.
 - MUST NOT change behaviour, wire formats, persisted data or the `task` tool.
-  - AC: the full suite passes (6494 baseline + the new guard tests); `git diff main` shows no
-    change to `shared/src/archie_shared/events.py`, `commands.py`, tool schemas or event names.
+  - AC: the full suite passes (6494 baseline + the new guard tests).
+  - AC: `git diff main --stat` lists none of `shared/src/archie_shared/events.py`,
+    `shared/src/archie_shared/commands.py`, `shared/src/archie_shared/tool_rows.py`,
+    `shared/src/archie_shared/tool_summaries.py`, `agent/src/archie_agent/agents.py`,
+    `agent/src/archie_agent/kiro/translate.py`.
 - MUST document the convention.
   - AC: `CONTRIBUTING.md` has a "Naming" section naming the reserved word, the rule and
     `tests/test_naming.py`; `rg -n -w 'relay tasks?|sender task|background task' docs` finds
@@ -108,8 +120,9 @@ milestone so every commit is green; M3 removes the restriction.
   `SCANNED` as explicit paths.
 - **Test seam:** `violations()` on snippets; the repo-wide guard over the scanned roots.
 - **Deliverable:** the guard passes over the orchestrator and its tests.
-- **Verify:** `scripts/dev test tests/test_naming.py` and the CONTRIBUTING rows for
-  orchestrator pages/API/proxy and metrics/tracker/store pass; `scripts/dev ruff check .` clean.
+- **Verify:** `scripts/dev test tests/test_naming.py tests/test_session_location.py` and the
+  CONTRIBUTING rows for orchestrator pages/API/proxy and metrics/tracker/store pass;
+  `scripts/dev ruff check .` clean.
 - **Outcome:**
 
 ### [ ] M2 — Agent rename
@@ -117,17 +130,24 @@ milestone so every commit is green; M3 removes the restriction.
 - **Approach:** add `agent` to `SCANNED`. Rename in `agent/src/archie_agent/` (`app.py`,
   `local_api.py`, `loop.py`, `session_bus.py`, `kiro/acp.py`, `kiro/harness.py`,
   `kiro/mcp_server.py`); leave the `task` tool code in `agents.py`, `harness.py`,
-  `kiro/translate.py`. Update agent-area tests and `tests/fake_kiro.py`.
+  `kiro/translate.py`. Rename locals in, and add to `SCANNED`: `tests/fake_kiro.py`,
+  `test_agent_shutdown.py`, `test_exec_tool.py`, `test_exec_tools.py`, `test_harness.py`,
+  `test_host_config.py`, `test_kiro_harness.py`, `test_question_tool.py`. Find attribute
+  references, including `monkeypatch.setattr(..., "_active_tasks", ...)` strings, with
+  `rg -n '_active_tasks|_restart_task|_tasks\b' tests`.
 - **Test seam:** as M1.
 - **Deliverable:** the guard passes over the agent package and its tests.
-- **Verify:** `scripts/dev test tests/test_naming.py`, the native loop, Kiro and agent app rows
-  pass; ruff clean.
+- **Verify:** `scripts/dev test tests/test_naming.py`, the native loop, Kiro, agent app and exec
+  rows pass; ruff clean.
 - **Outcome:**
 
 ### [ ] M3 — CLI, remaining tests, whole-repo guard
 
 - **Approach:** rename in `cli/src/archie_cli/` (`cli.py`, `tui/app.py`, `tui/session.py`) and
-  every remaining test file the guard lists. Remove `SCANNED` so the guard covers the repo.
+  every remaining test file the guard lists. Attribute references: `controller._receive_task`
+  in `tests/test_orchestrator_bounce.py` and `tests/test_tui_canonical.py`, found with
+  `rg -n '_receive_task|_reconnect_task|_end_task|_start_tasks' tests`. Remove `SCANNED` so the
+  guard covers the repo, and run the audit `rg` from the first MUST.
 - **Test seam:** as M1.
 - **Deliverable:** `test_no_task_named_asyncio_handles` passes repo-wide.
 - **Verify:** `scripts/dev test` (full suite) passes; ruff clean.
@@ -147,12 +167,20 @@ milestone so every commit is green; M3 removes the restriction.
 
 ## Risks
 
-- The guard misses handles reached only through unannotated loop variables or returns; the
-  documented rule covers those.
+- The guard misses handles reached through unannotated loop variables, plain aliases
+  (`handles = (a, b)`), values read from collections (`.pop()`, `.values()`) and returns. The
+  M3 audit `rg` covers them now; the documented rule covers them later.
 - A missed reference to a renamed private attribute fails at runtime only on that path; the
   full suite and `rg` for each old name after renaming limit this.
 
 ## Review
+
+- Plan review: 1 pass. Fixed the ❌ (the guard can't see loop variables, aliases or popped
+  values: added the M3 audit `rg` AC) and every ⚠️/ℹ️: ACs for D5/D6 and named files for
+  the no-contract-change AC; `test_session_location.py` added to M1 Verify; M2 names its test
+  files and attribute `rg`; exec row added to M2 Verify; M3 names the CLI attribute refs; the
+  Risks entry lists the gaps; the `.venv*` wording matches `SKIP_PARTS`. The Context counts
+  (about 100 / 28) were left as approximate.
 
 ## Outcome
 
