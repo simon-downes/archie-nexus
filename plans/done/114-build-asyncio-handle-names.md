@@ -227,7 +227,7 @@ repo-wide, and `CONTRIBUTING.md` documents it. Evidence: full suite 6514 passed 
 20 guard tests) after the review fixes; `ruff check .` clean; `ruff format --check` clean on every
 changed Python file. Not verified: external consumers of the reworded log lines.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/75
 CI: pending
 
 ## Follow-ups
