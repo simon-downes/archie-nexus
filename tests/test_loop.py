@@ -660,7 +660,7 @@ async def test_interrupt_during_batch_cancels_and_repairs_via_async_bridge():
         started_count += 1
         if started_count == 2:
             both_started.set()
-        # Block forever until cancelled; the fire task interrupts once both run.
+        # Block forever until cancelled; the firer interrupts once both run.
         await asyncio.sleep(3600)
         return ToolResultBlock(tool_use_id=block.tool_use_id, content="never")
 

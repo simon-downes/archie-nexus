@@ -1314,7 +1314,7 @@ async def test_receive_disconnect_preserves_partial_stream_until_replay():
 
     with patch.object(controller, "_schedule_reconnect") as schedule:
         controller.ws.close()
-        await controller._receive_task
+        await controller._receiver
 
     schedule.assert_called_once_with()
     assert local_texts(controller) == []  # the outage entry waits for the first back-off
@@ -1524,11 +1524,11 @@ async def test_direct_shell_cancel_renders_local_output():
         new_callable=AsyncMock,
         return_value=process,
     ):
-        task = asyncio.create_task(controller.run_shell("long command"))
+        running = asyncio.create_task(controller.run_shell("long command"))
         while controller._shell_proc is not process:
             await asyncio.sleep(0)
         assert controller.cancel() == "shell"
-        await task
+        await running
 
     assert controller.locals == [ShellOutputEntry(None, "long command", "partial\n", 130)]
 

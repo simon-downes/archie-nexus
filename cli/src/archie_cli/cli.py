@@ -532,14 +532,14 @@ async def _serve_servers(
         uvicorn.Config(gateway, host=gateway_host, port=gateway_port, log_config=None)
     )
     # Only the main server captures process signals. The supervisor shuts down the gateway
-    # when the main server receives SIGINT/SIGTERM or when either task fails.
+    # when the main server receives SIGINT/SIGTERM or when either server fails.
     gateway_server.capture_signals = lambda: nullcontext()
-    tasks = [
+    server_runs = [
         asyncio.create_task(main_server.serve(), name="archie-orchestrator"),
         asyncio.create_task(gateway_server.serve(), name="archie-agent-gateway"),
     ]
     try:
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        done, pending = await asyncio.wait(server_runs, return_when=asyncio.FIRST_COMPLETED)
         main_server.should_exit = True
         gateway_server.should_exit = True
         pending_results: list[object] = []
@@ -549,11 +549,11 @@ async def _serve_servers(
                     asyncio.gather(*pending, return_exceptions=True), timeout=5.0
                 )
             except TimeoutError:
-                for task in pending:
-                    task.cancel()
+                for run in pending:
+                    run.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
-        for task in done:
-            if not task.cancelled() and (exception := task.exception()) is not None:
+        for run in done:
+            if not run.cancelled() and (exception := run.exception()) is not None:
                 raise exception
         for result in pending_results:
             if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
@@ -561,10 +561,10 @@ async def _serve_servers(
     finally:
         for server in (main_server, gateway_server):
             server.should_exit = True
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        for run in server_runs:
+            if not run.done():
+                run.cancel()
+        await asyncio.gather(*server_runs, return_exceptions=True)
         await gateway.close()
 
 

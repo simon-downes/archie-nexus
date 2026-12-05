@@ -151,7 +151,7 @@ milestone so every commit is green; M3 removes the restriction.
   `running`, `syncing`, `restart`) and added to `SCANNED`. M2 Verify: 817 passed in 74 s
   (native loop, Kiro, agent app and exec rows plus the guard); ruff check and format clean.
 
-### [ ] M3 — CLI, remaining tests, whole-repo guard
+### [x] M3 — CLI, remaining tests, whole-repo guard
 
 - **Approach:** rename in `cli/src/archie_cli/` (`cli.py`, `tui/app.py`, `tui/session.py`) and
   every remaining test file the guard lists. Attribute references: `controller._receive_task`
@@ -161,7 +161,19 @@ milestone so every commit is green; M3 removes the restriction.
 - **Test seam:** as M1.
 - **Deliverable:** `test_no_task_named_asyncio_handles` passes repo-wide.
 - **Verify:** `scripts/dev test` (full suite) passes; ruff clean.
-- **Outcome:**
+- **Outcome:** CLI `serve` supervisor `server_runs`/`run`; TUI app `_starts`/`_background`/
+  `starting`/`job`; `SessionController` `_receiver`/`_reconnector`/`_ending`/`_background`,
+  `clear_reconnector`, `handles`. Last test local in `test_tui_canonical.py`; comments in
+  `tests/session_fakes.py` and `tests/test_loop.py`. `SCANNED` removed: the guard covers
+  the repo. Full suite: 6514 passed in 241 s (6494 + 20 guard tests); ruff check clean;
+  format clean on the 33 changed Python files. D5/D6 `rg` finds nothing; `git diff main
+  --stat` lists none of the contract files. Audit `rg` residual hits, by category: the
+  `task` tool (agents.py, harness.py placeholder, kiro/translate.py, metrics.py, transcript.py,
+  prompt.py, tiers.py, TUI docstrings, and tests' `"task"` calls, `tu-task`/`task-1` scopes,
+  `task_spec`, `task_tier`); external protocols (Jira ADF `taskItem`/`taskList` and tests);
+  stdlib (`create_task`, `current_task`, `all_tasks`, "leaks no tasks" next to
+  `asyncio.all_tasks()`, `exec/plugin.py` "same task/context" for contextvars); English
+  prose (compaction prompts, `skills.py`, `titles.py` prompt text).
 
 ### [ ] M4 — Docs
 

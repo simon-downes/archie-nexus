@@ -22,24 +22,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIP_PARTS = {"__pycache__", ".git", ".venv", ".venv-archie", "node_modules", "_research"}
-# Paths renamed so far (plan 114 widens this each milestone, then removes it).
-SCANNED = (
-    "orchestrator",
-    "tests/test_session_tracker.py",
-    "tests/test_sessions_feed.py",
-    "tests/test_login_web.py",
-    "tests/test_orchestrator_metrics.py",
-    "tests/test_session_location.py",
-    "agent",
-    "tests/fake_kiro.py",
-    "tests/test_agent_shutdown.py",
-    "tests/test_exec_tool.py",
-    "tests/test_exec_tools.py",
-    "tests/test_harness.py",
-    "tests/test_host_config.py",
-    "tests/test_kiro_harness.py",
-    "tests/test_question_tool.py",
-)
 
 _HANDLE_CALLS = {"create_task", "ensure_future"}
 _COLLECTION_ADDS = {"add", "append"}
@@ -51,7 +33,7 @@ _ASYNCIO_TASK = re.compile(r"\basyncio\.Task\b")
 def _python_files():
     for path in sorted(ROOT.rglob("*.py")):
         relative = path.relative_to(ROOT)
-        if SKIP_PARTS.isdisjoint(relative.parts) and str(relative).startswith(SCANNED):
+        if SKIP_PARTS.isdisjoint(relative.parts):
             yield path
 
 
