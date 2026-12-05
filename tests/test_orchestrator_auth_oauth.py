@@ -230,6 +230,125 @@ async def test_refresh_with_nothing_stored_needs_reauthentication():
         await service.refresh("slack")
 
 
+NOTION_ROW = {
+    "access_token": "old-access",
+    "client_id": "stored-client",
+    "client_secret": "stored-secret",
+    "authorization_endpoint": "https://auth.example/authorize",
+    "token_endpoint": "https://auth.example/token",
+}
+"""A dynamically registered (``server_url``) provider's row: tokens beside its client."""
+
+
+@pytest.mark.asyncio
+async def test_refresh_stores_rotated_tokens_and_new_expiry_and_keeps_client_fields(fixed_clock):
+    """A ``server_url`` provider's refresh: the config client_id overrides the stored one, the
+    stored secret is sent, and the row keeps its client fields (plan 104 D17)."""
+    seed_credential(
+        "notion",
+        {**NOTION_ROW, "refresh_token": "old-refresh", "expires_at": "2026-01-01T11:59:00+00:00"},
+    )
+    transport = RecordingTransport(
+        {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 3600}
+    )
+    config = NexusConfig(
+        plugins={"notion": PluginConfig(auth=PluginAuthConfig(client_id="config-client"))}
+    )
+    service = AuthService(config, transport=transport)
+
+    status = await service.refresh("notion")
+
+    assert transport.requests == [
+        (
+            "POST",
+            "https://auth.example/token",
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": "old-refresh",
+                "client_id": "config-client",
+                "client_secret": "stored-secret",
+            },
+        )
+    ]
+    assert stored_credential("notion") == {
+        **NOTION_ROW,
+        "access_token": "new-access",
+        "refresh_token": "new-refresh",
+        "expires_at": "2026-01-01T13:00:00+00:00",
+    }
+    assert status.expires_at == "2026-01-01T13:00:00+00:00"
+
+
+@pytest.mark.asyncio
+async def test_refresh_of_an_admin_client_provider_stores_the_rotated_token_and_exact_expiry(
+    fixed_clock,
+):
+    seed_credential("google", {"access_token": "old-access", "refresh_token": "old-refresh"})
+    transport = RecordingTransport(
+        {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 3600}
+    )
+    service = AuthService(_google(), transport=transport)
+
+    await service.refresh("google")
+
+    assert [form["client_id"] for _, _, form in transport.requests] == ["config-client"]
+    assert stored_credential("google") == {
+        "access_token": "new-access",
+        "refresh_token": "new-refresh",
+        "expires_at": "2026-01-01T13:00:00+00:00",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [["access_token", "new-access"], "new-access"])
+async def test_refresh_rejects_a_non_object_token_response_and_keeps_the_credential(body):
+    stored = {"access_token": "old-access", "refresh_token": "old-refresh"}
+    seed_credential("google", stored)
+    service = AuthService(_google(), transport=RecordingTransport(body))
+
+    with pytest.raises(ProviderUnavailableError, match="returned an invalid response"):
+        await service.refresh("google")
+
+    assert stored_credential("google") == stored
+
+
+@pytest.mark.asyncio
+async def test_login_completion_keeps_stored_fields_and_sends_the_flow_secret(fixed_clock):
+    """A ``server_url`` provider's login reuses the row's client and endpoints (plan 104
+    D17), sends its stored secret, and completion merges the tokens into the row."""
+    seed_credential("notion", NOTION_ROW)
+    transport = RecordingTransport(
+        {"access_token": "access", "refresh_token": "refresh", "expires_in": 7200}
+    )
+    service = AuthService(NexusConfig(), transport=transport)
+    flow, url = await service.start_login("notion", "http://test/auth/callback/notion", ALICE)
+    assert url.startswith("https://auth.example/authorize?")
+    assert transport.requests == []  # no discovery or registration
+
+    await service.complete(flow, "the-code")
+
+    assert transport.requests == [
+        (
+            "POST",
+            "https://auth.example/token",
+            {
+                "grant_type": "authorization_code",
+                "code": "the-code",
+                "client_id": "stored-client",
+                "redirect_uri": "http://test/auth/callback/notion",
+                "code_verifier": flow.verifier,
+                "client_secret": "stored-secret",
+            },
+        )
+    ]
+    assert stored_credential("notion") == {
+        **NOTION_ROW,
+        "access_token": "access",
+        "refresh_token": "refresh",
+        "expires_at": "2026-01-01T14:00:00+00:00",
+    }
+
+
 # ---------------------------------------------------------------------------
 # Admin-managed OAuth clients (plan 101 D15, D16) and admin-only writes (plan 104 D2)
 # ---------------------------------------------------------------------------

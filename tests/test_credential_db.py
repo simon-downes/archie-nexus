@@ -297,6 +297,17 @@ def test_every_provider_has_one_home_row(tmp_path):
     assert store.get("github") is None
 
 
+def test_put_replaces_the_row_and_drops_fields_missing_from_the_new_one(tmp_path):
+    """``put`` replaces one provider's fields; it doesn't merge into them or touch others."""
+    store = _store(tmp_path)
+    store.put("google", {"access_token": "a", "refresh_token": "r"})
+    store.put("notion", {"access_token": "n"})
+    store.put("google", {"access_token": "b"})
+    assert store.get("google") == {"access_token": "b"}
+    assert store.get("notion") == {"access_token": "n"}
+    assert {r["provider"]: r["has_refresh"] for r in _rows(tmp_path)} == {"google": 0, "notion": 0}
+
+
 def test_secrets_are_encrypted_and_hold_no_field_value(tmp_path):
     _store(tmp_path).put("jira", {"email": "a@example.com", "api_token": "tok-123"})
     [row] = _rows(tmp_path)
