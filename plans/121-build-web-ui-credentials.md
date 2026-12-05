@@ -1,6 +1,6 @@
 # 121 — Credentials on the new shell (interim)
 
-Status: building
+Status: reviewing
 Branch: build-it/121-web-ui-credentials (base: main @ 0904d03)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/121-web-ui-credentials
 
@@ -96,15 +96,17 @@ A template rewrite onto the shell, a static script, one context helper for badge
 
 ## Milestones
 
-### [ ] M1 — Credentials page on the shell with dialogs
+### [x] M1 — Credentials page on the shell with dialogs
 
 - **Approach:** everything above in one slice: template, script, CSS, context, dialog parameter, tests.
 - **Test seam:** `GET /auth` through the ASGI app as an admin and as a member (patterns in `tests/test_web_auth_status.py`); the existing POST route tests stay as they are.
 - **Deliverable:** `/auth` on the new shell with one action per row and dialogs.
 - **Verify:** `scripts/dev test tests/test_web_auth_status.py tests/test_orchestrator_credentials.py tests/test_orchestrator_oauth_clients.py tests/test_web_design.py` passes; ruff passes; browser: open and cancel a static provider's dialog, a client dialog and a Remove confirmation, press Connect, in light and dark.
-- **Outcome:**
+- **Outcome:** `auth_status.html` rewritten on `ui/base.html`; `static/auth/auth.js` and `auth.css`; `credentials_web` renders through `_viewer_response` with `STATE_BADGES`; `ui.dialog` gained `submit_variant`. Browser fixes: the client dialog id clashed with its row's `id="client-<p>"`, so `getElementById` found the row and the dialog never opened (now `client-dialog-<p>`, with a test that every id is unique and every opener names a dialog); row actions became `secondary outline`, since thirteen filled buttons made the table heavy. Browser (1280×900, light and dark): the provider and client dialogs open and close; Connect showed its "Authorization started" message in the ok tone. `scripts/dev test tests/test_web_auth_status.py tests/test_web_design.py tests/test_logout.py tests/test_orchestrator_credentials.py tests/test_orchestrator_oauth_clients.py` passes.
 
 ## Deviations
+
+- The locked-key AC for admins is untestable as written: an admin without a key is redirected to `/admin/key` before the page renders (`test_without_a_key_the_page_says_so_and_writes_are_refused`). The template still hides actions for `unavailable` rows; members see the locked notice, which the existing test covers.
 
 ## Risks
 

@@ -1,0 +1,42 @@
+/* Credentials page. Components (tables, badges, buttons, dialogs, notices) come from
+   ui.css; these are the page's own rules (docs/web-ui.md). */
+
+@layer archie.pages {
+    .credential-group {
+        margin-block-end: var(--ui-space-6);
+    }
+
+    .credential-group > h2 {
+        margin-block-start: 0;
+    }
+
+    .credential-group > p {
+        margin-block: 0 var(--ui-space-3);
+        max-inline-size: var(--ui-reading-width);
+    }
+
+    .data-table td.provider {
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .data-table td.actions {
+        text-align: end;
+        white-space: nowrap;
+    }
+
+    .data-table td.actions .cluster {
+        justify-content: flex-end;
+        flex-wrap: nowrap;
+    }
+
+    .data-table td.actions button,
+    .data-table td.actions .nc-button {
+        margin: 0;
+    }
+
+    /* Dialogs sit in their row's cell but read as normal text. */
+    .data-table td.actions .ui-dialog {
+        text-align: start;
+        white-space: normal;
+    }
+}

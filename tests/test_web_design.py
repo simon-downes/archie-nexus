@@ -552,3 +552,13 @@ def test_dialog_danger_action_comes_after_save_in_the_footer():
     )
     assert html.count("<form") == 1
     assert "dialog-extra" not in _ui('{% call ui.dialog("e", "C", action="/s") %}{% endcall %}')
+
+
+def test_dialog_submit_variant_styles_only_when_asked():
+    plain = _ui('{% call ui.dialog("a", "A", action="/x") %}{% endcall %}')
+    danger = _ui(
+        '{% call ui.dialog("b", "B", action="/y", submit_label="Remove", submit_variant="danger") %}{% endcall %}'
+    )
+
+    assert '<button type="submit">Save</button>' in plain
+    assert '<button type="submit" class="danger">Remove</button>' in danger

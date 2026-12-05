@@ -199,9 +199,10 @@
     Enter saves; the footer shows Cancel to its left. danger_action is the URL of an
     optional destructive action (danger_label, default Remove), posted with the same
     form from the footer's far left. Don't put submit buttons in the body: one before
-    Save would take over Enter. Without action, the footer has Close. -#}
+    Save would take over Enter. submit_variant styles Save ("danger" for a confirmation
+    whose submit is the destructive action). Without action, the footer has Close. -#}
 {%- macro dialog(id, title, description=none, action=none, method="post", submit_label="Save",
-                 danger_action=none, danger_label="Remove") -%}
+                 danger_action=none, danger_label="Remove", submit_variant="primary") -%}
 <dialog id="{{ id }}" class="ui-dialog" aria-labelledby="{{ id }}-title"{% if description %} aria-describedby="{{ id }}-desc"{% endif %}>
     {%- if action %}
     <form method="{{ method }}" action="{{ action }}" autocomplete="off">
@@ -217,7 +218,7 @@
     </div>
     {%- if action %}
     <footer class="dialog-footer">
-        <button type="submit">{{ submit_label }}</button>
+        <button type="submit"{% if submit_variant != "primary" %} class="{{ submit_variant }}"{% endif %}>{{ submit_label }}</button>
         <button type="submit" class="secondary outline" formmethod="dialog" formnovalidate>Cancel</button>
         {%- if danger_action %}
         <button type="submit" class="danger outline dialog-extra" formaction="{{ danger_action }}" formnovalidate>{{ danger_label }}</button>
