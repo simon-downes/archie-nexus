@@ -1,6 +1,6 @@
 # 116 — Web UI foundations
 
-Status: reviewing
+Status: done
 Branch: build-it/116-web-ui-foundations (base: main @ cf6a2c2)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/116-web-ui-foundations
 
@@ -172,6 +172,8 @@ sample data. Later issues move pages onto the shell one area at a time.
 - Merge risk: Low: the change adds a page, a stylesheet, templates and a Jinja filter that no existing page uses, so the worst case is a broken `/design` page behind login; existing web tests pass unchanged.
 
 ## Outcome
+
+Delivered the design system foundations for GitHub #82: `static/ui/ui.css` (cascade layers over the unmodified full nimble.css, tokens, base, components), `static/ui/ui.js` (dialog opener), the `templates/ui/` shell, minimal shell and macros, the `/design` style guide with a light/dark/system switch, the `dash` filter and `docs/web-ui.md`. No existing page changed. Evidence: full suite (`scripts/dev test`) 6,836 passed after the review fixes, `ruff check` and `ruff format --check` clean. Browser checks (headless Chromium, 1440x900): filter-bar controls level at 33.5px, default controls 42px, chevron stays right of the value closed and open and shows in dark mode, dialogs open and close with Esc, Cancel and Close. Not verified: Firefox and Safari (no `base-select`, native selects); real password-manager behaviour with `autocomplete="new-password"`.
 
 PR: pending
 
