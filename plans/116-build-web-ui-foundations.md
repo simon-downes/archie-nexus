@@ -44,3 +44,123 @@ Findings from running the pages against real data (December 2026):
 - Setup leftovers: none
 - Failing before this work: none (6,785 passed; ruff clean)
 - Not included: `plans/060-spec-container-aws-profiles.md`, `plans/070-build-nexus-plugins.md` (untracked in the user's checkout, unrelated)
+
+## Decisions
+
+| #  | Decision | Chosen | Rejected | Why | Source |
+|----|----------|--------|----------|-----|--------|
+| D1 | UI typeface | nimble's `system-ui, sans-serif` stack; nimble's mono stack only for code, commands, paths and IDs | vendored Inter; another vendored font | No asset or licence to add, native on each OS; the fix comes from scale, weight and less mono | user Q1 |
+| D2 | nimble build | the full `nimble.min.css` already vendored, unchanged | `nimble-core`; a fork of its Sass | User's call: full nimble unless a strong reason; the select bug is our markup plus one nimble rule, fixed in our layer | user (issue #81) |
+| D3 | How our CSS sits over nimble | one new stylesheet `static/ui/ui.css` whose rules all live in cascade layers `archie.tokens`, `archie.base`, `archie.components`, declared after nimble's; page CSS later goes in `archie.pages` | unlayered overrides with `.viewer` prefixes (today's pattern); several stylesheets | Layer order, not specificity, decides who wins; one file keeps the no-build stack to one extra request | self |
+| D4 | Token naming | `--ui-*` custom properties defined from nimble's `--nc-*` where nimble has one (text, border, surfaces, primary, fonts) | redefine colours from scratch; reuse `--v-*` | Keeps nimble's light/dark derivation; `--v-*` belongs to `viewer.css`, which #88 retires | self |
+| D5 | Where the new templates live | `templates/ui/base.html` (shell), `templates/ui/minimal.html` (brand-only shell for login pages), `templates/ui/components.html` (macros, imported `as ui`), `templates/ui/design.html` | replacing `base.html` / `viewer/base.html` now | No existing page changes in this issue; old bases are retired in #88 | self |
+| D6 | Which parts are macros | macros for parts with repeated structure or ARIA wiring (button, page header, sub-nav, breadcrumbs, table with `caller(row)`, badge, tag, notice, empty state, stat tile, field, filter bar, dialog); plain classes for layout helpers (`.stack`, `.cluster`, `.num`, `.mono`, `.muted`) | macros for everything; CSS classes only | Macros carry the markup contract (labels, `aria-describedby`, `aria-current`); a macro for a one-class helper adds nothing | self |
+| D7 | Brand and nav | brand "Archie" with no section suffix; nav Running `/`, Logs `/sessions`, Insights `/insights`, Brain `/brain`, Credentials `/auth`; a child template sets `active_nav` and the shell marks that link `aria-current="page"`; log out is a secondary button | per-section brand suffix (today); primary-blue log out | The suffix was wrong on Insights; log out is not the page's main action | self |
+| D8 | Showing both colour schemes on `/design` | `?scheme=light|dark` adds `scheme-light`/`scheme-dark` to `<html>`, which sets `color-scheme`; links switch it; any other value means system | client-side toggle; light and dark side by side | CSP forbids inline styles; nimble's tokens are `light-dark()` values, so `color-scheme` switches everything; server-side keeps it testable and JS-free | self |
+| D9 | Who can open `/design` | any logged-in user (the access middleware's default); not in the primary nav | admin only; public | Shows sample data only; like `/insights` | self |
+| D10 | Dialog open and close | native `<dialog>` opened by a button with `data-dialog-open="<id>"` through a small deferred `static/ui/ui.js`; cancel is a `form method="dialog"` button; Esc closes natively | HTML invoker commands (`commandfor`) only; htmx-loaded modal | Invoker support isn't universal yet; CSP allows same-origin scripts; a few lines of JS works everywhere | self |
+| D11 | Secret field | write-only: shows a "Set"/"Not set" badge and an empty password input; when set, the hint says an empty value keeps the current one | a Replace button that reveals the input via JS | Matches today's "leave empty to keep" OAuth secret rule; no JS needed | self |
+| D12 | Select layout fix | rule in `archie.base`: a `select` inside a `label` uses `display: flex` (inside `@supports (appearance: base-select)`); convention is `<label for>` + sibling control; dark-mode chevron redrawn as a `currentColor` mask | changing nimble; dropping base-select | Reproduced the bug with nimble alone; `display: flex` fixed it in the browser | self |
+| D13 | Control sizing | one height for inputs, selects and buttons via nimble's `--nc-control-padding-block` (default 40px at 1rem); a `.compact` container gives 32px at 0.875rem for filter bars | per-component heights | nimble derives every control's min-height from that variable, so one knob aligns them all | self |
+| D14 | Unknown values | a `dash` Jinja filter: `None` or `""` renders `—`; `0` stays `0` | blank cells; showing `0` | Kiro sessions show `0` tokens today when the backend reports none | self |
+| D15 | Conventions doc | new `docs/web-ui.md`, linked from `docs/architecture.md` | README section; comments in `ui.css` | Docs hold system contracts here; the style guide shows, the doc explains rules | self |
+
+## Requirements
+
+- MUST serve `GET /design` to logged-in users as HTML under `VIEWER_CSP`, rendered with `templates/ui/base.html`.
+  - AC: response 200, `text/html`, `Content-Security-Policy` equals `VIEWER_CSP`; the body links `/static/vendor/nimble.min.css` then `/static/ui/ui.css`.
+  - AC: with the real access middleware and no login, `GET /design` does what other pages do (redirect to `/login`).
+- MUST render the shell: brand "Archie", the five nav links in order, the username and a log-out form posting to `/logout` when a user is present, and the version.
+  - AC: `/design` has those links in order and none has `aria-current`; a test render of a child template with `active_nav="insights"` marks only the Insights link `aria-current="page"`.
+- MUST provide `templates/ui/minimal.html`: brand only, no nav, no user form.
+  - AC: a test render has the brand and no `<nav>`.
+- MUST layer every rule in `static/ui/ui.css` under `archie.tokens`, `archie.base` or `archie.components`, with the layer order declared before any rule.
+  - AC: the file's first statement is `@layer archie.tokens, archie.base, archie.components, archie.pages;`, and no rule sits outside an `@layer` block (test parses the top level).
+  - AC: the file contains no `text-transform: uppercase`.
+- MUST define the tokens: five text sizes (0.75, 0.875, 1, 1.25, 1.5rem), the 4px-based space scale `--ui-space-1`…`--ui-space-8`, radius, muted text, and ok/warn/err/info tones for light and dark mode.
+  - AC: the test finds each named token in `ui.css`; `/design` shows the type scale, spacing and tone swatches.
+- MUST provide the macros in D6, each shown on `/design` in its own section (`id="c-<name>"`).
+  - AC: `/design` has a section for each: button, page-header, subnav, crumbs, table, badge, tag, notice, empty, stat, field, filter-bar, dialog.
+- MUST give the field macro accessible markup: a `<label for>` matching the control id, hint and error linked by `aria-describedby`, `aria-invalid` with an error, and the types text, password, date, number, select, textarea, toggle (`role="switch"` checkbox) and secret (D11).
+  - AC: macro render tests check the id/for pair, the `aria-describedby` ids, `aria-invalid="true"` with an error, the selected option, `role="switch"`, and that a secret field never renders a `value` attribute.
+- MUST make the dialog macro a native `<dialog>` with `aria-labelledby` pointing at its title, opened by `data-dialog-open` buttons through `static/ui/ui.js`, closable by a cancel button and Esc.
+  - AC: render test checks the `<dialog id>`, `aria-labelledby`, and a `method="dialog"` cancel; `/design` loads `/static/ui/ui.js`; browser check: the button opens it and Esc and Cancel close it.
+- MUST give controls in one row one height: text, date, select and button in the default size and in `.compact`.
+  - AC: browser check on `/design`: the heights of the filter-bar controls are equal (measured with `getBoundingClientRect`), and the select chevron sits right of the value when closed and open, in light and dark mode.
+- MUST switch `/design` between light, dark and system with `?scheme=`.
+  - AC: `?scheme=dark` puts `scheme-dark` on `<html>`, `?scheme=light` puts `scheme-light`, and `?scheme=x` and no param put neither.
+- MUST register the `dash` filter (D14).
+  - AC: unit test: `None` and `""` give `—`, `0` gives `0`, `"x"` gives `x`.
+- MUST leave existing pages unchanged.
+  - AC: the diff touches no template or stylesheet other than the new `templates/ui/` and `static/ui/` files; the existing web tests pass unchanged.
+- MUST document the conventions in `docs/web-ui.md` (type, mono rule, casing, spacing, controls, colour tones, unknown values, dialog vs page, the layer rules, how to add a component) and add `/design` to the route table in `docs/architecture.md` and the `pages.py` docstring.
+  - AC: the files contain those sections and rows.
+
+Out of scope: moving any existing page onto the shell (#83–#87); deleting `base.html`, `style.css` or the viewer CSS (#88); a user-facing theme switch; the TUI-style tool row component (#84); changing nimble.
+
+## Design
+
+### Overview
+
+A new shell, stylesheet and macro library sit beside the old ones. `/design` is their
+only consumer in this build, and it renders every component from the real macros with
+sample data. Later issues move pages onto the shell one area at a time.
+
+### Code structure
+
+- `orchestrator/src/archie_orchestrator/static/ui/ui.css` (new): the layer statement, then `@layer archie.tokens { :root { --ui-* } .scheme-light/.scheme-dark }`, `@layer archie.base { typography, headings, links, code, controls, select fixes, .compact, helpers }`, `@layer archie.components { .topbar, .page-header, .subnav, .crumbs, .data-table, .badge, .tag, .notice, .empty, .stats/.stat, .field, .filter-bar, dialog, .btn variants }`.
+- `orchestrator/src/archie_orchestrator/static/ui/ui.js` (new): on `DOMContentLoaded`, delegate clicks on `[data-dialog-open]` to `document.getElementById(id).showModal()`.
+- `templates/ui/base.html` (new): follows `templates/viewer/base.html` (htmx-config meta, nimble, htmx defer) plus `ui.css` and `ui.js`; blocks `title`, `styles`, `scripts`, `topbar`, `content`; `<html class="scheme-{{ scheme }}">` when `scheme` is set.
+- `templates/ui/minimal.html` (new): extends `ui/base.html`, overrides `topbar` with the brand only.
+- `templates/ui/components.html` (new): the D6 macros.
+- `templates/ui/design.html` (new): extends `ui/base.html`; a contents list and one `<section id="c-…">` per foundation and component.
+- `orchestrator/src/archie_orchestrator/design_web.py` (new): `design_page(request)`; renders through `web._viewer_response` with `user`, `scheme` and sample data.
+- `web.py`: register the `dash` filter next to `tokens` and `usd`.
+- `pages.py`: add `Route("/design", design_web.design_page, methods=["GET"])` and its docstring line.
+- `tests/test_web_design.py` (new): page, shell, CSP, scheme, macro render tests (through `web.templates.env`), `ui.css` structure, `dash`.
+- `docs/web-ui.md` (new); `docs/architecture.md`: the `/design` row and a link.
+
+### Non-functional
+
+- Security: `/design` uses `VIEWER_CSP`; `ui.js` is same-origin; no inline styles or scripts in the new templates (the test checks for `style=` and inline `<script>` bodies).
+
+## Milestones
+
+### [ ] M1 — Shell, tokens and `/design` page
+
+- **Approach:** add `static/ui/ui.css` with the layer statement, `archie.tokens` and `archie.base` (type, headings, links, code/mono, select fixes from D12, `.compact`, helpers), and the `.topbar` component; `templates/ui/base.html` and `minimal.html`; `design_web.py` and the route; `design.html` with the scheme switch and the Foundations sections (type scale, tones, spacing); register `dash`. Pass `scheme` only when it is `light` or `dark`.
+- **Test seam:** `GET /design` through the ASGI app (pattern: `tests/test_web_brain.py` `_get`); template renders through `web.templates.env`; reading `static/ui/ui.css`.
+- **Deliverable:** `/design` renders in the new shell with foundations and the scheme switch.
+- **Verify:** `scripts/dev test tests/test_web_design.py tests/test_orchestrator_routes.py` passes; the browser shows the shell in light and dark.
+- **Outcome:**
+
+### [ ] M2 — Display components
+
+- **Approach:** in `components.html`, add button (`<button>` or `<a class="nc-button">`; variants primary, secondary, outline, danger), page_header (title, description, `caller` for actions), subnav, crumbs, table (`columns` with `num` flags and `caller(row)`), badge (tone), tag (optional count), notice (tone, `caller` optional), empty (title, hint), stat; their CSS in `archie.components`; a `/design` section each, with sample data including a `None` value through `dash`.
+- **Test seam:** macro renders through `web.templates.env`; `GET /design`.
+- **Deliverable:** `/design` shows every display component.
+- **Verify:** `scripts/dev test tests/test_web_design.py` passes; browser screenshots in light and dark.
+- **Outcome:**
+
+### [ ] M3 — Forms, filter bar, dialog and conventions
+
+- **Approach:** add field (types per the requirement; ids from `name` unless given), filter_bar (`caller`, `.compact`, Apply and a Reset link), dialog (`caller` body, footer with Cancel), and `ui.js`; their CSS; `/design` sections, including a dialog holding a form with a secret field; write `docs/web-ui.md` and the architecture rows.
+- **Test seam:** macro renders through `web.templates.env`; `GET /design`; browser check for heights, chevrons and dialog.
+- **Deliverable:** forms, filter bar and dialog work on `/design`, and the conventions are written down.
+- **Verify:** `scripts/dev test tests/test_web_*.py tests/test_orchestrator_routes.py` passes; ruff passes; browser: equal control heights, chevron right of the value closed and open in both schemes, dialog opens and closes.
+- **Outcome:**
+
+## Deviations
+
+## Risks
+
+- `appearance: base-select` is Chromium-only today; other browsers get native selects, where the label rule and chevron mask don't apply. The browser checks run on Chromium only.
+- Visual quality is judged from screenshots, not by the user, until the PR review.
+
+## Review
+
+## Outcome
+
+PR: pending
+
+## Follow-ups
