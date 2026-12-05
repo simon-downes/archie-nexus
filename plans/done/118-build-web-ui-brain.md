@@ -130,6 +130,6 @@ rendered Markdown. No Python changes.
 
 Delivered #86: the brain browser on the shared shell with the new sidebar, shared main-pane components and the new `.prose` class. Evidence: full suite (`scripts/dev test`) 6,857 passed before the review fixes; after them, `tests/test_web_brain.py` and `tests/test_web_design.py` 92 passed; ruff clean. Browser checks as recorded under M1 and M2, plus evidence screenshots on a sample brain. Not verified: Firefox and Safari.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/94
 
 ## Follow-ups
