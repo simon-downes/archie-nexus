@@ -1,6 +1,6 @@
 # 115 — Ctrl+C stops archie serve
 
-Status: planning
+Status: building
 Branch: build-it/115-serve-ctrl-c-shutdown (base: main @ 7c1e9f9)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/115-serve-ctrl-c-shutdown
 
@@ -60,11 +60,12 @@ Causes found during discovery (uvicorn 0.50.0 per `uv.lock`, Python 3.13):
 | D7 | Forced exit mechanism | On the second SIGINT, schedule `abort_clients()` on each listener with `loop.call_soon_threadsafe` | `close_clients()`; calling it directly in the handler | `close()` waits to flush to a client that may not read; the signal handler runs between arbitrary bytecodes, so the transport work goes through the loop | self |
 | D8 | Supervisor waits | Wait for the main server without a supervisor timeout; keep a backstop for the gateway of `GRACEFUL_SHUTDOWN_SECONDS + 5` | Today's 5 s for whichever is pending | With both stopping together the gateway usually finishes first, and the 5 s cut would cancel the main server's drain and lifespan shutdown (`tracker.close()`); the main drain is now bounded by D4 and the second Ctrl+C | self |
 | D9 | Signal re-raise and exit status | Keep uvicorn's behaviour (signal re-raised after `serve()`, click prints `Aborted!`) | Swallow the signal and exit 0 | Exit status was not part of the problem; changing it is out of scope | self |
-| D10 | Main app reference | `_serve_servers` imports `archie_orchestrator.app.app` and passes the object to `uvicorn.Config` | Import string | The server needs the app object for `stopping.begin(app)` | self |
+| D10 | Main app reference | `_serve_servers` imports `archie_orchestrator.app.app` when called and passes the object to `uvicorn.Config` | Import string; a module-level import | The server needs the app object for `stopping.begin(app)`; a call-time import keeps `archie serve`'s startup order and lets the shutdown tests swap the app | self |
+| D11 | Ports for the subprocess tests | The test binds port 0 to find two free ports, closes them and passes them in argv | Fixed ports; the child reporting its ports | Fixed ports are machine-wide state (CONTRIBUTING); `_serve_servers` takes explicit ports and the gateway's upstream needs the main port up front, so port 0 can't be passed through | self |
 
 ## Requirements
 
-- MUST stop `archie serve` after one SIGINT within `GRACEFUL_SHUTDOWN_SECONDS` plus 3 s even when a response never ends.
+- MUST stop `archie serve` after one SIGINT within `GRACEFUL_SHUTDOWN_SECONDS` plus 5 s even when a response never ends.
   - AC: subprocess test: with an endless stream open that ignores the stop notice and a 1 s bound, the process exits within 6 s of SIGINT.
 - MUST stop the agent gateway's listener as soon as the main server receives SIGINT.
   - AC: subprocess test: with an endless stream open and a 30 s bound, the gateway port refuses connections within 2 s of SIGINT while the process is still running.
@@ -96,11 +97,11 @@ streams at their next wait. A second SIGINT aborts every connection on both list
   - `event(app) -> asyncio.Event | None` reads it (None for an app driven without its lifespan).
   - `begin(app)` sets it if installed.
   - `STOPPED` sentinel and `async wait_unless_stopping(aw, stopping, timeout)`: the result of `aw`, `STOPPED` once `stopping` is set (checked before waiting too), or `TimeoutError` after `timeout`. With `stopping=None` it behaves as `asyncio.wait_for`. It cancels whatever it started on every exit path.
-- `orchestrator/src/archie_orchestrator/app.py`: the lifespan calls `stopping.install(app)` before `yield` and `stopping.uninstall(app)` first after it.
+- `orchestrator/src/archie_orchestrator/app.py`: the lifespan calls `stopping.install(app)` before `yield` and `stopping.uninstall(app)` in a `finally` around the `yield`, so an exception thrown in at the `yield` doesn't leave a stale event on the shared `app`.
 - `orchestrator/src/archie_orchestrator/api.py`: `sessions_feed` passes `stopping.event(request.app)` to `_feed_events`, whose wait becomes `wait_unless_stopping(subscription.get(), stopping, FEED_PING_INTERVAL)`; on `STOPPED` it logs and returns.
 - `orchestrator/src/archie_orchestrator/web.py`: `session_live` passes the event to `_live_events`, whose frame wait uses the same helper; on `STOPPED` it returns without yielding `end`.
 - `cli/src/archie_cli/cli.py`:
-  - `GRACEFUL_SHUTDOWN_SECONDS = 5` and `GATEWAY_STOP_BACKSTOP_SECONDS = GRACEFUL_SHUTDOWN_SECONDS + 5`.
+  - `GRACEFUL_SHUTDOWN_SECONDS = 5`. The gateway backstop is `GRACEFUL_SHUTDOWN_SECONDS + 5`, computed when `_serve_servers` runs so it follows the bound.
   - `class _Server(uvicorn.Server)` with keyword options `on_shutdown` (a callable run at the start of `shutdown()`), `peers` (servers told to exit with this one) and `signals` (False replaces `capture_signals` with a no-op, as the gateway has today). `handle_exit` calls `super()`, then sets peers' `should_exit`; when `force_exit` is set it also sets peers' `force_exit` and schedules `abort_clients()` on its own and the peers' `self.servers` through the loop saved in `serve()`.
   - `_serve_servers` keeps its signature; builds the gateway, then the main server with `peers=(gateway_server,)` and `on_shutdown=lambda: stopping.begin(app)`; both configs get `timeout_graceful_shutdown`. The pending wait follows D8.
 - `docs/architecture.md`: one paragraph after the `archie serve` mention on what Ctrl+C does.
@@ -117,6 +118,15 @@ SIGINT → asyncio's runner cancels the supervisor → the process exits.
 Second SIGINT → `force_exit` on both → `abort_clients()` on both listeners →
 `wait_closed()` returns → lifespan shutdown skipped (uvicorn's force path) → exit.
 
+Failure paths:
+
+- `on_shutdown` raises: the exception propagates out of the main server's `serve()`, and
+  the supervisor stops the gateway and re-raises it, as for any server failure today.
+- The gateway fails while the main server drains: the supervisor already holds the
+  failure; it waits for the main server (D8) and then re-raises the gateway's exception.
+- A server fails while running: unchanged; the peer is told to exit and the failure
+  propagates (Requirement 6).
+
 ## Milestones
 
 ### [ ] M1 — One Ctrl+C stops both servers within the bound
@@ -128,20 +138,30 @@ Second SIGINT → `force_exit` on both → `abort_clients()` on both listeners �
   `stopping.wait_unless_stopping`, for M3) and a lifespan that calls `stopping.install` /
   `uninstall`; replaces `archie_orchestrator.app.app` with it; sets
   `cli.GRACEFUL_SHUTDOWN_SECONDS` from argv; runs `asyncio.run(cli._serve_servers(...))` on
-  127.0.0.1 ports from argv; exits 130 on `KeyboardInterrupt`. New test file
-  `tests/test_serve_shutdown.py` starts it with `subprocess.Popen`, waits (deadline poll)
+  127.0.0.1 ports from argv (D11); exits 130 on `KeyboardInterrupt`. New test file
+  `tests/test_serve_shutdown.py` starts it with `subprocess.Popen` (repo root as cwd,
+  `ARCHIE_HOME_DIR` set to a per-test temp directory), waits (deadline poll)
   for the main port, opens `/stream` over a raw socket and reads until `hello`, sends
-  SIGINT and measures. Then implement `_Server`, the bound and D8 in `cli.py`; update the
-  two existing supervisor tests in `tests/test_agent_gateway.py`, which patch
-  `cli.uvicorn.Server`, to patch `cli._Server`, and add the D8 test there.
+  SIGINT and measures. Then implement `_Server`, the bound and D8 in `cli.py`. M1 already
+  passes the app object imported inside `_serve_servers` (D10); `on_shutdown` comes in M3.
+  ⚠️ Keep that import inside the function: the script's app swap depends on it.
+  Update the two existing supervisor tests in `tests/test_agent_gateway.py`: they patch
+  `cli.uvicorn.Server` with a `FakeServer(config)` and pick the main server as
+  `servers[0]`. Patch `cli._Server` instead, accept the keyword options, and identify the
+  main server by `config.port == 7600` (the gateway is built first now). Add the D8 test
+  there.
   ⚠️ The script imports `stopping` only from M3; in M1 `/stream` ignores `honour`.
 - **Test seam:** the `_serve_servers` coroutine run in a child process, observed through
   its ports, its signals and its exit; `_serve_servers` with fake servers for D8.
 - **Edge cases:** SIGINT before startup finished → uvicorn's own handling (unchanged).
 - **Deliverable:** one SIGINT stops the process within the bound; the gateway listener
   closes at once.
-- **Verify:** `scripts/dev test tests/test_serve_shutdown.py tests/test_agent_gateway.py`
-  passes, and the M1 subprocess tests failed before the fix.
+- **Verify:** `scripts/dev test tests/test_serve_shutdown.py tests/test_cli_*.py
+  tests/test_ws_client.py tests/test_config_migrate.py tests/test_orchestrator_cli.py
+  tests/test_orchestrator_remote.py tests/test_access.py tests/test_login_web.py
+  tests/test_logout.py tests/test_users.py tests/test_device_flow.py
+  tests/test_agent_sync_api.py tests/test_agent_gateway.py` passes (CONTRIBUTING rows for
+  other CLI code and the agent gateway), and the M1 subprocess tests failed before the fix.
 - **Outcome:**
 
 ### [ ] M2 — A second Ctrl+C forces exit
@@ -163,23 +183,31 @@ Second SIGINT → `force_exit` on both → `abort_clients()` on both listeners �
 - **Approach:** Add `stopping.py`, the lifespan install/uninstall, and the waits in
   `_feed_events` and `_live_events` as in Code structure; `_serve_servers` passes the app
   object (D10) and `on_shutdown`. Tests: in `tests/test_sessions_feed.py` (the `Feed` raw
-  ASGI harness) and `tests/test_web_session_live.py` (`_live` with a `FakeAgent` whose
-  frames include a long pause), install an event on `app.state` for the test, set it after
-  the first message, and check the body ends with no `end`; unit tests for
+  ASGI harness), install an event on `app.state`, set it after the snapshot, and check
+  `feed.next()` returns None (body ended). In `tests/test_web_session_live.py`, extend
+  that file's `FakeAgent` so a callable frame is called instead of yielded; the frames
+  are one event, a callable that sets the event, then a 30 s pause; the buffered
+  `_live` response must complete well inside its 5 s timeout with the fragment and no
+  `end`. Unit tests for
   `wait_unless_stopping` (result, STOPPED when set before or during, TimeoutError,
-  `stopping=None`) in new `tests/test_stopping.py`; the lifespan test in
-  `tests/test_orchestrator_app_lifecycle.py` asserts the event exists during the lifespan
-  and is gone after. Turn on `honour` in the script and add the clean-exit subprocess
-  test. Update `docs/architecture.md`.
+  `stopping=None`) in new `tests/test_stopping.py`. A new lifespan test in
+  `tests/test_orchestrator_bounce.py` (which already drives `lifespan(app)` with a fake
+  runtime) asserts the event exists during the lifespan and is gone after. Turn on
+  `honour` in the script and add the clean-exit subprocess test. Update
+  `docs/architecture.md`.
   ⚠️ Tests that set `app.state.stopping` must remove it afterwards (the module-level
   `app` is shared across tests).
 - **Test seam:** the ASGI app (feed and live routes); `wait_unless_stopping`; the child
   process.
 - **Deliverable:** open feed and live streams end at the start of shutdown and the
   process exits well inside the bound.
-- **Verify:** the Orchestrator pages/API row, the Metrics/tracker row's
-  `tests/test_sessions_feed.py`, `tests/test_orchestrator_app_lifecycle.py`,
-  `tests/test_stopping.py` and `tests/test_serve_shutdown.py` pass.
+- **Verify:** `scripts/dev test tests/test_web_*.py tests/test_sessions_api.py
+  tests/test_orchestrator_routes.py tests/test_orchestrator_app.py
+  tests/test_orchestrator_proxy.py tests/test_orchestrator_ws_proxy.py
+  tests/test_orchestrator_errors.py tests/test_sessions_feed.py
+  tests/test_orchestrator_bounce.py tests/test_login_web.py
+  tests/test_orchestrator_logging.py tests/test_stopping.py tests/test_serve_shutdown.py
+  tests/test_agent_gateway.py` passes.
 - **Outcome:**
 
 ## Deviations
@@ -192,6 +220,17 @@ Second SIGINT → `force_exit` on both → `abort_clients()` on both listeners �
 - Subprocess tests depend on timing; they use deadlines, not sleeps, and generous bounds.
 
 ## Review
+
+- Plan review: one pass (no ❌, so no second). All findings accepted and fixed: the
+  first MUST's bound now matches its AC (+5 s); M1 and M3 Verify list the CONTRIBUTING
+  rows' files, plus the tests that drive the lifespan; D11 records how ports are chosen;
+  the lifespan uninstalls in a `finally`; the lifespan test is new in
+  `tests/test_orchestrator_bounce.py` (the cited `test_orchestrator_app_lifecycle.py` runs
+  no lifespan); M1 says how the two supervisor tests change (keyword options, main found by
+  port); the live-view test uses a callable frame in that file's `FakeAgent`; Data flow
+  lists failure paths; the gateway backstop is computed at call time; the app import stays
+  inside `_serve_servers` (⚠️); the child gets a temp `ARCHIE_HOME_DIR`; M1 passes the
+  app object already.
 
 ## Outcome
 
