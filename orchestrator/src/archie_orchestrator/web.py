@@ -55,6 +55,22 @@ if TYPE_CHECKING:
     from archie_orchestrator.tracker import SessionTracker
     from archie_orchestrator.users import User
 
+
+def tokens_unknown(usage) -> bool:
+    """True when a usage total has cost but no token counts, as Kiro sessions record.
+
+    Kiro reports credits, not tokens, so its requests carry zero tokens; showing those
+    zeros would claim a fact the backend never reported. ``usage`` is a ``UsageTotals``
+    or a session list row dict.
+    """
+
+    def get(name: str):
+        return usage[name] if isinstance(usage, dict) else getattr(usage, name)
+
+    tokens = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+    return get("cost_usd") > 0 and not any(get(name) for name in tokens)
+
+
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
 templates.env.filters["tokens"] = lambda value: f"{value:,}"
@@ -70,24 +86,9 @@ templates.env.globals.update(
     tool_crumb=tool_crumb,
     compaction_text=transcript_html.compaction_text,
     subagent_status=subagent_status_text,
-    tokens_unknown=lambda usage: tokens_unknown(usage),
+    tokens_unknown=tokens_unknown,
 )
 # brain_web registers brain_href here too (it builds brain URLs from this module's env).
-
-
-def tokens_unknown(usage) -> bool:
-    """True when a usage total has cost but no token counts, as Kiro sessions record.
-
-    Kiro reports credits, not tokens, so its requests carry zero tokens; showing those
-    zeros would claim a fact the backend never reported. ``usage`` is a ``UsageTotals``
-    or a session list row dict.
-    """
-
-    def get(name: str):
-        return usage[name] if isinstance(usage, dict) else getattr(usage, name)
-
-    tokens = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
-    return get("cost_usd") > 0 and not any(get(name) for name in tokens)
 
 
 log = logging.getLogger(__name__)
@@ -396,7 +397,7 @@ def _sse(event: str, data: str, event_id: str | None = None) -> str:
 
 
 def _live_notice(text: str) -> str:
-    return f'<p class="chrome live-notice">{escape(text)}</p>'
+    return f'<div class="notice tone-info live-notice"><p>{escape(text)}</p></div>'
 
 
 def _message_for(event, builder: TranscriptBuilder) -> str | None:

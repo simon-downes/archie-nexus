@@ -132,8 +132,8 @@ def test_a_rendered_row_carries_every_part_of_the_model():
     for metric in parts.metrics:
         assert "".join(span.text for span in metric) in text
     assert f'<span class="row-target">{parts.target}</span>' in row
-    if parts.suffix:
-        assert parts.suffix in row
+    assert parts.suffix == " · in app"
+    assert f'<span class="row-muted">{parts.suffix}</span>' in row
 
 
 @pytest.mark.asyncio
@@ -218,3 +218,42 @@ def test_logs_css_is_layered_without_capitals_and_mono_only_where_needed():
     assert "text-transform" not in css
     assert css.count("var(--ui-mono)") == 1
     assert re.search(r"\.row-target \{[^}]*font-family: var\(--ui-mono\)", css)
+
+
+def _render(macro: str, node) -> str:
+    from archie_orchestrator.web import templates
+
+    return str(getattr(templates.env.get_template("viewer/_nodes.html").module, macro)(node))
+
+
+@pytest.mark.parametrize(
+    ("status", "state", "glyph", "label"),
+    [
+        ("complete", "ok", "●", "Complete"),
+        ("error", "error", "✕", "Failed"),
+        ("interrupted", "interrupted", "✕", "Interrupted"),
+        ("running", "running", "", "Running"),
+    ],
+)
+def test_subagent_rows_show_their_status_glyph(status, state, glyph, label):
+    from archie_shared.transcript import SubagentNode
+
+    sub = SubagentNode(id="sub-x", scope="x", index=0, agent="general", status=status)
+    html = _render("subagent_row", sub)
+
+    assert f'class="tool-row sub-row is-{state}"' in html
+    assert f'<span class="row-glyph" aria-hidden="true">{glyph}</span>' in html
+    assert f'<span class="visually-hidden">{label}: </span>' in html
+
+
+@pytest.mark.parametrize(
+    ("status", "tone"),
+    [("pending", "neutral"), ("success", "info"), ("failure", "err"), ("interrupted", "warn")],
+)
+def test_compactions_take_a_tone_from_their_status(status, tone):
+    from archie_shared.transcript import CompactionNode
+
+    node = CompactionNode(id="cp-x", request_id="r", reason="auto", status=status, tokens_before=10)
+    html = _render("compaction", node)
+
+    assert f'class="notice-block compaction is-{status} notice tone-{tone}"' in html

@@ -135,6 +135,9 @@ classes `live.js` and `overlay.js` use) is unchanged.
 
 ## Deviations
 
+- D4: iterations are spaced by `.turn-items`' `--ui-space-3` gap (the same as messages), not `--ui-space-2`; one gap for every transcript item read better in the browser.
+- Review: `live.js` changed (state labels in sentence case), which D1 had left alone.
+
 - M1–M3 landed in one commit: `_nodes.html`, the page templates and `logs.css` were written together, since the old page left `viewer.css` all at once.
 - M1: the shell row's target reads `$ ls /nope` (the shell rule's prompt), so `test_detail_tool_rows` pins that; the exec row test now checks there's no preview on the row instead of counting preview lines.
 
@@ -146,6 +149,9 @@ classes `live.js` and `overlay.js` use) is unchanged.
 ## Review
 
 - Plan review: 1 pass (1 ❌, 6 ⚠️, 8 ℹ️); all agreed and fixed: D6 now copies only the CSS block, from a named branch and place; the subagent glyph map (D8); notice and compaction tones per actual variants and statuses (D9); `tokens_unknown`'s two input shapes and the zero-rate limit (D11); a hand-written list table (D12); the old row helpers (new D14); hidden text, spinner, reduced motion and overlay crumbs (new D15); unknown start; the row AC compares with `tool_row` parts; a live usage AC; a measurable row-height check; PR-to-branch mapping; where the docs note goes. Pass 2 (0 ❌, 2 ⚠️): fixed the pending compaction tone and the compaction summary's reading style (D9).
+
+- Code review: `general` and `risk` (risk ran because untrusted log content is rendered into the new rows, attributes and live fragments), one round, no ❌. Risk found nothing: autoescaping covers every new output, `overlay.js` reads `data-crumb` as text, and the live roots still get `hx-swap-oob`. General, fixed: the live badge lost its per-state look (now neutral when connecting or ended, ok and pulsing when live, warn when reconnecting) and its labels are sentence case (`live.js` maps states to labels; the class names and the tested state names stay); tests for the subagent glyph map and the compaction tone map; the live "not running" notice used the retired `chrome` class (now a shared notice); `tokens_unknown` is registered directly; the row test's suffix assertion is unconditional. The iteration spacing (D4) is logged as a deviation. No rejections.
+- Merge risk: Medium: the transcript's markup changed throughout, and the live view, which can't run in the preview, depends on its ids and macros; the live tests pass and the ids are unchanged, and the risk review found no escaping gaps.
 
 ## Outcome
 

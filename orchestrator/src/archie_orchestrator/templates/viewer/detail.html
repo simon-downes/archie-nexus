@@ -10,7 +10,7 @@
 <header class="session-head">
     {{ ui.crumbs([("Logs", "/sessions"), (session_id, none)]) }}
     <h1><span class="session-id mono">{{ session_id }}</span>
-        {%- if active %} <span class="live" id="live-wrap"><span class="dot" aria-hidden="true"></span><span id="live-state">connecting</span></span>{% endif %}</h1>
+        {%- if active %} <span class="live is-connecting" id="live-wrap"><span class="dot" aria-hidden="true"></span><span id="live-state">Connecting</span></span>{% endif %}</h1>
     <p class="session-facts cluster text-sm">
         <span><span class="muted">Workspace</span> <span class="workspace">{{ workspace }}</span></span>
         <span><span class="muted">Started</span> {{ started }}{% if started != "—" %} UTC{% endif %}</span>

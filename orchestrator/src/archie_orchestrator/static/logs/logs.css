@@ -59,17 +59,28 @@
         gap: var(--ui-space-1);
     }
 
+    /* The live badge follows live.js's state: connecting and ended are neutral,
+       live pulses in the ok colour, reconnecting is a warning. */
     .live {
+        --live: var(--ui-neutral);
         display: inline-flex;
         align-items: center;
         gap: var(--ui-space-2);
         padding: 0.125rem var(--ui-space-2);
         border-radius: var(--ui-radius-pill);
-        background: color-mix(in oklab, var(--ui-info) 14%, transparent);
-        color: var(--ui-info);
+        background: color-mix(in oklab, var(--live) 14%, transparent);
+        color: var(--live);
         font-family: var(--ui-font);
         font-size: var(--ui-text-xs);
         font-weight: var(--ui-weight-strong);
+    }
+
+    .live.is-live {
+        --live: var(--ui-ok);
+    }
+
+    .live.is-reconnecting {
+        --live: var(--ui-warn);
     }
 
     .live .dot {
@@ -77,7 +88,16 @@
         block-size: 0.5rem;
         border-radius: 50%;
         background: currentColor;
+    }
+
+    .live.is-live .dot,
+    .live.is-connecting .dot,
+    .live.is-reconnecting .dot {
         animation: logs-pulse 1.6s ease-in-out infinite;
+    }
+
+    .live-notice {
+        margin: 0;
     }
 
     @keyframes logs-pulse {
@@ -247,6 +267,9 @@
         }
 
         .live .dot,
+        .live.is-live .dot,
+        .live.is-connecting .dot,
+        .live.is-reconnecting .dot,
         .streaming .prose.stream::after {
             animation: none;
         }

@@ -417,7 +417,7 @@ async def test_detail_active_session_loads_live_client(session_logs):
     w = session_logs
     w.write(SID, [w.user("x"), w.assistant("y")])
     html = (await _get(f"/sessions/{SID}", running=[SID])).text
-    assert '<span id="live-state">connecting</span>' in html
+    assert '<span id="live-state">Connecting</span>' in html
     assert '<script src="/static/viewer/live.js" defer></script>' in html
     assert f'data-live-url="/sessions/{SID}/live"' in html
     assert re.search(r'data-last-event-id="am\d+"', html)
