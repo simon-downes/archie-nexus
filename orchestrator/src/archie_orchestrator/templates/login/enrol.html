@@ -6,7 +6,7 @@
     <h1>Add an authenticator app</h1>
     {% if error %}{{ ui.notice(error, "err", role="alert") }}{% endif %}
     <p>Scan this code with your authenticator app for <strong>{{ username }}</strong>, or enter the key below.</p>
-    <figure class="qr">
+    <figure>
         <div role="img" aria-label="QR code for the authenticator key">{{ qr }}</div>
         <figcaption>Key: <code>{{ secret }}</code></figcaption>
     </figure>

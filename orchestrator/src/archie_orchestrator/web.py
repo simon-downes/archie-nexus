@@ -138,10 +138,14 @@ async def sessions_page(request: Request) -> HTMLResponse:
     viewer. Auto-refreshes every 5 seconds via <meta http-equiv="refresh">.
     """
     records = await request.app.state.tracker.list()
+    # One stat per session; off the event loop, like the log list's file reads.
+    logged = await asyncio.to_thread(
+        lambda: {r.session_id for r in records if session_log_path(r.session_id) is not None}
+    )
     session_data = [
         {
             "session_id": r.session_id,
-            "has_log": session_log_path(r.session_id) is not None,
+            "has_log": r.session_id in logged,
             "name": r.name if r.name_source != "id" else "",
             "workspace": r.workspace,
             "status": STATUS_TONES.get(r.status, (r.status, "neutral")),

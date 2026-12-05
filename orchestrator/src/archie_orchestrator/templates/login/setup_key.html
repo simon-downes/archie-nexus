@@ -21,7 +21,7 @@
     {% else %}
     <p>Archie encrypts stored secrets with this key. It is shown only once and is never stored
     by Archie: save it in your password manager now.</p>
-    <p class="key">Key: <code>{{ key }}</code></p>
+    <p>Key: <code>{{ key }}</code></p>
     <p>You'll supply it each time you start <code>archie serve</code>, with the
     <code>ARCHIE_CREDENTIALS_KEY</code> environment variable or at the prompt.</p>
     <form method="post" action="{{ action }}" autocomplete="off">
