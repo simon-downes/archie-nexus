@@ -1,0 +1,113 @@
+# Web UI design system
+
+The orchestrator's web pages share one shell, one stylesheet and one set of Jinja macros. `/design` renders every foundation and component from those macros with sample data, in light or dark mode (`?scheme=light`, `?scheme=dark`). This document gives the rules behind them. Pages move onto the system one area at a time (GitHub #81). Until then, older pages still use `templates/base.html` or `templates/viewer/base.html`.
+
+| Part | Path |
+| --- | --- |
+| Shell | `orchestrator/src/archie_orchestrator/templates/ui/base.html`; `ui/minimal.html` for pages shown before login |
+| Macros | `templates/ui/components.html`, imported as `{% import "ui/components.html" as ui %}` |
+| Styles | `static/ui/ui.css`, loaded after the vendored `static/vendor/nimble.min.css` |
+| Behaviour | `static/ui/ui.js` (opens dialogs) |
+| Style guide | `templates/ui/design.html`, `static/ui/design.css`, `design_web.py` |
+
+The stack is nimble.css, htmx and plain JavaScript, with no build step. Every page on the shell is served under `VIEWER_CSP` through `web._viewer_response`, so templates carry no `style=` attributes and no inline scripts. The CSP is also what stops a `javascript:` URL from running: the macros escape `href` values but don't check their scheme, so build links to external data (plugin URLs, for example) from checked values.
+
+## Layers
+
+nimble.css styles plain HTML in its own cascade layers. `ui.css` declares its layers after nimble's, so a later layer wins whatever the selector's specificity:
+
+1. `archie.tokens`: custom properties (`--ui-*`), and the `--nc-*` nimble settings we change.
+2. `archie.base`: element defaults such as type, headings, code, control height, the select fixes and helper classes.
+3. `archie.components`: the classes the macros emit.
+4. `archie.pages`: page-specific rules, in the page's own stylesheet.
+
+Every rule goes in one of these layers. A page stylesheet wraps its rules in `@layer archie.pages { … }`. Don't write unlayered rules: they beat every layer and bring back specificity fights. Keep nimble unmodified, and override it in a layer.
+
+## Type
+
+- **One sans for the interface:** nimble's `system-ui` stack (`--ui-font`).
+- **Monospace (`--ui-mono`, the `.mono` class, `<code>`) only for what a user might copy:** code, commands, paths and IDs. Don't use it for numbers, dates, model names, labels or table cells in general.
+- **Numbers use tabular numerals.** Tables do this automatically; elsewhere add `.num`, which also right-aligns.
+- **Sizes come from the scale only:**
+
+| Token | Size | Use |
+| --- | --- | --- |
+| `--ui-text-xl` | 1.5rem | page title (`h1`), stat values |
+| `--ui-text-lg` | 1.25rem | section heading (`h2`), dialog title |
+| `--ui-text-md` | 1rem | body text, `h3` and below, form controls |
+| `--ui-text-sm` | 0.875rem | tables, navigation, labels, hints, metadata |
+| `--ui-text-xs` | 0.75rem | badges and tags only |
+
+- **Weights:** 400, and `--ui-weight-strong` (600) for headings, labels and emphasis.
+
+## Casing and wording
+
+Use sentence case everywhere: headings, labels, buttons, table headers, navigation, badges. Nothing is set in capitals, and `ui.css` has no `text-transform: uppercase`. Use acronyms and proper names as written (OAuth, GitHub). Button labels are verbs ("Save", "Connect", "Configure"). A notice says what happened and what to do next.
+
+## Spacing and layout
+
+Padding, gaps and margins use `--ui-space-1` to `--ui-space-8`, which are 0.25, 0.5, 0.75, 1, 1.5, 2, 3 and 4rem. The page column is up to 80rem wide (`--nc-content-width`). Prose is limited to `--ui-reading-width` (46rem). The helpers are `.stack` (vertical rhythm), `.cluster` (a wrapping row with gaps), `.muted` and `.text-sm`.
+
+## Controls
+
+- **One height for every single-line control:** inputs, selects and buttons are `1.5em + 2 × --nc-control-padding-block + 2px`. That is 42px by default. Inside `.compact` (filter bars, the top bar) it is about 33px at 0.875rem.
+- **Buttons are `<button>`, or `<a class="nc-button">` for links.** Don't use `<input type="submit">`, because nimble's sizing skips it. Buttons use nimble's `min-height`, so a wrapping label can grow; single-line inputs and selects get a fixed height, because a date input's picker otherwise makes it taller than its neighbours. Multi-line selects (`multiple`, `size`) and textareas keep their natural height.
+- **Labels are siblings:** `<label for>` followed by the control. Don't wrap the control in the label (toggles are the exception). nimble makes a control inside a label `display: block`, which breaks the customisable select's chevron. `archie.base` also fixes that case and draws the chevron in the text colour, so it shows in dark mode.
+- **Button variants:** primary (the default, one per view), `secondary`, `outline`, `secondary outline` (a neutral outline for quiet actions such as log out) and `danger` (destructive actions, also `danger outline`).
+
+## Colour
+
+Colours come from nimble's surfaces and text (`--ui-text`, `--ui-muted`, `--ui-border`, `--ui-surface`, `--ui-surface-2`, `--ui-surface-3`, `--ui-accent`). Status uses five tones: `neutral`, `info`, `ok`, `warn` and `err`. Each is a `light-dark()` value, so `color-scheme` switches every colour. nimble's `data-theme="light|dark"` on `<html>` forces a scheme. A component takes a tone through a `tone-<name>` class, which sets `--tone`. Colour only reinforces meaning, so the text must make sense without it.
+
+## Values
+
+An unknown value shows as an em dash (`{{ value | dash }}`). `0` is a real value and shows as `0`. If a backend doesn't report a figure, pass `None`, not `0`. Format numbers with the existing filters (`tokens`, `usd`), and put units in the column header or after the value.
+
+## Components
+
+Each macro in `templates/ui/components.html` has a section on `/design` (`#c-<name>`). These shapes are shared:
+
+- `tone`: `neutral`, `info`, `ok`, `warn` or `err`.
+- items for `subnav` and `crumbs`: `(label, href)` pairs. The current breadcrumb has `href` `None`.
+- `columns` for `table`: `{"label": str, "num": bool}` dicts. Numeric cells get `class="num"`.
+- `options` for select fields: `(value, label)` pairs.
+
+| Macro | Use |
+| --- | --- |
+| `button(label, variant, type, href, attrs)` | an action, or a link styled as one |
+| `page_header(title, description)` + call block | every page's title, a one-line explanation and its actions |
+| `subnav(items, current, label)` | views within one area |
+| `crumbs(items)` | the path to a nested page |
+| `table(columns, rows, caption, empty)` + `call(row)` | data tables; the call block renders one row's cells |
+| `badge(text, tone)` | a short status |
+| `tag(text, count)` | a name such as a model or brain tag |
+| `notice(text, tone, role)`, or a call block | a message about the page or an action; `role="status"` for a result, `role="alert"` for an error |
+| `empty(title, hint)` | a list or pane with nothing in it |
+| `stat(label, value, hint)` inside `<dl class="stats">` | headline figures |
+| `field(name, label, type, …)` | a labelled control with hint and error (`aria-describedby`, `aria-invalid`) |
+| `filter_bar(action, reset_href, label)` + call block | a GET form of compact fields, with Apply and Reset |
+| `dialog(id, title, description, action, method, submit_label, danger_action, danger_label)` + call block | a modal form or message |
+
+Field types are `text`, `email`, `password`, `number`, `date`, `search`, `textarea`, `select`, `toggle` (a `role="switch"` checkbox) and `secret`. `attrs` adds attributes but can't override the id, name or ARIA wiring. Select values compare as strings. A secret field is write-only. It shows whether a value is set and renders an empty password input with `autocomplete="new-password"`, so browsers don't fill in a saved login password. It never renders a value, even one passed through `attrs`. When a value is set, it says that leaving the input empty keeps the current value, so a handler must treat an empty secret as "no change".
+
+## Dialog or page
+
+Use a dialog to edit one thing with a few fields, over the list it belongs to, such as configuring a plugin. Use a page when the settings need more room, have several sections, or link to further pages.
+
+- **Opening:** a button with `data-dialog-open="<id>"` opens `<dialog id="<id>">` (`ui.js`). Esc closes it.
+- **Form dialogs:** with `action`, one form wraps the body and footer. Save is the form's first submit button, so Enter saves, and Cancel uses `formmethod="dialog" formnovalidate`. A destructive action, such as Remove, is `danger_action` (its URL). It posts the same form from the footer's far left, so it isn't a second form nested in the first. Don't put submit buttons in the body: one before Save would take over Enter.
+
+## Adding a component
+
+1. Add the macro to `components.html`, with a comment saying what it is for and the shapes it takes.
+2. Style its classes in `ui.css` under `archie.components`, using tokens only.
+3. Add a `#c-<name>` section and a contents link to `design.html`.
+4. Add render tests to `tests/test_web_design.py`.
+
+## Moving a page onto the shell
+
+1. Extend `ui/base.html`, or `ui/minimal.html` before login.
+2. Set `active_nav` (`running`, `logs`, `insights`, `brain` or `credentials`) in the child template.
+3. Render with `web._viewer_response`, passing `user`.
+4. Build the page from the macros. Put what is left in the page's stylesheet under `@layer archie.pages`, linked from the `styles` block.
+5. Drop the page's old stylesheet once nothing else uses it.

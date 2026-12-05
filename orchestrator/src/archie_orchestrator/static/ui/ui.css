@@ -1,0 +1,708 @@
+/* Archie design system. Loaded after nimble.css by templates/ui/base.html.
+
+   nimble.css styles plain HTML in its own cascade layers (nimble.reset, nimble.base,
+   nimble.utilities). Every rule here sits in a later layer, so layer order, not
+   selector specificity, decides who wins:
+
+     archie.tokens      custom properties (--ui-*, and the --nc-* values we change)
+     archie.base        element defaults: type, headings, code, controls, helpers
+     archie.components  the classes the macros in templates/ui/components.html emit
+     archie.pages       page-specific rules, in each page's own stylesheet
+
+   Conventions are in docs/web-ui.md; /design shows every component. */
+
+@layer archie.tokens, archie.base, archie.components, archie.pages;
+
+/* --- tokens -------------------------------------------------------------- */
+
+@layer archie.tokens {
+    :root {
+        /* nimble settings */
+        --nc-content-width: min(80rem, 100%);
+        --nc-content-shadow: none;
+        --nc-radius: 0.375rem;
+
+        /* Type: one sans for the UI; mono only for code, commands, paths and IDs. */
+        --ui-font: var(--nc-font-sans);
+        --ui-mono: var(--nc-font-mono);
+        --ui-text-xs: 0.75rem;
+        --ui-text-sm: 0.875rem;
+        --ui-text-md: 1rem;
+        --ui-text-lg: 1.25rem;
+        --ui-text-xl: 1.5rem;
+        --ui-leading-tight: 1.25;
+        --ui-leading: 1.5;
+        --ui-weight-strong: 600;
+
+        /* Space: a 4px-based scale. */
+        --ui-space-1: 0.25rem;
+        --ui-space-2: 0.5rem;
+        --ui-space-3: 0.75rem;
+        --ui-space-4: 1rem;
+        --ui-space-5: 1.5rem;
+        --ui-space-6: 2rem;
+        --ui-space-7: 3rem;
+        --ui-space-8: 4rem;
+
+        --ui-radius: var(--nc-radius);
+        --ui-radius-pill: 999px;
+        --ui-reading-width: 46rem;
+
+        /* Colour: nimble's surfaces and text, plus status tones. Each is a
+           light-dark() value, so color-scheme (or data-theme) switches them all. */
+        --ui-text: var(--nc-text);
+        --ui-muted: color-mix(in oklab, var(--nc-text) 66%, transparent);
+        --ui-border: var(--nc-border);
+        --ui-surface: var(--nc-surface-1);
+        --ui-surface-2: var(--nc-surface-2);
+        --ui-surface-3: var(--nc-surface-3);
+        --ui-accent: var(--nc-primary);
+        --ui-neutral: light-dark(oklch(0.5 0.02 250), oklch(0.72 0.02 250));
+        --ui-info: light-dark(oklch(0.5 0.15 250), oklch(0.76 0.12 250));
+        --ui-ok: light-dark(oklch(0.5 0.13 150), oklch(0.76 0.14 150));
+        --ui-warn: light-dark(oklch(0.54 0.12 70), oklch(0.8 0.13 80));
+        --ui-err: light-dark(oklch(0.52 0.19 27), oklch(0.72 0.17 25));
+    }
+}
+
+/* --- base ---------------------------------------------------------------- */
+
+@layer archie.base {
+    html {
+        font-family: var(--ui-font);
+    }
+
+    body {
+        font-size: var(--ui-text-md);
+        line-height: var(--ui-leading);
+    }
+
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6 {
+        font-weight: var(--ui-weight-strong);
+        line-height: var(--ui-leading-tight);
+    }
+
+    h1 {
+        font-size: var(--ui-text-xl);
+        margin-block: 0 var(--ui-space-2);
+    }
+
+    h2 {
+        font-size: var(--ui-text-lg);
+        margin-block: var(--ui-space-6) var(--ui-space-3);
+    }
+
+    h3,
+    h4,
+    h5,
+    h6 {
+        font-size: var(--ui-text-md);
+        margin-block: var(--ui-space-5) var(--ui-space-2);
+    }
+
+    code,
+    kbd,
+    samp,
+    pre,
+    .mono {
+        font-family: var(--ui-mono);
+    }
+
+    /* Inline code and IDs sit a little smaller than the text around them; mono
+       controls keep the control size, so they stay level with their neighbours. */
+    :not(pre) > code,
+    .mono:not(input, select, textarea) {
+        font-size: 0.875em;
+    }
+
+    table,
+    .num {
+        font-variant-numeric: tabular-nums;
+    }
+
+    .num {
+        text-align: end;
+    }
+
+    .muted {
+        color: var(--ui-muted);
+    }
+
+    .text-sm {
+        font-size: var(--ui-text-sm);
+    }
+
+    .stack > * + * {
+        margin-block-start: var(--ui-space-4);
+    }
+
+    .cluster {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-2) var(--ui-space-3);
+    }
+
+    /* Selects. nimble gives a control inside a <label> display: block, which with
+       appearance: base-select stacks the chevron under the value and moves it when
+       the picker opens. nimble's chevron is an SVG image whose currentColor can't
+       follow the text, so it stays black in dark mode; draw it as a mask instead. */
+    @supports (appearance: base-select) {
+        label > select {
+            display: flex;
+        }
+
+        select::picker-icon {
+            content: "";
+            inline-size: 1em;
+            block-size: 0.625em;
+            background-color: currentColor;
+            align-self: center;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='10' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 2l6 6 6-6'/%3E%3C/svg%3E")
+                no-repeat center / contain;
+        }
+    }
+
+    /* One height for single-line inputs and selects. nimble sets this as a
+       min-height, which a date input's picker overflows; a fixed block-size holds
+       them level. Buttons keep nimble's min-height (the same formula), so a
+       wrapping label can still grow. */
+    :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="submit"], [type="reset"], [type="button"], [type="image"]), select:not([multiple], [size])) {
+        block-size: calc(1.5em + 2 * var(--nc-control-padding-block, 0.5em) + 2px);
+    }
+
+    /* nimble rounds search inputs into pills; keep them square like their neighbours. */
+    input[type="search"] {
+        border-radius: var(--ui-radius);
+    }
+
+    /* Denser controls, for filter bars and toolbars. nimble fixes control font size
+       at 1rem, so set it on the controls, not the container. */
+    .compact {
+        --nc-control-padding-block: 0.375em;
+    }
+
+    .compact :where(input, select, textarea, button, .nc-button) {
+        font-size: var(--ui-text-sm);
+    }
+}
+
+/* --- components ---------------------------------------------------------- */
+
+@layer archie.components {
+    /* Tones: a component sets --tone through one of these classes. */
+    .tone-neutral {
+        --tone: var(--ui-neutral);
+    }
+
+    .tone-info {
+        --tone: var(--ui-info);
+    }
+
+    .tone-ok {
+        --tone: var(--ui-ok);
+    }
+
+    .tone-warn {
+        --tone: var(--ui-warn);
+    }
+
+    .tone-err {
+        --tone: var(--ui-err);
+    }
+
+    /* Top bar: brand, primary nav, then version and account on the right. */
+    .topbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-2) var(--ui-space-5);
+        padding-block: var(--ui-space-3);
+        margin-block-end: var(--ui-space-6);
+        border-block-end: 1px solid var(--ui-border);
+        font-size: var(--ui-text-sm);
+    }
+
+    .topbar .brand {
+        font-size: var(--ui-text-md);
+        font-weight: var(--ui-weight-strong);
+        color: var(--ui-text);
+        text-decoration: none;
+    }
+
+    .topbar nav ul {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--ui-space-1);
+        margin: 0;
+        padding: 0;
+    }
+
+    .topbar nav li {
+        margin: 0;
+    }
+
+    .topbar nav a {
+        display: block;
+        padding: var(--ui-space-1) var(--ui-space-3);
+        border-radius: var(--ui-radius);
+        color: var(--ui-muted);
+        text-decoration: none;
+    }
+
+    .topbar nav a:hover {
+        color: var(--ui-text);
+        background: var(--ui-surface-2);
+    }
+
+    .topbar nav a[aria-current="page"] {
+        color: var(--ui-text);
+        background: var(--ui-surface-3);
+    }
+
+    .topbar .account {
+        display: flex;
+        align-items: center;
+        gap: var(--ui-space-3);
+        margin-inline-start: auto;
+    }
+
+    .topbar .account form {
+        margin: 0;
+    }
+
+    .topbar .account button {
+        margin: 0;
+    }
+
+    .topbar .version {
+        color: var(--ui-muted);
+    }
+
+    /* Buttons: nimble's own (default primary, .secondary, .outline, .nc-button for
+       links) plus .danger for destructive actions. "secondary outline" is a neutral
+       outline, for quiet actions such as log out. */
+    .secondary.outline {
+        background-color: transparent;
+        border-color: var(--ui-border);
+        color: var(--ui-text);
+    }
+
+    .secondary.outline:hover {
+        background-color: var(--ui-surface-2);
+        border-color: var(--ui-muted);
+    }
+
+    .danger {
+        --_danger-text: light-dark(#fff, oklch(0.2 0.02 25));
+        background-color: var(--ui-err);
+        border-color: var(--ui-err);
+        color: var(--_danger-text);
+    }
+
+    .danger:hover {
+        background-color: color-mix(in oklab, var(--ui-err) 85%, var(--ui-text));
+        border-color: color-mix(in oklab, var(--ui-err) 85%, var(--ui-text));
+    }
+
+    .danger:focus-visible {
+        box-shadow: 0 0 0 2px color-mix(in oklab, var(--ui-err) 40%, transparent);
+    }
+
+    .danger.outline {
+        background-color: transparent;
+        color: var(--ui-err);
+    }
+
+    .danger.outline:hover {
+        background-color: color-mix(in oklab, var(--ui-err) 10%, transparent);
+    }
+
+    /* Page header: title and explanation on the left, actions on the right. */
+    .page-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: var(--ui-space-3) var(--ui-space-5);
+        margin-block-end: var(--ui-space-5);
+    }
+
+    .page-header h1 {
+        margin: 0;
+    }
+
+    .page-header-text p {
+        margin: var(--ui-space-1) 0 0;
+        max-inline-size: var(--ui-reading-width);
+    }
+
+    .page-header-actions > *,
+    .page-header-actions button {
+        margin: 0;
+    }
+
+    /* Sub-nav: the views within one area, as tabs under the page header. */
+    .subnav {
+        margin-block-end: var(--ui-space-5);
+        border-block-end: 1px solid var(--ui-border);
+        font-size: var(--ui-text-sm);
+    }
+
+    .subnav ul {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--ui-space-5);
+        margin: 0;
+        padding: 0;
+    }
+
+    .subnav li {
+        margin: 0;
+    }
+
+    .subnav a {
+        display: block;
+        padding-block: var(--ui-space-2);
+        margin-block-end: -1px;
+        border-block-end: 2px solid transparent;
+        color: var(--ui-muted);
+        text-decoration: none;
+    }
+
+    .subnav a:hover {
+        color: var(--ui-text);
+    }
+
+    .subnav a[aria-current="page"] {
+        color: var(--ui-text);
+        border-block-end-color: var(--ui-accent);
+    }
+
+    /* Breadcrumbs. */
+    .crumbs {
+        margin-block-end: var(--ui-space-2);
+        font-size: var(--ui-text-sm);
+    }
+
+    .crumbs ol {
+        display: flex;
+        flex-wrap: wrap;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .crumbs li {
+        margin: 0;
+    }
+
+    .crumbs li + li::before {
+        content: "/";
+        margin-inline: var(--ui-space-2);
+        color: var(--ui-muted);
+    }
+
+    .crumbs [aria-current="page"] {
+        color: var(--ui-muted);
+    }
+
+    /* Data table: sans text with tabular numerals; .num columns align right. */
+    .table-wrap {
+        overflow-x: auto;
+        margin-block: 0 var(--ui-space-5);
+    }
+
+    .data-table {
+        inline-size: 100%;
+        margin: 0;
+        border-collapse: collapse;
+        font-size: var(--ui-text-sm);
+    }
+
+    .data-table caption {
+        padding-block-end: var(--ui-space-2);
+        text-align: start;
+        color: var(--ui-muted);
+    }
+
+    .data-table th,
+    .data-table td {
+        padding: var(--ui-space-2) var(--ui-space-3);
+        border: 0;
+        border-block-end: 1px solid var(--ui-border);
+        text-align: start;
+        vertical-align: baseline;
+    }
+
+    .data-table th {
+        font-weight: var(--ui-weight-strong);
+        color: var(--ui-muted);
+        white-space: nowrap;
+    }
+
+    .data-table .num {
+        text-align: end;
+        white-space: nowrap;
+    }
+
+    .data-table tbody tr:hover {
+        background: var(--ui-surface-2);
+    }
+
+    /* Badge: a short status label tinted by its tone. */
+    .badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.125rem var(--ui-space-2);
+        border-radius: var(--ui-radius-pill);
+        background: color-mix(in oklab, var(--tone, var(--ui-neutral)) 14%, transparent);
+        color: var(--tone, var(--ui-neutral));
+        font-size: var(--ui-text-xs);
+        font-weight: var(--ui-weight-strong);
+        line-height: 1.4;
+        white-space: nowrap;
+    }
+
+    /* Tag: a name such as a model or brain tag, with an optional count. */
+    .tag {
+        display: inline-flex;
+        align-items: baseline;
+        gap: var(--ui-space-1);
+        padding: 0 var(--ui-space-2);
+        border: 1px solid var(--ui-border);
+        border-radius: var(--ui-radius-pill);
+        background: var(--ui-surface-2);
+        font-size: var(--ui-text-xs);
+        line-height: 1.6;
+        white-space: nowrap;
+    }
+
+    .tag-count {
+        color: var(--ui-muted);
+    }
+
+    /* Notice: a message about the page or an action. */
+    .notice {
+        margin-block: 0 var(--ui-space-4);
+        padding: var(--ui-space-3) var(--ui-space-4);
+        border-inline-start: 3px solid var(--tone, var(--ui-info));
+        border-radius: var(--ui-radius);
+        background: color-mix(in oklab, var(--tone, var(--ui-info)) 9%, transparent);
+        font-size: var(--ui-text-sm);
+    }
+
+    .notice > :first-child {
+        margin-block-start: 0;
+    }
+
+    .notice > :last-child {
+        margin-block-end: 0;
+    }
+
+    /* Empty state. */
+    .empty {
+        padding: var(--ui-space-6) var(--ui-space-4);
+        border: 1px dashed var(--ui-border);
+        border-radius: var(--ui-radius);
+        text-align: center;
+    }
+
+    .empty p {
+        margin: 0;
+    }
+
+    .empty-title {
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .empty .muted {
+        margin-block-start: var(--ui-space-1);
+        font-size: var(--ui-text-sm);
+    }
+
+    /* Stats: headline figures in a grid. */
+    .stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+        gap: var(--ui-space-3);
+        margin: 0 0 var(--ui-space-5);
+    }
+
+    .stat {
+        padding: var(--ui-space-3) var(--ui-space-4);
+        border: 1px solid var(--ui-border);
+        border-radius: var(--ui-radius);
+    }
+
+    .stat dt {
+        font-size: var(--ui-text-sm);
+        font-weight: 400;
+        color: var(--ui-muted);
+    }
+
+    .stat dd {
+        margin: 0;
+    }
+
+    .stat-value {
+        font-size: var(--ui-text-xl);
+        font-weight: var(--ui-weight-strong);
+        font-variant-numeric: tabular-nums;
+        line-height: var(--ui-leading-tight);
+    }
+
+    .stat-hint {
+        font-size: var(--ui-text-sm);
+    }
+    /* Field: label (with a secret's state), control, hint, error. nimble's own
+       control margins are reset; the field's gap spaces its parts. */
+    .field {
+        display: grid;
+        gap: var(--ui-space-1);
+        align-content: start;
+        margin-block: 0 var(--ui-space-4);
+    }
+
+    .field > *,
+    .field :where(label, input, select, textarea) {
+        margin: 0;
+    }
+
+    .field-label {
+        display: flex;
+        align-items: center;
+        gap: var(--ui-space-2);
+    }
+
+    .field label {
+        font-size: var(--ui-text-sm);
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .field-toggle label {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--ui-space-2);
+        font-weight: 400;
+        font-size: var(--ui-text-md);
+    }
+
+    .field-hint,
+    .field-error {
+        font-size: var(--ui-text-sm);
+    }
+
+    .field-hint {
+        color: var(--ui-muted);
+    }
+
+    .field-error {
+        color: var(--ui-err);
+    }
+
+    .field.has-error :where(input, select, textarea) {
+        border-color: var(--ui-err);
+    }
+
+    /* Filter bar: compact fields in one wrapping row, bottom-aligned so every
+       control shares one baseline whatever its label. */
+    .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: var(--ui-space-3) var(--ui-space-4);
+        margin-block: 0 var(--ui-space-5);
+        padding: var(--ui-space-3) var(--ui-space-4);
+        border: 1px solid var(--ui-border);
+        border-radius: var(--ui-radius);
+        background: var(--ui-surface-2);
+    }
+
+    .filter-bar > *,
+    .filter-bar :where(label, input, select, button) {
+        margin: 0;
+    }
+
+    .filter-bar .field {
+        flex: 0 1 11rem;
+        min-inline-size: 9rem;
+    }
+
+    .filter-bar .field label {
+        font-weight: 400;
+        color: var(--ui-muted);
+    }
+
+    .filter-bar-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--ui-space-3);
+        font-size: var(--ui-text-sm);
+    }
+
+    /* Dialog: nimble draws the native <dialog>; this sets its size and layout. */
+    .ui-dialog {
+        inline-size: min(34rem, calc(100vw - 2rem));
+        background: var(--ui-surface);
+        padding: 0;
+        border: 1px solid var(--ui-border);
+        border-radius: calc(var(--ui-radius) * 2);
+    }
+
+    .ui-dialog::backdrop {
+        background: color-mix(in oklab, black 45%, transparent);
+    }
+
+    .ui-dialog form {
+        margin: 0;
+    }
+
+    .dialog-header {
+        padding: var(--ui-space-5) var(--ui-space-5) 0;
+    }
+
+    .dialog-header h2 {
+        margin: 0;
+        font-size: var(--ui-text-lg);
+    }
+
+    .dialog-header p {
+        margin: var(--ui-space-1) 0 0;
+        font-size: var(--ui-text-sm);
+    }
+
+    .dialog-body {
+        padding: var(--ui-space-4) var(--ui-space-5) 0;
+    }
+
+    .dialog-body > :last-child {
+        margin-block-end: 0;
+    }
+
+    /* Save comes first in the markup (so Enter saves); row-reverse shows it last. */
+    .dialog-footer {
+        display: flex;
+        flex-direction: row-reverse;
+        flex-wrap: wrap;
+        gap: var(--ui-space-2);
+        margin-block-start: var(--ui-space-5);
+        padding: var(--ui-space-3) var(--ui-space-5);
+        border-block-start: 1px solid var(--ui-border);
+        background: var(--ui-surface-2);
+    }
+
+    .dialog-footer button {
+        margin: 0;
+    }
+
+    /* The extra (destructive) action sits at the far left of the footer. */
+    .dialog-footer .dialog-extra {
+        margin-inline-end: auto;
+    }
+}
