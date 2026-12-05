@@ -447,3 +447,16 @@ async def test_every_dialog_opener_names_a_unique_dialog(act_as):
     assert len(ids) == len(set(ids))
     for target in re.findall(r'data-dialog-open="([^"]+)"', html):
         assert f'<dialog id="{target}"' in html
+
+
+def test_every_credential_state_has_a_badge():
+    from archie_orchestrator.credentials_web import STATE_BADGES
+
+    assert STATE_BADGES == {
+        "valid": ("Valid", "ok"),
+        "configured": ("Set", "ok"),
+        "expired": ("Expired", "warn"),
+        "needs_reauthentication": ("Needs login", "err"),
+        "missing": ("Not set", "neutral"),
+        "unavailable": ("Unavailable", "err"),
+    }

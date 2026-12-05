@@ -106,6 +106,8 @@ A template rewrite onto the shell, a static script, one context helper for badge
 
 ## Deviations
 
+- `auth.js` re-enables Connect after it opens the login tab (the old script left it disabled until reload), so a closed tab can be retried.
+
 - The locked-key AC for admins is untestable as written: an admin without a key is redirected to `/admin/key` before the page renders (`test_without_a_key_the_page_says_so_and_writes_are_refused`). The template still hides actions for `unavailable` rows; members see the locked notice, which the existing test covers.
 
 ## Risks
@@ -115,6 +117,9 @@ A template rewrite onto the shell, a static script, one context helper for badge
 ## Review
 
 - Plan review: 1 pass (3 ❌, 5 ⚠️, 3 ℹ️); all agreed and fixed: the member AC is scoped to `<main>` (the shell's log-out form); D9's reason (`sessions.html` still extends `base.html` on `main`); the member and locked views (D8); the kept member and client sentences and the dropped Refresh link (D2); the confirmation dialog id (D5); the route tests' pins that change (Risks); the message element without `style.css` (D1); where the page's CSS and JS load. A second pass ran for the ❌s (1 ❌, 1 ⚠️, 3 ℹ️); all fixed: dialogs render inside the row's Actions cell (D6); `submit_variant` renders no class by default; the hint AC applies when a secret is stored; errors switch the message to `role="alert"`; the `_section` helper and the script-split pin join the list of changed pins.
+
+- Code review: `general` and `risk` (risk ran because the change rewrites the admin credential and client forms, moves the OAuth script under the CSP and changes the shared dialog), one round, no ❌. Risk found nothing: the delete routes ignore the posted body, Save stays the first submit, secrets never get a value, and the CSP covers the script's same-origin fetches. General, fixed: `docs/auth-credentials.md` described the old page (now the Providers section, dialogs, Reconnect and the confirmed Remove); a test pins all six state badges. Rejected: removing the badge map's fallback to the raw state, because a state added later should still render; the new test fails if the known states drift from the map. Answered the ❓: re-enabling Connect after it opens the login tab is intended, so a closed tab can be retried without reloading; it's recorded under Deviations.
+- Merge risk: Low: the write routes and their tests are unchanged, the page is admin-gated as before, and the risk review found no exposure; the change is the page's markup, a static copy of its script and one optional dialog parameter.
 
 ## Outcome
 
