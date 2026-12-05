@@ -1,0 +1,42 @@
+# Bumps the version after every merge to main, then tags it. scripts/release.py decides
+# the bump: feat or breaking changes bump the minor version, anything else the patch.
+# Major versions are bumped by hand in a PR.
+#
+# The bump commit is pushed with GITHUB_TOKEN, so it starts no other workflow run, and
+# ci.yml only runs on pull requests anyway. GITHUB_TOKEN can't bypass a ruleset, so
+# requiring pull requests on main breaks this job until it pushes as a GitHub App.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One release at a time, and never cancel one midway. A merge that lands while a
+# release runs waits its turn; the script also retries if main moves before it pushes.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Bump version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # The tip of main rather than the pushed commit, so a queued run releases
+      # everything merged so far. Full history and tags, because the script reads the
+      # commits since version.py last changed.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Bump, tag and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 scripts/release.py --push main
