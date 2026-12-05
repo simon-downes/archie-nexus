@@ -1,0 +1,270 @@
+/* Archie design system. Loaded after nimble.css by templates/ui/base.html.
+
+   nimble.css styles plain HTML in its own cascade layers (nimble.reset, nimble.base,
+   nimble.utilities). Every rule here sits in a later layer, so layer order, not
+   selector specificity, decides who wins:
+
+     archie.tokens      custom properties (--ui-*, and the --nc-* values we change)
+     archie.base        element defaults: type, headings, code, controls, helpers
+     archie.components  the classes the macros in templates/ui/components.html emit
+     archie.pages       page-specific rules, in each page's own stylesheet
+
+   Conventions are in docs/web-ui.md; /design shows every component. */
+
+@layer archie.tokens, archie.base, archie.components, archie.pages;
+
+/* --- tokens -------------------------------------------------------------- */
+
+@layer archie.tokens {
+    :root {
+        /* nimble settings */
+        --nc-content-width: min(80rem, 100%);
+        --nc-content-shadow: none;
+        --nc-radius: 0.375rem;
+
+        /* Type: one sans for the UI; mono only for code, commands, paths and IDs. */
+        --ui-font: var(--nc-font-sans);
+        --ui-mono: var(--nc-font-mono);
+        --ui-text-xs: 0.75rem;
+        --ui-text-sm: 0.875rem;
+        --ui-text-md: 1rem;
+        --ui-text-lg: 1.25rem;
+        --ui-text-xl: 1.5rem;
+        --ui-leading-tight: 1.25;
+        --ui-leading: 1.5;
+        --ui-weight-strong: 600;
+
+        /* Space: a 4px-based scale. */
+        --ui-space-1: 0.25rem;
+        --ui-space-2: 0.5rem;
+        --ui-space-3: 0.75rem;
+        --ui-space-4: 1rem;
+        --ui-space-5: 1.5rem;
+        --ui-space-6: 2rem;
+        --ui-space-7: 3rem;
+        --ui-space-8: 4rem;
+
+        --ui-radius: var(--nc-radius);
+        --ui-radius-pill: 999px;
+        --ui-reading-width: 46rem;
+
+        /* Colour: nimble's surfaces and text, plus status tones. Each is a
+           light-dark() value, so color-scheme (or data-theme) switches them all. */
+        --ui-text: var(--nc-text);
+        --ui-muted: color-mix(in oklab, var(--nc-text) 66%, transparent);
+        --ui-border: var(--nc-border);
+        --ui-surface: var(--nc-surface-1);
+        --ui-surface-2: var(--nc-surface-2);
+        --ui-surface-3: var(--nc-surface-3);
+        --ui-accent: var(--nc-primary);
+        --ui-neutral: light-dark(oklch(0.5 0.02 250), oklch(0.72 0.02 250));
+        --ui-info: light-dark(oklch(0.5 0.15 250), oklch(0.76 0.12 250));
+        --ui-ok: light-dark(oklch(0.5 0.13 150), oklch(0.76 0.14 150));
+        --ui-warn: light-dark(oklch(0.54 0.12 70), oklch(0.8 0.13 80));
+        --ui-err: light-dark(oklch(0.52 0.19 27), oklch(0.72 0.17 25));
+    }
+}
+
+/* --- base ---------------------------------------------------------------- */
+
+@layer archie.base {
+    html {
+        font-family: var(--ui-font);
+    }
+
+    body {
+        font-size: var(--ui-text-md);
+        line-height: var(--ui-leading);
+    }
+
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6 {
+        font-weight: var(--ui-weight-strong);
+        line-height: var(--ui-leading-tight);
+    }
+
+    h1 {
+        font-size: var(--ui-text-xl);
+        margin-block: 0 var(--ui-space-2);
+    }
+
+    h2 {
+        font-size: var(--ui-text-lg);
+        margin-block: var(--ui-space-6) var(--ui-space-3);
+    }
+
+    h3,
+    h4,
+    h5,
+    h6 {
+        font-size: var(--ui-text-md);
+        margin-block: var(--ui-space-5) var(--ui-space-2);
+    }
+
+    code,
+    kbd,
+    samp,
+    pre,
+    .mono {
+        font-family: var(--ui-mono);
+    }
+
+    :not(pre) > code,
+    .mono {
+        font-size: 0.875em;
+    }
+
+    table,
+    .num {
+        font-variant-numeric: tabular-nums;
+    }
+
+    .num {
+        text-align: end;
+    }
+
+    .muted {
+        color: var(--ui-muted);
+    }
+
+    .text-sm {
+        font-size: var(--ui-text-sm);
+    }
+
+    .stack > * + * {
+        margin-block-start: var(--ui-space-4);
+    }
+
+    .cluster {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-2) var(--ui-space-3);
+    }
+
+    /* Selects. nimble gives a control inside a <label> display: block, which with
+       appearance: base-select stacks the chevron under the value and moves it when
+       the picker opens. nimble's chevron is an SVG image whose currentColor can't
+       follow the text, so it stays black in dark mode; draw it as a mask instead. */
+    @supports (appearance: base-select) {
+        label > select {
+            display: flex;
+        }
+
+        select::picker-icon {
+            content: "";
+            inline-size: 1em;
+            block-size: 0.625em;
+            background-color: currentColor;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='10' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 2l6 6 6-6'/%3E%3C/svg%3E")
+                no-repeat center / contain;
+        }
+    }
+
+    /* Denser controls, for filter bars and toolbars. nimble fixes control font size
+       at 1rem, so set it on the controls, not the container. */
+    .compact {
+        --nc-control-padding-block: 0.375em;
+    }
+
+    .compact :where(input, select, textarea, button, .nc-button) {
+        font-size: var(--ui-text-sm);
+    }
+}
+
+/* --- components ---------------------------------------------------------- */
+
+@layer archie.components {
+    /* Tones: a component sets --tone through one of these classes. */
+    .tone-neutral {
+        --tone: var(--ui-neutral);
+    }
+
+    .tone-info {
+        --tone: var(--ui-info);
+    }
+
+    .tone-ok {
+        --tone: var(--ui-ok);
+    }
+
+    .tone-warn {
+        --tone: var(--ui-warn);
+    }
+
+    .tone-err {
+        --tone: var(--ui-err);
+    }
+
+    /* Top bar: brand, primary nav, then version and account on the right. */
+    .topbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-2) var(--ui-space-5);
+        padding-block: var(--ui-space-3);
+        margin-block-end: var(--ui-space-6);
+        border-block-end: 1px solid var(--ui-border);
+        font-size: var(--ui-text-sm);
+    }
+
+    .topbar .brand {
+        font-size: var(--ui-text-md);
+        font-weight: var(--ui-weight-strong);
+        color: var(--ui-text);
+        text-decoration: none;
+    }
+
+    .topbar nav ul {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--ui-space-1);
+        margin: 0;
+        padding: 0;
+    }
+
+    .topbar nav li {
+        margin: 0;
+    }
+
+    .topbar nav a {
+        display: block;
+        padding: var(--ui-space-1) var(--ui-space-3);
+        border-radius: var(--ui-radius);
+        color: var(--ui-muted);
+        text-decoration: none;
+    }
+
+    .topbar nav a:hover {
+        color: var(--ui-text);
+        background: var(--ui-surface-2);
+    }
+
+    .topbar nav a[aria-current="page"] {
+        color: var(--ui-text);
+        background: var(--ui-surface-3);
+    }
+
+    .topbar .account {
+        display: flex;
+        align-items: center;
+        gap: var(--ui-space-3);
+        margin-inline-start: auto;
+    }
+
+    .topbar .account form {
+        margin: 0;
+    }
+
+    .topbar .account button {
+        margin: 0;
+    }
+
+    .topbar .version {
+        color: var(--ui-muted);
+    }
+}

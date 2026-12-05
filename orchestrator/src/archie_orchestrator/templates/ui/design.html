@@ -1,0 +1,75 @@
+{% extends "ui/base.html" %}
+{% block title %}Design system{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/ui/design.css">{% endblock %}
+{%- set foundations = [("f-type", "Type"), ("f-colour", "Colour"), ("f-spacing", "Spacing")] %}
+{%- set schemes = [("light", "Light"), ("dark", "Dark"), (none, "System")] %}
+{% block content %}
+<div class="design">
+    <h1>Design system</h1>
+    <p class="muted">Every foundation and component, rendered from the macros the pages use. The rules behind them are in <code>docs/web-ui.md</code>.</p>
+
+    <nav class="design-toc cluster text-sm" aria-label="Colour scheme">
+        <span class="muted">Colour scheme</span>
+        {%- for value, label in schemes %}
+        <a href="{{ '?scheme=' ~ value if value else '?' }}"{% if value == scheme %} aria-current="true"{% endif %}>{{ label }}</a>
+        {%- endfor %}
+    </nav>
+    <nav class="design-toc cluster text-sm" aria-label="Sections">
+        <span class="muted">Foundations</span>
+        {%- for id, label in foundations %}
+        <a href="#{{ id }}">{{ label }}</a>
+        {%- endfor %}
+    </nav>
+
+    <section id="f-type">
+        <h2>Type</h2>
+        <p>One sans for all interface text. Monospace only for code, commands, paths and IDs. Sentence case everywhere; nothing is set in capitals.</p>
+        <dl class="specimens">
+            {%- for token, size, use in [
+                ("--ui-text-xl", "1.5rem", "Page title (h1)"),
+                ("--ui-text-lg", "1.25rem", "Section heading (h2)"),
+                ("--ui-text-md", "1rem", "Body text, subheadings (h3)"),
+                ("--ui-text-sm", "0.875rem", "Tables, navigation, metadata"),
+                ("--ui-text-xs", "0.75rem", "Badges and tags only"),
+            ] %}
+            <div class="specimen">
+                <dt><code>{{ token }}</code> <span class="muted">{{ size }}</span></dt>
+                <dd class="size-{{ token[10:] }}">{{ use }}: the session finished in 2m35s</dd>
+            </div>
+            {%- endfor %}
+            <div class="specimen">
+                <dt><code>--ui-mono</code></dt>
+                <dd><code>archie-nexus/cli/src/archie_cli/tui/app.py</code></dd>
+            </div>
+            <div class="specimen">
+                <dt>Tabular numerals</dt>
+                <dd class="num-demo"><span class="num">1,234,567</span><span class="num">89,012</span><span class="num">$12.3456</span></dd>
+            </div>
+        </dl>
+    </section>
+
+    <section id="f-colour">
+        <h2>Colour</h2>
+        <p>nimble's surfaces and text, plus five tones for status. Every value has a light and a dark form.</p>
+        <ul class="swatches">
+            {%- for name, token in [
+                ("Text", "text"), ("Muted", "muted"), ("Border", "border"), ("Surface", "surface"),
+                ("Surface 2", "surface-2"), ("Surface 3", "surface-3"), ("Accent", "accent"),
+                ("Neutral", "neutral"), ("Info", "info"), ("Ok", "ok"), ("Warn", "warn"), ("Err", "err"),
+            ] %}
+            <li class="swatch"><span class="chip chip-{{ token }}"></span>{{ name }} <code>--ui-{{ token }}</code></li>
+            {%- endfor %}
+        </ul>
+    </section>
+
+    <section id="f-spacing">
+        <h2>Spacing</h2>
+        <p>Padding, gaps and margins come from this 4px-based scale.</p>
+        <ul class="spacing">
+            {%- for n, size in [(1, "0.25rem"), (2, "0.5rem"), (3, "0.75rem"), (4, "1rem"), (5, "1.5rem"), (6, "2rem"), (7, "3rem"), (8, "4rem")] %}
+            <li><code>--ui-space-{{ n }}</code> <span class="muted">{{ size }}</span><span class="bar space-{{ n }}"></span></li>
+            {%- endfor %}
+        </ul>
+    </section>
+</div>
+{% endblock %}

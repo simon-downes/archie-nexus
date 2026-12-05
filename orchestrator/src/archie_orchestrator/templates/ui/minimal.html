@@ -1,0 +1,9 @@
+{#- The brand-only shell for pages a visitor sees before logging in (login, setup,
+    device approval): no primary nav and no account controls. -#}
+{% extends "ui/base.html" %}
+{% block topbar %}
+        <span class="brand">Archie</span>
+        <div class="account">
+            <span class="version">v{{ version }}</span>
+        </div>
+{%- endblock %}

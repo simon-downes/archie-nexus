@@ -1,0 +1,139 @@
+/* The /design style guide's own layout: specimens, swatches and spacing bars.
+   Components themselves are styled in ui.css. */
+
+@layer archie.pages {
+    .design section {
+        padding-block-end: var(--ui-space-6);
+        border-block-end: 1px solid var(--ui-border);
+    }
+
+    .design section > p {
+        max-inline-size: var(--ui-reading-width);
+    }
+
+    .design-toc {
+        margin-block: var(--ui-space-2);
+    }
+
+    .design-toc a[aria-current] {
+        font-weight: var(--ui-weight-strong);
+        color: var(--ui-text);
+        text-decoration: none;
+    }
+
+    .specimens {
+        display: grid;
+        gap: var(--ui-space-3);
+        margin: 0;
+    }
+
+    .specimen {
+        display: grid;
+        grid-template-columns: 16rem 1fr;
+        align-items: baseline;
+        gap: var(--ui-space-4);
+    }
+
+    .specimen dt,
+    .specimen dd {
+        margin: 0;
+    }
+
+    .specimen dt {
+        font-size: var(--ui-text-sm);
+        font-weight: 400;
+    }
+
+    .size-xl {
+        font-size: var(--ui-text-xl);
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .size-lg {
+        font-size: var(--ui-text-lg);
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .size-md {
+        font-size: var(--ui-text-md);
+    }
+
+    .size-sm {
+        font-size: var(--ui-text-sm);
+    }
+
+    .size-xs {
+        font-size: var(--ui-text-xs);
+    }
+
+    .num-demo {
+        display: grid;
+        grid-template-columns: max-content;
+        font-size: var(--ui-text-sm);
+    }
+
+    .swatches,
+    .spacing {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+    }
+
+    .swatches {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+        gap: var(--ui-space-3);
+        font-size: var(--ui-text-sm);
+    }
+
+    .swatch {
+        display: flex;
+        align-items: center;
+        gap: var(--ui-space-2);
+        margin: 0;
+    }
+
+    .chip {
+        inline-size: 2rem;
+        block-size: 2rem;
+        flex: none;
+        border: 1px solid var(--ui-border);
+        border-radius: var(--ui-radius);
+    }
+
+    .chip-text { background: var(--ui-text); }
+    .chip-muted { background: var(--ui-muted); }
+    .chip-border { background: var(--ui-border); }
+    .chip-surface { background: var(--ui-surface); }
+    .chip-surface-2 { background: var(--ui-surface-2); }
+    .chip-surface-3 { background: var(--ui-surface-3); }
+    .chip-accent { background: var(--ui-accent); }
+    .chip-neutral { background: var(--ui-neutral); }
+    .chip-info { background: var(--ui-info); }
+    .chip-ok { background: var(--ui-ok); }
+    .chip-warn { background: var(--ui-warn); }
+    .chip-err { background: var(--ui-err); }
+
+    .spacing li {
+        display: grid;
+        grid-template-columns: 9rem 5rem 1fr;
+        align-items: center;
+        margin: 0;
+        font-size: var(--ui-text-sm);
+    }
+
+    .bar {
+        block-size: 0.75rem;
+        background: var(--ui-accent);
+        border-radius: 2px;
+    }
+
+    .space-1 { inline-size: var(--ui-space-1); }
+    .space-2 { inline-size: var(--ui-space-2); }
+    .space-3 { inline-size: var(--ui-space-3); }
+    .space-4 { inline-size: var(--ui-space-4); }
+    .space-5 { inline-size: var(--ui-space-5); }
+    .space-6 { inline-size: var(--ui-space-6); }
+    .space-7 { inline-size: var(--ui-space-7); }
+    .space-8 { inline-size: var(--ui-space-8); }
+}

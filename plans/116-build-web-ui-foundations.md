@@ -130,13 +130,13 @@ sample data. Later issues move pages onto the shell one area at a time.
 
 ## Milestones
 
-### [ ] M1 — Shell, tokens and `/design` page
+### [x] M1 — Shell, tokens and `/design` page
 
 - **Approach:** add `static/ui/ui.css` with the layer statement, `archie.tokens` and `archie.base` (type, headings, links, code/mono, select fixes from D12, `.compact`, helpers), and the `.topbar` component; `templates/ui/base.html` and `minimal.html`; `design_web.py` and the route; `design.html` with the scheme switch and the Foundations sections (type scale, tones, spacing); register `dash`. Pass `scheme` only when it is `light` or `dark`.
 - **Test seam:** `GET /design` through the ASGI app (pattern: `tests/test_web_brain.py` `_get`); template renders through `web.templates.env`; reading `static/ui/ui.css`.
 - **Deliverable:** `/design` renders in the new shell with foundations and the scheme switch.
 - **Verify:** `scripts/dev test tests/test_web_design.py tests/test_orchestrator_routes.py` passes; the browser shows the shell in light and dark.
-- **Outcome:**
+- **Outcome:** Added `static/ui/ui.css` (layer statement, tokens, base, tones, `.topbar`), `static/ui/ui.js` (dialog opener, used from M3), `templates/ui/base.html` and `minimal.html`, `design_web.py`, `/design` with the scheme switch and the Foundations sections, the `dash` filter, the route, the `pages.py` docstring line and the architecture row. The style guide's own layout (specimens, swatches, spacing bars) is in a small `static/ui/design.css` in `archie.pages`, so `ui.css` holds only what pages use. `scripts/dev test tests/test_web_design.py tests/test_orchestrator_routes.py`: 55 passed. The real-auth test needs `serve(app)` (a migrated `archie.db`) and the loopback base URL. Browser: `/design?scheme=light` and `?scheme=dark` render the shell, type scale, swatches and spacing in both schemes.
 
 ### [ ] M2 — Display components
 
