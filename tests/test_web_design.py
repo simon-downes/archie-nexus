@@ -141,6 +141,7 @@ def test_shell_without_user_has_no_logout_form():
     assert "username" not in html
     assert "v9.9.9" in html
     assert "<title>Archie</title>" in html
+    assert '<meta name="referrer" content="same-origin">' in html
 
 
 def test_shell_with_user_has_logout_form():
@@ -157,6 +158,9 @@ def test_minimal_shell_has_brand_and_version_only():
     assert "v9.9.9" in html
     assert "<nav" not in html
     assert "/logout" not in html
+    # Login pages run no scripts and keep setup tokens and device codes out of referrers.
+    assert "<script" not in html
+    assert '<meta name="referrer" content="same-origin">' in html
 
 
 def test_ui_templates_have_no_inline_styles_or_scripts():
@@ -431,7 +435,7 @@ def test_secret_field_never_renders_a_value(is_set):
     assert "hunter2" not in html
     assert "value=" not in control
     assert 'type="password"' in control
-    assert 'autocomplete="off"' in control
+    assert 'autocomplete="new-password"' in control
     if is_set:
         assert '<span class="badge tone-ok">Set</span>' in html
         assert "Leave it empty to keep the current value." in html
@@ -500,3 +504,51 @@ async def test_ui_assets_are_served():
     for path in ("/static/ui/ui.css", "/static/ui/ui.js", "/static/ui/design.css"):
         resp = await _get(path)
         assert resp.status_code == 200, path
+
+
+def test_field_attrs_cannot_override_wiring_or_give_a_secret_a_value():
+    secret = _ui(
+        '{{ ui.field("s", "S", type="secret", is_set=true, hint="h",'
+        ' attrs={"value": "SECRET", "id": "other", "class": "mono"}) }}'
+    )
+    control = _attrs(secret, "input")
+
+    assert "SECRET" not in secret
+    assert 'id="field-s"' in control
+    assert 'class="mono"' in control
+    assert 'aria-describedby="field-s-hint"' in control
+
+
+def test_select_field_matches_values_as_strings():
+    html = _ui(
+        '{{ ui.field("n", "N", type="select", value=2, options=[("1", "One"), ("2", "Two")]) }}'
+    )
+    none = _ui('{{ ui.field("n", "N", type="select", options=[("", "All"), ("a", "A")]) }}')
+
+    assert '<option value="2" selected>Two</option>' in html
+    assert "selected" not in none
+
+
+def test_toggle_field_honours_value_and_required():
+    control = _attrs(
+        _ui('{{ ui.field("t", "T", type="toggle", value="yes", required=true) }}'), "input"
+    )
+
+    assert 'value="yes"' in control
+    assert "required" in control
+
+
+def test_dialog_danger_action_comes_after_save_in_the_footer():
+    html = _ui(
+        '{% call ui.dialog("edit", "Configure", action="/save", danger_action="/remove") %}'
+        '{{ ui.field("user", "User") }}{% endcall %}'
+    )
+    submits = re.findall(r'<button type="submit"[^>]*>[^<]*</button>', html)
+
+    assert submits[0] == '<button type="submit">Save</button>'
+    assert submits[-1] == (
+        '<button type="submit" class="danger outline dialog-extra" formaction="/remove"'
+        " formnovalidate>Remove</button>"
+    )
+    assert html.count("<form") == 1
+    assert "dialog-extra" not in _ui('{% call ui.dialog("e", "C", action="/s") %}{% endcall %}')

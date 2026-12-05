@@ -10,7 +10,7 @@ The orchestrator's web pages share one shell, one stylesheet and one set of Jinj
 | Behaviour | `static/ui/ui.js` (opens dialogs) |
 | Style guide | `templates/ui/design.html`, `static/ui/design.css`, `design_web.py` |
 
-The stack is nimble.css, htmx and plain JavaScript, with no build step. Pages are served under `VIEWER_CSP` (`web.py`), so templates carry no `style=` attributes and no inline scripts.
+The stack is nimble.css, htmx and plain JavaScript, with no build step. Every page on the shell is served under `VIEWER_CSP` through `web._viewer_response`, so templates carry no `style=` attributes and no inline scripts. The CSP is also what stops a `javascript:` URL from running: the macros escape `href` values but don't check their scheme, so build links to external data (plugin URLs, for example) from checked values.
 
 ## Layers
 
@@ -51,7 +51,7 @@ Padding, gaps and margins use `--ui-space-1` to `--ui-space-8`, which are 0.25, 
 ## Controls
 
 - **One height for every single-line control:** inputs, selects and buttons are `1.5em + 2 × --nc-control-padding-block + 2px`. That is 42px by default. Inside `.compact` (filter bars, the top bar) it is about 33px at 0.875rem.
-- **Buttons are `<button>`, or `<a class="nc-button">` for links.** Don't use `<input type="submit">`, because nimble's sizing skips it.
+- **Buttons are `<button>`, or `<a class="nc-button">` for links.** Don't use `<input type="submit">`, because nimble's sizing skips it. Buttons use nimble's `min-height`, so a wrapping label can grow; single-line inputs and selects get a fixed height, because a date input's picker otherwise makes it taller than its neighbours. Multi-line selects (`multiple`, `size`) and textareas keep their natural height.
 - **Labels are siblings:** `<label for>` followed by the control. Don't wrap the control in the label (toggles are the exception). nimble makes a control inside a label `display: block`, which breaks the customisable select's chevron. `archie.base` also fixes that case and draws the chevron in the text colour, so it shows in dark mode.
 - **Button variants:** primary (the default, one per view), `secondary`, `outline`, `secondary outline` (a neutral outline for quiet actions such as log out) and `danger` (destructive actions, also `danger outline`).
 
@@ -86,16 +86,16 @@ Each macro in `templates/ui/components.html` has a section on `/design` (`#c-<na
 | `stat(label, value, hint)` inside `<dl class="stats">` | headline figures |
 | `field(name, label, type, …)` | a labelled control with hint and error (`aria-describedby`, `aria-invalid`) |
 | `filter_bar(action, reset_href, label)` + call block | a GET form of compact fields, with Apply and Reset |
-| `dialog(id, title, description, action, method, submit_label)` + call block | a modal form or message |
+| `dialog(id, title, description, action, method, submit_label, danger_action, danger_label)` + call block | a modal form or message |
 
-Field types are `text`, `email`, `password`, `number`, `date`, `search`, `textarea`, `select`, `toggle` (a `role="switch"` checkbox) and `secret`. A secret field is write-only. It shows whether a value is set and renders an empty password input. When a value is set, it says that leaving the input empty keeps the current value, so a handler must treat an empty secret as "no change".
+Field types are `text`, `email`, `password`, `number`, `date`, `search`, `textarea`, `select`, `toggle` (a `role="switch"` checkbox) and `secret`. `attrs` adds attributes but can't override the id, name or ARIA wiring. Select values compare as strings. A secret field is write-only. It shows whether a value is set and renders an empty password input with `autocomplete="new-password"`, so browsers don't fill in a saved login password. It never renders a value, even one passed through `attrs`. When a value is set, it says that leaving the input empty keeps the current value, so a handler must treat an empty secret as "no change".
 
 ## Dialog or page
 
 Use a dialog to edit one thing with a few fields, over the list it belongs to, such as configuring a plugin. Use a page when the settings need more room, have several sections, or link to further pages.
 
 - **Opening:** a button with `data-dialog-open="<id>"` opens `<dialog id="<id>">` (`ui.js`). Esc closes it.
-- **Form dialogs:** with `action`, one form wraps the body and footer. Save comes first in the markup so Enter saves, and Cancel uses `formmethod="dialog" formnovalidate`. Another action, such as Remove, is a body button with `formaction`.
+- **Form dialogs:** with `action`, one form wraps the body and footer. Save is the form's first submit button, so Enter saves, and Cancel uses `formmethod="dialog" formnovalidate`. A destructive action, such as Remove, is `danger_action` (its URL). It posts the same form from the footer's far left, so it isn't a second form nested in the first. Don't put submit buttons in the body: one before Save would take over Enter.
 
 ## Adding a component
 

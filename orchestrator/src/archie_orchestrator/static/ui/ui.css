@@ -168,9 +168,11 @@
         }
     }
 
-    /* One height for every single-line control. nimble sets this as a min-height,
-       which a date input's picker overflows; a fixed block-size holds them level. */
-    :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]), select, button, .nc-button) {
+    /* One height for single-line inputs and selects. nimble sets this as a
+       min-height, which a date input's picker overflows; a fixed block-size holds
+       them level. Buttons keep nimble's min-height (the same formula), so a
+       wrapping label can still grow. */
+    :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="submit"], [type="reset"], [type="button"], [type="image"]), select:not([multiple], [size])) {
         block-size: calc(1.5em + 2 * var(--nc-control-padding-block, 0.5em) + 2px);
     }
 
@@ -697,5 +699,10 @@
 
     .dialog-footer button {
         margin: 0;
+    }
+
+    /* The extra (destructive) action sits at the far left of the footer. */
+    .dialog-footer .dialog-extra {
+        margin-inline-end: auto;
     }
 }

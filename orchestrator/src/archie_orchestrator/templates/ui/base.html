@@ -15,13 +15,16 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="same-origin">
     <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false, "historyRestoreAsHxRequest": false}'>
     <title>{% block title %}{% endblock %}{% if self.title() %} — {% endif %}Archie</title>
     <link rel="stylesheet" href="/static/vendor/nimble.min.css">
     <link rel="stylesheet" href="/static/ui/ui.css">
     {% block styles %}{% endblock %}
+    {%- block shell_scripts %}
     <script src="/static/vendor/htmx.min.js" defer></script>
     <script src="/static/ui/ui.js" defer></script>
+    {%- endblock %}
     {% block scripts %}{% endblock %}
 </head>
 <body>

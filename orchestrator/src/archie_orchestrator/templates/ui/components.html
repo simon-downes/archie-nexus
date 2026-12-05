@@ -133,6 +133,9 @@
     <label for>, never a wrapper, except for toggles. -#}
 {%- macro field(name, label, type="text", value=none, id=none, hint=none, error=none,
                 required=false, options=[], checked=false, is_set=false, attrs={}) -%}
+{#- attrs adds attributes (for example class or htmx ones); it can't override the id,
+    name or ARIA wiring, or give a secret field a value. Select values compare as
+    strings, so an int setting matches its option. -#}
 {%- set fid = id or "field-" ~ name -%}
 {%- if type == "secret" and is_set -%}
 {%- set hint = (hint ~ " " if hint else "") ~ "Leave it empty to keep the current value." -%}
@@ -140,13 +143,14 @@
 {%- set described = [] -%}
 {%- if hint %}{% set _ = described.append(fid ~ "-hint") %}{% endif -%}
 {%- if error %}{% set _ = described.append(fid ~ "-error") %}{% endif -%}
-{%- set common = {"id": fid, "name": name} -%}
+{%- set common = dict(attrs) -%}
+{%- if type == "secret" %}{% set _ = common.pop("value", none) %}{% endif -%}
+{%- set _ = common.update({"id": fid, "name": name}) -%}
 {%- if described %}{% set _ = common.update({"aria-describedby": described | join(" ")}) %}{% endif -%}
 {%- if error %}{% set _ = common.update({"aria-invalid": "true"}) %}{% endif -%}
-{%- set _ = common.update(attrs) -%}
 <div class="field field-{{ type }}{% if error %} has-error{% endif %}">
     {%- if type == "toggle" %}
-    <label for="{{ fid }}"><input type="checkbox" role="switch"{{ common | xmlattr }}{% if checked %} checked{% endif %}> {{ label }}</label>
+    <label for="{{ fid }}"><input type="checkbox" role="switch"{{ common | xmlattr }}{% if value is not none %} value="{{ value }}"{% endif %}{% if checked %} checked{% endif %}{% if required %} required{% endif %}> {{ label }}</label>
     {%- else %}
     <div class="field-label">
         <label for="{{ fid }}">{{ label }}</label>
@@ -157,13 +161,13 @@
     {%- if type == "select" %}
     <select{{ common | xmlattr }}{% if required %} required{% endif %}>
         {%- for option_value, option_label in options %}
-        <option value="{{ option_value }}"{% if option_value == value %} selected{% endif %}>{{ option_label }}</option>
+        <option value="{{ option_value }}"{% if value is not none and option_value | string == value | string %} selected{% endif %}>{{ option_label }}</option>
         {%- endfor %}
     </select>
     {%- elif type == "textarea" %}
     <textarea rows="4"{{ common | xmlattr }}{% if required %} required{% endif %}>{{ value if value is not none }}</textarea>
     {%- elif type == "secret" %}
-    <input type="password" autocomplete="off" autocapitalize="none" spellcheck="false"{{ common | xmlattr }}{% if required and not is_set %} required{% endif %}>
+    <input type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false"{{ common | xmlattr }}{% if required and not is_set %} required{% endif %}>
     {%- else %}
     <input type="{{ type }}"{{ common | xmlattr }}{% if value is not none %} value="{{ value }}"{% endif %}{% if required %} required{% endif %}>
     {%- endif %}
@@ -191,10 +195,13 @@
 
 {#- A modal dialog, opened by a button with data-dialog-open="<id>" (static/ui/ui.js).
     With action, one form wraps the body and footer: Save submits it, and Cancel
-    closes the dialog without validating. Save comes first in the markup so Enter
-    saves; the footer shows Cancel to its left. Another action, such as Remove, can be
-    a button in the body with formaction. Without action, the footer has Close. -#}
-{%- macro dialog(id, title, description=none, action=none, method="post", submit_label="Save") -%}
+    closes the dialog without validating. Save is the form's first submit button, so
+    Enter saves; the footer shows Cancel to its left. danger_action is the URL of an
+    optional destructive action (danger_label, default Remove), posted with the same
+    form from the footer's far left. Don't put submit buttons in the body: one before
+    Save would take over Enter. Without action, the footer has Close. -#}
+{%- macro dialog(id, title, description=none, action=none, method="post", submit_label="Save",
+                 danger_action=none, danger_label="Remove") -%}
 <dialog id="{{ id }}" class="ui-dialog" aria-labelledby="{{ id }}-title"{% if description %} aria-describedby="{{ id }}-desc"{% endif %}>
     {%- if action %}
     <form method="{{ method }}" action="{{ action }}" autocomplete="off">
@@ -212,6 +219,9 @@
     <footer class="dialog-footer">
         <button type="submit">{{ submit_label }}</button>
         <button type="submit" class="secondary outline" formmethod="dialog" formnovalidate>Cancel</button>
+        {%- if danger_action %}
+        <button type="submit" class="danger outline dialog-extra" formaction="{{ danger_action }}" formnovalidate>{{ danger_label }}</button>
+        {%- endif %}
     </footer>
     </form>
     {%- else %}

@@ -235,7 +235,7 @@
             {{ ui.button("Configure", attrs={"data-dialog-open": "demo-configure"}) }}
             {{ ui.button("About this plugin", "secondary", attrs={"data-dialog-open": "demo-about"}) }}
         </div>
-        {%- call ui.dialog("demo-configure", "Configure GitHub", "Sessions use this token for git and the gh command.", action="#c-dialog", method="dialog") %}
+        {%- call ui.dialog("demo-configure", "Configure GitHub", "Sessions use this token for git and the gh command.", action="#c-dialog", method="dialog", danger_action="#c-dialog") %}
             {{ ui.field("gh_user", "Username", value="archie-bot", id="demo-gh-user", required=true) }}
             {{ ui.field("gh_token", "Personal access token", type="secret", is_set=true, id="demo-gh-token", hint="Fine-grained, with read access to the repositories sessions work on.") }}
             {{ ui.field("gh_enabled", "Enabled for new sessions", type="toggle", checked=true, id="demo-gh-enabled") }}
