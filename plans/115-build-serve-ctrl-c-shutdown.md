@@ -1,6 +1,6 @@
 # 115 — Ctrl+C stops archie serve
 
-Status: building
+Status: reviewing
 Branch: build-it/115-serve-ctrl-c-shutdown (base: main @ 7c1e9f9)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/115-serve-ctrl-c-shutdown
 
