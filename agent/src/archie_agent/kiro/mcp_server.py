@@ -69,7 +69,7 @@ class ArchieMcpServer:
         # call that reaches the server just after an interrupt can't outlive the turn.
         self._cancelling = False
         self._server: uvicorn.Server | None = None
-        self._task: asyncio.Task | None = None
+        self._serving: asyncio.Task | None = None
         self._mcp = Server("archie")
         self._register()
 
@@ -193,18 +193,18 @@ class ArchieMcpServer:
 
         async def serve() -> None:
             async with manager.run():
-                server_task = asyncio.create_task(self._server.serve(sockets=[sock]))
-                while not self._server.started and not server_task.done():
+                uvicorn_serving = asyncio.create_task(self._server.serve(sockets=[sock]))
+                while not self._server.started and not uvicorn_serving.done():
                     await asyncio.sleep(0.01)
                 started.set()
-                await server_task
+                await uvicorn_serving
 
-        self._task = asyncio.create_task(serve())
+        self._serving = asyncio.create_task(serve())
         waiter = asyncio.create_task(started.wait())
-        await asyncio.wait({waiter, self._task}, return_when=asyncio.FIRST_COMPLETED)
-        if self._task.done():
+        await asyncio.wait({waiter, self._serving}, return_when=asyncio.FIRST_COMPLETED)
+        if self._serving.done():
             waiter.cancel()
-            self._task.result()
+            self._serving.result()
             raise RuntimeError("MCP server stopped during startup")
         return self.url
 
@@ -222,12 +222,12 @@ class ArchieMcpServer:
         self.cancel_all()
         if self._server is not None:
             self._server.should_exit = True
-        if self._task is not None:
+        if self._serving is not None:
             try:
-                await asyncio.wait_for(self._task, 5)
+                await asyncio.wait_for(self._serving, 5)
             except (TimeoutError, asyncio.CancelledError, Exception):  # noqa: BLE001
-                self._task.cancel()
-        self._task = None
+                self._serving.cancel()
+        self._serving = None
 
 
 def _terminate(proc: asyncio.subprocess.Process) -> None:

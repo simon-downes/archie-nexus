@@ -424,16 +424,16 @@ def test_llm_and_kiro_credentials_come_from_the_host_config(monkeypatch):
 
 async def _run_loop(host, until) -> None:
     """Run the sync loop every 10 ms until ``until()`` holds (5 s bound), then stop it."""
-    task = asyncio.create_task(host_config.sync_loop(host, interval=0.01))
+    syncing = asyncio.create_task(host_config.sync_loop(host, interval=0.01))
     try:
         deadline = time.monotonic() + 5
         while not until():
             assert time.monotonic() < deadline, "the sync loop never got there"
             await asyncio.sleep(0.01)
     finally:
-        task.cancel()
+        syncing.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await task
+            await syncing
 
 
 async def test_sync_loop_brings_host_edits_in():

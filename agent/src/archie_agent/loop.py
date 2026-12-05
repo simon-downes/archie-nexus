@@ -123,9 +123,9 @@ async def _execute_tool_batch(
                 is_error=True,
             )
 
-    tasks = [asyncio.create_task(worker(position, block)) for position, block in enumerate(blocks)]
-    task_positions = {task: position for position, task in enumerate(tasks)}
-    pending: set[asyncio.Task[tuple[int, ToolResultBlock]]] = set(tasks)
+    runs = [asyncio.create_task(worker(position, block)) for position, block in enumerate(blocks)]
+    run_positions = {run: position for position, run in enumerate(runs)}
+    pending: set[asyncio.Task[tuple[int, ToolResultBlock]]] = set(runs)
     emitted: set[int] = set()
     interrupt_wait = asyncio.create_task(interrupt_async.wait())
     try:
@@ -135,31 +135,31 @@ async def _execute_tool_batch(
             )
 
             if interrupt_async.is_set() or interrupt.is_set():
-                for task in pending:
-                    task.cancel()
+                for run in pending:
+                    run.cancel()
                 outcomes = await asyncio.gather(*pending, return_exceptions=True)
-                for task, outcome in zip(pending, outcomes, strict=True):
+                for run, outcome in zip(pending, outcomes, strict=True):
                     if isinstance(outcome, tuple):
                         position, result = outcome
                     else:
-                        position = task_positions[task]
+                        position = run_positions[run]
                         result = cancelled(blocks[position])
                     if position not in emitted:
                         emitted.add(position)
                         yield position, result
                 return
 
-            for task in done:
-                if task is interrupt_wait or task not in pending:
+            for run in done:
+                if run is interrupt_wait or run not in pending:
                     continue
-                pending.remove(task)
-                position, result = task.result()
+                pending.remove(run)
+                position, result = run.result()
                 emitted.add(position)
                 yield position, result
     finally:
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        for run in pending:
+            run.cancel()
+        await asyncio.gather(*runs, return_exceptions=True)
         interrupt_wait.cancel()
         await asyncio.gather(interrupt_wait, return_exceptions=True)
 

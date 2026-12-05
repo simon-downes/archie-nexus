@@ -31,7 +31,7 @@ ctrl+c copies the selection, else the focused block; ctrl+g writes the message i
 feed and every live controller reconnect without reporting an outage.
 
 Threading model: Textual runs an asyncio event loop on the main thread; the feed and
-the controllers' receive loops run as tasks on the same loop, so their notifications
+the controllers' receive loops run as coroutines on the same loop, so their notifications
 update widgets directly.
 """
 
@@ -247,8 +247,8 @@ class ArchieApp(App):
         self._placeholder: EmptyPane | None = EmptyPane(CONNECTING_TEXT)
         self._pane: SessionPane | None = None
         self._controllers: OrderedDict[str, SessionController] = OrderedDict()
-        self._start_tasks: dict[str, asyncio.Task] = {}
-        self._tasks: set[asyncio.Task] = set()
+        self._starts: dict[str, asyncio.Task] = {}
+        self._background: set[asyncio.Task] = set()
         self._switch_lock = asyncio.Lock()
         self._generation = 0
         self._snapshot_seen = False
@@ -504,14 +504,14 @@ class ArchieApp(App):
             return
         if self._shutting_down:
             return
-        task = controller.start_soon(live=not record.ended)
-        self._start_tasks[session_id] = task
+        starting = controller.start_soon(live=not record.ended)
+        self._starts[session_id] = starting
 
         def done(finished: asyncio.Task) -> None:
-            if self._start_tasks.get(session_id) is finished:
-                del self._start_tasks[session_id]
+            if self._starts.get(session_id) is finished:
+                del self._starts[session_id]
 
-        task.add_done_callback(done)
+        starting.add_done_callback(done)
 
     def _evict(self) -> None:
         """Close the least recently shown evictable controllers beyond the limit (D7)."""
@@ -530,11 +530,11 @@ class ArchieApp(App):
             self._spawn(self._close_controller(victim, controller))
 
     async def _close_controller(self, session_id: str, controller: SessionController) -> None:
-        task = self._start_tasks.pop(session_id, None)
-        if task is not None and not task.done():
-            task.cancel()
+        starting = self._starts.pop(session_id, None)
+        if starting is not None and not starting.done():
+            starting.cancel()
             try:
-                await task
+                await starting
             except asyncio.CancelledError:
                 pass
             except Exception as exc:  # noqa: BLE001 — closing must continue
@@ -559,10 +559,10 @@ class ArchieApp(App):
         )
 
     def _spawn(self, coro) -> asyncio.Task:
-        task = asyncio.create_task(coro)
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-        return task
+        job = asyncio.create_task(coro)
+        self._background.add(job)
+        job.add_done_callback(self._background.discard)
+        return job
 
     # --- Switching --------------------------------------------------------------------
 

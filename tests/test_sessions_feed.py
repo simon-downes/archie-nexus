@@ -90,7 +90,7 @@ class Feed:
         self._disconnect = asyncio.Event()
         self._messages: asyncio.Queue[dict] = asyncio.Queue()
         self._buffer = ""
-        self._task: asyncio.Task | None = None
+        self._app_run: asyncio.Task | None = None
 
     async def __aenter__(self) -> "Feed":
         scope = {
@@ -107,7 +107,7 @@ class Feed:
             "client": ("127.0.0.1", 50000),
             "server": ("test", 80),
         }
-        self._task = asyncio.create_task(app(scope, self._receive, self._send))
+        self._app_run = asyncio.create_task(app(scope, self._receive, self._send))
         start = await asyncio.wait_for(self._messages.get(), TIMEOUT)
         assert start["type"] == "http.response.start"
         self.status = start["status"]
@@ -118,7 +118,7 @@ class Feed:
         if self.hold is not None:
             self.hold.set()
         self._disconnect.set()
-        await asyncio.wait_for(self._task, TIMEOUT)
+        await asyncio.wait_for(self._app_run, TIMEOUT)
 
     async def _receive(self) -> dict:
         if not self._requested:

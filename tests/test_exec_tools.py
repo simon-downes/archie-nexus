@@ -503,11 +503,11 @@ async def test_kill_process_group_kills_grandchild(workspace, tmp_path):
     async def run():
         return await run_shell(command, on_start=lambda p: captured.__setitem__("proc", p))
 
-    task = asyncio.ensure_future(run())
+    running = asyncio.ensure_future(run())
     await asyncio.sleep(0.3)  # let the tree spawn
     assert "proc" in captured
     kill_process_group(captured["proc"])  # SIGKILL the whole group
-    await asyncio.wait_for(task, timeout=5)
+    await asyncio.wait_for(running, timeout=5)
     await asyncio.sleep(2.2)  # past when the grandchild would have written
     assert not marker.exists(), "grandchild survived the group kill"
 

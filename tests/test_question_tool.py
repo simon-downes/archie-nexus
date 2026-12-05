@@ -361,11 +361,11 @@ async def test_broker_cancellation_clears_pending_and_notifies():
         states.append(broker.pending)
 
     broker = QuestionBroker(on_change=on_change)
-    task = asyncio.create_task(broker.ask(_question()))
+    asking = asyncio.create_task(broker.ask(_question()))
     await asyncio.sleep(0)
-    task.cancel()
+    asking.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await task
+        await asking
     assert broker.pending is None
     assert [s.id if s else None for s in states] == ["q1", None]
     with pytest.raises(QuestionError) as exc:
@@ -453,10 +453,10 @@ async def test_broker_status_failure_does_not_block_answer():
         raise RuntimeError("bus down")
 
     broker = QuestionBroker(on_change=on_change)
-    task = asyncio.create_task(broker.ask(_question()))
+    asking = asyncio.create_task(broker.ask(_question()))
     await asyncio.sleep(0)
     broker.answer("q1", Answer(option=0))
-    assert (await task).option == 0
+    assert (await asking).option == 0
 
 
 @pytest.mark.parametrize(

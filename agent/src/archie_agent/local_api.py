@@ -126,11 +126,11 @@ async def serve_local(path: Path | None = None) -> AsyncIterator[Path]:
     # process-wide uvicorn loggers that the agent's main server uses.
     config = uvicorn.Config(app, uds=str(path), lifespan="off", log_config=None, access_log=False)
     server = _NestedServer(config)
-    task = asyncio.create_task(server.serve())
-    while not server.started and not task.done():
+    serving = asyncio.create_task(server.serve())
+    while not server.started and not serving.done():
         await asyncio.sleep(0.01)
-    if task.done():
-        task.result()
+    if serving.done():
+        serving.result()
         raise RuntimeError(f"the agent's local API stopped during startup ({path})")
     os.environ[SOCKET_ENV] = str(path)
     log.info("Local API listening on %s", path)
@@ -139,7 +139,7 @@ async def serve_local(path: Path | None = None) -> AsyncIterator[Path]:
     finally:
         server.should_exit = True
         with contextlib.suppress(asyncio.CancelledError):
-            await task
+            await serving
         path.unlink(missing_ok=True)
 
 

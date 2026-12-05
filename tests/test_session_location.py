@@ -697,7 +697,7 @@ async def test_events_during_a_scan_are_kept(root, workspace, monkeypatch):
     await tracker._on_frame(SID, _frame(_tool_result("t2", turn=2)))
     gate.set()
     await until(lambda: tracker.live(SID).location is not None)
-    await until(lambda: not tracker._location_tasks)
+    await until(lambda: not tracker._location_jobs)
     assert tracker.live(SID).location.repo == "lib"
     await tracker.close()
 
@@ -768,13 +768,13 @@ async def test_a_session_placed_earlier_keeps_its_location_when_a_cap_is_hit(roo
     await tracker._on_frame(SID, _frame(_tool_call("t0", "edit", {"path": "app/a.py"})))
     await tracker._on_frame(SID, _frame(_tool_result("t0")))
     await until(lambda: tracker.live(SID).location is not None)
-    await until(lambda: not tracker._location_tasks)
+    await until(lambda: not tracker._location_jobs)
     # A later turn reads more files than a job resolves, each in its own non-repo folder.
     for i in range(MAX_LOOKUPS + 2):
         tool_input = {"path": f"n{i}/f.md"}
         await tracker._on_frame(SID, _frame(_tool_call(f"t{i + 1}", "read", tool_input, turn=2)))
         await tracker._on_frame(SID, _frame(_tool_result(f"t{i + 1}", turn=2)))
-    await until(lambda: not tracker._location_tasks)
+    await until(lambda: not tracker._location_jobs)
     state = tracker._location_states[SID]
     assert tracker_module.locate_session(root, "proj", state.snapshot())[0] is GAVE_UP
     assert tracker.live(SID).location == SessionLocation(repo="app", branch="main", commit=sha)
@@ -787,7 +787,7 @@ async def test_an_unreadable_log_keeps_the_previous_location(root, workspace):
     tracker = make_tracker(records=[record(SID, location=kept)])
     tracker.workspace_root = lambda: root
     tracker.request_location(SID, scan=True)  # there is no log
-    await until(lambda: not tracker._location_tasks)
+    await until(lambda: not tracker._location_jobs)
     assert tracker.live(SID).location == kept
     await tracker.close()
 
@@ -798,7 +798,7 @@ async def test_without_a_workspace_root_there_are_no_locations(workspace):
     await tracker._on_frame(SID, _frame(_tool_call("t1", "edit", {"path": "app/a.py"})))
     await tracker._on_frame(SID, _frame(_tool_result("t1")))
     tracker.request_location(SID, scan=True)
-    assert not tracker._location_tasks and not tracker._location_states
+    assert not tracker._location_jobs and not tracker._location_states
     await tracker.close()
 
 
@@ -829,7 +829,7 @@ async def test_subagent_results_request_a_location_only_while_the_root_has_none(
     await tracker._on_frame(SID, _frame(_tool_call("r1", "edit", {"path": "app/a.py"})))
     await tracker._on_frame(SID, _frame(_tool_result("r1")))
     await until(lambda: tracker.live(SID).location.repo == "app")
-    await until(lambda: not tracker._location_tasks)
+    await until(lambda: not tracker._location_jobs)
     requests = []
     with patch.object(tracker, "request_location", side_effect=requests.append):
         await tracker._on_frame(SID, _frame(_tool_call("s2", "edit", {"path": "lib/b"}, **scoped)))

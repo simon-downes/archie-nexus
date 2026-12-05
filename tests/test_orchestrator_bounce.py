@@ -133,7 +133,7 @@ async def test_tui_reconnect_4004_stops_immediately():
 
     with patch("archie_cli.tui.session.asyncio.sleep", _fake_sleep):
         client.latest.drop(4004)
-        await controller._receive_task
+        await controller._receiver
         for _ in range(5):
             await real_sleep(0)
 

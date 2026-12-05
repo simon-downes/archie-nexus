@@ -3,7 +3,7 @@
 ``FakeRuntime`` stands in for Docker (082 D16); ``FakeAgent`` stands in for an agent's
 ``/stream`` socket when ``websockets.connect`` is patched; ``make_tracker`` builds a
 ``SessionTracker`` over a migrated store in the test's ARCHIE_HOME_DIR with records
-already live, as the lifespan would leave them, without starting any task.
+already live, as the lifespan would leave them, without starting any background job.
 """
 
 from __future__ import annotations

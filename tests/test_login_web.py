@@ -767,14 +767,14 @@ async def test_dot_segments_are_400(admin, path):
 async def test_the_purge_loop_deletes_expired_sessions(admin, users):
     users.create_session(admin.user_id, None, 1, now=NOW - timedelta(days=2))
     users.create_session(admin.user_id, None, 30, now=datetime.now(UTC))
-    task = asyncio.create_task(app_module._user_session_purge_loop(app.state.login_state))
+    purge_loop = asyncio.create_task(app_module._user_session_purge_loop(app.state.login_state))
     try:
         for _ in range(100):
             if _session_count() == 1:
                 break
             await asyncio.sleep(0.02)
     finally:
-        task.cancel()
+        purge_loop.cancel()
     assert _session_count() == 1
 
 

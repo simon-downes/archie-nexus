@@ -362,7 +362,7 @@ class SessionTracker:
         # Every record that hasn't ended, plus ended ones whose terminal write is pending.
         self._records: dict[str, SessionDescriptor] = {}
         self._ports: dict[str, int] = {}
-        self._tasks: dict[str, asyncio.Task] = {}
+        self._runners: dict[str, asyncio.Task] = {}
         self._background: set[asyncio.Task] = set()
         self._write_locks: dict[str, asyncio.Lock] = {}
         self._listeners: list[Callable[[SessionDescriptor], None]] = []
@@ -377,12 +377,12 @@ class SessionTracker:
         # trailing writes scheduled for the end of the window (D11).
         self._pending_activity: dict[str, str] = {}
         self._activity_written: dict[str, float] = {}
-        self._flush_tasks: dict[str, asyncio.Task] = {}
+        self._activity_flushes: dict[str, asyncio.Task] = {}
         # Stopped sessions whose log was removed: their terminal write deletes the row (D19a).
         self._discard: set[str] = set()
         # Title jobs by session, sessions asked for a title while their job ran, and the
         # clock time of each untitled session's last failed title call (083 D14, D15).
-        self._title_tasks: dict[str, asyncio.Task] = {}
+        self._title_jobs: dict[str, asyncio.Task] = {}
         self._title_again: set[str] = set()
         self._title_failed_at: dict[str, float] = {}
         self._title_viewed: set[str] = set()  # view checks not yet finished
@@ -390,7 +390,7 @@ class SessionTracker:
         # Location jobs by session, sessions asked again while their job ran, sessions
         # whose log is to be scanned, each live session's calls, and the events that
         # arrived while a scan ran (replayed onto its result) (084 D27).
-        self._location_tasks: dict[str, asyncio.Task] = {}
+        self._location_jobs: dict[str, asyncio.Task] = {}
         self._location_again: set[str] = set()
         self._location_scan: set[str] = set()
         self._location_states: dict[str, LocationState] = {}
@@ -411,26 +411,26 @@ class SessionTracker:
             self._records[record.session_id] = record
         self._unreconciled = set(self._records)
         if not await self._reconcile() or self._portless:
-            self._background_task(self._retry_reconcile())
+            self._run_in_background(self._retry_reconcile())
         if self.workspace_root is not None:
-            self._background_task(self._sweep_locations())
+            self._run_in_background(self._sweep_locations())
 
     async def close(self) -> None:
-        """Stop every background task and write what is pending; statuses are kept.
+        """Stop every background job and write what is pending; statuses are kept.
 
         Sessions run on without the orchestrator, so nothing is marked ended: followed
         streams are cancelled without the end check (D14), pending activity is written
-        (D11), and every record held in memory is written once more. A cancelled task's
+        (D11), and every record held in memory is written once more. A cancelled job's
         write may still be running in its worker thread, or may have been cut short
         (D12a's "retried with the next change" has no next change at shutdown).
         """
-        tasks = [*self._tasks.values(), *self._background, *self._flush_tasks.values()]
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        self._tasks.clear()
+        handles = [*self._runners.values(), *self._background, *self._activity_flushes.values()]
+        for handle in handles:
+            handle.cancel()
+        await asyncio.gather(*handles, return_exceptions=True)
+        self._runners.clear()
         self._background.clear()
-        self._flush_tasks.clear()
+        self._activity_flushes.clear()
         for session_id in list(self._pending_activity):
             await self._update(session_id)
         for session_id in list(self._records):
@@ -472,7 +472,7 @@ class SessionTracker:
                 self._portless.add(session_id)
             revived = msgspec.structs.replace(record, status="idle", ended_at=None, error=None)
             await self._put(revived)
-            if session_id in self._ports and session_id not in self._tasks:
+            if session_id in self._ports and session_id not in self._runners:
                 self._spawn(session_id, self._follow(session_id))
         for session_id in sorted(self._unreconciled - found):
             record = self._records.get(session_id)
@@ -540,7 +540,7 @@ class SessionTracker:
                 self._portless.discard(session_id)
                 self._ports[session_id] = ports[session_id]
                 log.info("Session %s published port %d", session_id, ports[session_id])
-                if session_id not in self._tasks:
+                if session_id not in self._runners:
                     self._spawn(session_id, self._follow(session_id))
 
     def log_path(self, session_id: str) -> Path:
@@ -745,15 +745,15 @@ class SessionTracker:
             if await self._container_alive(session_id):
                 log.warning("Cannot stop session %s: %s", session_id, exc)
                 await self._update(session_id, status=previous)
-                task = self._tasks.get(session_id)
-                if session_id in self._ports and (task is None or task.done()):
+                runner = self._runners.get(session_id)
+                if session_id in self._ports and (runner is None or runner.done()):
                     self._spawn(session_id, self._follow(session_id))
                 raise
             log.info("Session %s stop failed but its container has gone: %s", session_id, exc)
             log_removed = False
-        task = self._tasks.get(session_id)
-        if task is not None and not task.done():
-            task.cancel()  # the stream is over; nothing it sends changes the record now
+        runner = self._runners.get(session_id)
+        if runner is not None and not runner.done():
+            runner.cancel()  # the stream is over; nothing it sends changes the record now
         if log_removed:
             self._discard.add(session_id)
         stopped = await self._update(session_id, status="stopped", ended_at=now_iso())
@@ -921,32 +921,32 @@ class SessionTracker:
         """Start a title job for the session, or have the running one run again."""
         if self.titler is None:
             return
-        running = self._title_tasks.get(session_id)
+        running = self._title_jobs.get(session_id)
         if running is not None and not running.done():
             self._title_again.add(session_id)
             return
-        task = asyncio.create_task(self._title_job(session_id), name=f"title-{session_id}")
-        self._title_tasks[session_id] = task
-        self._background.add(task)
+        job = asyncio.create_task(self._title_job(session_id), name=f"title-{session_id}")
+        self._title_jobs[session_id] = job
+        self._background.add(job)
 
         def _done(done: asyncio.Task) -> None:
             self._background.discard(done)
-            if self._title_tasks.get(session_id) is done:
-                del self._title_tasks[session_id]
+            if self._title_jobs.get(session_id) is done:
+                del self._title_jobs[session_id]
 
-        task.add_done_callback(_done)
+        job.add_done_callback(_done)
 
     def title_if_untitled(self, session_id: str) -> None:
         """Title a viewed session that still has only its ID (083 D4); returns at once.
 
         Nothing happens while a title job runs for the session, or within
         :data:`TITLE_VIEW_COOLDOWN` seconds of its last failed call. The record is read
-        (from memory, else the store) in a background task, so a page or API response
+        (from memory, else the store) in a background job, so a page or API response
         never waits for it.
         """
         if self.titler is None:
             return
-        running = self._title_tasks.get(session_id)
+        running = self._title_jobs.get(session_id)
         if running is not None and not running.done():
             return
         if session_id in self._title_viewed:
@@ -955,7 +955,7 @@ class SessionTracker:
         if failed is not None and self.clock() - failed < TITLE_VIEW_COOLDOWN:
             return
         self._title_viewed.add(session_id)
-        self._background_task(self._title_if_untitled(session_id))
+        self._run_in_background(self._title_if_untitled(session_id))
 
     async def _title_if_untitled(self, session_id: str) -> None:
         try:
@@ -965,7 +965,7 @@ class SessionTracker:
             return
         finally:
             self._title_viewed.discard(session_id)
-        running = self._title_tasks.get(session_id)
+        running = self._title_jobs.get(session_id)
         if running is not None and not running.done():
             return  # a job started meanwhile; a rerun would make a second call
         if record is not None and record.name_source == "id":
@@ -1055,20 +1055,20 @@ class SessionTracker:
             return
         if scan:
             self._location_scan.add(session_id)
-        running = self._location_tasks.get(session_id)
+        running = self._location_jobs.get(session_id)
         if running is not None and not running.done():
             self._location_again.add(session_id)
             return
-        task = asyncio.create_task(self._location_job(session_id), name=f"location-{session_id}")
-        self._location_tasks[session_id] = task
-        self._background.add(task)
+        job = asyncio.create_task(self._location_job(session_id), name=f"location-{session_id}")
+        self._location_jobs[session_id] = job
+        self._background.add(job)
 
         def _done(done: asyncio.Task) -> None:
             self._background.discard(done)
-            if self._location_tasks.get(session_id) is done:
-                del self._location_tasks[session_id]
+            if self._location_jobs.get(session_id) is done:
+                del self._location_jobs[session_id]
 
-        task.add_done_callback(_done)
+        job.add_done_callback(_done)
 
     async def _location_job(self, session_id: str) -> None:
         while True:
@@ -1152,7 +1152,7 @@ class SessionTracker:
             for session_id, record in self._records.items()
             if record.location is not None
             and not record.ended
-            and session_id not in self._location_tasks  # a running job reads it anyway
+            and session_id not in self._location_jobs  # a running job reads it anyway
         ]
         if not sessions:
             return
@@ -1181,7 +1181,7 @@ class SessionTracker:
         activity = self._pending_activity.pop(session_id, None)
         if activity is not None:
             changes.setdefault("last_activity_at", activity)
-            flush = self._flush_tasks.pop(session_id, None)
+            flush = self._activity_flushes.pop(session_id, None)
             if flush is not None:
                 flush.cancel()
         if "last_activity_at" in changes:
@@ -1190,20 +1190,20 @@ class SessionTracker:
 
     async def _note_activity(self, session_id: str) -> None:
         """Write pending activity now, or at the end of the session's window (D11)."""
-        if session_id in self._flush_tasks:
+        if session_id in self._activity_flushes:
             return
         written = self._activity_written.get(session_id)
         wait = 0.0 if written is None else written + self.activity_interval - self.clock()
         if wait <= 0:
             await self._update(session_id)
             return
-        self._flush_tasks[session_id] = asyncio.create_task(
+        self._activity_flushes[session_id] = asyncio.create_task(
             self._flush_activity(session_id, wait), name=f"activity-{session_id}"
         )
 
     async def _flush_activity(self, session_id: str, delay: float) -> None:
         await asyncio.sleep(delay)
-        self._flush_tasks.pop(session_id, None)
+        self._activity_flushes.pop(session_id, None)
         if session_id in self._pending_activity:
             await self._update(session_id)
 
@@ -1227,10 +1227,10 @@ class SessionTracker:
             written = await self._persist(session_id, strict=strict)
         except sqlite3.Error:
             if record.ended:
-                self._background_task(self._retry_terminal(session_id))
+                self._run_in_background(self._retry_terminal(session_id))
             raise
         if not written and record.ended:
-            self._background_task(self._retry_terminal(session_id))
+            self._run_in_background(self._retry_terminal(session_id))
         return record
 
     async def _persist(self, session_id: str, *, strict: bool = False) -> bool:
@@ -1267,22 +1267,22 @@ class SessionTracker:
             if await self._persist(session_id):
                 return
 
-    # -- tasks ---------------------------------------------------------------
+    # -- background jobs -----------------------------------------------------
 
-    def _background_task(self, coro: Coroutine) -> None:
-        """Run ``coro`` as a task that :meth:`close` cancels."""
-        task = asyncio.create_task(coro)
-        self._background.add(task)
-        task.add_done_callback(self._background.discard)
+    def _run_in_background(self, coro: Coroutine) -> None:
+        """Run ``coro`` as a job that :meth:`close` cancels."""
+        job = asyncio.create_task(coro)
+        self._background.add(job)
+        job.add_done_callback(self._background.discard)
 
     def _spawn(self, session_id: str, coro: Coroutine) -> None:
-        task = asyncio.create_task(coro, name=f"session-{session_id}")
-        self._tasks[session_id] = task
+        runner = asyncio.create_task(coro, name=f"session-{session_id}")
+        self._runners[session_id] = runner
 
         def _done(done: asyncio.Task) -> None:
-            if self._tasks.get(session_id) is done:
-                del self._tasks[session_id]
+            if self._runners.get(session_id) is done:
+                del self._runners[session_id]
             if not done.cancelled() and done.exception() is not None:
-                log.error("Session task for %s failed", session_id, exc_info=done.exception())
+                log.error("Session runner for %s failed", session_id, exc_info=done.exception())
 
-        task.add_done_callback(_done)
+        runner.add_done_callback(_done)

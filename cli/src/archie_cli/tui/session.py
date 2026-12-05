@@ -363,12 +363,12 @@ class SessionController:
         self._settled = asyncio.Event()
         self._settled.set()
         self._reconnect_deferred = False  # a reconnect was asked for while connecting
-        self._receive_task: asyncio.Task | None = None
-        self._reconnect_task: asyncio.Task | None = None
-        self._end_task: asyncio.Task | None = None
+        self._receiver: asyncio.Task | None = None
+        self._reconnector: asyncio.Task | None = None
+        self._ending: asyncio.Task | None = None
         self._buffering = False
         self._event_buffer: list = []
-        self._tasks: set[asyncio.Task] = set()
+        self._background: set[asyncio.Task] = set()
         self.started = False
         self.live = True
         self.is_live: Callable[[], bool] = is_live or (lambda: True)
@@ -822,10 +822,10 @@ class SessionController:
         self._spawn(run())
 
     def _spawn(self, coro: Coroutine[Any, Any, Any]) -> asyncio.Task:
-        task = asyncio.create_task(coro)
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
-        return task
+        job = asyncio.create_task(coro)
+        self._background.add(job)
+        job.add_done_callback(self._background.discard)
+        return job
 
     # --- Direct shell -------------------------------------------------------------
 
@@ -949,14 +949,14 @@ class SessionController:
     def start_soon(self, *, live: bool = True) -> asyncio.Task:
         """Run ``start`` in the background; ``started`` and ``connecting`` hold at once.
 
-        So a ``resume`` or ``force_reconnect`` made before the task runs opens no
+        So a ``resume`` or ``force_reconnect`` made before it runs opens no
         second stream, and ``end`` waits for the first history load.
 
         Args:
             live: As for ``start``.
 
         Returns:
-            The task running ``start``.
+            The handle running ``start``.
         """
         self.started = True
         if live:
@@ -978,7 +978,7 @@ class SessionController:
                 (084 D9).
         """
         self.started = True
-        ended = self._end_task is not None  # ``end`` came first; it loads the log
+        ended = self._ending is not None  # ``end`` came first; it loads the log
         self.live = live and not ended
         if not self.live:
             self._set_connecting(False)
@@ -1010,7 +1010,7 @@ class SessionController:
 
         self._event_buffer = []
         self._buffering = True
-        self._receive_task = asyncio.create_task(self._receive_loop())
+        self._receiver = asyncio.create_task(self._receive_loop())
 
         if not await self.replay():
             self._buffering = False
@@ -1052,15 +1052,15 @@ class SessionController:
             return
         self.live = False
         self._outage = False
-        self._end_task = asyncio.create_task(self._finish())
+        self._ending = asyncio.create_task(self._finish())
 
     async def _finish(self) -> None:
         current = asyncio.current_task()
-        task = self._reconnect_task
-        if task is not None and task is not current and not task.done():
-            task.cancel()
+        reconnector = self._reconnector
+        if reconnector is not None and reconnector is not current and not reconnector.done():
+            reconnector.cancel()
             try:
-                await task
+                await reconnector
             except asyncio.CancelledError:
                 pass
             except Exception as exc:  # noqa: BLE001 — ending must continue
@@ -1109,11 +1109,11 @@ class SessionController:
             self.apply(event)
 
     async def _cancel_receive(self) -> None:
-        task = self._receive_task
-        if task is not None and not task.done() and task is not asyncio.current_task():
-            task.cancel()
+        receiver = self._receiver
+        if receiver is not None and not receiver.done() and receiver is not asyncio.current_task():
+            receiver.cancel()
             try:
-                await task
+                await receiver
             except asyncio.CancelledError:
                 pass
 
@@ -1166,14 +1166,14 @@ class SessionController:
             return
         self.reconnecting = True
         self._update_settled()
-        task = asyncio.create_task(self._reconnect(fresh=fresh))
-        self._reconnect_task = task
+        reconnector = asyncio.create_task(self._reconnect(fresh=fresh))
+        self._reconnector = reconnector
 
-        def clear_reconnect_task(done: asyncio.Task) -> None:
-            if self._reconnect_task is done:
-                self._reconnect_task = None
+        def clear_reconnector(done: asyncio.Task) -> None:
+            if self._reconnector is done:
+                self._reconnector = None
 
-        task.add_done_callback(clear_reconnect_task)
+        reconnector.add_done_callback(clear_reconnector)
 
     def resume(self) -> None:
         """Reconnect a live session whose stream is down and not being retried.
@@ -1292,7 +1292,7 @@ class SessionController:
                 self._event_buffer = []
                 self._buffering = True
                 await self._cancel_receive()  # a stale loop must not race the new one
-                self._receive_task = asyncio.create_task(self._receive_loop())
+                self._receiver = asyncio.create_task(self._receive_loop())
                 if not await self.replay():
                     self._buffering = False
                     self._event_buffer = []
@@ -1316,21 +1316,21 @@ class SessionController:
         self.closing = True
         self._settled.set()  # nothing waits for a connection any more
         current = asyncio.current_task()
-        tasks = (self._receive_task, self._reconnect_task, self._end_task)
-        for task in tasks:
-            if task is not None and task is not current and not task.done():
-                task.cancel()
-        for task in tasks:
-            if task is None or task is current or task.done():
+        handles = (self._receiver, self._reconnector, self._ending)
+        for handle in handles:
+            if handle is not None and handle is not current and not handle.done():
+                handle.cancel()
+        for handle in handles:
+            if handle is None or handle is current or handle.done():
                 continue
             try:
-                await task
+                await handle
             except asyncio.CancelledError:
                 pass
             except Exception as exc:  # noqa: BLE001 — shutdown must continue
-                log.debug("Session client task ended during shutdown: %s", exc)
-        self._receive_task = None
-        self._reconnect_task = None
+                log.debug("Session client coroutine ended during shutdown: %s", exc)
+        self._receiver = None
+        self._reconnector = None
         self.reconnecting = False
 
         if self.ws is not None:

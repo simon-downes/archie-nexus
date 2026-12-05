@@ -124,31 +124,33 @@ async def lifespan(app: Starlette):
     await asyncio.to_thread(state.announce_setup, access.policy(app).startup_origin)
 
     # Keep the metrics index in step with the session logs.
-    metrics_task = asyncio.create_task(_metrics_sync_loop(default_index()))
+    metrics_loop = asyncio.create_task(_metrics_sync_loop(default_index()), name="metrics-sync")
 
-    def _log_metrics_task_done(task: asyncio.Task) -> None:
-        if task.cancelled():
+    def _log_loop_exit(handle: asyncio.Task) -> None:
+        if handle.cancelled():
             return
-        exc = task.exception()
+        exc = handle.exception()
         if exc is not None:
-            log.error("Metrics writer task exited unexpectedly: %s", exc)
+            log.error("Background loop %s exited unexpectedly: %s", handle.get_name(), exc)
 
-    metrics_task.add_done_callback(_log_metrics_task_done)
+    metrics_loop.add_done_callback(_log_loop_exit)
 
-    refresh_task = asyncio.create_task(credential_refresh_loop(app.state.auth_service))
-    refresh_task.add_done_callback(_log_metrics_task_done)
+    refresh_loop = asyncio.create_task(
+        credential_refresh_loop(app.state.auth_service), name="credential-refresh"
+    )
+    refresh_loop.add_done_callback(_log_loop_exit)
 
-    purge_task = asyncio.create_task(_user_session_purge_loop(state))
-    purge_task.add_done_callback(_log_metrics_task_done)
+    purge_loop = asyncio.create_task(_user_session_purge_loop(state), name="user-session-purge")
+    purge_loop.add_done_callback(_log_loop_exit)
 
     yield
 
-    tasks = (metrics_task, refresh_task, purge_task)
-    for task in tasks:
-        task.cancel()
-    for task in tasks:
+    loops = (metrics_loop, refresh_loop, purge_loop)
+    for handle in loops:
+        handle.cancel()
+    for handle in loops:
         try:
-            await task
+            await handle
         except asyncio.CancelledError:
             pass
     await tracker.close()
