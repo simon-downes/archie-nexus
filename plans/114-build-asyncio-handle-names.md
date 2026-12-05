@@ -1,6 +1,6 @@
 # 114 — Asyncio handle names
 
-Status: building
+Status: reviewing
 Branch: build-it/114-asyncio-handle-names (base: main @ 466f597)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/114-asyncio-handle-names
 
@@ -175,7 +175,7 @@ milestone so every commit is green; M3 removes the restriction.
   `asyncio.all_tasks()`, `exec/plugin.py` "same task/context" for contextvars); English
   prose (compaction prompts, `skills.py`, `titles.py` prompt text).
 
-### [ ] M4 — Docs
+### [x] M4 — Docs
 
 - **Approach:** add the "Naming" section to `CONTRIBUTING.md` (after "Change guidance");
   reword asyncio-sense "task" prose in `docs/session-protocol-walkthrough.md` (lines about the
@@ -183,7 +183,11 @@ milestone so every commit is green; M3 removes the restriction.
 - **Deliverable:** the convention is documented.
 - **Verify:** `rg -n -w 'relay tasks?|sender task|background task' docs` finds nothing; the
   CONTRIBUTING section names `tests/test_naming.py`.
-- **Outcome:**
+- **Outcome:** `CONTRIBUTING.md` "Naming" section (reserved word, role names with the
+  `job`/`*_loop` fallback, `asyncio.Task` in full, allowed stdlib/tool/protocol names, what
+  `tests/test_naming.py` checks and misses). Four asyncio-sense lines in
+  `docs/session-protocol-walkthrough.md` now say "coroutine". Verify: the docs `rg` exits 1
+  (no match).
 
 ## Deviations
 

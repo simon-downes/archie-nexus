@@ -253,7 +253,7 @@ The TUI connects to the orchestrator's session WebSocket. The orchestrator:
 1. resolves the session ID to the running agent's port;
 2. accepts the TUI connection;
 3. opens a second WebSocket to the agent's `/stream` endpoint;
-4. starts one relay task in each direction.
+4. starts one relay coroutine in each direction.
 
 ```text
 TUI WebSocket ───── Orchestrator relay ───── Agent WebSocket
@@ -375,7 +375,7 @@ make a turn-admission decision.
 
 The agent decodes the command and atomically calls `try_begin_turn()`.
 
-- If no root turn is active, the prompt is accepted and processing starts in a background task.
+- If no root turn is active, the prompt is accepted and the turn runs as a background coroutine.
 - If a root turn is already active, the submitting client receives a live-only `error_notice` with
   `kind="turn_active"`. The rejection is not persisted and other connected clients are unaffected.
 
@@ -731,7 +731,7 @@ append and performs ordered queue admission only.
 
 ### Slow clients do not block the session
 
-Each connected agent-side WebSocket has its own bounded queue and sender task. Network writes happen
+Each connected agent-side WebSocket has its own bounded queue and sender coroutine. Network writes happen
 outside the ordering lock. A slow client therefore cannot delay log persistence, provider processing,
 or other clients.
 
@@ -746,7 +746,7 @@ client is enqueued the same frames in the same order. A second client also recei
 
 ## 12. What the orchestrator does with events
 
-For WebSocket traffic, the orchestrator runs two independent relay tasks:
+For WebSocket traffic, the orchestrator runs two independent relay coroutines:
 
 ```text
 TUI text frames   → agent

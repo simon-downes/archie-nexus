@@ -96,6 +96,22 @@ If a change spans rows, run each row. Most rows take under 10 s. The Kiro row ta
 - Keep reusable schemas, serialization, configuration, and accounting in `shared` rather than duplicating them in a presentation layer.
 - Update [docs/architecture.md](docs/architecture.md) when changing component boundaries, Docker mounts, routes, public commands/events, persistence, metrics, or accounting.
 
+## Naming
+
+"Task" is reserved for Archie's own task concept, so don't use it for anything else in code.
+
+- Name an `asyncio.Task` handle for what it runs: `relay`, `syncing`, `self._receiver`,
+  `self._title_jobs`. If no role name fits, use `job`/`jobs` for one-off background work and
+  `*_loop` for a loop that runs for the app's lifetime. Never use `task`, `tasks`, `*_task(s)` or
+  `task_*`; that applies to locals, attributes, parameters and helper names alike.
+- Write `asyncio.Task` in annotations, and never `from asyncio import Task`.
+- The stdlib names (`create_task`, `current_task`, `TaskGroup`) and identifiers for the `task`
+  tool or external protocols (Kiro `agentSubtaskId`, Jira `taskItem`) are fine.
+
+`tests/test_naming.py` fails when an assignment from `create_task(...)`/`ensure_future(...)`, or a
+name annotated `asyncio.Task`, uses one of the reserved forms. It doesn't follow loop variables,
+aliases or values read back from a collection, so keep to the rule there too.
+
 ## Session and accounting invariants
 
 The authoritative detailed contract is in [docs/architecture.md](docs/architecture.md), `shared/src/archie_shared/events.py`, `shared/src/archie_shared/commands.py`, and `shared/src/archie_shared/session/accounting.py`.
