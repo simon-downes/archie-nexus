@@ -34,8 +34,9 @@ Findings from running the pages against real data (December 2026):
   so no inline styles or scripts.
 - nimble 0.24.1 ships its rules in `nimble.reset`, `nimble.base` and `nimble.utilities`
   layers, exposes `--nc-*` custom properties, and provides `.secondary`, `.outline`,
-  `.nc-button`, `.nc-join`, `role="switch"` checkboxes, `<dialog>` styling and
-  `.visually-hidden`.
+  `.nc-button`, `.nc-join`, `role="switch"` checkboxes, `<dialog>` styling,
+  `.visually-hidden`, and `[data-theme=light|dark]` to force a colour scheme. Inside a
+  `form`, nimble gives every control after the first `margin-block-start: var(--nc-spacing)`.
 
 ## Baseline
 
@@ -55,14 +56,14 @@ Findings from running the pages against real data (December 2026):
 | D3 | How our CSS sits over nimble | one new stylesheet `static/ui/ui.css` whose rules all live in cascade layers `archie.tokens`, `archie.base`, `archie.components`, declared after nimble's; page CSS later goes in `archie.pages` | unlayered overrides with `.viewer` prefixes (today's pattern); several stylesheets | Layer order, not specificity, decides who wins; one file keeps the no-build stack to one extra request | self |
 | D4 | Token naming | `--ui-*` custom properties defined from nimble's `--nc-*` where nimble has one (text, border, surfaces, primary, fonts) | redefine colours from scratch; reuse `--v-*` | Keeps nimble's light/dark derivation; `--v-*` belongs to `viewer.css`, which #88 retires | self |
 | D5 | Where the new templates live | `templates/ui/base.html` (shell), `templates/ui/minimal.html` (brand and version only, for login pages, like `templates/login/base.html`), `templates/ui/components.html` (macros, imported `as ui`), `templates/ui/design.html` | replacing `base.html` / `viewer/base.html` now | No existing page changes in this issue; old bases are retired in #88 | self |
-| D6 | Which parts are macros | macros for parts with repeated structure or ARIA wiring (button, page header, sub-nav, breadcrumbs, table with `caller(row)`, badge, tag, notice, empty state, stat tile, field, filter bar, dialog). Shapes: table `columns` is a list of `{"label": str, "num": bool}` dicts (`num` optional); select `options` is a list of `(value, label)` pairs; sub-nav and breadcrumb items are `(label, href)` pairs (breadcrumb `href` may be `None` for the current page); `tone` is one of `neutral`, `info`, `ok`, `warn`, `err`. Buttons reuse nimble's classes (`.secondary`, `.outline`, `.nc-button` for links) and add only `.danger`; plain classes for layout helpers (`.stack`, `.cluster`, `.num`, `.mono`, `.muted`) | macros for everything; CSS classes only | Macros carry the markup contract (labels, `aria-describedby`, `aria-current`); a macro for a one-class helper adds nothing | self |
-| D7 | Brand and nav | brand "Archie" with no section suffix; nav Running `/`, Logs `/sessions`, Insights `/insights`, Brain `/brain`, Credentials `/auth`; a child template sets `active_nav` and the shell marks that link `aria-current="page"`; log out is a secondary button | per-section brand suffix (today); primary-blue log out | The suffix was wrong on Insights; log out is not the page's main action | self |
-| D8 | Showing both colour schemes on `/design` | `?scheme=light|dark` adds `scheme-light`/`scheme-dark` to `<html>`, which sets `color-scheme`; links switch it; any other value means system | client-side toggle; light and dark side by side | CSP forbids inline styles; nimble's tokens are `light-dark()` values, so `color-scheme` switches everything; server-side keeps it testable and JS-free | self |
+| D6 | Which parts are macros | macros for parts with repeated structure or ARIA wiring (button, page header, sub-nav, breadcrumbs, table with `caller(row)`, badge, tag, notice, empty state, stat tile, field, filter bar, dialog). Shapes: table `columns` is a list of `{"label": str, "num": bool}` dicts (`num` optional); select `options` is a list of `(value, label)` pairs; sub-nav and breadcrumb items are `(label, href)` pairs (breadcrumb `href` may be `None` for the current page); `tone` is one of `neutral`, `info`, `ok`, `warn`, `err`. Buttons reuse nimble's classes (`.secondary`, `.outline`, `.nc-button` for links) and add only `.danger`. `stat(label, value, hint=None)`. `filter_bar(action="", reset_href="?")` is a GET form whose `caller` holds the fields, followed by Apply and a Reset link. `dialog(id, title, description=None, action=None, submit_label="Save")`: with `action`, one POST `<form>` wraps body and footer and Cancel is `formmethod="dialog" formnovalidate`; without it, the footer is a `<form method="dialog">` with Close; plain classes for layout helpers (`.stack`, `.cluster`, `.num`, `.mono`, `.muted`) | macros for everything; CSS classes only | Macros carry the markup contract (labels, `aria-describedby`, `aria-current`); a macro for a one-class helper adds nothing | self |
+| D7 | Brand and nav | brand "Archie" with no section suffix; nav Running `/`, Logs `/sessions`, Insights `/insights`, Brain `/brain`, Credentials `/auth`; a child template sets `active_nav` to `running`, `logs`, `insights`, `brain` or `credentials` and the shell marks that link `aria-current="page"`; log out is a secondary button | per-section brand suffix (today); primary-blue log out | The suffix was wrong on Insights; log out is not the page's main action | self |
+| D8 | Showing both colour schemes on `/design` | `?scheme=light|dark` sets nimble's own `data-theme` attribute on `<html>`; links switch it; any other value means system | our own scheme classes; client-side toggle; light and dark side by side | nimble already maps `data-theme` to `color-scheme`, and its tokens are `light-dark()` values, so everything switches; CSP forbids inline styles; server-side keeps it testable and JS-free | self |
 | D9 | Who can open `/design` | any logged-in user (the access middleware's default); not in the primary nav | admin only; public | Shows sample data only; like `/insights` | self |
 | D10 | Dialog open and close | native `<dialog>` opened by a button with `data-dialog-open="<id>"` through a small deferred `static/ui/ui.js`; cancel is a `form method="dialog"` button; Esc closes natively | HTML invoker commands (`commandfor`) only; htmx-loaded modal | Invoker support isn't universal yet; CSP allows same-origin scripts; a few lines of JS works everywhere | self |
 | D11 | Secret field | write-only: shows a "Set"/"Not set" badge and an empty password input; when set, the hint says an empty value keeps the current one | a Replace button that reveals the input via JS | Matches today's "leave empty to keep" OAuth secret rule; no JS needed | self |
 | D12 | Select layout fix | rule in `archie.base`: a `select` inside a `label` uses `display: flex` (inside `@supports (appearance: base-select)`); convention is `<label for>` + sibling control; dark-mode chevron redrawn as a `currentColor` mask | changing nimble; dropping base-select | Reproduced the bug with nimble alone; `display: flex` fixed it in the browser | self |
-| D13 | Control sizing | one height for inputs, selects and buttons: nimble's input formula `calc(1.5em + 2 × var(--nc-control-padding-block, .5em) + 2px)` (42px at 1rem with the default padding), and `archie.base` gives buttons the same `min-height`; a `.compact` container sets `font-size: 0.875rem` and `--nc-control-padding-block: 0.375em` (about 33px) for filter bars | per-component heights | nimble derives input heights from that variable; buttons share the padding variable but have no min-height, so we add one | self |
+| D13 | Control sizing | one height for inputs, selects and buttons: nimble's input formula `calc(1.5em + 2 × var(--nc-control-padding-block, .5em) + 2px)` (42px at 1rem with the default padding), which nimble also applies to `<button>` and `.nc-button`; a `.compact` container sets `--nc-control-padding-block: 0.375em` and sets `font-size: 0.875rem` on the controls themselves (`.compact :where(input, select, textarea, button, .nc-button)`), since nimble fixes control font size at 1rem; that is about 33px; convention: buttons are `<button>`, not `<input type=submit>`, which nimble's min-height skips | per-component heights | nimble derives input and button heights from the same variable, so one knob aligns them | self |
 | D14 | Unknown values | a `dash` Jinja filter: `None` or `""` renders `—`; `0` stays `0` | blank cells; showing `0` | Kiro sessions show `0` tokens today when the backend reports none | self |
 | D15 | Conventions doc | new `docs/web-ui.md`, linked from `docs/architecture.md` | README section; comments in `ui.css` | Docs hold system contracts here; the style guide shows, the doc explains rules | self |
 
@@ -70,6 +71,7 @@ Findings from running the pages against real data (December 2026):
 
 - MUST serve `GET /design` to logged-in users as HTML under `VIEWER_CSP`, rendered with `templates/ui/base.html`.
   - AC: response 200, `text/html`, `Content-Security-Policy` equals `VIEWER_CSP`; the body links `/static/vendor/nimble.min.css` then `/static/ui/ui.css`.
+  - AC: the new templates contain no `style=` attribute and no `<script>` without `src` (test reads `templates/ui/*.html`).
   - AC: in a test marked `@pytest.mark.real_auth` (as in `tests/test_agent_gateway.py`), `GET /design` with no login gets the same redirect as `GET /insights`.
 - MUST render the shell: brand "Archie", the five nav links in order, the username and a log-out form posting to `/logout` when a user is present, and the version.
   - AC: `/design` has those links in order and none has `aria-current`; a test render of a child template with `active_nav="insights"` marks only the Insights link `aria-current="page"`.
@@ -86,11 +88,11 @@ Findings from running the pages against real data (December 2026):
 - MUST give the field macro accessible markup: a `<label for>` matching the control id, hint and error linked by `aria-describedby`, `aria-invalid` with an error, and the types text, password, date, number, select, textarea, toggle (`role="switch"` checkbox) and secret (D11).
   - AC: macro render tests check the id/for pair, the `aria-describedby` ids, `aria-invalid="true"` with an error, the selected option, `role="switch"`, and that a secret field never renders a `value` attribute.
 - MUST make the dialog macro a native `<dialog>` with `aria-labelledby` pointing at its title, opened by `data-dialog-open` buttons through `static/ui/ui.js`, closable by a cancel button and Esc.
-  - AC: render test checks the `<dialog id>`, `aria-labelledby`, and a `method="dialog"` cancel; `/design` loads `/static/ui/ui.js`; browser check: the button opens it and Esc and Cancel close it.
+  - AC: render test checks the `<dialog id>`, `aria-labelledby`, a form-wrapped dialog whose Cancel has `formmethod="dialog"` and `formnovalidate`, and a plain dialog whose Close sits in a `method="dialog"` form; `/design` loads `/static/ui/ui.js`; browser check: the button opens it and Esc and Cancel close it.
 - MUST give controls in one row one height: text, date, select and button in the default size and in `.compact`.
   - AC: browser check on `/design`: the heights of the filter-bar controls are equal (measured with `getBoundingClientRect`), and the select chevron sits right of the value when closed and open, in light and dark mode; in the dark screenshot the chevron is visibly light on the dark control.
 - MUST switch `/design` between light, dark and system with `?scheme=`.
-  - AC: `?scheme=dark` puts `scheme-dark` on `<html>`, `?scheme=light` puts `scheme-light`, and `?scheme=x` and no param put neither.
+  - AC: `?scheme=dark` gives `<html data-theme="dark">`, `?scheme=light` gives `data-theme="light"`, and `?scheme=x` and no param give no `data-theme`.
 - MUST register the `dash` filter (D14).
   - AC: unit test: `None` and `""` give `—`, `0` gives `0`, `"x"` gives `x`.
 - MUST leave existing pages unchanged.
@@ -110,10 +112,10 @@ sample data. Later issues move pages onto the shell one area at a time.
 
 ### Code structure
 
-- `orchestrator/src/archie_orchestrator/static/ui/ui.css` (new): the layer statement, then `@layer archie.tokens { :root { --ui-* } .scheme-light/.scheme-dark }`, `@layer archie.base { typography, headings, links, code, controls, select fixes, .compact, helpers }`, `@layer archie.components { .topbar, .page-header, .subnav, .crumbs, .data-table, .badge, .tag, .notice, .empty, .stats/.stat, .field, .filter-bar, dialog, .btn variants }`.
+- `orchestrator/src/archie_orchestrator/static/ui/ui.css` (new): the layer statement, then `@layer archie.tokens { :root { --ui-* } }`, `@layer archie.base { typography, headings, links, code, controls, select fixes, .compact, helpers }`, `@layer archie.components { .topbar, .page-header, .subnav, .crumbs, .data-table, .badge, .tag, .notice, .empty, .stats/.stat, .field, .filter-bar (resets nimble's in-form control margin), dialog, .danger }`.
 - `orchestrator/src/archie_orchestrator/static/ui/ui.js` (new): on `DOMContentLoaded`, delegate clicks on `[data-dialog-open]` to `document.getElementById(id).showModal()`.
-- `templates/ui/base.html` (new): follows `templates/viewer/base.html` (htmx-config meta, nimble, htmx defer) plus `ui.css` and `ui.js`; blocks `title`, `styles`, `scripts`, `topbar`, `content`; `<html class="scheme-{{ scheme }}">` when `scheme` is set.
-- `templates/ui/minimal.html` (new): extends `ui/base.html`, overrides `topbar` with the brand only.
+- `templates/ui/base.html` (new): follows `templates/viewer/base.html` (htmx-config meta, nimble, htmx defer) plus `ui.css` and `ui.js`; blocks `title`, `styles`, `scripts`, `topbar`, `content`; `<html data-theme="{{ scheme }}">` when `scheme` is set.
+- `templates/ui/minimal.html` (new): extends `ui/base.html`, overrides `topbar` with the brand and version only.
 - `templates/ui/components.html` (new): the D6 macros.
 - `templates/ui/design.html` (new): extends `ui/base.html`; a contents list and one `<section id="c-…">` per foundation and component.
 - `orchestrator/src/archie_orchestrator/design_web.py` (new): `design_page(request)`; renders through `web._viewer_response` with `user`, `scheme` and sample data.
@@ -157,12 +159,13 @@ sample data. Later issues move pages onto the shell one area at a time.
 ## Risks
 
 - `appearance: base-select` is Chromium-only today; other browsers get native selects, where the label rule and chevron mask don't apply. The browser checks run on Chromium only.
-- Buttons get their height from our added `min-height`, not nimble's; the M3 browser check confirms buttons and inputs match.
+- Equal heights rest on nimble's shared formula for inputs and buttons; the M3 browser check measures them.
 - Visual quality is judged from screenshots, not by the user, until the PR review.
 
 ## Review
 
 - Plan review: 1 pass (1 ❌, 4 ⚠️, 7 ℹ️); all agreed and fixed: preview-server recipe for browser checks (Baseline); shell AC for username, version and secondary log-out; Foundations section ids; `real_auth` marker; dark chevron visibility AC; exact ruff commands; brace-depth scan; D13 numbers and the button min-height assumption (Risks); macro data shapes and tones (D6); `minimal.html` shows the version (D5); buttons reuse nimble classes plus `.danger` (D6); the nimble label rule also covers inputs and textareas (Context).
+- Plan review pass 2 (2 ❌, 3 ⚠️, 4 ℹ️); all agreed and fixed: nimble already gives buttons the input min-height (D13, Risks corrected); `.compact` sets font size on the controls, not the container (D13); use nimble's `data-theme` instead of new scheme classes (D8, AC, Context); filter bar resets nimble's in-form margin (Code structure, Context); dialog form/Cancel structure (D6, AC); the five `active_nav` keys (D7); `filter_bar` and `stat` shapes (D6); `minimal.html` wording and `.danger` in Code structure; the inline style/script check is now an AC.
 
 ## Outcome
 
