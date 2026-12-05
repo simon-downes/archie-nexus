@@ -509,7 +509,7 @@ async def test_page_without_a_code_shows_the_code_form(tracker, cookie):
     assert page.status_code == 200
     assert '<form method="get" action="/device">' in page.text
     assert '<label for="code">Code</label>' in page.text
-    assert '<input id="code" name="code"' in page.text
+    assert re.search(r'<input type="text" id="code" name="code"[^>]*\brequired>', page.text)
     assert "<script" not in page.text
 
 

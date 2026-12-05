@@ -1,6 +1,6 @@
 # 117 — Running and login pages on the new shell
 
-Status: building
+Status: reviewing
 Branch: build-it/117-web-ui-running-login (base: main @ 0904d03)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/117-web-ui-running-login
 
@@ -96,15 +96,17 @@ Template moves plus one small Python change: `sessions_page` renders through
 - **Verify:** `scripts/dev test tests/test_web_console.py tests/test_web_design.py` passes; browser (`agent-browser set media dark` for dark mode): `/` shows the empty state, and with `PREVIEW_FAKE_RUNNING=1` (the preview script then patches `SessionTracker.list` to return sample records of several statuses) the table, with readable badges in both schemes and no CSP errors in the console.
 - **Outcome:** `sessions_page` renders `sessions.html` on `ui/base.html` through `_viewer_response` with `STATUS_TONES` badges and a log link only when the log exists; `ui/base.html` gained a `head` block; `test_web_console.py`'s page tests were rewritten for the new markup (the `style.css` token tests stay). `scripts/dev test tests/test_web_console.py tests/test_web_design.py`: 68 passed. Browser (preview with `PREVIEW_FAKE_RUNNING=1`, light and dark): table with links, the em dash for unset names and activity, readable badges for working, waiting, idle, error and starting; no CSP errors. Small change after the screenshots: the uptime sits in the page description instead of a separate line, which left a gap.
 
-### [ ] M2 — Login pages on the minimal shell
+### [x] M2 — Login pages on the minimal shell
 
 - **Approach:** add `.narrow`; rewrite each `login/*.html` on `ui/minimal.html` with the components, keeping every field attribute; delete `login/base.html`; add `tests/test_web_login_pages.py`; note `.narrow` in `docs/web-ui.md`.
 - **Test seam:** the login routes through the ASGI app (patterns in `tests/test_login_web.py`, `tests/test_admin_key.py`).
 - **Deliverable:** every login-family page uses the minimal shell and shared components.
 - **Verify:** `scripts/dev test tests/test_login_web.py tests/test_admin_key.py tests/test_access.py tests/test_logout.py tests/test_web_login_pages.py` passes; browser (`set media dark` for dark mode): `/login` after a failed attempt shows the error notice, and `/setup?token=x` and `/device` show a narrow, readable form in both schemes with no CSP errors.
-- **Outcome:**
+- **Outcome:** All seven `login/*.html` pages extend `ui/minimal.html` inside `.narrow`, with `ui.field` (ids kept), `ui.notice` errors, `ui.button`, and the Deny button as `secondary outline`; `login/base.html` is deleted. Added `.narrow` and `.facts` to `ui.css`. The field macro now emits `id` and `name` first and drops reserved keys from `attrs`, instead of copying `attrs` and overwriting. New `tests/test_web_login_pages.py` renders every page and state; `test_web_design.py`'s no-inline test covers the moved templates. `scripts/dev test tests/test_login_web.py tests/test_admin_key.py tests/test_access.py tests/test_logout.py tests/test_device_flow.py tests/test_web_design.py tests/test_web_login_pages.py`: all pass. Browser (light and dark): `/setup?token=x`, `/device` and `/device?code=ABCD-EFGH`, which showed the invalid-code error as a notice. `/login` redirects to setup on the preview (no admin), so the login form was checked by render test only.
 
 ## Deviations
+
+- M2: `tests/test_device_flow.py` (not in the plan's list) pinned `<input id="code" name="code"` and `<form method="post" action="/device">`. The form markup is kept (the buttons sit in a wrapper `div.cluster`); the input assertion now matches the macro's `<input type="text" id="code" name="code" … required>`. The error notice is tested by rendering each template with `error`, not by a failed-login request; the flow tests already cover failed logins.
 
 ## Risks
 

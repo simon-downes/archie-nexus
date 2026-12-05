@@ -1,7 +1,8 @@
-{% extends "login/base.html" %}
+{% extends "ui/minimal.html" %}
 {% block title %}Admin required{% endblock %}
-{% block brand %}admin{% endblock %}
 {% block content %}
-<h1>Admin required</h1>
-<p>Only an admin can open this page. <a href="/">Back to sessions</a>.</p>
+<div class="narrow">
+    <h1>Admin required</h1>
+    <p>Only an admin can open this page. <a href="/">Back to running sessions</a>.</p>
+</div>
 {% endblock %}

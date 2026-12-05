@@ -1,32 +1,33 @@
-{% extends "login/base.html" %}
+{% extends "ui/minimal.html" %}
+{% import "ui/components.html" as ui %}
 {% block title %}Device login{% endblock %}
-{% block brand %}device login{% endblock %}
 {% block content %}
-<h1>Log in a device</h1>
-{% if grant_code %}
-<p>A client is asking to log in to Archie as you. Approve it only if you started this login
-and the code matches the one in your terminal.</p>
-<dl>
-    <dt>Code</dt>
-    <dd><code>{{ grant_code }}</code></dd>
-    <dt>Client</dt>
-    <dd>{{ label }}</dd>
-</dl>
-<form method="post" action="/device">
-    <input type="hidden" name="user_code" value="{{ grant_code }}">
-    <button type="submit" name="action" value="approve">Approve</button>
-    <button type="submit" name="action" value="deny">Deny</button>
-</form>
-{% else %}
-<p>Enter the code shown in your terminal.</p>
-<form method="get" action="/device">
-    <p>
-        <label for="code">Code</label>
-        <input id="code" name="code" value="{{ code }}" required maxlength="32"
-               placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters"
-               spellcheck="false">
-    </p>
-    <button type="submit">Continue</button>
-</form>
-{% endif %}
+<div class="narrow">
+    <h1>Log in a device</h1>
+    {% if error %}{{ ui.notice(error, "err", role="alert") }}{% endif %}
+    {% if grant_code %}
+    <p>A client is asking to log in to Archie as you. Approve it only if you started this login
+    and the code matches the one in your terminal.</p>
+    <dl class="facts">
+        <dt>Code</dt>
+        <dd><code>{{ grant_code }}</code></dd>
+        <dt>Client</dt>
+        <dd>{{ label }}</dd>
+    </dl>
+    <form method="post" action="/device">
+        <input type="hidden" name="user_code" value="{{ grant_code }}">
+        <div class="cluster">
+            {{ ui.button("Approve", type="submit", attrs={"name": "action", "value": "approve"}) }}
+            {{ ui.button("Deny", "secondary outline", type="submit", attrs={"name": "action", "value": "deny"}) }}
+        </div>
+    </form>
+    {% else %}
+    <p>Enter the code shown in your terminal.</p>
+    <form method="get" action="/device">
+        {{ ui.field("code", "Code", value=code, id="code", required=true,
+                    attrs={"maxlength": "32", "placeholder": "XXXX-XXXX", "autocomplete": "off", "autocapitalize": "characters", "spellcheck": "false", "class": "mono"}) }}
+        {{ ui.button("Continue", type="submit") }}
+    </form>
+    {% endif %}
+</div>
 {% endblock %}

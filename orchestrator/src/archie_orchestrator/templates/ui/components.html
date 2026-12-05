@@ -143,9 +143,9 @@
 {%- set described = [] -%}
 {%- if hint %}{% set _ = described.append(fid ~ "-hint") %}{% endif -%}
 {%- if error %}{% set _ = described.append(fid ~ "-error") %}{% endif -%}
-{%- set common = dict(attrs) -%}
-{%- if type == "secret" %}{% set _ = common.pop("value", none) %}{% endif -%}
-{%- set _ = common.update({"id": fid, "name": name}) -%}
+{%- set common = {"id": fid, "name": name} -%}
+{%- for key, attr in attrs.items() if key not in ("id", "name", "aria-describedby", "aria-invalid")
+    and not (type == "secret" and key == "value") %}{% set _ = common.update({key: attr}) %}{% endfor -%}
 {%- if described %}{% set _ = common.update({"aria-describedby": described | join(" ")}) %}{% endif -%}
 {%- if error %}{% set _ = common.update({"aria-invalid": "true"}) %}{% endif -%}
 <div class="field field-{{ type }}{% if error %} has-error{% endif %}">

@@ -1,13 +1,14 @@
-{% extends "login/base.html" %}
+{% extends "ui/minimal.html" %}
 {% block title %}Device login{% endblock %}
-{% block brand %}device login{% endblock %}
 {% block content %}
-{% if approved %}
-<h1>Device approved</h1>
-<p><strong>{{ label }}</strong> is now logged in. You can return to your terminal.</p>
-{% else %}
-<h1>Device denied</h1>
-<p>The login for <strong>{{ label }}</strong> was denied; it won't get access. You can return
-to your terminal.</p>
-{% endif %}
+<div class="narrow">
+    {% if approved %}
+    <h1>Device approved</h1>
+    <p><strong>{{ label }}</strong> is now logged in. You can return to your terminal.</p>
+    {% else %}
+    <h1>Device denied</h1>
+    <p>The login for <strong>{{ label }}</strong> was denied; it won't get access. You can return
+    to your terminal.</p>
+    {% endif %}
+</div>
 {% endblock %}

@@ -46,7 +46,7 @@ Use sentence case everywhere: headings, labels, buttons, table headers, navigati
 
 ## Spacing and layout
 
-Padding, gaps and margins use `--ui-space-1` to `--ui-space-8`, which are 0.25, 0.5, 0.75, 1, 1.5, 2, 3 and 4rem. The page column is up to 80rem wide (`--nc-content-width`). Prose is limited to `--ui-reading-width` (46rem). The helpers are `.stack` (vertical rhythm), `.cluster` (a wrapping row with gaps), `.muted` and `.text-sm`.
+Padding, gaps and margins use `--ui-space-1` to `--ui-space-8`, which are 0.25, 0.5, 0.75, 1, 1.5, 2, 3 and 4rem. The page column is up to 80rem wide (`--nc-content-width`). Prose is limited to `--ui-reading-width` (46rem). The helpers are `.stack` (vertical rhythm), `.cluster` (a wrapping row with gaps), `.narrow` (a 28rem column for a single form or message, as on the login pages), `.muted` and `.text-sm`. A short list of labelled values is `<dl class="facts">`.
 
 ## Controls
 

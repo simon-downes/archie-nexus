@@ -141,6 +141,15 @@
         margin-block-start: var(--ui-space-4);
     }
 
+    /* A narrow column for a single form or message, such as the login pages. */
+    .narrow {
+        max-inline-size: 28rem;
+    }
+
+    .narrow code {
+        overflow-wrap: anywhere;
+    }
+
     .cluster {
         display: flex;
         flex-wrap: wrap;
@@ -524,6 +533,23 @@
     .empty .muted {
         margin-block-start: var(--ui-space-1);
         font-size: var(--ui-text-sm);
+    }
+
+    /* Facts: a short list of labelled values (<dl class="facts">). */
+    .facts {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: var(--ui-space-2) var(--ui-space-4);
+        margin: 0 0 var(--ui-space-4);
+    }
+
+    .facts dt {
+        color: var(--ui-muted);
+        font-weight: 400;
+    }
+
+    .facts dd {
+        margin: 0;
     }
 
     /* Stats: headline figures in a grid. */
