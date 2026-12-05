@@ -395,3 +395,7 @@ def test_only_the_main_server_captures_signals_and_it_stops_the_gateway():
 
     main.handle_exit(signal.SIGINT, None)
     assert main.should_exit and gateway.should_exit
+    assert not (main.force_exit or gateway.force_exit)
+
+    main.handle_exit(signal.SIGINT, None)
+    assert main.force_exit and gateway.force_exit

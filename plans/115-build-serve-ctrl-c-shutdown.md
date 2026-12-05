@@ -172,7 +172,7 @@ Failure paths:
   mutation). A manual run shows uvicorn logs one "Task cancelled, timeout graceful
   shutdown exceeded" traceback per request it cancels at the bound.
 
-### [ ] M2 — A second Ctrl+C forces exit
+### [x] M2 — A second Ctrl+C forces exit
 
 - **Approach:** In `_Server.handle_exit`, when `force_exit` is set, propagate it to the
   peers and schedule `abort_clients()` for each `asyncio.Server` in `self.servers` of this
@@ -184,7 +184,15 @@ Failure paths:
 - **Deliverable:** the second SIGINT ends the process within 3 s with a stream still open.
 - **Verify:** `scripts/dev test tests/test_serve_shutdown.py` passes; the new test fails
   with the `abort_clients()` call removed.
-- **Outcome:**
+- **Outcome:** Done. `_Server.serve()` saves the loop; `handle_exit` passes `force_exit`
+  to the peers and schedules `_abort_connections` (each started listener's
+  `abort_clients()`) with `call_soon_threadsafe`. The second-SIGINT test failed before
+  the abort ("child still running 3.0s after SIGINT") and passes after;
+  `test_only_the_main_server_captures_signals_and_it_stops_the_gateway` now also checks
+  `force_exit` reaches the gateway. `tests/test_serve_shutdown.py` and
+  `tests/test_agent_gateway.py`: 17 passed; Ruff clean. A manual run shows the forced
+  exit logs a `CancelledError` traceback from the lifespan, which uvicorn's force path
+  never shuts down and asyncio cancels at exit.
 
 ### [ ] M3 — SSE streams end when shutdown starts
 

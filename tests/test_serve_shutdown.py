@@ -145,3 +145,17 @@ def test_the_gateway_stops_listening_on_the_first_sigint(child_factory):
         assert child.proc.poll() is None, child.log()
     finally:
         stream.close()
+
+
+def test_a_second_sigint_forces_exit(child_factory):
+    # With a 30 s bound only the forced exit can end the drain in time.
+    child = child_factory(30.0)
+    stream = child.open_stream()
+    try:
+        child.interrupt()
+        _until(lambda: not _accepts(child.main_port), 2.0, "the main server to stop listening")
+        child.interrupt()
+        child.wait_exit(timeout=3.0)
+    finally:
+        stream.close()
+    assert child.proc.returncode == 130, child.log()

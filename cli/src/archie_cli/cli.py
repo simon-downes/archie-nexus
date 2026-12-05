@@ -530,6 +530,10 @@ class _Server(uvicorn.Server):
     it captured once ``serve()`` returns. That server passes each signal on to its peers,
     so they stop at the same moment.
 
+    A second SIGINT makes uvicorn set ``force_exit``, but its shutdown still awaits
+    ``asyncio.Server.wait_closed()``, which since Python 3.12 waits for every connection.
+    So a forced exit also aborts the open connections of this server and its peers.
+
     Args:
         config: The uvicorn config.
         peers: Servers told to exit when this one receives a signal.
@@ -546,6 +550,11 @@ class _Server(uvicorn.Server):
         super().__init__(config)
         self.peers = tuple(peers)
         self.signals = signals
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    async def serve(self, sockets: list[socket.socket] | None = None) -> None:
+        self._loop = asyncio.get_running_loop()
+        await super().serve(sockets)
 
     def capture_signals(self) -> AbstractContextManager[None]:
         if not self.signals:
@@ -556,6 +565,17 @@ class _Server(uvicorn.Server):
         super().handle_exit(sig, frame)
         for peer in self.peers:
             peer.should_exit = True
+            peer.force_exit = peer.force_exit or self.force_exit
+        if self.force_exit and self._loop is not None:
+            # A signal handler runs between arbitrary bytecodes: touch transports from
+            # the loop, not from here.
+            self._loop.call_soon_threadsafe(self._abort_connections)
+
+    def _abort_connections(self) -> None:
+        for server in (self, *self.peers):
+            # ``servers`` (the listeners) exists once the server has started.
+            for listener in getattr(server, "servers", ()):
+                listener.abort_clients()
 
 
 async def _serve_servers(
