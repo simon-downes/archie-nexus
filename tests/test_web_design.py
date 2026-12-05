@@ -236,7 +236,7 @@ def test_dash_filter_marks_only_unknown_values(value, shown):
 # --- display components -------------------------------------------------
 
 COMPONENTS = ["button", "page-header", "subnav", "crumbs", "table", "badge", "tag"]
-COMPONENTS += ["notice", "empty", "stat", "field", "filter-bar", "dialog"]
+COMPONENTS += ["notice", "empty", "stat", "field", "filter-bar", "dialog", "prose"]
 
 
 def _ui(call: str, **context) -> str:

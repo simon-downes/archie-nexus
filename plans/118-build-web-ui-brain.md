@@ -93,23 +93,25 @@ rendered Markdown. No Python changes.
 
 ## Milestones
 
-### [ ] M1 — Shell, sidebar and reading style
+### [x] M1 — Shell, sidebar and reading style
 
 - **Approach:** `page.html` on `ui/base.html`; `_tree.html` and the sidebar rules in `brain.css` per D3/D4; `.prose` in `ui.css` and on the entry body; `/design` section; update the brand and asset tests.
 - **Test seam:** `GET /brain` and `/brain/<file>` through the ASGI app (`tests/test_web_brain.py` `_get`).
 - **Deliverable:** the brain page renders on the new shell with the new sidebar and Markdown body.
 - **Verify:** `scripts/dev test tests/test_web_brain.py tests/test_web_design.py` passes; browser: `/brain/<an entry with headings, code and a table>` in light and dark: tree rows at least 28px, one folder style, the article without a card border. The main pane's header and lists stay unstyled until M2.
-- **Outcome:**
+- **Outcome:** `page.html` on `ui/base.html` (Brain current, `pygments.css`, `brain.css`, `brain.js`, no `viewer.css`); the sidebar per D3/D4 in a rewritten, layered `brain.css`; `.prose` in `ui.css` with a `/design` section (`#c-prose`, sample Markdown from `design_web.PROSE_SAMPLE`; `/design` now also loads `pygments.css`) and a docs note. Browser (1440×900): visible tree rows measure 29px (50px when a long name wraps to two lines, beside its chevron); the article has no border or shadow.
 
-### [ ] M2 — Main pane components
+### [x] M2 — Main pane components
 
 - **Approach:** `_main.html` per D5; the remaining `brain.css` rules; test updates and new assertions; the mono check on `brain.css`.
 - **Test seam:** `GET /brain`, `/brain/<dir>`, `/brain/<file>`, `/brain?q=` (full page and `HX-Request` fragment).
 - **Deliverable:** every main-pane view uses the shared components.
 - **Verify:** `scripts/dev test tests/test_web_brain.py tests/test_web_design.py tests/test_brain.py` passes; ruff passes; browser: a directory, a search with results and with none, and an unindexed file, in light and dark.
-- **Outcome:**
+- **Outcome:** `_main.html` per D5 (it imports the macros and trims its own whitespace, so the htmx fragment still starts with the section); test pins updated per D7, plus tests for the prose body, the warning notice, sans file-name headings and the mono rule in `brain.css`. `scripts/dev test tests/test_web_brain.py tests/test_web_design.py`: 91 passed. Browser: an entry in light and dark, a directory, and a search typed into the box (htmx swapped the results and pushed `?q=triage%20rules`); no CSP errors.
 
 ## Deviations
+
+- M1 and M2 landed in one commit: the templates, `brain.css` and test updates were written together, because the old `.viewer`-scoped rules stopped matching as soon as the page left `viewer/base.html`.
 
 ## Risks
 

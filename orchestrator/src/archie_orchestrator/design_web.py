@@ -15,6 +15,25 @@ from archie_orchestrator import access
 from archie_orchestrator.web import _viewer_response
 
 SCHEMES = frozenset({"light", "dark"})
+PROSE_SAMPLE = """\
+## Deploying
+
+Run `archie serve` on the host, then start a session:
+
+```bash
+archie start website --kiro
+```
+
+| Model | Requests | Cost |
+| :--- | ---: | ---: |
+| claude-opus-5.5 | 1,169 | $94.83 |
+| gpt-6-luna | 97 | $15.23 |
+
+> Sessions keep running when the TUI closes.
+
+- One sans for interface text
+- Monospace for `code` and paths such as `archie-nexus/cli/src/archie_cli/tui/app.py`
+"""
 
 
 async def design_page(request: Request) -> HTMLResponse:
@@ -26,5 +45,6 @@ async def design_page(request: Request) -> HTMLResponse:
         {
             "user": access.current_user(request),
             "scheme": scheme if scheme in SCHEMES else None,
+            "prose_sample": PROSE_SAMPLE,
         },
     )

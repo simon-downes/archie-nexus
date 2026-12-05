@@ -343,7 +343,7 @@ async def test_directory_lists_children_with_tree_exclusions(brain, tmp_path):
     assert "deep.md" not in main  # not recursive
     assert re.search(r'href="/brain/a" aria-current="page"', _tree(resp.text))
     assert "<title>a — Archie</title>" in resp.text
-    assert "Empty directory." in _main(empty.text)
+    assert '<p class="empty-title">Empty directory</p>' in _main(empty.text)
 
 
 @pytest.mark.asyncio
@@ -351,10 +351,13 @@ async def test_breadcrumbs_link_each_ancestor(brain):
     _write(brain, "a/b/entry.md", _entry("entry"))
 
     main = _main((await _get("/brain/a/b/entry.md")).text)
-    crumbs = re.search(r'<p class="crumbs chrome">.*?</p>', main, re.S).group(0)
+    crumbs = re.search(r'<nav class="crumbs" aria-label="Breadcrumb">.*?</nav>', main, re.S).group(
+        0
+    )
 
     assert re.findall(r'href="([^"]+)"', crumbs) == ["/brain", "/brain/a", "/brain/a/b"]
-    assert '<span aria-current="location">entry.md</span>' in crumbs
+    assert '<a href="/brain">Brain</a>' in crumbs
+    assert '<span aria-current="page">entry.md</span>' in crumbs
 
 
 # ---------------------------------------------------------------------------
@@ -409,7 +412,7 @@ async def test_search_hit_shows_summary_tags_and_marked_excerpt(brain, tmp_path)
     assert "summary of Notes" in hit
     assert '<span class="tag">tag</span>' in hit
     assert '<p class="hit-excerpt">how we <mark>Deploy</mark> &amp; ship</p>' in hit
-    assert re.search(r'<span class="score" [^>]*>\d+\.\d</span>', hit)
+    assert re.search(r'<span class="score" [^>]*>score \d+\.\d</span>', hit)
 
 
 @pytest.mark.asyncio
@@ -451,7 +454,7 @@ async def test_search_without_matches_and_blank_query(brain, tmp_path):
     none = await _get("/brain?q=zebra")
     blank = await _get("/brain?q=%20%20")
 
-    assert "No entries match <code>zebra</code>." in _main(none.text)
+    assert '<p class="empty-title">No entries match “zebra”</p>' in _main(none.text)
     assert "Pick a file from the tree" in _main(blank.text)
 
 
@@ -552,7 +555,10 @@ async def test_csp_and_assets(brain):
         assert resp.headers["content-security-policy"] == VIEWER_CSP
         assert "/static/brain/brain.css" in resp.text
         assert "/static/brain/brain.js" in resp.text
-        assert '<a class="brand" href="/brain">Archie <span>brain</span></a>' in resp.text
+        assert '<a href="/brain" aria-current="page">Brain</a>' in resp.text
+        assert "/static/ui/ui.css" in resp.text
+        assert "/static/viewer/pygments.css" in resp.text
+        assert "viewer.css" not in resp.text.replace("/static/viewer/pygments.css", "")
     css = await _get("/static/brain/brain.css")
     js = await _get("/static/brain/brain.js")
     assert css.status_code == js.status_code == 200
@@ -566,3 +572,30 @@ async def test_nav_links_to_brain():
     assert '<a href="/brain">Brain</a>' in logs.text
     assert '<a href="/brain">Brain</a>' in console.text
     assert '<a class="brand" href="/sessions">Archie <span>session logs</span></a>' in logs.text
+
+
+BRAIN_CSS = (
+    Path(__file__).parents[1] / "orchestrator/src/archie_orchestrator/static/brain/brain.css"
+)
+
+
+def test_brain_css_is_a_layered_page_stylesheet_with_mono_only_for_paths():
+    css = re.sub(r"/\*.*?\*/", "", BRAIN_CSS.read_text(), flags=re.S)
+
+    assert css.strip().startswith("@layer archie.pages {")
+    assert css.count("--ui-mono") == 1
+    assert re.search(r"\.path \{[^}]*font-family: var\(--ui-mono\)", css)
+    assert css.count("font-family") == 1
+
+
+@pytest.mark.asyncio
+async def test_entry_body_is_prose_and_unindexed_is_a_warning(brain):
+    _write(brain, "good.md", _entry("good", body="# Title\n\nText"))
+    _write(brain, "bad.md", "no frontmatter")
+
+    good = _main((await _get("/brain/good.md")).text)
+    bad = _main((await _get("/brain/bad.md")).text)
+
+    assert '<article class="prose"><h1>Title</h1>' in good
+    assert '<div class="notice tone-warn">' in bad and "Not indexed" in bad
+    assert '<h1 class="file-name">bad.md</h1>' in bad

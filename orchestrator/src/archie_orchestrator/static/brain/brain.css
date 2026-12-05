@@ -1,250 +1,266 @@
-/* Brain browser: a sticky sidebar tree beside the main pane. Builds on viewer.css
-   (the .viewer variables, .md reading type, .notice, .chrome). */
+/* Brain browser: a sticky sidebar tree beside the main pane. Components (breadcrumbs,
+   tags, notices, empty states, .prose for entry bodies) come from ui.css; these are
+   the page's own layout rules (docs/web-ui.md). */
 
-.viewer .brain {
-    display: grid;
-    grid-template-columns: 17rem minmax(0, 1fr);
-    gap: 2rem;
-    align-items: start;
-}
-
-/* --- sidebar ------------------------------------------------------------- */
-
-.viewer .brain-side {
-    position: sticky;
-    top: 1rem;
-    max-height: calc(100vh - 2rem);
-    overflow: auto;
-    padding-right: 0.75rem;
-    border-right: 1px solid var(--v-chrome-border);
-}
-
-.viewer .brain-tree ul {
-    list-style: none;
-    margin: 0;
-    padding: 0 0 0 0.85rem;
-}
-
-.viewer .brain-tree > ul {
-    padding-left: 0;
-}
-
-.viewer .brain-tree li {
-    margin: 0;
-    padding: 0;
-}
-
-.viewer .brain-tree details {
-    margin: 0;
-    padding: 0;
-    border: 0;
-    background: none;
-}
-
-.viewer .brain-tree summary {
-    cursor: pointer;
-    padding: 0;
-    margin: 0;
-    color: var(--v-dim);
-    font-weight: 400;
-}
-
-.viewer .brain-tree a {
-    display: inline-block;
-    max-width: 100%;
-    padding: 0.05rem 0.3rem;
-    border-radius: var(--nc-radius);
-    color: var(--nc-text);
-    text-decoration: none;
-    overflow-wrap: anywhere;
-    line-height: 1.4;
-}
-
-.viewer .brain-tree a.dir {
-    font-weight: 600;
-}
-
-.viewer .brain-tree a:hover {
-    background: var(--v-chrome-bg);
-}
-
-.viewer .brain-tree a[aria-current="page"] {
-    background: var(--v-chrome-bg);
-    color: var(--v-user);
-    font-weight: 700;
-}
-
-/* --- main pane ----------------------------------------------------------- */
-
-.viewer .brain-main {
-    min-width: 0;
-}
-
-.viewer .brain-main .crumbs {
-    margin-bottom: 0.25rem;
-    font-family: var(--v-mono);
-}
-
-.viewer .brain-title,
-.viewer .entry-head h1 {
-    font-size: 1.6rem;
-    margin-block: 0 0.35rem;
-}
-
-.viewer .entry-head {
-    margin-bottom: 1.25rem;
-    padding-bottom: 0.75rem;
-    border-bottom: 1px solid var(--v-chrome-border);
-}
-
-.viewer .entry-head .file-name {
-    font-family: var(--v-mono);
-}
-
-.viewer .entry-head .summary {
-    margin-block: 0 0.5rem;
-    color: var(--v-dim);
-    max-width: 52rem;
-}
-
-.viewer .entry-head .path {
-    font-family: var(--v-mono);
-}
-
-.viewer .tags {
-    display: inline-flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-}
-
-.viewer .tag {
-    font-family: var(--v-mono);
-    font-size: 0.72rem;
-    background: var(--v-chrome-bg);
-    border: 1px solid var(--v-chrome-border);
-    border-radius: 999px;
-    padding: 0 0.5rem;
-}
-
-/* nimble.css draws <article> as a card; an entry body reads as plain page text. */
-.viewer .brain-main article.md {
-    border: 0;
-    padding: 0;
-    margin: 0;
-    background: none;
-    box-shadow: none;
-}
-
-.viewer .dir-list {
-    list-style: none;
-    padding: 0;
-    font-family: var(--v-mono);
-}
-
-.viewer .dir-list a.dir {
-    font-weight: 600;
-}
-
-.viewer .brain-main .code pre.highlight {
-    font-size: 0.82rem;
-    line-height: 1.45;
-    overflow-x: auto;
-    margin: 0;
-    padding: 0.75rem 1rem;
-    border-radius: var(--nc-radius);
-}
-
-/* --- search -------------------------------------------------------------- */
-
-.viewer .brain-search {
-    margin: 0;
-}
-
-.viewer .brain-search input[type="search"] {
-    width: 100%;
-    font-family: var(--v-mono);
-    font-size: 0.85rem;
-}
-
-.viewer .brain-side .hint {
-    color: var(--v-dim);
-    font-size: 0.75rem;
-    margin-block: 0.35rem 0.75rem;
-}
-
-.viewer .hits {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-}
-
-.viewer .hit {
-    margin: 0;
-    padding-bottom: 0.75rem;
-    border-bottom: 1px solid var(--v-chrome-border);
-}
-
-.viewer .hit p {
-    margin-block: 0 0.25rem;
-}
-
-.viewer .hit-head {
-    display: flex;
-    align-items: baseline;
-    gap: 0.6rem;
-}
-
-.viewer .hit-name {
-    font-weight: 700;
-    font-size: 1.05rem;
-}
-
-.viewer .hit .score {
-    margin-left: auto;
-    color: var(--v-dim);
-    font-family: var(--v-mono);
-    font-size: 0.75rem;
-    font-variant-numeric: tabular-nums;
-}
-
-.viewer .hit .facts .path {
-    font-family: var(--v-mono);
-}
-
-.viewer .hit-excerpt {
-    font-family: var(--v-mono);
-    font-size: 0.8rem;
-    color: var(--v-dim);
-    border-left: 3px solid var(--v-chrome-border);
-    padding-left: 0.6rem;
-    overflow-wrap: anywhere;
-}
-
-.viewer .hit-excerpt mark {
-    color: var(--nc-text);
-    background: color-mix(in oklab, var(--v-warn) 30%, transparent);
-    border-radius: 2px;
-}
-
-.viewer .htmx-request.brain-main,
-.viewer .brain-main.htmx-swapping {
-    opacity: 0.6;
-}
-
-@media (max-width: 50rem) {
-    .viewer .brain {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 1rem;
+@layer archie.pages {
+    .brain {
+        display: grid;
+        grid-template-columns: 18rem minmax(0, 1fr);
+        gap: var(--ui-space-6);
+        align-items: start;
     }
 
-    .viewer .brain-side {
-        position: static;
-        max-height: 40vh;
-        padding: 0 0 0.75rem;
-        border-right: 0;
-        border-bottom: 1px solid var(--v-chrome-border);
+    /* --- sidebar --------------------------------------------------------- */
+
+    .brain-side {
+        position: sticky;
+        top: var(--ui-space-4);
+        max-block-size: calc(100vh - 2 * var(--ui-space-4));
+        overflow: auto;
+        padding-inline-end: var(--ui-space-4);
+        border-inline-end: 1px solid var(--ui-border);
+    }
+
+    .brain-search {
+        margin: 0 0 var(--ui-space-4);
+    }
+
+    .brain-search input {
+        margin: 0;
+    }
+
+    .brain-search .hint {
+        margin: var(--ui-space-1) 0 0;
+        font-size: var(--ui-text-sm);
+        color: var(--ui-muted);
+    }
+
+    .brain-tree {
+        font-size: var(--ui-text-sm);
+        line-height: 1.5;
+    }
+
+    .brain-tree ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+    }
+
+    /* Nested levels indent under a guide line. */
+    .brain-tree ul ul {
+        margin-inline-start: var(--ui-space-3);
+        padding-inline-start: var(--ui-space-2);
+        border-inline-start: 1px solid var(--ui-border);
+    }
+
+    .brain-tree li {
+        margin: 0;
+    }
+
+    .brain-tree details {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+    }
+
+    /* Folders: a chevron beside the name, which wraps in its own column. */
+    .brain-tree summary {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--ui-space-1);
+        padding: 0;
+        margin: 0;
+        list-style: none;
+        cursor: pointer;
+        font-weight: 500;
+    }
+
+    .brain-tree summary::-webkit-details-marker {
+        display: none;
+    }
+
+    .brain-tree summary::before {
+        content: "";
+        flex: none;
+        inline-size: 1rem;
+        block-size: calc(1.5em + 2 * var(--ui-space-1));
+        background-color: var(--ui-muted);
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 2l3 3-3 3'/%3E%3C/svg%3E")
+            no-repeat center / 0.625rem;
+        transition: rotate 0.15s;
+    }
+
+    .brain-tree details[open] > summary::before {
+        rotate: 90deg;
+    }
+
+    .brain-tree a {
+        display: block;
+        flex: 1;
+        min-inline-size: 0;
+        padding: var(--ui-space-1) var(--ui-space-2);
+        border-radius: var(--ui-radius);
+        color: var(--ui-text);
+        text-decoration: none;
+        overflow-wrap: anywhere;
+    }
+
+    /* Files line up with folder names, past the chevron column. */
+    .brain-tree li > a.file {
+        margin-inline-start: calc(1rem + var(--ui-space-1));
+    }
+
+    .brain-tree a:hover {
+        background: var(--ui-surface-2);
+    }
+
+    .brain-tree a[aria-current="page"] {
+        background: var(--ui-surface-3);
+        font-weight: var(--ui-weight-strong);
+    }
+
+    /* --- main pane ------------------------------------------------------- */
+
+    .brain-main {
+        min-inline-size: 0;
+    }
+
+    .brain-main > h1 {
+        margin-block-end: var(--ui-space-3);
+    }
+
+    .entry-head {
+        margin-block-end: var(--ui-space-5);
+        padding-block-end: var(--ui-space-4);
+        border-block-end: 1px solid var(--ui-border);
+    }
+
+    .entry-head h1 {
+        margin-block-end: var(--ui-space-2);
+    }
+
+    .entry-head .summary {
+        margin-block: 0 var(--ui-space-3);
+        max-inline-size: var(--ui-reading-width);
+    }
+
+    .meta {
+        margin: 0;
+    }
+
+    /* Paths are the one monospace item on the page. */
+    .path {
+        font-family: var(--ui-mono);
+        font-size: 0.875em;
+        overflow-wrap: anywhere;
+    }
+
+    .tags {
+        display: inline-flex;
+        flex-wrap: wrap;
+        gap: var(--ui-space-1);
+    }
+
+    .dir-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+    }
+
+    .dir-list li {
+        margin: 0;
+        padding-block: var(--ui-space-1);
+        border-block-end: 1px solid var(--ui-border);
+    }
+
+    .dir-list a.dir {
+        font-weight: 500;
+    }
+
+    .code pre.highlight {
+        margin: 0;
+        padding: var(--ui-space-3) var(--ui-space-4);
+        border-radius: var(--ui-radius);
+        font-size: var(--ui-text-sm);
+        overflow-x: auto;
+    }
+
+    /* --- search results -------------------------------------------------- */
+
+    .hits {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: var(--ui-space-4);
+    }
+
+    .hit {
+        margin: 0;
+        padding-block-end: var(--ui-space-4);
+        border-block-end: 1px solid var(--ui-border);
+    }
+
+    .hit p {
+        margin-block: 0 var(--ui-space-2);
+    }
+
+    .hit-head {
+        display: flex;
+        align-items: baseline;
+        gap: var(--ui-space-3);
+    }
+
+    .hit-name {
+        font-size: var(--ui-text-lg);
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .hit .score {
+        margin-inline-start: auto;
+        color: var(--ui-muted);
+        font-size: var(--ui-text-sm);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+    }
+
+    .hit-summary {
+        max-inline-size: var(--ui-reading-width);
+    }
+
+    .hit-excerpt {
+        max-inline-size: var(--ui-reading-width);
+        padding-inline-start: var(--ui-space-3);
+        border-inline-start: 3px solid var(--ui-border);
+        color: var(--ui-muted);
+        overflow-wrap: anywhere;
+    }
+
+    .hit-excerpt mark {
+        color: var(--ui-text);
+        background: color-mix(in oklab, var(--ui-warn) 30%, transparent);
+        border-radius: 2px;
+    }
+
+    .htmx-request.brain-main,
+    .brain-main.htmx-swapping {
+        opacity: 0.6;
+    }
+
+    @media (max-width: 50rem) {
+        .brain {
+            grid-template-columns: minmax(0, 1fr);
+            gap: var(--ui-space-4);
+        }
+
+        .brain-side {
+            position: static;
+            max-block-size: 40vh;
+            padding: 0 0 var(--ui-space-3);
+            border-inline-end: 0;
+            border-block-end: 1px solid var(--ui-border);
+        }
     }
 }
