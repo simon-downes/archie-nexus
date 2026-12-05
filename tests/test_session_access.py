@@ -7,6 +7,7 @@ with no ``sessions`` row. ``owner_id`` is attribution only: the caller reaches b
 sessions like their starter would.
 """
 
+import re
 import sqlite3
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -304,4 +305,5 @@ async def test_member_sees_the_insights_link(tracker):
         pages = [await http.get("/"), await http.get("/sessions"), await http.get("/insights")]
     for page in pages:
         assert page.status_code == 200
-        assert '<a href="/insights">Insights</a>' in page.text
+        # On /insights itself the link is marked as the current page.
+        assert re.search(r'<a href="/insights"( aria-current="page")?>Insights</a>', page.text)

@@ -112,7 +112,7 @@ is `_not_found` passing `link` and `raw`. `ui.css` gains the six chart tokens.
 
 - M1 and M2 landed in one commit, because the shared `insights.css` rewrite restyles every view at once.
 - M1: three shared `ui.css` fixes found in the browser (filter fields sized to content, selects on one line, `.mono` not shrinking headings). They change `/design`'s filter bar the same way; its controls still measure 33.5px in one row.
-- M2: header cells gained `scope="col"`, so `test_sessions_page_names_only_fixed_and_lists_only_indexed`'s `<th>Name</th>` pin became `<th scope="col">Name</th>`; `test_pages_render_with_csp_and_nav`'s `"/ui/" not in` became `'href="/ui/' not in`, since `/static/ui/` is now linked.
+- M2: header cells gained `scope="col"`, so `test_sessions_page_names_only_fixed_and_lists_only_indexed`'s `<th>Name</th>` pin became `<th scope="col">Name</th>`; `test_pages_render_with_csp_and_nav`'s `"/ui/" not in` became `'href="/ui/' not in`, since `/static/ui/` is now linked; `tests/test_session_access.py::test_member_sees_the_insights_link` accepts the `aria-current` the shell adds on `/insights`.
 
 ## Risks
 
