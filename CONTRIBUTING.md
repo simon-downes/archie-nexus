@@ -35,6 +35,15 @@ CI (`.github/workflows/ci.yml`) runs these checks on every pull request to `main
 
 The suite needs `rg` (ripgrep) on PATH; CI installs it. CI pins uv with `UV_VERSION` in the workflow; bump it by hand. Dependabot (`.github/dependabot.yml`) opens a weekly PR to update the pinned actions.
 
+## Versioning
+
+All four packages take their version from `shared/src/archie_shared/version.py`. Don't bump it in a PR, except for a major version. After each merge to `main`, the release workflow (`.github/workflows/release.yml`) runs `scripts/release.py`. The script reads the commits since `version.py` last changed, bumps the version once, commits `chore(release): vX.Y.Z` to `main` and tags it `vX.Y.Z`:
+
+- a `feat` commit, or a breaking change (`type!:` in the subject or a `BREAKING CHANGE:` footer), bumps the minor version;
+- anything else bumps the patch version.
+
+The bump comes from the squash-merge commit, so use a conventional-commit PR title (a single-commit PR uses that commit's subject instead). The script never bumps the major version. To release one, change `version.py` in a PR; when a merge already changed `version.py`, the workflow tags that version without bumping it. The workflow pushes with `GITHUB_TOKEN`, which can't bypass a ruleset, so requiring pull requests on `main` needs a GitHub App for the push first.
+
 The session log viewer's syntax-highlighting stylesheet is generated. After a Pygments upgrade, regenerate it with `uv run python -m archie_orchestrator.transcript --pygments-css > orchestrator/src/archie_orchestrator/static/viewer/pygments.css` (`tests/test_web_session_detail.py` checks that it is current). Ruff is configured in `pyproject.toml` with line length 100 and rules `E W F I B C4 N UP` (`E501` is ignored).
 
 `scripts/dev test` runs the whole suite: about 6,300 tests in about 3.5 minutes serially on a 4-CPU machine. While you work, run only the tests for the area you changed (see [Choosing tests](#choosing-tests)). Run the full suite once before you open a PR.
