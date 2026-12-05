@@ -411,9 +411,9 @@ class SessionTracker:
             self._records[record.session_id] = record
         self._unreconciled = set(self._records)
         if not await self._reconcile() or self._portless:
-            self._background_job(self._retry_reconcile())
+            self._run_in_background(self._retry_reconcile())
         if self.workspace_root is not None:
-            self._background_job(self._sweep_locations())
+            self._run_in_background(self._sweep_locations())
 
     async def close(self) -> None:
         """Stop every background job and write what is pending; statuses are kept.
@@ -955,7 +955,7 @@ class SessionTracker:
         if failed is not None and self.clock() - failed < TITLE_VIEW_COOLDOWN:
             return
         self._title_viewed.add(session_id)
-        self._background_job(self._title_if_untitled(session_id))
+        self._run_in_background(self._title_if_untitled(session_id))
 
     async def _title_if_untitled(self, session_id: str) -> None:
         try:
@@ -1227,10 +1227,10 @@ class SessionTracker:
             written = await self._persist(session_id, strict=strict)
         except sqlite3.Error:
             if record.ended:
-                self._background_job(self._retry_terminal(session_id))
+                self._run_in_background(self._retry_terminal(session_id))
             raise
         if not written and record.ended:
-            self._background_job(self._retry_terminal(session_id))
+            self._run_in_background(self._retry_terminal(session_id))
         return record
 
     async def _persist(self, session_id: str, *, strict: bool = False) -> bool:
@@ -1269,7 +1269,7 @@ class SessionTracker:
 
     # -- background jobs -----------------------------------------------------
 
-    def _background_job(self, coro: Coroutine) -> None:
+    def _run_in_background(self, coro: Coroutine) -> None:
         """Run ``coro`` as a job that :meth:`close` cancels."""
         job = asyncio.create_task(coro)
         self._background.add(job)

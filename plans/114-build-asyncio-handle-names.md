@@ -1,6 +1,6 @@
 # 114 — Asyncio handle names
 
-Status: reviewing
+Status: done
 Branch: build-it/114-asyncio-handle-names (base: main @ 466f597)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/114-asyncio-handle-names
 
@@ -105,7 +105,7 @@ milestone so every commit is green; M3 removes the restriction.
 - Key renames in `orchestrator/src/archie_orchestrator/tracker.py`: `_tasks` → `_runners`
   (each session's start-then-follow coroutine, via `_spawn`), `_flush_tasks` →
   `_activity_flushes`, `_title_tasks` → `_title_jobs`, `_location_tasks` → `_location_jobs`,
-  `_background_task()` → `_background_job()`. Others are chosen per D3 while renaming.
+  `_background_task()` → `_run_in_background()`. Others are chosen per D3 while renaming.
 
 ## Milestones
 
@@ -125,7 +125,7 @@ milestone so every commit is green; M3 removes the restriction.
   `scripts/dev ruff check .` clean.
 - **Outcome:** `tests/test_naming.py` added (11 flagged, 8 allowed snippets, repo test
   limited by `SCANNED`). Orchestrator: tracker `_runners`, `_activity_flushes`, `_title_jobs`,
-  `_location_jobs`, `_background_job()`; app lifespan `metrics_loop`/`refresh_loop`/`purge_loop`
+  `_location_jobs`, `_background_job()` (renamed `_run_in_background()` in review); app lifespan `metrics_loop`/`refresh_loop`/`purge_loop`
   and `_log_loop_exit` (log text now "Background loop exited unexpectedly", which also fixes it
   saying "Metrics writer" for all three loops); proxy `relay`; web `reading`. M1 Verify: 993
   passed in 15 s; ruff check and format clean.
@@ -207,8 +207,25 @@ milestone so every commit is green; M3 removes the restriction.
   files and attribute `rg`; exec row added to M2 Verify; M3 names the CLI attribute refs; the
   Risks entry lists the gaps; the `.venv*` wording matches `SKIP_PARTS`. The Context counts
   (about 100 / 28) were left as approximate.
+- Code review: `general` and `risk` (risk run because the diff touches per-request proxy
+  and turn-loop code), one round, no ❌ or ⚠️. Fixed every ℹ️: dropped the dead `_research`
+  entry from `SKIP_PARTS`; flagged guard cases now assert the exact `<line>: <name>`;
+  `_background_job()` renamed `_run_in_background()` so it doesn't read like the `_title_job`
+  coroutines; the CONTRIBUTING section now lists all four guard rules; the three lifespan loops
+  get `name=` (`metrics-sync`, `credential-refresh`, `user-session-purge`) and the exit log
+  names the loop. Log text changes ("WS relay error", "Session runner ... failed",
+  "Background loop <name> exited") have no consumer in the repo; external log monitors were
+  not checked.
+- Merge risk: Low: the failure path is a missed rename of a private attribute raising
+  `AttributeError` on an untested path; both reviewers and an `rg` for every old name found
+  none, and the full suite passes.
 
 ## Outcome
+
+Every asyncio handle in the repo is named for its role, `tests/test_naming.py` guards the rule
+repo-wide, and `CONTRIBUTING.md` documents it. Evidence: full suite 6514 passed (6494 baseline +
+20 guard tests) after the review fixes; `ruff check .` clean; `ruff format --check` clean on every
+changed Python file. Not verified: external consumers of the reworded log lines.
 
 PR: pending
 CI: pending

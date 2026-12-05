@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SKIP_PARTS = {"__pycache__", ".git", ".venv", ".venv-archie", "node_modules", "_research"}
+SKIP_PARTS = {"__pycache__", ".git", ".venv", ".venv-archie", "node_modules"}
 
 _HANDLE_CALLS = {"create_task", "ensure_future"}
 _COLLECTION_ADDS = {"add", "append"}
@@ -99,23 +99,29 @@ def violations(source: str, filename: str = "<string>") -> list[str]:
 
 
 @pytest.mark.parametrize(
-    "source",
+    ("source", "expected"),
     [
-        "task = asyncio.create_task(run())",
-        "self._title_tasks[key] = asyncio.create_task(run())",
-        "tasks = [asyncio.create_task(run(i)) for i in range(3)]",
-        "metrics_task = loop.create_task(run())",
-        "pending = asyncio.ensure_future(run()); task = asyncio.ensure_future(run())",
-        "self._tasks: dict[str, asyncio.Task] = {}",
-        "def done(task: asyncio.Task) -> None: ...",
-        "self._background.add(asyncio.create_task(run())); self._tasks.add(asyncio.create_task(x))",
-        "if (task := asyncio.create_task(run())): ...",
-        "from asyncio import Task",
-        "a, task = 1, asyncio.create_task(run())",
+        ("task = asyncio.create_task(run())", ["1: task"]),
+        ("self._title_tasks[key] = asyncio.create_task(run())", ["1: _title_tasks"]),
+        ("tasks = [asyncio.create_task(run(i)) for i in range(3)]", ["1: tasks"]),
+        ("metrics_task = loop.create_task(run())", ["1: metrics_task"]),
+        (
+            "pending = asyncio.ensure_future(run())\ntask = asyncio.ensure_future(run())",
+            ["2: task"],
+        ),
+        ("self._tasks: dict[str, asyncio.Task] = {}", ["1: _tasks"]),
+        ("def done(task: asyncio.Task) -> None: ...", ["1: task"]),
+        (
+            "self._background.add(asyncio.create_task(run()))\nself._tasks.add(asyncio.create_task(x))",
+            ["2: _tasks"],
+        ),
+        ("if (task := asyncio.create_task(run())): ...", ["1: task"]),
+        ("from asyncio import Task", ["1: from asyncio import Task"]),
+        ("a, task = 1, asyncio.create_task(run())", ["1: task"]),
     ],
 )
-def test_flags_task_named_handles(source: str) -> None:
-    assert violations(source)
+def test_flags_task_named_handles(source: str, expected: list[str]) -> None:
+    assert violations(source) == expected
 
 
 @pytest.mark.parametrize(

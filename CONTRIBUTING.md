@@ -108,9 +108,11 @@ If a change spans rows, run each row. Most rows take under 10 s. The Kiro row ta
 - The stdlib names (`create_task`, `current_task`, `TaskGroup`) and identifiers for the `task`
   tool or external protocols (Kiro `agentSubtaskId`, Jira `taskItem`) are fine.
 
-`tests/test_naming.py` fails when an assignment from `create_task(...)`/`ensure_future(...)`, or a
-name annotated `asyncio.Task`, uses one of the reserved forms. It doesn't follow loop variables,
-aliases or values read back from a collection, so keep to the rule there too.
+`tests/test_naming.py` enforces this. It fails when one of the reserved forms is the target of an
+assignment from `create_task(...)`/`ensure_future(...)`, a name annotated `asyncio.Task`, or the
+collection in `<collection>.add(...)`/`.append(...)` of such a call, and on any
+`from asyncio import Task`. It doesn't follow loop variables, aliases or values read back from a
+collection, so keep to the rule there too.
 
 ## Session and accounting invariants
 
