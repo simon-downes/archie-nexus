@@ -125,6 +125,6 @@ Template moves plus one small Python change: `sessions_page` renders through
 
 Delivered #87: `/` on the full shell under `VIEWER_CSP` with status badges, log links and the empty state; the seven login-family pages on the minimal shell with the shared components; `login/base.html` deleted. Evidence: full suite (`scripts/dev test`) 6,877 passed before the review fixes, and the affected rows (web console, login pages, admin key, login web) passed after them; ruff clean. Browser checks in light and dark as recorded under M1 and M2. Not verified: the `/login` form in a browser (the preview redirects to setup without an admin; render tests cover it).
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/93
 
 ## Follow-ups
