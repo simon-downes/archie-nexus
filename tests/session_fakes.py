@@ -19,6 +19,7 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 from pathlib import Path
 
+from archie_orchestrator import stopping
 from archie_orchestrator.docker import RunningContainer
 from archie_orchestrator.lifecycle import PreparedStart
 from archie_orchestrator.store import SessionStore, db_path, id_start_time
@@ -391,6 +392,16 @@ def use_runtime(app, runtime: Runtime) -> Iterator[Runtime]:
         yield runtime
     finally:
         del app.state.runtime
+
+
+@contextmanager
+def use_stopping(app) -> Iterator[asyncio.Event]:
+    """Install the stop event the lifespan would (plan 115) for the block; yields it."""
+    stopping.install(app)
+    try:
+        yield stopping.event(app)
+    finally:
+        stopping.uninstall(app)
 
 
 def kiro_context_session(w):

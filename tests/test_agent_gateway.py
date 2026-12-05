@@ -3,11 +3,14 @@
 import asyncio
 import gzip
 import logging
+import signal
 import subprocess
+from contextlib import nullcontext
 from unittest.mock import patch
 
 import httpx
 import pytest
+import uvicorn
 from archie_orchestrator.agent_gateway import AgentGateway, gateway_port, upstream_url
 from archie_orchestrator.docker import DockerError, docker_bridge_gateway
 from httpx import ASGITransport
@@ -292,29 +295,37 @@ def test_gateway_bind_host_is_runtime_specific(monkeypatch):
     assert cli._upstream_host("::") == "::1"
 
 
-@pytest.mark.asyncio
-async def test_server_failure_stops_the_peer_server():
+class _FakeServer:
+    """Stands in for ``cli._Server``; ``run`` is what ``serve()`` does for this server."""
+
+    def __init__(self, config, *, servers: list, run, **options):
+        self.should_exit = False
+        self.config = config
+        self.options = options
+        self.finished = False
+        self._run = run
+        servers.append(self)
+
+    @property
+    def main(self) -> bool:
+        return self.config.port == 7600
+
+    async def serve(self):
+        await self._run(self)
+        self.finished = True
+
+
+async def _supervise(run) -> list[_FakeServer]:
+    """Run ``cli._serve_servers`` with fake servers whose ``serve()`` calls ``run``."""
     from archie_cli import cli
 
-    servers = []
+    servers: list[_FakeServer] = []
 
-    class FakeServer:
-        def __init__(self, config):
-            self.should_exit = False
-            self.config = config
-            servers.append(self)
+    def make(config, **options):
+        return _FakeServer(config, servers=servers, run=run, **options)
 
-        def install_signal_handlers(self):
-            pass
-
-        async def serve(self):
-            if self is servers[0]:
-                raise RuntimeError("main failed")
-            while not self.should_exit:
-                await asyncio.sleep(0)
-
-    with patch.object(cli.uvicorn, "Server", FakeServer):
-        with pytest.raises(RuntimeError, match="main failed"):
+    try:
+        with patch.object(cli, "_Server", make):
             await cli._serve_servers(
                 main_host="127.0.0.1",
                 main_port=7600,
@@ -322,35 +333,97 @@ async def test_server_failure_stops_the_peer_server():
                 gateway_port=7601,
                 upstream_host="127.0.0.1",
             )
-    assert len(servers) == 2
-    assert all(server.should_exit for server in servers)
+    finally:
+        assert len(servers) == 2
+        assert all(server.should_exit for server in servers)
+    return servers
+
+
+async def _until_told_to_exit(server: _FakeServer) -> None:
+    while not server.should_exit:
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_server_failure_stops_the_peer_server():
+    async def run(server):
+        if server.main:
+            raise RuntimeError("main failed")
+        await _until_told_to_exit(server)
+
+    with pytest.raises(RuntimeError, match="main failed"):
+        await _supervise(run)
 
 
 @pytest.mark.asyncio
 async def test_pending_gateway_failure_propagates():
+    async def run(server):
+        if not server.main:
+            raise RuntimeError("gateway failed")
+        await _until_told_to_exit(server)
+
+    with pytest.raises(RuntimeError, match="gateway failed"):
+        await _supervise(run)
+
+
+@pytest.mark.asyncio
+async def test_main_server_shutdown_is_not_cut_short_when_the_gateway_stops_first(monkeypatch):
+    # The gateway stops at once; the main server's drain and lifespan shutdown take longer
+    # than the gateway backstop, and must still run to the end (plan 115 D8).
     from archie_cli import cli
 
-    servers = []
+    monkeypatch.setattr(cli, "GRACEFUL_SHUTDOWN_SECONDS", 0.0)
+    monkeypatch.setattr(cli, "GATEWAY_BACKSTOP_SECONDS", 0.05)
 
-    class FakeServer:
-        def __init__(self, config):
-            self.should_exit = False
-            servers.append(self)
+    async def run(server):
+        if server.main:
+            await _until_told_to_exit(server)
+            await asyncio.sleep(0.3)
 
-        async def serve(self):
-            if self is servers[1]:
-                raise RuntimeError("gateway failed")
-            while not self.should_exit:
-                await asyncio.sleep(0)
+    servers = await _supervise(run)
+    assert all(server.finished for server in servers)
 
-    with patch.object(cli.uvicorn, "Server", FakeServer):
-        with pytest.raises(RuntimeError, match="gateway failed"):
-            await cli._serve_servers(
-                main_host="127.0.0.1",
-                main_port=7600,
-                gateway_host="127.0.0.1",
-                gateway_port=7601,
-                upstream_host="127.0.0.1",
-            )
-    assert len(servers) == 2
-    assert all(server.should_exit for server in servers)
+
+@pytest.mark.asyncio
+async def test_a_gateway_that_does_not_stop_is_cancelled_after_the_backstop(monkeypatch):
+    from archie_cli import cli
+
+    monkeypatch.setattr(cli, "GRACEFUL_SHUTDOWN_SECONDS", 0.0)
+    monkeypatch.setattr(cli, "GATEWAY_BACKSTOP_SECONDS", 0.05)
+    cancelled = []
+
+    async def run(server):
+        if server.main:
+            return  # the main server exits on its own, with no signal
+        try:
+            await asyncio.Event().wait()  # ignores should_exit
+        except asyncio.CancelledError:
+            cancelled.append(server)
+            raise
+
+    servers = await asyncio.wait_for(_supervise(run), 5)
+    [gateway] = [server for server in servers if not server.main]
+    assert cancelled == [gateway]
+
+
+def test_only_the_main_server_captures_signals_and_it_stops_the_gateway(monkeypatch):
+    from archie_cli import cli
+
+    # sse_starlette (imported by the MCP SDK) patches uvicorn.Server.handle_exit to set its
+    # process-wide AppStatus.should_exit, which would end later tests' MCP streams.
+    sse = pytest.importorskip("sse_starlette.sse")
+    monkeypatch.setattr(sse.AppStatus, "should_exit", False)
+
+    # log_config=None as in _serve_servers: the default reconfigures the process's logging.
+    config = uvicorn.Config(app=None, log_config=None)
+    gateway = cli._Server(config, signals=False)
+    main = cli._Server(config, peers=(gateway,))
+    assert isinstance(gateway.capture_signals(), nullcontext)
+    assert not isinstance(main.capture_signals(), nullcontext)
+
+    main.handle_exit(signal.SIGINT, None)
+    assert main.should_exit and gateway.should_exit
+    assert not (main.force_exit or gateway.force_exit)
+
+    main.handle_exit(signal.SIGINT, None)
+    assert main.force_exit and gateway.force_exit

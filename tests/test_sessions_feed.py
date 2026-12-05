@@ -20,7 +20,7 @@ from archie_shared.schemas import NexusConfig
 from archie_shared.session import SessionDescriptor
 from httpx import ASGITransport, AsyncClient
 
-from tests.session_fakes import SID, FakeRuntime, make_tracker, record, serve
+from tests.session_fakes import SID, FakeRuntime, make_tracker, record, serve, use_stopping
 
 ENDED = "proj-01kx77jkz8"
 TIMEOUT = 5.0
@@ -328,6 +328,25 @@ async def test_stalled_client_is_dropped_and_its_stream_ends():
             assert await feed.next() is None
             assert feed.ended
     assert event["name"] == "first"
+
+
+async def test_shutdown_ends_the_stream_without_a_final_event():
+    # The server sets the stop event as its shutdown starts (plan 115); the TUI reconnects.
+    with serve(app, records=_records()) as tracker, use_stopping(app) as stop:
+        async with Feed() as feed:
+            await _snapshot(feed)
+            stop.set()
+            assert await feed.next() is None
+            assert feed.ended
+            assert tracker._listeners == []
+
+
+async def test_a_feed_opened_during_shutdown_ends_after_its_snapshot():
+    with serve(app, records=_records()), use_stopping(app) as stop:
+        stop.set()
+        async with Feed() as feed:
+            await _snapshot(feed)
+            assert await feed.next() is None
 
 
 async def test_feed_route_does_not_shadow_session_get():

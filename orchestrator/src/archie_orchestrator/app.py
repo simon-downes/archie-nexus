@@ -24,7 +24,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from archie_orchestrator import access, api, configure_logging, pages
+from archie_orchestrator import access, api, configure_logging, pages, stopping
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_refresh import credential_refresh_loop
@@ -160,7 +160,12 @@ async def lifespan(app: Starlette):
     purge_loop = asyncio.create_task(_user_session_purge_loop(state), name="user-session-purge")
     purge_loop.add_done_callback(_log_loop_exit)
 
-    yield
+    # The server sets this as its shutdown starts, which ends the SSE streams (plan 115).
+    stopping.install(app)
+    try:
+        yield
+    finally:
+        stopping.uninstall(app)
 
     loops = (metrics_loop, refresh_loop, purge_loop)
     for handle in loops:

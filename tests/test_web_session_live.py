@@ -15,7 +15,7 @@ from archie_shared.events import encode_event
 from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
 
-from tests.session_fakes import serve
+from tests.session_fakes import serve, use_stopping
 
 SID = "proj-01kx77jkz8"
 LIVE_JS = Path(__file__).parents[1] / "orchestrator/src/archie_orchestrator/static/viewer/live.js"
@@ -131,6 +131,47 @@ async def test_relays_events_after_cursor_once(session_logs):
     assert agent.urls == ["ws://127.0.0.1:32771/stream"]
     assert agent.sent == []  # read-only
     assert messages[-1]["event"] == "end"
+
+
+@pytest.mark.asyncio
+async def test_shutdown_ends_the_stream_without_an_end_event(session_logs):
+    # The server sets the stop event as its shutdown starts (plan 115). With no ``end``
+    # event, live.js reconnects from the last id instead of marking the session ended.
+    w = session_logs
+    e1, e2 = w.user("hello"), w.assistant("first reply")
+    w.write(SID, [e1])
+    stop = asyncio.Event()
+    agent = FakeAgent(_frames(e2, 30.0))
+    with serve(app, {SID: 32771}) as tracker:
+        with patch("archie_orchestrator.web.websockets.connect", agent.connect()):
+            body = web._live_events(tracker, SID, web.session_log_path(SID), e1.id, stop)
+            first = await asyncio.wait_for(anext(body), 5)
+            stop.set()
+
+            async def rest_of_body() -> list[str]:
+                return [message async for message in body]
+
+            # The 30 s pause would hold the body open if the stop didn't end it.
+            rest = await asyncio.wait_for(rest_of_body(), 5)
+
+    assert _parse_sse(first)[0]["id"] == e2.id
+    assert rest == []
+
+
+@pytest.mark.asyncio
+async def test_a_live_view_opened_during_shutdown_ends_without_an_end_event(session_logs):
+    w = session_logs
+    e1, e2 = w.user("hello"), w.assistant("first reply")
+    w.write(SID, [e1, e2])
+    with use_stopping(app) as stop:
+        stop.set()
+        # The 30 s pause would outlast _live's 5 s timeout if the stop didn't end the body.
+        agent = FakeAgent(_frames(30.0))
+        resp, messages = await _live(f"/sessions/{SID}/live?after={e1.id}", agent=agent)
+
+    assert resp.status_code == 200
+    # The log is still replayed; then the body ends.
+    assert [(m.get("event"), m.get("id")) for m in messages] == [("fragment", e2.id)]
 
 
 @pytest.mark.asyncio

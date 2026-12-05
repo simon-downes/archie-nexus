@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import pytest
 from archie_cli.tui.session import NOT_FOUND_TEXT, RECONNECTING_TEXT
+from archie_orchestrator import stopping
 from archie_orchestrator.app import app, lifespan
 from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
@@ -85,6 +86,19 @@ async def test_shutdown_logs_active_connections(caplog):
             pass
 
     assert any("Orchestrator stopping" in r.message and "0" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_lifespan_holds_a_stop_event_for_the_streams():
+    """The stop event the server sets at shutdown (plan 115) lives as long as the lifespan."""
+    with (
+        use_runtime(app, FakeRuntime()),
+        patch("archie_orchestrator.app.config_source.get", return_value=NexusConfig()),
+    ):
+        async with lifespan(app):
+            stop = stopping.event(app)
+            assert stop is not None and not stop.is_set()
+        assert stopping.event(app) is None
 
 
 # ---------------------------------------------------------------------------
