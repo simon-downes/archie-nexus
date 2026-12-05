@@ -17,12 +17,16 @@ are relative to the mount:
   GET    /workspaces                      — workspaces and their git repos
   GET    /workspaces/{name}               — one workspace and its git repos
   GET    /auth/providers                  — provider definitions
-  GET    /auth/status                     — redacted credential status
-  GET    /auth/flow/{flow_id}             — OAuth flow status
-  POST   /auth/login/{provider}           — start OAuth login
-  POST   /auth/refresh/{provider}         — refresh OAuth credentials
-  PUT    /auth/credential/{provider}      — replace a static credential
-  DELETE /auth/credential/{provider}      — remove a credential
+  GET    /auth/status                     — redacted status of the stored credentials
+  GET    /auth/flow/{flow_id}             — OAuth flow status (the caller's flows only)
+  POST   /auth/login/{provider}           — start OAuth login (admin)
+  POST   /auth/refresh/{provider}         — refresh OAuth credentials (admin)
+  PUT    /auth/credential/{provider}      — replace a static credential (admin)
+  DELETE /auth/credential/{provider}      — remove a credential (admin)
+  GET    /auth/clients                    — admin-managed OAuth clients, no secrets (admin)
+  PUT    /auth/clients/{provider}         — set an OAuth client {client_id, client_secret?}
+                                            (admin)
+  DELETE /auth/clients/{provider}         — remove an OAuth client (admin)
   POST   /device/code                     — start a device login (public; :mod:`.device`)
   POST   /device/token                    — poll a device login for its token (public)
   POST   /logout                          — log out: delete the caller's user session
@@ -52,6 +56,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from archie_orchestrator import access, agent_api, device, store, workspaces
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.config_source import config_source
+from archie_orchestrator.credential_store import LOCKED_MESSAGE, CredentialsLocked
 from archie_orchestrator.docker import DockerError
 from archie_orchestrator.lifecycle import BACKENDS
 from archie_orchestrator.proxy import proxy_events, proxy_stream
@@ -72,6 +77,11 @@ _INVALID_NAME = (
     f"Invalid 'name': expected a non-blank string of at most {NAME_MAX_CHARS} characters "
     "with no control characters"
 )
+
+
+def _not_found() -> JSONResponse:
+    """The 404 for a session that doesn't exist."""
+    return JSONResponse({"error": "session not found"}, status_code=404)
 
 
 def _json(value: object, status_code: int = 200) -> Response:
@@ -102,7 +112,8 @@ async def sessions_get(request: Request) -> Response:
     """Return session records as a JSON array of SessionDescriptors, newest first.
 
     Sessions that have not ended by default; ``?include=ended`` returns every record.
-    Served from the tracker's memory (and the store for ended ones), never Docker.
+    Every logged-in user sees every session, whoever started it. Served
+    from the tracker's memory and the store, never Docker.
     """
     include = request.query_params.get("include")
     if include not in (None, "ended"):
@@ -123,7 +134,8 @@ async def sessions_feed(request: Request) -> Response:
     tracker publishes (D11) is one ``session`` event with the full SessionDescriptor,
     whatever the filter, so a client sees a session's final terminal record. A ``: ping``
     comment is sent after :data:`FEED_PING_INTERVAL` seconds without an event. The stream
-    ends if the client falls too far behind; it reconnects to a fresh snapshot.
+    ends if the client falls too far behind; it reconnects to a fresh snapshot. Snapshot
+    and changes cover every session, whoever started it.
 
     Returns:
         200 ``text/event-stream``; 400 for an ``include`` other than ``ended``; 500 if
@@ -182,7 +194,7 @@ async def session_get(request: Request) -> Response:
         log.error("Session store read failed: %s", exc)
         return JSONResponse({"error": "Session store unavailable"}, status_code=500)
     if record is None:
-        return JSONResponse({"error": f"No session with ID '{session_id}'"}, status_code=404)
+        return _not_found()
     return _json(record)
 
 
@@ -298,7 +310,7 @@ async def session_patch(request: Request) -> Response:
     try:
         record = await request.app.state.tracker.patch(session_id, **changes)
     except KeyError:
-        return JSONResponse({"error": f"No session with ID '{session_id}'"}, status_code=404)
+        return _not_found()
     except sqlite3.Error as exc:
         log.error("Session store write failed: %s", exc)
         return JSONResponse({"error": "Session store unavailable"}, status_code=500)
@@ -319,7 +331,7 @@ async def session_delete(request: Request) -> Response:
     try:
         record = await request.app.state.tracker.stop(session_id)
     except KeyError:
-        return JSONResponse({"error": f"No session with ID '{session_id}'"}, status_code=404)
+        return _not_found()
     except SessionConflictError as exc:
         return JSONResponse({"error": str(exc)}, status_code=409)
     except (DockerError, RuntimeError, OSError) as exc:
@@ -458,9 +470,18 @@ async def get_metrics(request: Request) -> Response:
 async def get_session_metrics(request: Request) -> Response:
     """GET /api/sessions/{session_id}/metrics — metrics for a single session.
 
-    Returns 404 if no metrics have been recorded for that session.
+    Returns 404 ``session not found`` for an unknown session, 404 if no
+    metrics have been recorded for that session, and 500 if the session store can't be
+    read.
     """
     session_id = request.path_params["session_id"]
+    try:
+        known = await request.app.state.tracker.get(session_id)
+    except sqlite3.Error as exc:
+        log.error("Session store read failed: %s", exc)
+        return JSONResponse({"error": "Session store unavailable"}, status_code=500)
+    if known is None:
+        return _not_found()
     try:
         result = await asyncio.to_thread(
             _query_metrics, store.db_path(home_dir()), session_id=session_id
@@ -537,40 +558,69 @@ async def workspace_get(request: Request) -> Response:
 
 
 # ---------------------------------------------------------------------------
-# Auth
+# Auth — every route acts on the stored credentials, one per provider. Every logged-in user
+# reads status; only an ADMIN writes (static PUT/DELETE, OAuth login, refresh), refused before
+# any store access.
 # ---------------------------------------------------------------------------
+
+
+def _locked() -> JSONResponse:
+    """The answer to a credential route while no credentials key is loaded."""
+    return JSONResponse({"error": LOCKED_MESSAGE}, status_code=503)
 
 
 async def auth_providers(request: Request) -> Response:
     service = request.app.state.auth_service
-    return Response(msgspec.json.encode(service.providers()), media_type="application/json")
+    try:
+        result = await asyncio.to_thread(service.providers)
+    except CredentialsLocked:
+        return _locked()
+    return Response(msgspec.json.encode(result), media_type="application/json")
 
 
 async def auth_status(request: Request) -> Response:
     service = request.app.state.auth_service
-    result = [service.status(name) for name in service.provider_names()]
+
+    def statuses():
+        return [service.status(name) for name in service.provider_names()]
+
+    try:
+        result = await asyncio.to_thread(statuses)
+    except CredentialsLocked:
+        return _locked()
     return Response(msgspec.json.encode(result), media_type="application/json")
 
 
 async def auth_credential_put(request: Request) -> Response:
     service = request.app.state.auth_service
     name = request.path_params["provider"]
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    body = await request.body()
     try:
-        status = service.replace_static(name, await request.body())
+        status = await asyncio.to_thread(service.replace_static, name, body)
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except CredentialsLocked:
+        return _locked()
     return Response(msgspec.json.encode(status), media_type="application/json")
 
 
 async def auth_login(request: Request) -> Response:
     service = request.app.state.auth_service
     provider = request.path_params["provider"]
+    if (refused := access.require_admin(request)) is not None:
+        return refused
     origin = f"{request.url.scheme}://{request.url.netloc}"
     try:
         redirect_uri = service.redirect_uri(origin, provider)
-        flow, authorization_url = await service.start_login(provider, redirect_uri)
+        flow, authorization_url = await service.start_login(
+            provider, redirect_uri, access.current_user(request)
+        )
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except CredentialsLocked:
+        return _locked()
     except (httpx.HTTPError, ValueError, TypeError):
         return JSONResponse({"error": "OAuth provider unavailable"}, status_code=502)
     from archie_shared.credentials.api import OAuthLoginResponse
@@ -582,18 +632,27 @@ async def auth_login(request: Request) -> Response:
 
 
 async def auth_refresh(request: Request) -> Response:
+    service = request.app.state.auth_service
+    provider = request.path_params["provider"]
+    if (refused := access.require_admin(request)) is not None:
+        return refused
     try:
-        result = await request.app.state.auth_service.refresh(request.path_params["provider"])
+        result = await service.refresh(provider)
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except CredentialsLocked:
+        return _locked()
     except (httpx.HTTPError, ValueError, TypeError):
         return JSONResponse({"error": "OAuth provider unavailable"}, status_code=502)
     return Response(msgspec.json.encode(result), media_type="application/json")
 
 
 async def auth_flow(request: Request) -> Response:
+    """The caller's OAuth flow; another user's flow is 404."""
     try:
-        result = request.app.state.auth_service.flow_status(request.path_params["flow_id"])
+        result = request.app.state.auth_service.flow_status(
+            request.path_params["flow_id"], access.current_user(request)
+        )
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
     return Response(msgspec.json.encode(result), media_type="application/json")
@@ -601,11 +660,63 @@ async def auth_flow(request: Request) -> Response:
 
 async def auth_credential_delete(request: Request) -> Response:
     service = request.app.state.auth_service
+    name = request.path_params["provider"]
+    if (refused := access.require_admin(request)) is not None:
+        return refused
     try:
-        status = service.delete(request.path_params["provider"])
+        status = await asyncio.to_thread(service.delete, name)
     except AuthError as exc:
         return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except CredentialsLocked:
+        return _locked()
     return Response(msgspec.json.encode(status), media_type="application/json")
+
+
+# Admin-managed OAuth clients. Only providers that take one (OAuth without
+# server_url: google, slack) have a client: an unknown or disabled provider is 404; a static
+# provider, or one with server_url that registers dynamically (notion), is 400. No response
+# ever holds a client_secret, only has_secret.
+
+
+async def auth_clients_get(request: Request) -> Response:
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    try:
+        result = await asyncio.to_thread(request.app.state.auth_service.oauth_clients)
+    except CredentialsLocked:
+        return _locked()
+    return Response(msgspec.json.encode(result), media_type="application/json")
+
+
+async def auth_client_put(request: Request) -> Response:
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    service = request.app.state.auth_service
+    body = await request.body()
+    try:
+        result = await asyncio.to_thread(
+            service.put_oauth_client, request.path_params["provider"], body
+        )
+    except AuthError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except CredentialsLocked:
+        return _locked()
+    return Response(msgspec.json.encode(result), media_type="application/json")
+
+
+async def auth_client_delete(request: Request) -> Response:
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    provider = request.path_params["provider"]
+    try:
+        deleted = await asyncio.to_thread(
+            request.app.state.auth_service.delete_oauth_client, provider
+        )
+    except AuthError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status_code)
+    except CredentialsLocked:
+        return _locked()
+    return JSONResponse({"provider": provider, "deleted": deleted})
 
 
 routes = [
@@ -628,6 +739,9 @@ routes = [
     Route("/auth/refresh/{provider}", auth_refresh, methods=["POST"]),
     Route("/auth/credential/{provider}", auth_credential_put, methods=["PUT"]),
     Route("/auth/credential/{provider}", auth_credential_delete, methods=["DELETE"]),
+    Route("/auth/clients", auth_clients_get, methods=["GET"]),
+    Route("/auth/clients/{provider}", auth_client_put, methods=["PUT"]),
+    Route("/auth/clients/{provider}", auth_client_delete, methods=["DELETE"]),
     *device.routes,
     Mount("/agent", routes=agent_api.routes),
 ]

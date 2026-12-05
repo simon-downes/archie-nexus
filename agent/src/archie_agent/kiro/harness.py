@@ -316,7 +316,8 @@ class KiroHarness:
         self._api_key = api_key
         if not api_key:
             raise KiroStartupError(
-                "No Kiro API key: set kiro.api_key in credentials.yaml (archie auth login kiro)"
+                "No Kiro API key: add the kiro credential on the orchestrator's credentials "
+                "page (/auth) or run `archie auth login kiro`"
             )
         agent_files.merge_settings(self._kiro_home)
         start = period_start(datetime.now(UTC), self._kiro.credits.resets_on)

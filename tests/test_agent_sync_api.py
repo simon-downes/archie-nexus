@@ -1,4 +1,5 @@
-"""Agent config sync on the orchestrator: replies, token auth and storage (plan 090)."""
+"""Agent config sync on the orchestrator: replies, token auth, stored credentials and
+storage."""
 
 import dataclasses
 import sqlite3
@@ -6,8 +7,11 @@ from contextlib import closing
 
 import msgspec
 import pytest
+from archie_orchestrator import crypto
 from archie_orchestrator.agent_api import answer_sync
 from archie_orchestrator.app import app
+from archie_orchestrator.credential_store import CredentialsLocked
+from archie_orchestrator.crypto import DecryptError
 from archie_orchestrator.docker import DockerError
 from archie_orchestrator.store import SessionStore, db_path
 from archie_shared.agent_sync import SyncItem, SyncRequest, SyncResponse, token_hash, version_of
@@ -15,6 +19,7 @@ from archie_shared.config import ConfigError, home_dir
 from archie_shared.schemas import NexusConfig
 from starlette.testclient import TestClient
 
+from tests.credential_fakes import seed_credential
 from tests.session_fakes import FakeRuntime, make_tracker, record, serve
 
 TOKEN = "agent-token-0123456789"
@@ -32,12 +37,12 @@ def _answer(request, *, config=None, config_error=None, store=None):
             raise ConfigError(config_error)
         return config or NexusConfig()
 
-    def load_store():
+    def lookup(provider):
         if isinstance(store, Exception):
             raise store
-        return store or {}
+        return (store or {}).get(provider)
 
-    return answer_sync(request, load_config=load_config, load_store=load_store)
+    return answer_sync(request, load_config=load_config, lookup=lookup)
 
 
 # ---------------------------------------------------------------------------
@@ -106,6 +111,17 @@ def test_unreadable_store_names_only_the_exception_type():
     assert b"s3cret" not in msgspec.json.encode(response)
 
 
+def test_a_locked_store_or_an_undecryptable_row_is_an_error_per_name():
+    request = SyncRequest(credentials={"github": None})
+    locked = _answer(request, store=CredentialsLocked())
+    assert locked.credential_errors == {"github": "credentials key not set up"}
+    broken = _answer(request, store=DecryptError("encrypted with another key"))
+    assert broken.credential_errors == {
+        "github": "the stored 'github' credential can't be decrypted"
+    }
+    assert locked.credentials == broken.credentials == {}
+
+
 def test_store_is_not_read_without_credentials():
     response = _answer(SyncRequest(config=version_of(DEFAULTS)), store=RuntimeError("unread"))
     assert response == SyncResponse()
@@ -116,9 +132,11 @@ def test_store_is_not_read_without_credentials():
 # ---------------------------------------------------------------------------
 
 
-def _with_token(tracker, session_id: str, token: str, *, live: bool = True) -> None:
+def _with_token(
+    tracker, session_id: str, token: str, *, live: bool = True, owner_id: str | None = None
+) -> None:
     item = record(session_id) if live else record(session_id, status="stopped", ended_at="x")
-    tracker.store.insert(item, agent_token_hash=token_hash(token))
+    tracker.store.insert(item, agent_token_hash=token_hash(token), owner_id=owner_id)
     if live:
         tracker._records[session_id] = item
 
@@ -136,6 +154,69 @@ def test_sync_with_a_live_sessions_token_returns_the_host_config():
     body = msgspec.json.decode(response.content, type=SyncResponse)
     assert body.config is not None
     assert body.config.value["global"]["model"] == "bedrock-claude-sonnet-4-6"
+
+
+JIRA = {"email": "ops@example.com", "token": "jira-tok", "cloud_id": "c1"}
+BEDROCK = {"aws_access_key_id": "AKIA-SYS", "aws_secret_access_key": "sys-secret"}
+WANTED = b'{"credentials": {"jira": null, "bedrock": null, "github": null}}'
+
+
+def _sync_as(owner_id: str | None) -> SyncResponse:
+    with serve(app) as tracker:
+        _with_token(tracker, LIVE, TOKEN, owner_id=owner_id)
+        response = _post({"Authorization": f"Bearer {TOKEN}"}, WANTED)
+    assert response.status_code == 200
+    return msgspec.json.decode(response.content, type=SyncResponse)
+
+
+@pytest.fixture
+def stored_credentials():
+    seed_credential("jira", JIRA)
+    seed_credential("bedrock", BEDROCK)
+
+
+@pytest.mark.parametrize("owner_id", ["alice", "bob", None], ids=["alice", "bob", "unowned"])
+def test_every_session_gets_the_same_credentials(stored_credentials, owner_id):
+    """Whoever owns the session, or nobody, the credentials are the same."""
+    body = _sync_as(owner_id)
+    assert body.credentials["jira"] == SyncItem(version=version_of(JIRA), value=JIRA)
+    assert body.credentials["bedrock"] == SyncItem(version=version_of(BEDROCK), value=BEDROCK)
+    # Nothing stored is absent for everyone.
+    assert body.credentials["github"] == SyncItem(version=version_of(None), value=None)
+    assert body.credential_errors == {}
+
+
+def test_without_a_key_the_sync_reports_each_credential(stored_credentials):
+    crypto.set_key(None)
+    body = _sync_as("alice")
+    assert body.credentials == {}
+    assert body.credential_errors == {
+        "bedrock": "credentials key not set up",
+        "github": "credentials key not set up",
+        "jira": "credentials key not set up",
+    }
+    assert body.config is not None  # the config still syncs
+
+
+def test_syncs_reuse_one_credential_store(stored_credentials, monkeypatch):
+    from archie_orchestrator import agent_api
+
+    built = []
+    real = agent_api.CredentialStore
+
+    def counting(*args, **kwargs):
+        built.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(agent_api, "CredentialStore", counting)
+    monkeypatch.delattr(app.state, "sync_credentials", raising=False)
+    monkeypatch.delattr(app.state, "auth_service", raising=False)
+    with serve(app) as tracker:
+        _with_token(tracker, LIVE, TOKEN, owner_id="alice")
+        for _ in range(3):
+            response = _post({"Authorization": f"Bearer {TOKEN}"}, WANTED)
+            assert response.status_code == 200
+    assert len(built) == 1
 
 
 @pytest.mark.parametrize(
@@ -186,11 +267,12 @@ def test_token_hash_is_the_sha256_hex_of_the_token():
 def test_token_hash_is_stored_looked_up_and_kept_by_record_writes(tmp_path):
     store = SessionStore(db_path(tmp_path))
     store.migrate()
-    store.insert(record("a-01k0000001"), agent_token_hash="h1")
-    store.insert(record("b-01k0000002"))
+    store.insert(record("a-01k0000001"), agent_token_hash="h1", owner_id="alice")
+    store.insert(record("b-01k0000002"), agent_token_hash="h3")
     store.insert(record("c-01k0000003"))  # a second row without a token
     store.save(record("a-01k0000001", status="working"))
     assert store.session_for_token_hash("h1") == "a-01k0000001"
+    assert store.session_for_token_hash("h3") == "b-01k0000002"
     assert store.session_for_token_hash("h2") is None
     with pytest.raises(sqlite3.IntegrityError):
         store.insert(record("d-01k0000004"), agent_token_hash="h1")

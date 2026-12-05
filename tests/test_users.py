@@ -9,7 +9,16 @@ from datetime import UTC, datetime, timedelta
 
 import pyotp
 import pytest
+from archie_orchestrator import crypto
 from archie_orchestrator import store as store_module
+from archie_orchestrator.credential_store import (
+    KEY_ID_META,
+    CredentialsLocked,
+    KeyExistsError,
+    verify_key,
+    write_key_check,
+)
+from archie_orchestrator.crypto import SecretBox, totp_aad
 from archie_orchestrator.store import SessionStore, db_path, migrate
 from archie_orchestrator.users import (
     SetupClosedError,
@@ -27,6 +36,15 @@ from archie_orchestrator.users import (
 )
 
 from tests.session_fakes import SID, record
+
+
+@pytest.fixture(autouse=True)
+def _no_credentials_key():
+    """These tests start from the no-key state: no key loaded."""
+    from archie_orchestrator import crypto
+
+    crypto.set_key(None)
+
 
 NOW = datetime(2026, 7, 1, 12, 0, 0, tzinfo=UTC)
 SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
@@ -65,7 +83,7 @@ def _query(db, sql, params=()):
 
 def test_migration_5_on_a_fresh_database_creates_the_tables(tmp_path):
     db = db_path(tmp_path)
-    assert migrate(db) == 5
+    assert migrate(db) == 6
     users = [(r[1], r[2], r[3], r[5]) for r in _query(db, "PRAGMA table_info(users)")]
     assert users == [
         ("user_id", "TEXT", 0, 1),
@@ -98,7 +116,7 @@ def test_migration_5_upgrades_a_version_4_database(tmp_path, monkeypatch):
     SessionStore(db).save(record(SID))
     monkeypatch.undo()
 
-    assert migrate(db) == 5
+    assert migrate(db) == 6
 
     assert _query(db, "SELECT owner_id FROM sessions") == [(None,)]
     assert SessionStore(db).get(SID) == record(SID)
@@ -232,6 +250,143 @@ def test_set_totp_secret(db, users):
     assert users.get("u1").totp_secret is None
     users.set_totp_secret("u1", SECRET)
     assert users.get("u1").totp_secret == SECRET
+
+
+# ---------------------------------------------------------------------------
+# TOTP secrets and the credentials key
+# ---------------------------------------------------------------------------
+
+KEY = bytes(range(32))
+
+
+def _stored_secret(db, user_id):
+    return _query(db, "SELECT totp_secret FROM users WHERE user_id = ?", (user_id,))[0][0]
+
+
+def test_without_a_key_set_totp_secret_stores_plaintext(db, users):
+    _insert_user(db, "u1", "alice", secret=None)
+    users.set_totp_secret("u1", SECRET)
+    assert _stored_secret(db, "u1") == SECRET
+
+
+def test_with_a_key_create_first_admin_stores_ciphertext(db):
+    crypto.set_key(KEY)
+    users = UserStore(db)
+    admin = users.create_first_admin("alice", "hash", SECRET, now=NOW)
+
+    stored = _stored_secret(db, admin.user_id)
+    assert stored.startswith(f"v1.{crypto.key_id(KEY)}.") and SECRET not in stored
+    assert SecretBox(KEY).decrypt(stored, totp_aad(admin.user_id)) == SECRET
+    assert admin.totp_secret == SECRET
+    assert users.get(admin.user_id).totp_secret == SECRET
+    assert users.get_by_username("alice").totp_secret == SECRET
+
+
+def test_a_key_set_up_but_not_loaded_refuses_a_plaintext_secret(db, users):
+    """A key being set up (check value written, holder not loaded yet) must not get a
+    plaintext secret after it encrypted the existing ones."""
+    _insert_user(db, "u1", "alice", secret=None)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        write_key_check(conn, SecretBox(KEY))
+    with pytest.raises(CredentialsLocked):
+        users.set_totp_secret("u1", SECRET)
+    assert _stored_secret(db, "u1") is None
+
+
+def test_with_a_key_set_totp_secret_stores_ciphertext(db):
+    crypto.set_key(KEY)
+    users = UserStore(db)
+    _insert_user(db, "u1", "alice", secret=None)
+    users.set_totp_secret("u1", SECRET)
+
+    stored = _stored_secret(db, "u1")
+    assert stored.startswith("v1.") and SECRET not in stored
+    assert users.get("u1").totp_secret == SECRET
+    token = users.create_session("u1", None, 30, now=NOW)
+    assert users.user_for_token(token, now=NOW)[0].totp_secret == SECRET
+
+
+def test_a_plaintext_secret_is_read_unchanged_with_a_key(db, users):
+    _insert_user(db, "u1", "alice")  # plaintext, from before the key existed
+    crypto.set_key(KEY)
+    assert users.get("u1").totp_secret == SECRET
+    assert totp_step(users.get("u1").totp_secret, pyotp.TOTP(SECRET).at(NOW), NOW) is not None
+
+
+def _meta(db):
+    return dict(_query(db, "SELECT key, value FROM meta WHERE key LIKE 'credentials_key%'"))
+
+
+def test_create_first_admin_with_a_new_key_writes_the_check_value_and_ciphertext(db):
+    users = UserStore(db)
+    admin = users.create_first_admin("alice", "hash", SECRET, now=NOW, key=KEY)
+
+    stored = _stored_secret(db, admin.user_id)
+    assert stored.startswith(f"v1.{crypto.key_id(KEY)}.") and SECRET not in stored
+    assert SecretBox(KEY).decrypt(stored, totp_aad(admin.user_id)) == SECRET
+    assert _meta(db)[KEY_ID_META] == crypto.key_id(KEY)
+    assert verify_key(db, KEY)
+    assert admin.totp_secret == SECRET
+    assert crypto.box() is None  # the caller loads the key
+
+
+def test_create_first_admin_with_a_new_key_ignores_a_loaded_one(db):
+    crypto.set_key(bytes(range(1, 33)))
+    admin = UserStore(db).create_first_admin("alice", "hash", SECRET, key=KEY)
+    assert SecretBox(KEY).decrypt(_stored_secret(db, admin.user_id), totp_aad(admin.user_id))
+
+
+def test_create_first_admin_calls_on_create_inside_its_transaction(db):
+    seen = []
+
+    def on_create(conn, user_id):
+        # The new row is visible on the transaction's connection.
+        row = conn.execute("SELECT username FROM users WHERE user_id = ?", (user_id,)).fetchone()
+        seen.append((user_id, row[0]))
+
+    admin = UserStore(db).create_first_admin("alice", "hash", SECRET, key=KEY, on_create=on_create)
+    assert seen == [(admin.user_id, "alice")]
+
+
+def test_a_failing_on_create_rolls_back_the_admin_and_the_key(db):
+    def on_create(conn, user_id):
+        raise RuntimeError("import failed")
+
+    with pytest.raises(RuntimeError, match="import failed"):
+        UserStore(db).create_first_admin("alice", "hash", SECRET, key=KEY, on_create=on_create)
+    assert _query(db, "SELECT COUNT(*) FROM users") == [(0,)]
+    assert _meta(db) == {}
+
+
+def test_create_first_admin_with_a_key_when_one_exists_changes_nothing(db):
+    with closing(sqlite3.connect(db)) as conn, conn:
+        write_key_check(conn, SecretBox(KEY))
+    with pytest.raises(KeyExistsError):
+        UserStore(db).create_first_admin("alice", "hash", SECRET, key=bytes(range(1, 33)))
+    assert _query(db, "SELECT COUNT(*) FROM users") == [(0,)]
+    assert verify_key(db, KEY)
+
+
+def test_box_source_is_injectable(db):
+    users = UserStore(db, box_source=lambda: SecretBox(KEY))
+    _insert_user(db, "u1", "alice", secret=None)
+    users.set_totp_secret("u1", SECRET)
+    assert _stored_secret(db, "u1").startswith("v1.")
+    assert crypto.box() is None  # the holder wasn't touched
+
+
+@pytest.mark.parametrize("loaded", [None, bytes(range(1, 33))])
+def test_an_unreadable_secret_fails_totp_but_not_token_lookup(db, loaded):
+    _insert_user(db, "u1", "alice", secret=None)
+    UserStore(db, box_source=lambda: SecretBox(KEY)).set_totp_secret("u1", SECRET)
+    crypto.set_key(loaded)  # no key, or another key
+    users = UserStore(db)
+
+    user = users.get("u1")
+    assert user.totp_secret is not None and user.totp_secret.startswith("v1.")
+    assert totp_step(user.totp_secret, pyotp.TOTP(SECRET).at(NOW), NOW) is None
+    token = users.create_session("u1", None, 30, now=NOW)
+    assert users.user_for_token(token, now=NOW) is not None
 
 
 def test_session_round_trip_stores_only_the_hash(db, users):

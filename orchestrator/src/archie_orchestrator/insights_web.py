@@ -4,7 +4,8 @@ Each page syncs the metrics index (without waiting if another sync holds the
 lock), runs one :mod:`archie_orchestrator.insights` query, and renders it
 with the session log viewer's base template and Content-Security-Policy.
 Chart data is embedded as ``<script type="application/json">`` blocks that
-``static/insights/insights.js`` draws with the vendored Chart.js.
+``static/insights/insights.js`` draws with the vendored Chart.js. Every logged-in
+user may open every page: the queries aggregate every session.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from collections.abc import Callable
 from urllib.parse import urlencode
 
 from starlette.requests import Request
-from starlette.responses import HTMLResponse
+from starlette.responses import HTMLResponse, Response
 
 from archie_orchestrator import access, insights
 from archie_orchestrator.metrics import connect, default_index, is_current
@@ -100,7 +101,8 @@ async def _page(
     *,
     extra_notices: list[str] = (),
     **context,
-) -> HTMLResponse:
+) -> Response:
+    """Render one filtered insights view."""
     filters, raw, notices = _parse(request)
     notices.extend(extra_notices)
 

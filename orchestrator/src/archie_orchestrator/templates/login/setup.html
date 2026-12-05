@@ -11,6 +11,7 @@
 <p>Create the first admin. You'll add an authenticator app next.</p>
 <form method="post" action="/setup">
     <input type="hidden" name="token" value="{{ token }}">
+    {% if key_ref %}<input type="hidden" name="key_ref" value="{{ key_ref }}">{% endif %}
     <p>
         <label for="username">Username</label>
         <input id="username" name="username" value="{{ username }}" required maxlength="64"

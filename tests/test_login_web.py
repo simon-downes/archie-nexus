@@ -14,10 +14,12 @@ from unittest.mock import patch
 import pyotp
 import pytest
 from archie_orchestrator import app as app_module
+from archie_orchestrator import crypto
 from archie_orchestrator.app import CallbackAccessFilter, app, lifespan
 from archie_orchestrator.auth import AuthService
+from archie_orchestrator.credential_store import verify_key, write_key_check
 from archie_orchestrator.login_state import LoginState, login_state
-from archie_orchestrator.login_web import CODE_FAILED, LOGIN_FAILED
+from archie_orchestrator.login_web import CODE_FAILED, KEY_EXPIRED, KEY_MISMATCH, LOGIN_FAILED
 from archie_orchestrator.store import db_path
 from archie_orchestrator.users import UserStore, hash_password
 from archie_shared.config import ConfigError, home_dir
@@ -26,7 +28,15 @@ from httpx import ASGITransport, AsyncClient
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from tests.credential_fakes import TEST_KEY
 from tests.session_fakes import SID, FakeRuntime, record, serve, use_runtime
+
+
+@pytest.fixture(autouse=True)
+def _no_credentials_key():
+    """These tests start from the no-key state of a fresh install."""
+    crypto.set_key(None)
+
 
 pytestmark = pytest.mark.real_auth
 
@@ -227,11 +237,46 @@ def _setup_token() -> str:
     return state.setup_token
 
 
-async def _start_setup(token: str, username="alice", password=PASSWORD, password2=None):
+def _shown_key(html: str) -> str:
+    match = re.search(r"Key: <code>([A-Za-z0-9_-]{43})</code>", html)
+    assert match, "no credentials key shown"
+    return match.group(1)
+
+
+def _meta_rows() -> list:
+    return _rows("SELECT key FROM meta WHERE key LIKE 'credentials_key%' ORDER BY key")
+
+
+async def _show_key(token: str):
+    page = await _get(f"/setup?token={token}")
+    assert page.status_code == 200, page.text
+    return page
+
+
+async def _paste_key(token: str, key_ref: str, key: str):
+    return await _post("/setup/key", {"token": token, "key_ref": key_ref, "key": key})
+
+
+async def _confirmed_key_ref(token: str) -> str:
+    """Walk the key step (show the key, paste it back) and return the key reference."""
+    page = await _show_key(token)
+    key_ref = _field(page.text, "key_ref")
+    confirmed = await _paste_key(token, key_ref, _shown_key(page.text))
+    assert confirmed.status_code == 200, confirmed.text
+    assert _field(confirmed.text, "key_ref") == key_ref
+    return key_ref
+
+
+async def _start_setup(
+    token: str, username="alice", password=PASSWORD, password2=None, key_ref: str | None = None
+):
+    if key_ref is None:
+        key_ref = await _confirmed_key_ref(token)
     return await _post(
         "/setup",
         {
             "token": token,
+            "key_ref": key_ref,
             "username": username,
             "password": password,
             "password2": password if password2 is None else password2,
@@ -239,11 +284,23 @@ async def _start_setup(token: str, username="alice", password=PASSWORD, password
     )
 
 
+async def _finish_setup(enrol, code: str | None = None):
+    return await _post(
+        "/setup/enrol",
+        {
+            "enrolment": _field(enrol.text, "enrolment"),
+            "key_ref": _field(enrol.text, "key_ref"),
+            "code": code or _code(_secret(enrol.text)),
+        },
+    )
+
+
 async def test_setup_with_a_wrong_token_is_403_and_creates_no_user(tracker):
     _setup_token()
-    response = await _start_setup("wrong")
+    response = await _start_setup("wrong", key_ref="x")
     assert response.status_code == 403
     assert _rows("SELECT COUNT(*) FROM users") == [(0,)]
+    assert (await _paste_key("wrong", "x", "y")).status_code == 403
 
 
 @pytest.mark.parametrize(
@@ -257,48 +314,59 @@ async def test_setup_with_a_wrong_token_is_403_and_creates_no_user(tracker):
 )
 async def test_setup_form_errors_are_400(tracker, fields, message):
     token = _setup_token()
-    response = await _start_setup(token, **fields)
+    key_ref = await _confirmed_key_ref(token)
+    response = await _start_setup(token, key_ref=key_ref, **fields)
     assert response.status_code == 400
     assert message in response.text
     assert "<script>" not in response.text  # the username is escaped
+    assert _field(response.text, "key_ref") == key_ref  # the re-render keeps the key
     assert _rows("SELECT COUNT(*) FROM users") == [(0,)]
 
 
 async def test_setup_with_a_wrong_code_is_400_and_creates_no_user(tracker):
     enrol = await _start_setup(_setup_token())
-    secret = _secret(enrol.text)
-    response = await _post(
-        "/setup/enrol",
-        {
-            "enrolment": _field(enrol.text, "enrolment"),
-            "code": _code(secret, NOW - timedelta(minutes=5)),
-        },
-    )
+    key_ref = _field(enrol.text, "key_ref")
+    response = await _finish_setup(enrol, _code(_secret(enrol.text), NOW - timedelta(minutes=5)))
     assert response.status_code == 400
     assert CODE_FAILED.replace("'", "&#39;") in response.text
+    assert _field(response.text, "key_ref") == key_ref
     assert _rows("SELECT COUNT(*) FROM users") == [(0,)]
+    assert _meta_rows() == []
 
 
 async def test_setup_creates_the_admin_owns_sessions_and_logs_in(tracker):
     tracker.store.save(record(SID))
     token = _setup_token()
 
-    enrol = await _start_setup(token)
+    page = await _show_key(token)
+    key_text = _shown_key(page.text)
+    key_ref = _field(page.text, "key_ref")
+    confirmed = await _paste_key(token, key_ref, f"  {key_text}\n")  # whitespace is fine
+    enrol = await _start_setup(token, key_ref=key_ref)
     assert enrol.status_code == 200
     assert "<svg" in enrol.text and "no-store" in enrol.headers["cache-control"]
+    assert confirmed.status_code == 200 and "no-store" in confirmed.headers["cache-control"]
+    assert _field(enrol.text, "key_ref") == key_ref
     secret = _secret(enrol.text)
     assert _rows("SELECT COUNT(*) FROM users") == [(0,)]  # nothing until the code
+    assert _meta_rows() == [] and crypto.box() is None
 
-    done = await _post(
-        "/setup/enrol", {"enrolment": _field(enrol.text, "enrolment"), "code": _code(secret)}
-    )
+    done = await _finish_setup(enrol)
 
     assert (done.status_code, done.headers["location"]) == (303, "/")
     [(user_id, username, password_hash, totp_secret, role, state)] = _rows(
         "SELECT user_id, username, password_hash, totp_secret, role, state FROM users"
     )
-    assert (username, totp_secret, role, state) == ("alice", secret, "ADMIN", "ACTIVE")
+    assert (username, role, state) == ("alice", "ADMIN", "ACTIVE")
     assert password_hash.startswith("$argon2id$")
+    # The key check value and the TOTP secret are stored under the shown key, which is loaded.
+    key = crypto.parse_key(key_text)
+    assert totp_secret.startswith(f"v1.{crypto.key_id(key)}.") and secret not in totp_secret
+    assert crypto.SecretBox(key).decrypt(totp_secret, crypto.totp_aad(user_id)) == secret
+    assert _meta_rows() == [("credentials_key_check",), ("credentials_key_id",)]
+    assert verify_key(db_path(home_dir()), key)
+    assert crypto.box() is not None and crypto.box().key_id == crypto.key_id(key)
+    assert key_text not in done.headers["location"]
     assert _rows("SELECT owner_id FROM sessions") == [(user_id,)]
     cookie = _cookie_value(done)
     assert _rows(
@@ -307,10 +375,225 @@ async def test_setup_creates_the_admin_owns_sessions_and_logs_in(tracker):
     ) == [(user_id,)]
     # The setup token is spent, and the cookie works.
     assert login_state(app).setup_token is None
-    assert (await _start_setup(token, username="mallory")).status_code == 403
+    assert login_state(app).pending_keys == {}
+    assert (await _start_setup(token, username="mallory", key_ref=key_ref)).status_code == 403
     assert (await _get(f"/setup?token={token}")).status_code == 403
     page = await _get("/", headers={"Cookie": f"{COOKIE}={cookie}"})
     assert page.status_code == 200
+    # A later login with the TOTP code works through the encrypted secret.
+    app.state.login_state.clock.advance(seconds=30)
+    assert (await _login(code=_code(secret, NOW + timedelta(seconds=30)))).status_code == 303
+
+
+LEGACY = """\
+openai:
+  api_key: sk-legacy-openai
+github:
+  personal_token: gh-legacy-personal
+  work_token: gh-legacy-work
+"""
+
+
+async def test_setup_imports_credentials_yaml_into_credential_rows_and_deletes_it(tracker):
+    """The import joins the setup transaction, and every provider becomes a
+    ``credentials`` row."""
+    from archie_orchestrator.credential_store import CredentialStore
+
+    path = home_dir() / "credentials.yaml"
+    path.write_text(LEGACY)
+    path.chmod(0o600)
+    token = _setup_token()
+    page = await _show_key(token)
+    key = crypto.parse_key(_shown_key(page.text))
+    key_ref = _field(page.text, "key_ref")
+    await _paste_key(token, key_ref, _shown_key(page.text))
+    enrol = await _start_setup(token, key_ref=key_ref)
+
+    done = await _finish_setup(enrol)
+
+    assert done.status_code == 303
+    assert _rows("SELECT provider FROM credentials ORDER BY provider") == [
+        ("github",),
+        ("openai",),
+    ]
+    store = CredentialStore(db_path(home_dir()), box_source=lambda: crypto.SecretBox(key))
+    assert store.get("github")["work_token"] == "gh-legacy-work"
+    assert store.get("openai") == {"api_key": "sk-legacy-openai"}
+    assert not path.exists()
+
+
+async def test_an_unimportable_file_fails_setup_and_stores_nothing(tracker):
+    path = home_dir() / "credentials.yaml"
+    path.write_text("github: [not, a, mapping\n")
+    enrol = await _start_setup(_setup_token())
+
+    failed = await _finish_setup(enrol)
+
+    assert failed.status_code == 500 and "credentials.yaml" in failed.text
+    assert _rows("SELECT COUNT(*) FROM users") == [(0,)]
+    assert _meta_rows() == [] and _rows("SELECT COUNT(*) FROM credentials") == [(0,)]
+    assert path.exists() and crypto.box() is None
+    # Fixed, the same enrolment completes.
+    path.write_text(LEGACY)
+    done = await _finish_setup(failed)
+    assert done.status_code == 303 and not path.exists()
+
+
+async def test_get_setup_shows_a_generated_key_once_per_page(tracker):
+    token = _setup_token()
+    first = await _show_key(token)
+    second = await _show_key(token)
+
+    assert "no-store" in first.headers["cache-control"]
+    assert 'action="/setup/key"' in first.text and 'autocomplete="off"' in first.text
+    assert _field(first.text, "token") == token
+    assert _shown_key(first.text) != _shown_key(second.text)
+    assert _field(first.text, "key_ref") != _field(second.text, "key_ref")
+    assert crypto.parse_key(_shown_key(first.text))  # a valid key
+    assert _meta_rows() == [] and crypto.box() is None
+
+
+@pytest.mark.parametrize("pasted", ["other", "", "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA"])
+async def test_a_wrong_pasted_key_is_400_shows_the_same_key_and_stores_nothing(tracker, pasted):
+    token = _setup_token()
+    page = await _show_key(token)
+    key_ref = _field(page.text, "key_ref")
+
+    response = await _paste_key(token, key_ref, pasted)
+
+    assert response.status_code == 400
+    assert KEY_MISMATCH.replace("'", "&#39;") in response.text
+    assert _shown_key(response.text) == _shown_key(page.text)
+    assert _field(response.text, "key_ref") == key_ref
+    assert "no-store" in response.headers["cache-control"]
+    assert _meta_rows() == [] and crypto.box() is None
+    # The key isn't confirmed, so the admin step can't be reached with it.
+    skipped = await _start_setup(token, key_ref=key_ref)
+    assert (skipped.status_code, skipped.headers["location"]) == (303, "/setup")
+
+
+async def test_an_expired_setup_key_is_replaced_by_a_new_one(tracker):
+    token = _setup_token()
+    page = await _show_key(token)
+    app.state.login_state.clock.advance(minutes=11)
+
+    response = await _paste_key(token, _field(page.text, "key_ref"), _shown_key(page.text))
+
+    assert response.status_code == 400
+    assert KEY_EXPIRED in response.text
+    assert _shown_key(response.text) != _shown_key(page.text)
+    assert _field(response.text, "key_ref") != _field(page.text, "key_ref")
+    assert _meta_rows() == []
+
+
+async def test_an_abandoned_setup_stores_nothing(tracker):
+    token = _setup_token()
+    enrol = await _start_setup(token)
+    assert enrol.status_code == 200
+    # The browser goes away here: no code is entered.
+    assert _meta_rows() == []
+    assert _rows("SELECT COUNT(*) FROM users") == [(0,)]
+    assert crypto.box() is None
+
+
+@pytest.mark.parametrize("case", ["missing", "unknown", "expired"])
+async def test_the_admin_step_without_a_confirmed_key_returns_to_setup(tracker, case):
+    token = _setup_token()
+    key_ref = await _confirmed_key_ref(token)
+    if case == "missing":
+        key_ref = ""
+    elif case == "unknown":
+        key_ref = "made-up"
+    else:
+        app.state.login_state.clock.advance(minutes=11)
+
+    response = await _start_setup(token, key_ref=key_ref)
+
+    assert (response.status_code, response.headers["location"]) == (303, "/setup")
+    assert _rows("SELECT COUNT(*) FROM users") == [(0,)]
+
+
+@pytest.mark.parametrize("case", ["missing", "other", "expired"])
+async def test_enrolment_without_its_key_returns_to_setup_and_stores_nothing(tracker, case):
+    token = _setup_token()
+    enrol = await _start_setup(token)
+    other_ref = await _confirmed_key_ref(token)
+    fields = {
+        "enrolment": _field(enrol.text, "enrolment"),
+        "key_ref": _field(enrol.text, "key_ref"),
+        "code": _code(_secret(enrol.text)),
+    }
+    if case == "missing":
+        del fields["key_ref"]
+    elif case == "other":
+        fields["key_ref"] = other_ref  # another confirmed key: not the one shown with it
+    else:
+        app.state.login_state.pending_keys[fields["key_ref"]].expires_at = NOW
+
+    response = await _post("/setup/enrol", fields)
+
+    assert (response.status_code, response.headers["location"]) == (303, "/setup")
+    assert _rows("SELECT COUNT(*) FROM users") == [(0,)]
+    assert _meta_rows() == [] and crypto.box() is None
+
+
+async def test_a_taken_username_at_setup_keeps_the_key(tracker):
+    _rows_write(
+        "INSERT INTO users VALUES ('u2', 'alice', 'h', NULL, 'MEMBER', 'DISABLED', '2026-01-01')"
+    )
+    token = _setup_token()
+    key_ref = await _confirmed_key_ref(token)
+
+    response = await _start_setup(token, key_ref=key_ref)
+
+    assert response.status_code == 400 and "That username is taken." in response.text
+    assert _field(response.text, "key_ref") == key_ref
+    assert _field(response.text, "token") == token
+    assert _meta_rows() == []
+
+
+async def test_a_username_taken_during_enrolment_keeps_the_key_and_stores_nothing(tracker):
+    token = _setup_token()
+    enrol = await _start_setup(token)
+    key_ref = _field(enrol.text, "key_ref")
+    _rows_write(
+        "INSERT INTO users VALUES ('u2', 'alice', 'h', NULL, 'MEMBER', 'DISABLED', '2026-01-01')"
+    )
+
+    response = await _finish_setup(enrol)
+
+    assert response.status_code == 400 and "That username is taken." in response.text
+    assert _field(response.text, "key_ref") == key_ref
+    assert _meta_rows() == [] and crypto.box() is None
+    # The same key carries on with another name.
+    retry = await _start_setup(token, username="alice2", key_ref=key_ref)
+    assert retry.status_code == 200
+    assert (await _finish_setup(retry)).status_code == 303
+    assert len(_meta_rows()) == 2
+
+
+async def test_setup_skips_the_key_step_when_a_key_already_exists(tracker):
+    # Setup reopens with no active admin left; the key from serve stays in use.
+    key = bytes(range(32))
+    with closing(sqlite3.connect(db_path(home_dir()))) as conn, conn:
+        write_key_check(conn, crypto.SecretBox(key))
+    crypto.set_key(key)
+    token = _setup_token()
+
+    form = await _get(f"/setup?token={token}")
+    assert form.status_code == 200 and 'action="/setup"' in form.text
+    assert 'name="key_ref"' not in form.text
+    enrol = await _start_setup(token, key_ref="")
+    assert enrol.status_code == 200
+    done = await _post(
+        "/setup/enrol",
+        {"enrolment": _field(enrol.text, "enrolment"), "code": _code(_secret(enrol.text))},
+    )
+
+    assert done.status_code == 303
+    [(totp_secret,)] = _rows("SELECT totp_secret FROM users")
+    assert totp_secret.startswith(f"v1.{crypto.key_id(key)}.")
+    assert verify_key(db_path(home_dir()), key)
 
 
 async def test_two_enrolments_from_one_token_make_one_admin(tracker):
@@ -319,18 +602,9 @@ async def test_two_enrolments_from_one_token_make_one_admin(tracker):
     second = await _start_setup(token, username="bob")
 
     clock = app.state.login_state.clock
-    done = await _post(
-        "/setup/enrol",
-        {"enrolment": _field(first.text, "enrolment"), "code": _code(_secret(first.text))},
-    )
+    done = await _finish_setup(first)
     clock.advance(seconds=30)
-    late = await _post(
-        "/setup/enrol",
-        {
-            "enrolment": _field(second.text, "enrolment"),
-            "code": _code(_secret(second.text), clock.now),
-        },
-    )
+    late = await _finish_setup(second, _code(_secret(second.text), clock.now))
 
     assert done.status_code == 303
     assert late.status_code == 403
@@ -344,20 +618,26 @@ async def test_the_setup_race_is_closed_in_the_store(tracker, monkeypatch):
     second = await _start_setup(token, username="bob")
     state = app.state.login_state
     second_id = _field(second.text, "enrolment")
+    second_ref = _field(second.text, "key_ref")
     pending = state.enrolments[second_id]
-    assert (
-        await _post(
-            "/setup/enrol",
-            {"enrolment": _field(first.text, "enrolment"), "code": _code(_secret(first.text))},
-        )
-    ).status_code == 303
-    state.enrolments[second_id] = pending  # as if it raced past close_setup
+    pending_key = state.pending_keys[second_ref]
+    assert (await _finish_setup(first)).status_code == 303
+    first_check = _rows("SELECT value FROM meta WHERE key = 'credentials_key_check'")
+    # As if it raced past close_setup.
+    state.enrolments[second_id] = pending
+    state.pending_keys[second_ref] = pending_key
     monkeypatch.setattr("archie_orchestrator.login_web._has_active_admin", _never)
 
-    late = await _post("/setup/enrol", {"enrolment": second_id, "code": _code(pending.totp_secret)})
+    late = await _post(
+        "/setup/enrol",
+        {"enrolment": second_id, "key_ref": second_ref, "code": _code(pending.totp_secret)},
+    )
 
     assert late.status_code == 403
     assert _rows("SELECT username FROM users") == [("alice",)]
+    # The first admin's key stays; the second key wasn't stored or loaded.
+    assert _rows("SELECT value FROM meta WHERE key = 'credentials_key_check'") == first_check
+    assert crypto.box().key_id != crypto.key_id(pending_key.key)
 
 
 async def _never(state) -> bool:
@@ -367,10 +647,7 @@ async def _never(state) -> bool:
 async def test_an_expired_setup_enrolment_returns_to_setup(tracker):
     enrol = await _start_setup(_setup_token())
     app.state.login_state.clock.advance(minutes=11)
-    response = await _post(
-        "/setup/enrol",
-        {"enrolment": _field(enrol.text, "enrolment"), "code": _code(_secret(enrol.text))},
-    )
+    response = await _finish_setup(enrol)
     assert (response.status_code, response.headers["location"]) == (303, "/setup")
     assert _rows("SELECT COUNT(*) FROM users") == [(0,)]
 
@@ -378,7 +655,8 @@ async def test_an_expired_setup_enrolment_returns_to_setup(tracker):
 async def test_setup_is_refused_once_an_admin_exists(admin):
     token = _setup_token()
     assert (await _get(f"/setup?token={token}")).status_code == 403
-    assert (await _start_setup(token, username="bob")).status_code == 403
+    assert (await _paste_key(token, "x", "y")).status_code == 403
+    assert (await _start_setup(token, username="bob", key_ref="")).status_code == 403
     assert (await _post("/setup/enrol", {"enrolment": "x", "code": "123456"})).status_code == 403
 
 
@@ -559,6 +837,92 @@ async def test_a_user_without_a_secret_still_needs_the_password(admin):
     assert response.status_code == 400 and LOGIN_FAILED in response.text
 
 
+# ---------------------------------------------------------------------------
+# TOTP secrets and the credentials key
+# ---------------------------------------------------------------------------
+
+KEY = bytes(range(32))
+
+
+async def _enrol_by_login() -> str:
+    """Enrol alice (whose secret is NULL) through /login and return the new secret."""
+    enrol = await _login(code="")
+    secret = _secret(enrol.text)
+    done = await _post(
+        "/login/enrol", {"enrolment": _field(enrol.text, "enrolment"), "code": _code(secret)}
+    )
+    assert done.status_code == 303
+    return secret
+
+
+async def test_without_a_key_enrolment_stores_plaintext_and_login_works(admin):
+    _rows_write("UPDATE users SET totp_secret = NULL")
+    secret = await _enrol_by_login()
+    assert _rows("SELECT totp_secret FROM users") == [(secret,)]
+
+    app.state.login_state.clock.advance(seconds=30)
+    when = NOW + timedelta(seconds=30)
+    assert (await _login(code=_code(secret, when))).status_code == 303
+
+
+async def test_enrolment_while_a_key_is_being_set_up_is_a_retryable_error(admin):
+    _rows_write("UPDATE users SET totp_secret = NULL")
+    with closing(sqlite3.connect(db_path(home_dir()))) as conn, conn:
+        write_key_check(conn, crypto.SecretBox(KEY))  # the key exists; not loaded yet
+    enrol = await _login(code="")
+    enrolment = _field(enrol.text, "enrolment")
+    secret = _secret(enrol.text)
+
+    refused = await _post("/login/enrol", {"enrolment": enrolment, "code": _code(secret)})
+
+    assert refused.status_code == 503
+    assert "credentials key is being set up" in refused.text
+    assert _rows("SELECT totp_secret FROM users") == [(None,)]
+    assert _session_count() == 0
+    # Once the key is loaded the same enrolment completes with the next code.
+    crypto.set_key(KEY)
+    app.state.login_state.clock.advance(seconds=30)
+    done = await _post(
+        "/login/enrol",
+        {"enrolment": enrolment, "code": _code(secret, NOW + timedelta(seconds=30))},
+    )
+    assert done.status_code == 303
+    [(stored,)] = _rows("SELECT totp_secret FROM users")
+    assert stored.startswith("v1.")
+
+
+async def test_with_a_key_enrolment_stores_ciphertext_and_login_works(admin):
+    crypto.set_key(KEY)
+    _rows_write("UPDATE users SET totp_secret = NULL")
+    secret = await _enrol_by_login()
+
+    [(stored,)] = _rows("SELECT totp_secret FROM users")
+    assert stored.startswith(f"v1.{crypto.key_id(KEY)}.") and secret not in stored
+    app.state.login_state.clock.advance(seconds=30)
+    when = NOW + timedelta(seconds=30)
+    assert (await _login(code=_code(secret, when))).status_code == 303
+
+
+async def test_a_plaintext_secret_still_logs_in_after_a_key_is_loaded(admin):
+    assert _rows("SELECT totp_secret FROM users") == [(SECRET,)]
+    crypto.set_key(KEY)
+    assert (await _login()).status_code == 303
+
+
+async def test_an_undecryptable_secret_fails_login_closed(admin, users):
+    crypto.set_key(KEY)
+    _rows_write("UPDATE users SET totp_secret = NULL")
+    users.set_totp_secret(admin.user_id, SECRET)
+    token = _token_for(users, admin.user_id)
+    crypto.set_key(None)  # the key isn't loaded: the stored value can't be read
+
+    response = await _login()
+    assert response.status_code == 400 and LOGIN_FAILED in response.text
+    # A login token doesn't use the secret, so it keeps working.
+    page = await _get("/api/sessions", headers={"Authorization": f"Bearer {token}"})
+    assert page.status_code == 200
+
+
 async def test_an_expired_login_enrolment_returns_to_login(admin):
     _rows_write("UPDATE users SET totp_secret = NULL")
     enrol = await _login(code="")
@@ -605,6 +969,7 @@ async def test_an_oversized_form_is_refused(admin):
 
 
 async def test_a_valid_cookie_opens_pages_and_the_api(admin, users):
+    crypto.set_key(TEST_KEY)  # without a key an admin's pages go to /admin/key
     token = _token_for(users, admin.user_id)
     cookie = {"Cookie": f"{COOKIE}={token}"}
     assert (await _get("/", headers=cookie)).status_code == 200
@@ -792,7 +1157,8 @@ def _access_record(target: str, name: str = "uvicorn.access") -> logging.LogReco
 
 
 @pytest.mark.parametrize(
-    "target", ["/setup?token=secret", "/setup", "/setup/enrol", "/auth/callback/github?code=c"]
+    "target",
+    ["/setup?token=secret", "/setup", "/setup/key", "/setup/enrol", "/auth/callback/github?code=c"],
 )
 def test_the_access_log_drops_setup_and_callback_requests(target):
     assert CallbackAccessFilter().filter(_access_record(target)) is False

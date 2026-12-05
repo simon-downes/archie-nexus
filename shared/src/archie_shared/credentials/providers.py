@@ -6,6 +6,8 @@ defined here; every other provider comes from a ``plugins/<id>/plugin.yaml``
 ``credential`` block.
 """
 
+from typing import Final
+
 import msgspec
 
 from archie_shared.plugins.config import PluginAuthConfig
@@ -61,6 +63,18 @@ class OAuthProvider(msgspec.Struct, forbid_unknown_fields=True):
     expires_in_path: str = "expires_in"
     extra_params: dict[str, str] | None = None
     can_refresh_noninteractive: bool = True
+
+
+_SECRET_PARTS: Final = ("token", "secret", "password", "key")
+
+
+def is_secret_field(name: str) -> bool:
+    """Whether a static credential field holds a secret, so it is never shown as typed.
+
+    The CLI prompts for it with hidden input and the ``/auth`` page renders it as a
+    password input.
+    """
+    return any(part in name.lower() for part in _SECRET_PARTS)
 
 
 # --- Provider registry ---

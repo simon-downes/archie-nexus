@@ -1,24 +1,22 @@
-"""Credential store — atomic IO for the typed credential file.
+"""The legacy credential file, read only to import it into ``archie.db``.
 
-Store path: <ARCHIE_HOME_DIR>/credentials.yaml
-Format: YAML dict keyed by service name, each value is a flat field dict.
+Credentials live encrypted in ``archie.db`` (``archie_orchestrator.credential_store``).
+An install from before that keeps them in ``<ARCHIE_HOME_DIR>/credentials.yaml``: a YAML
+dict keyed by service name, each value a flat field dict. Setting up the credentials key
+imports the file and deletes it; nothing writes it any more.
 """
 
-import fcntl
-import os
 import stat
 import sys
-import tempfile
 from pathlib import Path
 
 import yaml
 
 from archie_shared.config import guard_host_files, home_dir
-from archie_shared.credentials.models import to_credential
 
 
 def store_path() -> Path:
-    """Resolve the credential store file path.
+    """Resolve the legacy credential file's path.
 
     Raises:
         HostFileAccessError: In an agent container (plan 090), so every store read and
@@ -29,7 +27,7 @@ def store_path() -> Path:
 
 
 def load_store() -> dict[str, dict]:
-    """Load the credential store from disk.
+    """Load the legacy credential file from disk.
 
     Returns:
         Dict mapping service names to their field dicts.
@@ -62,109 +60,3 @@ def load_store() -> dict[str, dict]:
         )
 
     return raw
-
-
-def save_store(data: dict[str, dict]) -> None:
-    """Write the credential store atomically with 0600 permissions.
-
-    Uses temp file + os.replace in the same directory for atomic rename.
-    """
-    path = store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    content = yaml.dump(data, default_flow_style=False, sort_keys=False)
-
-    # Write to temp file in same directory, then atomic rename
-    fd = tempfile.NamedTemporaryFile(
-        mode="w",
-        dir=path.parent,
-        prefix=".credentials-",
-        suffix=".tmp",
-        delete=False,
-    )
-    try:
-        fd.write(content)
-        fd.close()
-        os.chmod(fd.name, 0o600)
-        os.replace(fd.name, path)
-    except Exception:
-        # Clean up temp file on failure
-        try:
-            os.unlink(fd.name)
-        except OSError:
-            pass
-        raise
-
-
-def get_credential[T](service: str, credential_type: type[T] | None = None) -> T | None:
-    """Load and validate a single service's credential.
-
-    Args:
-        service: Service name (e.g. "bedrock", "notion").
-        credential_type: Override the struct type. If None, looks up from
-            CREDENTIAL_TYPES registry.
-
-    Returns:
-        Typed credential struct, or None if service not in store.
-
-    Raises:
-        KeyError: If service is not in CREDENTIAL_TYPES and no type override given.
-        ValueError: If stored fields fail validation against the struct.
-    """
-    store = load_store()
-    entry = store.get(service)
-    if entry is None:
-        return None
-    return to_credential(service, entry, credential_type, origin=f"in {store_path()}")
-
-
-def _update_store(update) -> None:
-    path = store_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = path.with_name(path.name + ".lock")
-    with lock_path.open("a+") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
-            data = load_store()
-            update(data)
-            save_store(data)
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
-
-
-def replace_credential(service: str, fields: dict[str, str]) -> None:
-    """Replace one provider entry while preserving all other entries."""
-
-    def update(data: dict[str, dict]) -> None:
-        data[service] = dict(fields)
-
-    _update_store(update)
-
-
-def delete_credential(service: str) -> None:
-    """Delete one provider entry; missing entries are ignored."""
-
-    def update(data: dict[str, dict]) -> None:
-        data.pop(service, None)
-
-    _update_store(update)
-
-
-def set_credential(service: str, fields: dict[str, str | None]) -> None:
-    """Set credential fields for a service (read-merge-write).
-
-    Merges the provided fields into the existing entry for the service.
-    None values remove the field from the entry.
-    Unknown services are tolerated (preserved on write).
-    """
-
-    def update(store: dict[str, dict]) -> None:
-        if service not in store or not isinstance(store[service], dict):
-            store[service] = {}
-        for key, value in fields.items():
-            if value is None:
-                store[service].pop(key, None)
-            else:
-                store[service][key] = value
-
-    _update_store(update)

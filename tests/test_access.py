@@ -326,7 +326,7 @@ async def test_a_cookie_logout_without_origin_is_403(admin, token):
 
 
 @pytest.mark.parametrize(
-    "path", ["/setup", "/setup/enrol", "/login", "/login/enrol", "/logout", "/device"]
+    "path", ["/setup", "/setup/key", "/setup/enrol", "/login", "/login/enrol", "/logout", "/device"]
 )
 async def test_form_posts_without_origin_are_403(admin, path):
     response = await _request("POST", path, data={"username": "alice"})

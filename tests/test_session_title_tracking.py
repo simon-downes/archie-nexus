@@ -81,6 +81,21 @@ async def test_the_first_prompt_titles_the_session(log):
     await tracker.close()
 
 
+async def test_sessions_owned_by_anyone_or_nobody_are_titled_alike(log):
+    """The owner plays no part; every session is titled the same way."""
+    titler = FakeTitler("First", "Second")
+    tracker = _tracker(titler)  # make_tracker's rows are owned by the test admin
+    await tracker._on_frame(SID, user_frame(turn=1))
+    await idle(tracker)
+    with tracker.store._conn() as conn:
+        conn.execute("UPDATE sessions SET owner_id = NULL")
+    await tracker._on_frame(SID, turn_frame("complete", turn=3))
+    await idle(tracker)
+    assert [session_id for session_id, _ in titler.calls] == [SID, SID]
+    assert (tracker.store.get(SID).name, tracker.store.get(SID).name_source) == ("Second", "llm")
+    await tracker.close()
+
+
 async def test_turn_ends_refresh_a_title_on_schedule(log):
     titler = FakeTitler()
     tracker = _tracker(titler, record(SID, name="Old", name_source="llm"))

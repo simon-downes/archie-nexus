@@ -14,7 +14,11 @@ from datetime import UTC, datetime
 import click
 import httpx
 from archie_shared.credentials import PROVIDERS
-from archie_shared.credentials.providers import StaticProvider, effective_provider
+from archie_shared.credentials.providers import (
+    StaticProvider,
+    effective_provider,
+    is_secret_field,
+)
 from archie_shared.protocol import API_PREFIX
 from rich.console import Console
 from rich.table import Table
@@ -36,10 +40,6 @@ def _orchestrator_url() -> str:
     return user_login.base_url(get_profile(load_nexus_config().orchestrator))
 
 
-def _is_secret_field(field: str) -> bool:
-    return any(part in field.lower() for part in ("token", "secret", "password", "key"))
-
-
 def _response_error(response: httpx.Response) -> str:
     """Return a safe, useful error from an orchestrator JSON error response."""
     try:
@@ -51,6 +51,21 @@ def _response_error(response: httpx.Response) -> str:
         if detail:
             return detail
     return f"orchestrator returned HTTP {response.status_code}"
+
+
+def _http_failure(message: str, exc: httpx.HTTPError) -> click.ClickException:
+    """Build a CLI error, adding the server's error text when there is a response.
+
+    Args:
+        message: What failed, shown on its own for connection errors.
+        exc: The httpx error raised by the request or ``raise_for_status``.
+
+    Returns:
+        The exception to raise.
+    """
+    if isinstance(exc, httpx.HTTPStatusError):
+        return click.ClickException(f"{message}: {_response_error(exc.response)}")
+    return click.ClickException(message)
 
 
 def _set_static_from_login(service: str) -> None:
@@ -79,7 +94,7 @@ def _set_static_from_login(service: str) -> None:
         user_login.check_unauthorized(response, url)
         response.raise_for_status()
     except httpx.HTTPError as exc:
-        raise click.ClickException("Could not set credentials through orchestrator") from exc
+        raise _http_failure("Could not set credentials through orchestrator", exc) from exc
     click.echo(f"✓ Credentials saved for {service}.")
 
 
@@ -118,7 +133,7 @@ def _static_fields(service: str, provider: StaticProvider) -> dict[str, str]:
     for field in missing:
         fields[field] = click.prompt(
             f"{service} {field}",
-            hide_input=_is_secret_field(field),
+            hide_input=is_secret_field(field),
             err=True,
         )
     return fields
@@ -231,7 +246,7 @@ def _set_aws_from_chain(service: str, provider: StaticProvider) -> None:
         user_login.check_unauthorized(response, url)
         response.raise_for_status()
     except httpx.HTTPError as exc:
-        raise click.ClickException("Could not set credentials through orchestrator") from exc
+        raise _http_failure("Could not set credentials through orchestrator", exc) from exc
     click.echo(f"✓ Credentials saved for {service}.")
 
 
@@ -313,7 +328,7 @@ def refresh(service: str):
         user_login.check_unauthorized(response, url)
         response.raise_for_status()
     except httpx.HTTPError as exc:
-        raise click.ClickException("Could not refresh credentials through orchestrator") from exc
+        raise _http_failure("Could not refresh credentials through orchestrator", exc) from exc
     click.echo(f"✓ Refreshed {service} credentials.")
 
 
@@ -392,7 +407,7 @@ def status():
         response.raise_for_status()
         statuses = response.json()
     except httpx.HTTPError as exc:
-        raise click.ClickException("Could not query credentials through orchestrator") from exc
+        raise _http_failure("Could not query credentials through orchestrator", exc) from exc
 
     grouped = {
         "oauth": [item for item in statuses if item.get("auth_type") == "oauth"],

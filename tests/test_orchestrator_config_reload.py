@@ -10,10 +10,10 @@ from archie_orchestrator.config_source import ConfigSource, config_source
 from archie_orchestrator.credential_refresh import refresh_expiring_credentials
 from archie_shared.config import ConfigError, home_dir
 from archie_shared.credentials.runtime import runtime_environment
-from archie_shared.credentials.store import replace_credential
 from archie_shared.schemas import load_nexus_config
 from httpx import ASGITransport, AsyncClient
 
+from tests.credential_fakes import seed_credential, typed_lookup
 from tests.session_fakes import FakeRuntime, serve
 
 SCALR = "plugins:\n  scalr:\n    settings: {hostname: %s, account: acct}\n"
@@ -81,12 +81,12 @@ def test_latest_raises_without_any_valid_config():
 
 def test_runtime_environment_sees_settings_added_after_first_load():
     """The Scalr case: settings added after the orchestrator first read the config."""
-    replace_credential("scalr", {"token": "tok"})
+    seed_credential("scalr", {"token": "tok"})
     source = ConfigSource()
     _write("plugins: {}\n")
-    assert "SCALR_HOSTNAME" not in runtime_environment(source.get())
+    assert "SCALR_HOSTNAME" not in runtime_environment(source.get(), typed_lookup)
     _write(SCALR % "tillo.example")
-    env = runtime_environment(source.get())
+    env = runtime_environment(source.get(), typed_lookup)
     assert env["SCALR_HOSTNAME"] == "tillo.example"
     assert env["SCALR_ACCOUNT"] == "acct"
 
@@ -108,15 +108,14 @@ def test_auth_service_accepts_a_fixed_config():
 async def test_credential_refresh_reads_current_enabled_set(monkeypatch):
     from datetime import UTC, datetime, timedelta
 
-    from archie_shared.credentials.models import OAuthCredential
-
     now = datetime(2026, 1, 1, tzinfo=UTC)
-    expiring = OAuthCredential(
-        access_token="old", refresh_token="r", expires_at=(now + timedelta(minutes=1)).isoformat()
-    )
-    monkeypatch.setattr(
-        "archie_orchestrator.credential_refresh.get_credential",
-        lambda name, credential_type: expiring if name == "slack" else None,
+    seed_credential(
+        "slack",
+        {
+            "access_token": "old",
+            "refresh_token": "r",
+            "expires_at": (now + timedelta(minutes=1)).isoformat(),
+        },
     )
     service = AuthService(ConfigSource().latest)
     refreshed: list[str] = []

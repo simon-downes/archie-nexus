@@ -61,6 +61,22 @@ class OAuthLoginResponse(msgspec.Struct, forbid_unknown_fields=True):
     redirect_uri: str
 
 
+class OAuthClientRequest(msgspec.Struct, forbid_unknown_fields=True):
+    """The body of ``PUT /api/auth/clients/{provider}``."""
+
+    client_id: str
+    client_secret: str | None = None
+    """None (or omitted) for a public client; a PUT replaces any stored secret."""
+
+
+class OAuthClientResponse(msgspec.Struct, forbid_unknown_fields=True):
+    """An admin-managed OAuth client as the API shows it: never the secret itself."""
+
+    provider: str
+    client_id: str
+    has_secret: bool
+
+
 def provider_override(config: NexusConfig, name: str) -> PluginAuthConfig | None:
     """Return ``plugins.<name>.auth`` from ``config``, or None if not configured."""
     plugin = config.plugins.get(name)

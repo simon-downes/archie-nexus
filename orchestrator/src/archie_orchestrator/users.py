@@ -17,13 +17,15 @@ the argon2 helpers, which take tens of milliseconds.
 
 from __future__ import annotations
 
+import binascii
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 import sqlite3
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from functools import cache
@@ -36,7 +38,12 @@ import segno
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 
+from archie_orchestrator import crypto
+from archie_orchestrator.credential_store import KEY_CHECK_META, CredentialsLocked, write_key_check
+from archie_orchestrator.crypto import DecryptError, SecretBox, is_encrypted, totp_aad
 from archie_orchestrator.store import connect
+
+log = logging.getLogger(__name__)
 
 Role = Literal["ADMIN", "MEMBER"]
 UserState = Literal["ACTIVE", "DISABLED"]
@@ -145,11 +152,15 @@ def totp_step(secret: str, code: str, now: datetime) -> int | None:
         now: The current time.
 
     Returns:
-        The matching step (``unix time // 30``), or None when the code doesn't match.
+        The matching step (``unix time // 30``), or None when the code doesn't match or
+        the secret isn't valid base32 (an encrypted secret that couldn't be decrypted).
         The caller rejects a step that isn't later than the user's last accepted one.
     """
     code = "".join(code.split())
-    totp = pyotp.TOTP(secret)
+    try:
+        totp = pyotp.TOTP(secret)
+    except (binascii.Error, ValueError):
+        return None
     if len(code) != totp.digits or not code.isascii() or not code.isdigit():
         return None
     current = int(now.timestamp()) // totp.interval
@@ -187,17 +198,7 @@ def session_expiry(now: datetime, days: int) -> str:
 
 _USER_COLUMNS = "user_id, username, password_hash, totp_secret, role, state, created_at"
 
-
-def _user(row: sqlite3.Row) -> User:
-    return User(
-        user_id=row["user_id"],
-        username=row["username"],
-        password_hash=row["password_hash"],
-        totp_secret=row["totp_secret"],
-        role=row["role"],
-        state=row["state"],
-        created_at=row["created_at"],
-    )
+BoxSource = Callable[[], SecretBox | None]
 
 
 class UserStore:
@@ -205,15 +206,51 @@ class UserStore:
 
     Each call opens and closes its own connection, so one store can be used from
     worker threads.
+
+    TOTP secrets go through the box from ``box_source``: while a key is loaded
+    they are written encrypted; while none exists they are written as plaintext, which key
+    creation encrypts. Once a key exists but isn't loaded (it is being set up), a secret
+    can't be written at all. Reads decrypt ``v1.`` values and return legacy plaintext unchanged.
     """
 
-    def __init__(self, db: Path) -> None:
+    def __init__(self, db: Path, box_source: BoxSource = crypto.box) -> None:
         self.db = Path(db)
+        self._box_source = box_source
 
     @contextmanager
     def _conn(self) -> Iterator[sqlite3.Connection]:
         with closing(connect(self.db)) as conn, conn:
             yield conn
+
+    def _open(self, user_id: str, stored: str | None) -> str | None:
+        """The TOTP secret from its stored form.
+
+        Plaintext (from before the key existed) is returned unchanged. An encrypted value
+        that can't be decrypted (no key loaded, or another key) is returned as stored: it
+        is no base32 secret, so :func:`totp_step` matches no code and login fails closed,
+        while token lookups, which don't use the secret, keep working.
+        """
+        if stored is None or not is_encrypted(stored):
+            return stored
+        box = self._box_source()
+        if box is None:
+            return stored
+        try:
+            return box.decrypt(stored, totp_aad(user_id))
+        except DecryptError:
+            log.warning("Cannot decrypt the TOTP secret of user %s", user_id)
+            return stored
+
+    def _user(self, row: sqlite3.Row) -> User:
+        return User(
+            user_id=row["user_id"],
+            username=row["username"],
+            password_hash=row["password_hash"],
+            totp_secret=self._open(row["user_id"], row["totp_secret"]),
+            role=row["role"],
+            state=row["state"],
+            created_at=row["created_at"],
+        )
 
     def has_active_admin(self) -> bool:
         """Whether any ``ADMIN`` user is ``ACTIVE`` (setup is complete)."""
@@ -226,7 +263,7 @@ class UserStore:
             row = conn.execute(
                 f"SELECT {_USER_COLUMNS} FROM users WHERE user_id = ?", (user_id,)
             ).fetchone()
-        return _user(row) if row is not None else None
+        return self._user(row) if row is not None else None
 
     def get_by_username(self, username: str) -> User | None:
         """One user by username, ignoring case, or None."""
@@ -234,20 +271,43 @@ class UserStore:
             row = conn.execute(
                 f"SELECT {_USER_COLUMNS} FROM users WHERE username = ?", (username,)
             ).fetchone()
-        return _user(row) if row is not None else None
+        return self._user(row) if row is not None else None
 
     def create_first_admin(
-        self, username: str, password_hash: str, totp_secret: str, *, now: datetime | None = None
+        self,
+        username: str,
+        password_hash: str,
+        totp_secret: str,
+        *,
+        now: datetime | None = None,
+        key: bytes | None = None,
+        on_create: Callable[[sqlite3.Connection, str], None] | None = None,
     ) -> User:
         """Create the first ``ACTIVE`` ``ADMIN`` and make it the owner of unowned sessions.
 
         The check for an existing active admin, the insert and the ``sessions.owner_id``
-        backfill run in one ``BEGIN IMMEDIATE`` transaction (D28, D39).
+        backfill run in one ``BEGIN IMMEDIATE`` transaction. The TOTP secret is stored
+        encrypted when a key is loaded; the returned user holds it in
+        plaintext.
+
+        Args:
+            username: The admin's username.
+            password_hash: The argon2id hash of the admin's password.
+            totp_secret: The admin's base32 TOTP secret.
+            now: The creation time; defaults to the current time.
+            key: A new credentials key set up with the admin (fresh-install setup): its
+                key check value is written in the same transaction and the TOTP
+                secret is encrypted with it instead of the loaded key. The holder isn't
+                changed; the caller loads the key after this returns.
+            on_create: Called with the connection and the new user's ID inside the
+                transaction, after the insert; an exception rolls everything back.
 
         Raises:
             SetupClosedError: If an active admin already exists.
+            KeyExistsError: If ``key`` is given and a key has already been set up.
             sqlite3.IntegrityError: If a user with that username exists.
         """
+        box = SecretBox(key) if key is not None else self._box_source()
         user = User(
             user_id=uuid.uuid4().hex,
             username=username,
@@ -263,13 +323,20 @@ class UserStore:
             try:
                 if _has_active_admin(conn):
                     raise SetupClosedError("an active admin already exists")
+                if key is not None:
+                    write_key_check(conn, box)
+                stored_secret = (
+                    box.encrypt(totp_secret, totp_aad(user.user_id))
+                    if box is not None
+                    else totp_secret
+                )
                 conn.execute(
                     f"INSERT INTO users ({_USER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (
                         user.user_id,
                         user.username,
                         user.password_hash,
-                        user.totp_secret,
+                        stored_secret,
                         user.role,
                         user.state,
                         user.created_at,
@@ -278,6 +345,8 @@ class UserStore:
                 conn.execute(
                     "UPDATE sessions SET owner_id = ? WHERE owner_id IS NULL", (user.user_id,)
                 )
+                if on_create is not None:
+                    on_create(conn, user.user_id)
             except BaseException:
                 conn.execute("ROLLBACK")
                 raise
@@ -285,9 +354,36 @@ class UserStore:
         return user
 
     def set_totp_secret(self, user_id: str, secret: str) -> None:
-        """Store a user's TOTP secret (enrolment)."""
-        with self._conn() as conn:
-            conn.execute("UPDATE users SET totp_secret = ? WHERE user_id = ?", (secret, user_id))
+        """Store a user's TOTP secret (enrolment): encrypted when a key is loaded.
+
+        Without a loaded key the secret is stored as plaintext only while no key has been
+        set up. The check and the write share one ``BEGIN IMMEDIATE`` transaction, so a
+        key set up concurrently (``admin_web.create_key``, which encrypts the plaintext
+        secrets it finds) either sees this secret or makes this write refuse.
+
+        Raises:
+            CredentialsLocked: A key check value exists but no key is loaded yet; the
+                caller can retry once the key is loaded.
+        """
+        box = self._box_source()
+        with closing(connect(self.db)) as conn:
+            conn.isolation_level = None  # explicit transaction below
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                if box is None:
+                    keyed = conn.execute(
+                        "SELECT 1 FROM meta WHERE key = ?", (KEY_CHECK_META,)
+                    ).fetchone()
+                    if keyed is not None:
+                        raise CredentialsLocked()
+                stored = box.encrypt(secret, totp_aad(user_id)) if box is not None else secret
+                conn.execute(
+                    "UPDATE users SET totp_secret = ? WHERE user_id = ?", (stored, user_id)
+                )
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            conn.execute("COMMIT")
 
     def create_session(
         self, user_id: str, label: str | None, days: int, *, now: datetime | None = None
@@ -339,7 +435,7 @@ class UserStore:
             ).fetchone()
         if row is None or row["state"] != "ACTIVE":
             return None
-        return _user(row), session["user_session_id"]
+        return self._user(row), session["user_session_id"]
 
     def delete_session(self, user_session_id: str) -> None:
         """Delete one user session (logout); a missing row is fine."""

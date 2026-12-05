@@ -9,9 +9,11 @@ row; migration 2 moves a name's source into the name itself and drops ``name_fix
 migration 3 adds the ``location`` column (JSON, plan 084 D25); migration 4 adds
 ``agent_token_hash``, the SHA-256 of the session's agent token (plan 090 D1); migration 5
 adds the ``users`` and ``user_sessions`` tables (read and written by
-:mod:`archie_orchestrator.users`) and ``owner_id``, the user who owns the session (plan
-100). ``agent_token_hash`` and ``owner_id`` aren't part of ``SessionDescriptor``, so they
-aren't in :data:`COLUMNS` and record writes leave them alone.
+:mod:`archie_orchestrator.users`) and ``owner_id``, the user who started the session
+(for attribution only). Migration 6 adds the encrypted ``credentials`` and
+``oauth_clients`` tables. ``agent_token_hash`` and
+``owner_id`` aren't part of ``SessionDescriptor``, so they aren't in :data:`COLUMNS` and
+record writes leave them alone.
 
 A stored ``name`` is ``<source>:<name>`` (``id:proj-01kx77jkz8``, ``user:Review PR 26``,
 ``llm:Workspaces API``), so queries show where a name came from. Only this module knows
@@ -299,12 +301,35 @@ def _migration_5(conn: sqlite3.Connection, sessions_dir: Path) -> None:
     conn.execute("ALTER TABLE sessions ADD COLUMN owner_id TEXT")
 
 
+def _migration_6(conn: sqlite3.Connection, sessions_dir: Path) -> None:
+    """Add ``credentials`` and ``oauth_clients``.
+
+    ``secret`` columns hold values encrypted by :mod:`archie_orchestrator.crypto`; a
+    ``credentials`` row is one provider's fields as one encrypted JSON object. Every
+    session gets the same credentials, so there is one row per provider. No foreign keys.
+    """
+    del sessions_dir
+    conn.execute(
+        """CREATE TABLE credentials (
+ provider TEXT PRIMARY KEY,
+ kind TEXT NOT NULL CHECK (kind IN ('static', 'oauth')),
+ secret TEXT NOT NULL, expires_at TEXT, has_refresh INTEGER NOT NULL DEFAULT 0,
+ updated_at TEXT NOT NULL)"""
+    )
+    conn.execute(
+        """CREATE TABLE oauth_clients (
+ provider TEXT PRIMARY KEY, client_id TEXT NOT NULL, secret TEXT,
+ updated_at TEXT NOT NULL)"""
+    )
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_1,
     _migration_2,
     _migration_3,
     _migration_4,
     _migration_5,
+    _migration_6,
 )
 """Canonical schema migrations; migration N brings ``user_version`` to N."""
 
@@ -321,7 +346,9 @@ def migrate(db: Path, sessions_dir: Path | None = None) -> int:
     """Create or upgrade the canonical schema, each migration in its own transaction.
 
     Runs under the ``archie.db.lock`` flock, so concurrent callers (the orchestrator,
-    ``archie stats``) migrate once. Callers must not already hold that lock.
+    ``archie stats``) migrate once. Callers must not already hold that lock. The database
+    file (and its WAL and SHM files, when present) is then set to mode 0600;
+    SQLite gives WAL and SHM files the database file's mode when it creates them.
 
     Args:
         db: Database path (``<home>/archie.db``).
@@ -338,6 +365,7 @@ def migrate(db: Path, sessions_dir: Path | None = None) -> int:
     sessions_dir = sessions_dir if sessions_dir is not None else db.parent / "sessions"
     db.parent.mkdir(parents=True, exist_ok=True)
     with _locked(db), closing(connect(db, create=True)) as conn:
+        _restrict_mode(db)
         conn.isolation_level = None  # explicit transactions below
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version > len(MIGRATIONS):
@@ -357,6 +385,16 @@ def migrate(db: Path, sessions_dir: Path | None = None) -> int:
             log.info("Migrated %s to schema version %d", db, target)
             version = target
         return version
+
+
+def _restrict_mode(db: Path) -> None:
+    """Set the database and its WAL and SHM files to 0600; a failure is only logged."""
+    for path in (db, db.with_name(db.name + "-wal"), db.with_name(db.name + "-shm")):
+        try:
+            if path.exists():
+                path.chmod(0o600)
+        except OSError as exc:
+            log.warning("Cannot set %s to mode 0600: %s", path, exc)
 
 
 # ---------------------------------------------------------------------------
@@ -454,7 +492,8 @@ class SessionStore:
             record: The session record.
             agent_token_hash: SHA-256 of the session's agent token (plan 090).
             owner_id: ID of the user who started the session (plan 100 D28); store-only,
-                like ``agent_token_hash``.
+                like ``agent_token_hash``, and attribution only: nothing reads it to decide
+                access.
 
         Raises:
             sqlite3.IntegrityError: If a row with that session ID (or token hash) exists.
@@ -476,7 +515,8 @@ class SessionStore:
         """The ID of the session whose agent token has this hash, or None."""
         with self._conn() as conn:
             row = conn.execute(
-                "SELECT session_id FROM sessions WHERE agent_token_hash = ?", (agent_token_hash,)
+                "SELECT session_id FROM sessions WHERE agent_token_hash = ?",
+                (agent_token_hash,),
             ).fetchone()
         return row["session_id"] if row is not None else None
 

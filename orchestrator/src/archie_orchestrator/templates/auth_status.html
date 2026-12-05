@@ -1,43 +1,109 @@
 {% extends "base.html" %}
-{% block title %}Authentication — Archie{% endblock %}
+{% block title %}Credentials — Archie{% endblock %}
+{% macro static_form(item) %}
+<details>
+    <summary>{{ "Replace" if item.configured else "Set up" }}</summary>
+    <form method="post" action="/auth/credentials/{{ item.provider | urlencode }}" autocomplete="off" class="credential-form">
+        {% for field in item.fields %}
+        <p>
+            <label for="field-{{ field.id }}">{{ field.name }}</label>
+            <input id="field-{{ field.id }}" name="{{ field.name }}" type="{{ 'password' if field.secret else 'text' }}"
+                   required autocomplete="off" autocapitalize="none" spellcheck="false">
+        </p>
+        {% endfor %}
+        <button type="submit" class="button">Save</button>
+    </form>
+</details>
+{% endmacro %}
+{% macro remove_form(action, provider) %}
+<form method="post" action="{{ action }}" class="inline-form">
+    <button type="submit" class="button secondary" aria-label="Remove {{ provider }}">Remove</button>
+</form>
+{% endmacro %}
+{% macro credential_table(items, heading_id) %}
+<table aria-labelledby="{{ heading_id }}">
+    <thead>
+        <tr><th>Provider</th><th>Type</th><th>State</th><th>Expires (UTC)</th><th>Actions</th></tr>
+    </thead>
+    <tbody>
+        {% for item in items %}
+        <tr id="credential-{{ item.provider }}">
+            <td>{{ item.provider }}</td>
+            <td>{{ "OAuth" if item.auth_type == "oauth" else "Static" }}</td>
+            <td><span class="status status-{{ item.state }}">{{ item.state }}</span></td>
+            <td>{% if item.auth_type == "oauth" %}{{ item.expires }}{% if item.relative != "—" %} ({{ item.relative }}){% endif %}{% else %}—{% endif %}</td>
+            <td class="actions">
+                {% if item.editable and item.state != "unavailable" %}
+                {% if item.auth_type == "oauth" %}
+                <button class="button" data-action="login" data-provider="{{ item.provider }}">Connect</button>
+                {% if item.can_refresh %}<button class="button secondary" data-action="refresh" data-provider="{{ item.provider }}">Refresh</button>{% endif %}
+                {% else %}
+                {{ static_form(item) }}
+                {% endif %}
+                {% if item.removable %}{{ remove_form("/auth/credentials/" ~ (item.provider | urlencode) ~ "/delete", item.provider) }}{% endif %}
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endmacro %}
 {% block content %}
 <div class="page-heading">
-    <h2>Authentication status</h2>
+    <h2>Credentials</h2>
     <a href="/auth" class="button secondary">Refresh page</a>
 </div>
-{% for auth_type, items in grouped.items() %}
+{% if notice %}<p class="message {{ 'error' if notice[1] else 'success' }}" role="status">{{ notice[0] }}</p>{% endif %}
+{% if locked %}<p class="message error" role="status">The credentials key is not set up, so credentials can't be read or changed. An admin must set it up at <a href="/admin/key">/admin/key</a>.</p>{% endif %}
+
 <section class="credential-group">
-    <h3>{{ "OAuth" if auth_type == "oauth" else "Static" }} credentials</h3>
-    {% if items %}
-    <table>
+    <h3 id="credentials-heading">Credentials</h3>
+    <p class="hint">Every session uses these credentials.{% if is_admin %} Saving a form replaces every field; stored values are never shown.{% else %} Only an admin can change them.{% endif %}</p>
+    {% if credentials %}{{ credential_table(credentials, "credentials-heading") }}{% else %}<p class="empty">No providers are enabled.</p>{% endif %}
+</section>
+
+{% if is_admin %}
+<section class="credential-group">
+    <h3 id="clients-heading">OAuth clients</h3>
+    <p class="hint">The app registration every login uses. Leave the secret empty to keep the current secret; Remove the client to clear it. A client set up without a secret is a public client.</p>
+    {% if clients %}
+    <table aria-labelledby="clients-heading">
         <thead>
-            <tr>
-                <th>Provider</th>
-                <th>State</th>
-                {% if auth_type == "oauth" %}<th>Expires (UTC)</th><th>Relative</th><th>Actions</th>{% endif %}
-            </tr>
+            <tr><th>Provider</th><th>Client ID</th><th>Secret</th><th>Actions</th></tr>
         </thead>
         <tbody>
-            {% for item in items %}
-            <tr>
-                <td>{{ item.provider }}</td>
-                <td><span class="status status-{{ item.state }}">{{ item.state }}</span></td>
-                {% if auth_type == "oauth" %}
-                <td>{{ item.expires }}</td>
-                <td>{{ item.relative }}</td>
+            {% for client in clients %}
+            <tr id="client-{{ client.provider }}">
+                <td>{{ client.provider }}</td>
+                <td>{{ client.client_id or "—" }}</td>
+                <td>{{ "set" if client.has_secret else "not set" }}</td>
                 <td class="actions">
-                    {% if item.can_refresh %}<button class="button" data-action="refresh" data-provider="{{ item.provider }}">Refresh</button>{% endif %}
-                    <button class="button secondary" data-action="login" data-provider="{{ item.provider }}">Auth</button>
+                    <details>
+                        <summary>{{ "Replace" if client.client_id else "Set up" }}</summary>
+                        <form method="post" action="/auth/clients/{{ client.provider | urlencode }}" autocomplete="off" class="credential-form">
+                            <p>
+                                <label for="client-id-{{ client.provider }}">client_id</label>
+                                <input id="client-id-{{ client.provider }}" name="client_id" value="{{ client.client_id or '' }}"
+                                       required autocomplete="off" autocapitalize="none" spellcheck="false">
+                            </p>
+                            <p>
+                                <label for="client-secret-{{ client.provider }}">client_secret</label>
+                                <input id="client-secret-{{ client.provider }}" name="client_secret" type="password"
+                                       autocomplete="off" autocapitalize="none" spellcheck="false">
+                            </p>
+                            <button type="submit" class="button">Save</button>
+                        </form>
+                    </details>
+                    {% if client.client_id %}{{ remove_form("/auth/clients/" ~ (client.provider | urlencode) ~ "/delete", client.provider ~ " OAuth client") }}{% endif %}
                 </td>
-                {% endif %}
             </tr>
             {% endfor %}
         </tbody>
     </table>
-    {% else %}<p class="empty">No credentials.</p>{% endif %}
+    {% elif clients is not none %}<p class="empty">No enabled provider uses an admin-managed OAuth client.</p>{% endif %}
 </section>
-{% endfor %}
-<p id="auth-message" class="message" hidden></p>
+{% endif %}
+<p id="auth-message" class="message" role="status" hidden></p>
 <script>
 const message = document.getElementById("auth-message");
 function showMessage(text, error = false) {
@@ -55,7 +121,7 @@ async function action(button) {
         if (!response.ok) throw new Error(data.error || "Request failed");
         if (action === "login") {
             window.open(data.authorization_url, "_blank", "noopener");
-            showMessage(`Authorization started for ${provider}. Complete it in the new browser tab.`);
+            showMessage(`Authorization started for ${provider}. Complete it in the new browser tab, then refresh this page.`);
         } else {
             showMessage(`Refreshed ${provider} credentials.`);
             setTimeout(() => window.location.reload(), 500);

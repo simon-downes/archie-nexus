@@ -16,14 +16,13 @@ from archie_orchestrator.app import app
 from archie_orchestrator.auth import AuthService, UnknownProviderError
 from archie_orchestrator.credential_refresh import refresh_expiring_credentials
 from archie_shared.config import home_dir
-from archie_shared.credentials.models import OAuthCredential
 from archie_shared.credentials.runtime import runtime_environment
-from archie_shared.credentials.store import replace_credential
 from archie_shared.plugins import enabled_plugins, is_enabled, load_manifests
 from archie_shared.schemas import load_nexus_config
 from click.testing import CliRunner
 from httpx import ASGITransport, AsyncClient
 
+from tests.credential_fakes import seed_credential, typed_lookup
 from tests.host_config_helpers import write_host_config
 
 DATADOG_OFF = "plugins:\n  datadog: {enabled: false}\n"
@@ -81,48 +80,43 @@ def test_provider_lookup_rejects_disabled():
 async def test_credential_refresh_skips_disabled_oauth_plugin(monkeypatch):
     config = _config("plugins:\n  slack: {enabled: false}\n")
     now = datetime(2026, 1, 1, tzinfo=UTC)
-    expiring = OAuthCredential(
-        access_token="old", refresh_token="r", expires_at=(now + timedelta(minutes=1)).isoformat()
-    )
-    monkeypatch.setattr(
-        "archie_orchestrator.credential_refresh.get_credential",
-        lambda name, credential_type: expiring if name in ("slack", "google") else None,
-    )
+    expiring = {"access_token": "old", "refresh_token": "r"}
+    expiring["expires_at"] = (now + timedelta(minutes=1)).isoformat()
+    seed_credential("slack", expiring)
+    seed_credential("google", expiring)
+    service = AuthService(config)
     refreshed = []
 
-    class Service:
-        def __init__(self):
-            self.config = config
+    async def refresh(name):
+        refreshed.append(name)
 
-        async def refresh(self, name):
-            refreshed.append(name)
-
-    assert await refresh_expiring_credentials(Service(), now=now) == ["google"]
+    monkeypatch.setattr(service, "refresh", refresh)
+    assert await refresh_expiring_credentials(service, now=now) == ["google"]
     assert refreshed == ["google"]
 
 
 def test_runtime_environment_skips_disabled_scalr():
-    replace_credential("scalr", {"token": "tok"})
+    seed_credential("scalr", {"token": "tok"})
     config = _config(
         "plugins:\n  scalr:\n    enabled: false\n    settings: {hostname: h, account: a}\n"
     )
-    env = runtime_environment(config)
+    env = runtime_environment(config, typed_lookup)
     assert not {"SCALR_TOKEN", "SCALR_HOSTNAME", "SCALR_ACCOUNT"} & set(env)
 
 
 def test_runtime_environment_projects_scalr_settings_when_enabled():
-    replace_credential("scalr", {"token": "tok"})
+    seed_credential("scalr", {"token": "tok"})
     config = _config("plugins:\n  scalr:\n    settings: {hostname: h.example, account: acct}\n")
-    env = runtime_environment(config)
+    env = runtime_environment(config, typed_lookup)
     assert env["SCALR_TOKEN"] == "tok"
     assert env["SCALR_HOSTNAME"] == "h.example"
     assert env["SCALR_ACCOUNT"] == "acct"
 
 
 def test_runtime_environment_skips_disabled_cloudflare():
-    replace_credential("cloudflare", {"api_token": "tok"})
+    seed_credential("cloudflare", {"api_token": "tok"})
     config = _config("plugins:\n  cloudflare:\n    enabled: false\n    settings: {account_id: a}\n")
-    env = runtime_environment(config)
+    env = runtime_environment(config, typed_lookup)
     assert not {"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"} & set(env)
 
 

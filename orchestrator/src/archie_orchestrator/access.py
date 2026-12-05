@@ -19,6 +19,8 @@ scopes, in this order:
    for WebSockets.
 6. An unsafe request with no ``Origin`` that wasn't authenticated by the bearer gets 403
    (D13): browsers always send ``Origin`` on writes; our CLI and TUI send a bearer.
+7. While no credentials key is loaded, an ``ADMIN``'s page requests go to ``/admin/key``,
+   except :data:`KEY_SETUP_PATHS`: a 303 for pages, ``HX-Redirect`` for htmx and 503 for ``EventSource``. API routes answer for themselves.
 
 The middleware calls :func:`resolve_user`, :func:`host_allowed` and :func:`origin_allowed`
 as module globals, so the test suite's ``_login_bypass`` fixture can patch them (D34).
@@ -36,9 +38,10 @@ import msgspec
 from archie_shared.protocol import API_PREFIX
 from archie_shared.schemas import NexusConfig, get_profile, is_loopback_host
 from starlette.datastructures import Headers
-from starlette.requests import Request, cookie_parser
+from starlette.requests import HTTPConnection, Request, cookie_parser
 from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
+from archie_orchestrator import crypto
 from archie_orchestrator.agent_gateway import _has_dot_segment
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.login_state import login_state
@@ -48,6 +51,7 @@ PUBLIC_PATHS: Final = frozenset(
     {
         "/health",
         "/setup",
+        "/setup/key",
         "/setup/enrol",
         "/login",
         "/login/enrol",
@@ -62,11 +66,15 @@ PUBLIC_PREFIXES: Final = ("/static/", "/api/agent/", "/auth/callback/")
 per-session agent token; the OAuth callback is protected by its one-time ``state``."""
 
 FORM_POST_PATHS: Final = frozenset(
-    {"/setup", "/setup/enrol", "/login", "/login/enrol", "/logout", "/device"}
+    {"/setup", "/setup/key", "/setup/enrol", "/login", "/login/enrol", "/logout", "/device"}
 )
 """Browser form targets: an unsafe request to one needs an allowed ``Origin`` (D13)."""
 
 SAFE_METHODS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
+
+KEY_SETUP_PATH: Final = "/admin/key"
+KEY_SETUP_PATHS: Final = frozenset({KEY_SETUP_PATH, "/logout"})
+"""Pages an ``ADMIN`` can still reach while no credentials key is loaded."""
 
 LoginVia = Literal["cookie", "bearer"]
 """What carried the login token, recorded by :func:`resolve_user` as ``login_via``."""
@@ -289,9 +297,32 @@ def login_url(next_url: str) -> str:
     return "/login" if target == "/" else f"/login?{urlencode({'next': target})}"
 
 
-def current_user(request: Request) -> User | None:
+def current_user(request: HTTPConnection) -> User | None:
     """The logged-in user the middleware put on the request, or None."""
     return getattr(request.state, "user", None)
+
+
+def require_admin(request: Request) -> Response | None:
+    """None when the caller is an ``ADMIN``, else the 403 response to return.
+
+    API requests get ``{"error": "admin required"}``; pages get a 403 page.
+    """
+    user = current_user(request)
+    if user is not None and user.role == "ADMIN":
+        return None
+    return forbidden(request)
+
+
+def forbidden(request: Request) -> Response:
+    """The 403 for a caller who isn't an ``ADMIN``: JSON for API requests, else a page."""
+    if _is_api(request.url.path):
+        return JSONResponse({"error": "admin required"}, status_code=403)
+    # Imported here: ``web`` imports this module.
+    from archie_orchestrator.web import _viewer_response
+
+    response = _viewer_response(request, "login/forbidden.html", {}, status_code=403)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def current_user_session_id(request: Request) -> str | None:
@@ -377,6 +408,25 @@ def _unauthenticated(scope: dict[str, Any], headers: Headers, setup: bool) -> Re
     return RedirectResponse(target, status_code=303)
 
 
+def _key_required(scope: dict[str, Any], user: User) -> bool:
+    """Whether an admin's page request goes to the key setup instead."""
+    return (
+        scope["type"] == "http"
+        and user.role == "ADMIN"
+        and not _is_api(scope["path"])
+        and scope["path"] not in KEY_SETUP_PATHS
+        and crypto.box() is None
+    )
+
+
+def _to_key_setup(headers: Headers) -> Response:
+    if headers.get("hx-request"):
+        return Response(status_code=503, headers={"HX-Redirect": KEY_SETUP_PATH})
+    if "text/event-stream" in headers.get("accept", ""):
+        return PlainTextResponse("credentials key not set up", status_code=503)
+    return RedirectResponse(KEY_SETUP_PATH, status_code=303)
+
+
 class AccessMiddleware:
     """Pure ASGI middleware applying the access rules to ``http`` and ``websocket`` scopes."""
 
@@ -425,6 +475,9 @@ class AccessMiddleware:
             await _refuse(scope, receive, send, 403, "origin required")
             return
         scope_state["user"] = user
+        if _key_required(scope, user):
+            await _to_key_setup(headers)(scope, receive, send)
+            return
         await self.app(scope, receive, send)
 
 

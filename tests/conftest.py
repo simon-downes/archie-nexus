@@ -27,6 +27,8 @@ from archie_shared.events import (
     UserMessage,
 )
 
+from tests.credential_fakes import TEST_ADMIN_ID, TEST_KEY
+
 
 @pytest.fixture(autouse=True)
 def _no_title_model_calls(request, monkeypatch):
@@ -46,7 +48,19 @@ def _no_title_model_calls(request, monkeypatch):
     monkeypatch.setattr("archie_orchestrator.kiro_titles._run_docker", _blocked)
 
 
-TEST_ADMIN_ID = "test-admin"
+@pytest.fixture(autouse=True)
+def _test_credentials_key():
+    """Run every test with :data:`TEST_KEY` loaded, and clear it after.
+
+    ``archie serve`` and the key setup pages load the key into a process-wide holder;
+    resetting it around each test keeps one test's key out of the next. Tests of the
+    no-key state call ``crypto.set_key(None)`` themselves.
+    """
+    from archie_orchestrator import crypto
+
+    crypto.set_key(TEST_KEY)
+    yield
+    crypto.set_key(None)
 
 
 @pytest.fixture(autouse=True)

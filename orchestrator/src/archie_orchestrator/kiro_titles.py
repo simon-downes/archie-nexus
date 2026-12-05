@@ -176,19 +176,6 @@ def parse_stream(stdout: str) -> StreamResult:
     return StreamResult(text=text, credits=credits, run_error=run_error)
 
 
-def _api_key() -> str | None:
-    """The stored ``kiro.api_key``, else ``KIRO_API_KEY``; as the agent's ``resolve_api_key``."""
-    from archie_shared.credentials import get_credential
-
-    try:
-        credential = get_credential("kiro")
-    except (KeyError, ValueError) as exc:
-        log.warning("Cannot read the kiro credential: %s", exc)
-        credential = None
-    key = getattr(credential, "api_key", None) if credential is not None else None
-    return key or os.environ.get(KEY_ENV) or None
-
-
 def _run_docker(
     argv: list[str], env: dict[str, str], stdin: str, timeout: float
 ) -> subprocess.CompletedProcess[str]:
@@ -217,16 +204,17 @@ def _last_line(text: str) -> str:
     return line or "(no stderr)"
 
 
-def complete(model_id: str, system: str, user: str) -> KiroCompletion:
+def complete(model_id: str, system: str, user: str, api_key: str | None) -> KiroCompletion:
     """Ask Kiro for one reply on ``model_id``, with ``system`` as the agent prompt.
 
-    The reply, like every error message, has the key replaced by ``[redacted]``.
+    ``api_key`` is the Kiro key to call with: the stored ``kiro`` key. The
+    reply, like every error message, has the key replaced by ``[redacted]``.
 
     Raises:
         KiroTitleError: The call failed: no key, no image, docker or Kiro failed, or it
             timed out. The message never contains the key, and carries any credits used.
     """
-    key = _api_key()
+    key = api_key
     if not key:
         raise KiroTitleError(_NO_KEY)
 

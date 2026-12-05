@@ -4,9 +4,19 @@ import socket
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import msgspec
+import pytest
 from archie_cli.cli import ls_cmd, main
 from archie_shared.session import SessionDescriptor, split_id
 from click.testing import CliRunner
+
+
+@pytest.fixture(autouse=True)
+def _no_credentials_key():
+    """These tests start from the no-key state: no key loaded."""
+    from archie_orchestrator import crypto
+
+    crypto.set_key(None)
+
 
 # --- Helpers ---
 
@@ -245,3 +255,301 @@ def test_serve_uses_default_port_when_no_config(monkeypatch, tmp_path):
         gateway_port=7601,
         upstream_host="127.0.0.1",
     )
+
+
+# --- archie serve: the credentials key ---
+
+KEY = bytes(range(32))
+KEY_TEXT = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+SERVE_KWARGS = {
+    "main_host": "127.0.0.1",
+    "main_port": 7600,
+    "gateway_host": "127.0.0.1",
+    "gateway_port": 7601,
+    "upstream_host": "127.0.0.1",
+}
+
+
+def _set_up_key(home, key: bytes = KEY) -> None:
+    """Migrate ``archie.db`` under ``home`` and store the key check value for ``key``."""
+    import sqlite3
+    from contextlib import closing
+
+    from archie_orchestrator.credential_store import write_key_check
+    from archie_orchestrator.crypto import SecretBox
+    from archie_orchestrator.store import db_path, migrate
+
+    db = db_path(home)
+    migrate(db)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        write_key_check(conn, SecretBox(key))
+
+
+def _invoke_serve(*, terminal: bool = False, input: str | None = None):
+    with (
+        patch("archie_cli.cli._agent_gateway_host", return_value="127.0.0.1"),
+        patch("archie_cli.cli._listener_probe"),
+        patch("archie_cli.cli._stdin_is_terminal", return_value=terminal),
+        patch("archie_cli.cli._serve_servers", new_callable=AsyncMock) as mock_serve,
+    ):
+        result = CliRunner().invoke(main, ["serve"], input=input)
+    return result, mock_serve
+
+
+def test_the_test_key_text_is_the_test_key():
+    from archie_orchestrator.crypto import format_key
+
+    assert format_key(KEY) == KEY_TEXT
+
+
+def test_serve_accepts_the_key_from_the_environment_and_removes_it(monkeypatch, tmp_path):
+    import os
+
+    from archie_orchestrator import crypto
+
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    _set_up_key(tmp_path)
+    monkeypatch.setenv("ARCHIE_CREDENTIALS_KEY", f" {KEY_TEXT}\n")
+
+    result, mock_serve = _invoke_serve()
+
+    assert result.exit_code == 0, result.output
+    assert "ARCHIE_CREDENTIALS_KEY" not in os.environ
+    mock_serve.assert_awaited_once_with(**SERVE_KWARGS)
+    box = crypto.box()
+    assert box is not None and box.key_id == crypto.key_id(KEY)
+
+
+def test_serve_prompts_for_the_key_on_a_terminal(monkeypatch, tmp_path):
+    from archie_orchestrator import crypto
+
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    monkeypatch.delenv("ARCHIE_CREDENTIALS_KEY", raising=False)
+    _set_up_key(tmp_path)
+
+    result, mock_serve = _invoke_serve(terminal=True, input=KEY_TEXT + "\n")
+
+    assert result.exit_code == 0, result.output
+    assert "Credentials key" in result.output
+    assert KEY_TEXT not in result.output  # hidden input
+    mock_serve.assert_awaited_once_with(**SERVE_KWARGS)
+    assert crypto.box().key_id == crypto.key_id(KEY)
+
+
+def test_serve_without_a_terminal_or_the_variable_exits_1(monkeypatch, tmp_path):
+    from archie_orchestrator import crypto
+
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    monkeypatch.delenv("ARCHIE_CREDENTIALS_KEY", raising=False)
+    _set_up_key(tmp_path)
+
+    result, mock_serve = _invoke_serve()
+
+    assert result.exit_code == 1
+    assert (
+        "Error: ARCHIE_CREDENTIALS_KEY is not set and there is no terminal to prompt on"
+        in result.output
+    )
+    mock_serve.assert_not_called()
+    assert crypto.box() is None
+
+
+@pytest.mark.parametrize(
+    "supplied",
+    [
+        "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA",  # another key
+        "not-a-key",  # malformed
+        "",
+    ],
+)
+def test_serve_with_a_wrong_key_exits_1(monkeypatch, tmp_path, supplied):
+    import os
+
+    from archie_orchestrator import crypto
+
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    _set_up_key(tmp_path)
+    monkeypatch.setenv("ARCHIE_CREDENTIALS_KEY", supplied)
+
+    result, mock_serve = _invoke_serve()
+
+    assert result.exit_code == 1
+    assert "Error: the credentials key does not match this database" in result.output
+    assert "ARCHIE_CREDENTIALS_KEY" not in os.environ
+    mock_serve.assert_not_called()
+    assert crypto.box() is None
+
+
+def test_serve_with_a_wrong_prompted_key_exits_1_after_one_attempt(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    monkeypatch.delenv("ARCHIE_CREDENTIALS_KEY", raising=False)
+    _set_up_key(tmp_path)
+
+    result, mock_serve = _invoke_serve(
+        terminal=True, input="AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA\n" + KEY_TEXT + "\n"
+    )
+
+    assert result.exit_code == 1
+    assert "the credentials key does not match this database" in result.output
+    assert result.output.count("Credentials key") == 1
+    mock_serve.assert_not_called()
+
+
+def test_serve_without_a_check_value_starts_with_no_key_or_prompt(monkeypatch, tmp_path):
+    from archie_orchestrator import crypto
+    from archie_orchestrator.store import db_path, migrate
+
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    monkeypatch.delenv("ARCHIE_CREDENTIALS_KEY", raising=False)
+    migrate(db_path(tmp_path))
+
+    result, mock_serve = _invoke_serve(terminal=True)
+
+    assert result.exit_code == 0, result.output
+    assert "Credentials key" not in result.output
+    assert "Warning" not in result.output
+    mock_serve.assert_awaited_once_with(**SERVE_KWARGS)
+    assert crypto.box() is None
+
+
+def test_serve_without_a_check_value_ignores_the_variable_with_a_warning(monkeypatch, tmp_path):
+    import os
+
+    from archie_orchestrator import crypto
+
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    monkeypatch.setenv("ARCHIE_CREDENTIALS_KEY", KEY_TEXT)
+
+    result, mock_serve = _invoke_serve()
+
+    assert result.exit_code == 0, result.output
+    assert result.output.count("Warning: ignoring ARCHIE_CREDENTIALS_KEY") == 1
+    assert "ARCHIE_CREDENTIALS_KEY" not in os.environ
+    assert not (tmp_path / "archie.db").exists()  # key_state doesn't create the database
+    mock_serve.assert_awaited_once_with(**SERVE_KWARGS)
+    assert crypto.box() is None
+
+
+# --- archie serve --reset-key ---
+
+
+def _seed_secrets(home) -> None:
+    """A database with a key, a user with a TOTP secret, a credential and an OAuth client."""
+    import sqlite3
+    from contextlib import closing
+
+    from archie_orchestrator.store import db_path
+
+    _set_up_key(home)
+    with closing(sqlite3.connect(db_path(home))) as conn, conn:
+        conn.execute(
+            "INSERT INTO users (user_id, username, password_hash, totp_secret, role, state, "
+            "created_at) VALUES ('u1', 'alice', 'h', 'v1.x.y', 'ADMIN', 'ACTIVE', 'now')"
+        )
+        conn.execute(
+            "INSERT INTO credentials (provider, kind, secret, updated_at) "
+            "VALUES ('bedrock', 'static', 'v1.x.y', 'now')"
+        )
+        conn.execute(
+            "INSERT INTO oauth_clients (provider, client_id, secret, updated_at) "
+            "VALUES ('google', 'cid', 'v1.x.y', 'now')"
+        )
+
+
+def _snapshot(home):
+    import sqlite3
+    from contextlib import closing
+
+    from archie_orchestrator.store import db_path
+
+    with closing(sqlite3.connect(db_path(home))) as conn:
+        return {
+            table: conn.execute(f"SELECT * FROM {table} ORDER BY 1").fetchall()
+            for table in ("users", "credentials", "oauth_clients", "meta")
+        }
+
+
+def _invoke_reset(*, terminal: bool, input: str | None = None):
+    with (
+        patch("archie_cli.cli._agent_gateway_host", return_value="127.0.0.1"),
+        patch("archie_cli.cli._listener_probe"),
+        patch("archie_cli.cli._stdin_is_terminal", return_value=terminal),
+        patch("archie_cli.cli._serve_servers", new_callable=AsyncMock) as mock_serve,
+    ):
+        result = CliRunner().invoke(main, ["serve", "--reset-key"], input=input)
+    return result, mock_serve
+
+
+def test_serve_reset_key_after_typing_reset_deletes_secrets_and_serves_without_a_key(
+    monkeypatch, tmp_path
+):
+    from archie_orchestrator import crypto
+    from archie_orchestrator.credential_store import key_state
+    from archie_orchestrator.store import db_path
+
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    monkeypatch.delenv("ARCHIE_CREDENTIALS_KEY", raising=False)
+    _seed_secrets(tmp_path)
+
+    result, mock_serve = _invoke_reset(terminal=True, input="RESET\n")
+
+    assert result.exit_code == 0, result.output
+    after = _snapshot(tmp_path)
+    assert after["credentials"] == [] and after["oauth_clients"] == []
+    assert [(row[0], row[3]) for row in after["users"]] == [("u1", None)]
+    meta_keys = {row[0] for row in after["meta"]}
+    assert not meta_keys & {"credentials_key_id", "credentials_key_check"}
+    assert key_state(db_path(tmp_path)) == "none"
+    assert "Credentials key" not in result.output  # no key prompt afterwards
+    mock_serve.assert_awaited_once_with(**SERVE_KWARGS)
+    assert crypto.box() is None
+
+
+def test_serve_reset_key_migrates_a_missing_database_first(monkeypatch, tmp_path):
+    from archie_orchestrator.store import db_path
+
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    monkeypatch.delenv("ARCHIE_CREDENTIALS_KEY", raising=False)
+
+    result, mock_serve = _invoke_reset(terminal=True, input="RESET\n")
+
+    assert result.exit_code == 0, result.output
+    assert db_path(tmp_path).exists()
+    mock_serve.assert_awaited_once_with(**SERVE_KWARGS)
+
+
+def test_serve_reset_key_without_a_terminal_exits_1_and_changes_nothing(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    _seed_secrets(tmp_path)
+    before = _snapshot(tmp_path)
+
+    result, mock_serve = _invoke_reset(terminal=False, input="RESET\n")
+
+    assert result.exit_code == 1
+    assert "Error: --reset-key needs a terminal to confirm the reset" in result.output
+    assert _snapshot(tmp_path) == before
+    mock_serve.assert_not_called()
+
+
+@pytest.mark.parametrize("typed", ["reset", "no", "", "RESET please"])
+def test_serve_reset_key_with_a_wrong_confirmation_exits_1_and_changes_nothing(
+    monkeypatch, tmp_path, typed
+):
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    _seed_secrets(tmp_path)
+    before = _snapshot(tmp_path)
+
+    result, mock_serve = _invoke_reset(terminal=True, input=typed + "\n")
+
+    assert result.exit_code == 1
+    assert "Type RESET to continue" in result.output
+    assert "Error: the reset was not confirmed; nothing was changed" in result.output
+    assert _snapshot(tmp_path) == before
+    mock_serve.assert_not_called()
+
+
+def test_serve_reset_key_with_a_wrong_confirmation_creates_no_database(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    result, _ = _invoke_reset(terminal=True, input="no\n")
+    assert result.exit_code == 1
+    assert not (tmp_path / "archie.db").exists()

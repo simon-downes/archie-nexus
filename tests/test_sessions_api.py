@@ -130,7 +130,7 @@ async def test_get_one_live_ended_and_unknown():
     assert ended.status_code == 200
     assert ended.json()["status"] == "stopped"
     assert unknown.status_code == 404
-    assert unknown.json() == {"error": "No session with ID 'nope-01kx77jkz8'"}
+    assert unknown.json() == {"error": "session not found"}
 
 
 # ---------------------------------------------------------------------------
@@ -488,11 +488,11 @@ async def test_unknown_session_events_is_404():
         async with _client() as http:
             response = await http.get("/api/sessions/nope-01kx77jkz8/events")
     assert response.status_code == 404
-    assert response.json() == {"error": "No session with ID 'nope-01kx77jkz8'"}
+    assert response.json() == {"error": "session not found"}
 
 
 async def test_ended_session_events_store_failure_is_500(monkeypatch):
-    with serve(app) as tracker:
+    with serve(app, records=_records()) as tracker:
         monkeypatch.setattr(
             tracker.store,
             "get",
@@ -556,7 +556,7 @@ async def test_delete_unknown_session_is_404():
         async with _client() as http:
             response = await http.delete("/api/sessions/nope-01kx77jkz8")
     assert response.status_code == 404
-    assert response.json() == {"error": "No session with ID 'nope-01kx77jkz8'"}
+    assert response.json() == {"error": "session not found"}
 
 
 @pytest.mark.parametrize(
@@ -762,7 +762,7 @@ async def test_patch_bad_body_is_400_and_changes_nothing(payload, message):
 async def test_patch_unknown_session_is_404():
     response, _, _ = await _patch({"name": "x"}, session_id="nope-01kx77jkz8")
     assert response.status_code == 404
-    assert response.json() == {"error": "No session with ID 'nope-01kx77jkz8'"}
+    assert response.json() == {"error": "session not found"}
 
 
 @pytest.mark.parametrize("session_id", [SID, ENDED], ids=["live", "ended"])

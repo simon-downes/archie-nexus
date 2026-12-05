@@ -10,6 +10,8 @@ from archie_orchestrator.app import app
 from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
 
+from tests.session_fakes import record, serve
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -282,7 +284,10 @@ async def test_get_session_metrics(tmp_path):
         ],
     )
 
-    with patch("archie_orchestrator.api.home_dir", return_value=tmp_path):
+    with (
+        serve(app, records=[record(sid)]),  # metrics need a known session
+        patch("archie_orchestrator.api.home_dir", return_value=tmp_path),
+    ):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             resp = await client.get(f"/api/sessions/{sid}/metrics")
 
@@ -294,13 +299,19 @@ async def test_get_session_metrics(tmp_path):
 
 @pytest.mark.asyncio
 async def test_get_session_metrics_not_found(tmp_path):
-    """GET /sessions/{id}/metrics with no data → 404."""
+    """GET /sessions/{id}/metrics for a known session with no data → 404."""
     db = tmp_path / "archie.db"
     _seed_db(db, [_row(session_id="other-session")])
 
-    with patch("archie_orchestrator.api.home_dir", return_value=tmp_path):
+    with (
+        serve(app, records=[record("proj-01nodata000")]),
+        patch("archie_orchestrator.api.home_dir", return_value=tmp_path),
+    ):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            resp = await client.get("/api/sessions/nonexistent/metrics")
+            resp = await client.get("/api/sessions/proj-01nodata000/metrics")
+            unknown = await client.get("/api/sessions/nonexistent/metrics")
 
     assert resp.status_code == 404
     assert "No metrics found" in resp.json()["error"]
+    assert unknown.status_code == 404
+    assert unknown.json() == {"error": "session not found"}

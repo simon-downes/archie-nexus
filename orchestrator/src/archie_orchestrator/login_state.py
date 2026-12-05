@@ -2,9 +2,10 @@
 
 :class:`LoginState` holds the access policy (built on first use by
 :func:`archie_orchestrator.access.policy`), the one-time setup token, pending TOTP
-enrolments, device grants (D23, D24, D38) and the last accepted TOTP step per user (D19).
-None of it survives a restart: a restart prints a new setup token and drops pending
-enrolments and device grants.
+enrolments, device grants, the last accepted TOTP step per user and generated
+credentials keys waiting to be confirmed. None of it survives a
+restart: a restart prints a new setup token and drops pending enrolments, device grants
+and keys.
 
 It is created lazily by :func:`login_state` rather than in the lifespan, so tests that
 drive the app without its lifespan still work.
@@ -33,6 +34,8 @@ if TYPE_CHECKING:
     from archie_orchestrator.access import AccessPolicy
 
 ENROLMENT_TTL = timedelta(minutes=10)
+KEY_TTL = timedelta(minutes=10)
+"""How long a generated credentials key can be confirmed."""
 
 DEVICE_TTL = timedelta(seconds=600)
 """How long a device grant can be approved and polled (D23)."""
@@ -120,7 +123,8 @@ class DeviceGrant:
 class PendingEnrolment:
     """A TOTP enrolment shown to the user and waiting for its first code.
 
-    ``setup`` enrolments carry the new admin's username and password hash; ``login``
+    ``setup`` enrolments carry the new admin's username and password hash, and on a fresh
+    install the reference of the confirmed credentials key; ``login``
     enrolments carry the ID of a user whose ``totp_secret`` is NULL.
     """
 
@@ -131,6 +135,25 @@ class PendingEnrolment:
     password_hash: str = ""
     user_id: str = ""
     next_url: str = "/"
+    key_ref: str = ""
+
+
+@dataclass
+class PendingKey:
+    """A generated credentials key shown to the user and waiting to be pasted back.
+
+    Attributes:
+        key: The key bytes.
+        expires_at: When the key can no longer be confirmed (10 minutes after it is shown).
+        user_id: The admin it was shown to; only they can confirm it. Empty for a key
+            shown during fresh-install setup, before any user exists.
+        confirmed: Whether it has been pasted back (setup: the admin step needs this).
+    """
+
+    key: bytes
+    expires_at: datetime
+    user_id: str = ""
+    confirmed: bool = False
 
 
 @dataclass
@@ -145,6 +168,7 @@ class LoginState:
         setup_token: The current setup token, or None before one is generated and
             after setup completes.
         device_grants: Device flow grants keyed by the SHA-256 of their device code.
+        pending_keys: Generated credentials keys waiting to be confirmed, by reference.
     """
 
     db: Path | None = None
@@ -154,6 +178,7 @@ class LoginState:
     enrolments: dict[str, PendingEnrolment] = field(default_factory=dict)
     device_grants: dict[str, DeviceGrant] = field(default_factory=dict)
     last_steps: dict[str, int] = field(default_factory=dict)
+    pending_keys: dict[str, PendingKey] = field(default_factory=dict)
 
     @property
     def users(self) -> UserStore:
@@ -189,9 +214,11 @@ class LoginState:
         return hmac.compare_digest(current.encode("utf-8"), token.encode("utf-8"))
 
     def close_setup(self) -> None:
-        """Invalidate the setup token and every pending setup enrolment."""
+        """Invalidate the setup token, every pending setup enrolment and setup key."""
         self.setup_token = None
         self.enrolments = {k: v for k, v in self.enrolments.items() if v.kind != "setup"}
+        # Setup keys are shown before any user exists, so they belong to no user.
+        self.pending_keys = {k: v for k, v in self.pending_keys.items() if v.user_id}
 
     # -- enrolments ----------------------------------------------------------
 
@@ -221,6 +248,40 @@ class LoginState:
     def _purge(self) -> None:
         now = self.now()
         self.enrolments = {k: v for k, v in self.enrolments.items() if v.expires_at > now}
+
+    # -- pending credentials keys ------------------------------------------
+
+    def add_pending_key(self, key: bytes, user_id: str = "") -> str:
+        """Hold a generated key for 10 minutes and return its reference."""
+        self._purge_pending_keys()
+        key_ref = secrets.token_urlsafe(32)
+        self.pending_keys[key_ref] = PendingKey(
+            key=key, expires_at=self.now() + KEY_TTL, user_id=user_id
+        )
+        return key_ref
+
+    def pending_key(self, key_ref: str, user_id: str = "") -> PendingKey | None:
+        """The unexpired pending key with this reference shown to ``user_id``, or None."""
+        self._purge_pending_keys()
+        pending = self.pending_keys.get(key_ref)
+        if pending is None or not hmac.compare_digest(pending.user_id, user_id):
+            return None
+        return pending
+
+    def confirm_pending_key(self, key_ref: str) -> None:
+        """Mark a pending key pasted back, with another 10 minutes for the steps after it."""
+        pending = self.pending_keys.get(key_ref)
+        if pending is not None:
+            pending.confirmed = True
+            pending.expires_at = self.now() + KEY_TTL
+
+    def drop_pending_key(self, key_ref: str) -> None:
+        """Forget a pending key; a missing one is fine."""
+        self.pending_keys.pop(key_ref, None)
+
+    def _purge_pending_keys(self) -> None:
+        now = self.now()
+        self.pending_keys = {k: v for k, v in self.pending_keys.items() if v.expires_at > now}
 
     # -- device grants (D23, D24, D38) ---------------------------------------
 

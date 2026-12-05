@@ -108,6 +108,13 @@ def test_static_aws_login(tmp_path):
     assert load_manifest(_plugin(tmp_path, "aws", body)).manifest.credential.login == "aws_chain"
 
 
+@pytest.mark.parametrize("scope", ["system", "user"])
+def test_credential_scope_is_an_unknown_key(tmp_path, scope):
+    """``credential.scope`` is gone, rejected like any other unknown key."""
+    body = f"name: demo\ncredential: {{kind: static, fields: [key], scope: {scope}}}\n"
+    _rejects(_plugin(tmp_path, "demo", body), "unknown field `scope`")
+
+
 def test_full_manifest_oauth(tmp_path):
     body = """\
 name: notion

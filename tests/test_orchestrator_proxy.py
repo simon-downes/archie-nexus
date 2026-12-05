@@ -76,7 +76,7 @@ async def test_proxy_events_session_not_found(http_client):
             response = await client.get("/api/sessions/unknown-01abc12345/events")
 
     assert response.status_code == 404
-    assert "unknown-01abc12345" in response.json()["error"]
+    assert response.json() == {"error": "session not found"}
 
 
 async def test_proxy_events_backend_unreachable(http_client):

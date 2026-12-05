@@ -9,7 +9,6 @@ from archie_agent.llm._types import Done, TextDelta, ToolUseEvent, ToolUseStart,
 from archie_agent.llm.openai_api import OPENAI_BASE_URL
 from archie_agent.prompt import PromptSection, SystemPrompt
 from archie_agent.session import Turn
-from archie_shared.credentials import replace_credential, save_store
 from archie_shared.models import DEFAULT_MODELS
 from archie_shared.types import ImageBlock, TextBlock, ToolResultBlock
 from openai.types.responses import (
@@ -29,6 +28,8 @@ from openai.types.responses import (
 )
 from openai.types.responses.response import IncompleteDetails
 from openai.types.responses.response_usage import InputTokensDetails, OutputTokensDetails
+
+from tests.credential_fakes import seed_credential
 
 MODEL_KEY = "openai-gpt-6-luna"
 
@@ -117,7 +118,7 @@ def sdk(monkeypatch):
 
 def test_sdk_client_uses_stored_key_and_public_endpoint(monkeypatch, sdk):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
-    replace_credential("openai", {"api_key": "sk-stored"})
+    seed_credential("openai", {"api_key": "sk-stored"})
     client = OpenAIClient("gpt-6-luna")
     list(client.stream(_user(), "system"))
     list(client.stream(_user(), "system"))
@@ -141,7 +142,7 @@ def test_missing_key_fails_the_request_not_construction(sdk):
     with pytest.raises(RuntimeError, match="archie auth login openai"):
         client.invoke(_user(), "system")
     assert sdk == []
-    replace_credential("openai", {"api_key": "sk-later"})
+    seed_credential("openai", {"api_key": "sk-later"})
     host_config.current().sync()  # the agent's periodic sync picks up the login (plan 090)
     events = list(client.stream(_user(), "system"))
     assert events[-1] == Done("end_turn")
@@ -150,7 +151,7 @@ def test_missing_key_fails_the_request_not_construction(sdk):
 
 def test_malformed_stored_entry_raises_instead_of_using_env(monkeypatch, sdk):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
-    save_store({"openai": {"token": "wrong-field"}})
+    seed_credential("openai", {"token": "wrong-field"})
     with pytest.raises(ValueError):
         list(OpenAIClient("gpt-6-luna").stream(_user(), "system"))
     assert sdk == []

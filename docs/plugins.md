@@ -72,6 +72,10 @@ errors, and every error names the plugin directory.
 
 `kind` is `static` or `oauth`. The provider id is the plugin id.
 
+A provider has no scope: every credential is stored once per provider
+and used by every session (see [Who credentials belong to](auth-credentials.md#who-credentials-belong-to)). A `credential.scope`
+key is an unknown key and a load error.
+
 Static fields:
 
 | Key | Default | Meaning |
@@ -95,7 +99,7 @@ OAuth fields:
 
 A static credential may not set OAuth fields, and an OAuth credential may not set `fields`,
 `env`, `set_env` or `login`. See [Authentication and credentials](auth-credentials.md) for
-the login flows and storage.
+the login flows and the encrypted storage in `archie.db`.
 
 ### `policy`
 

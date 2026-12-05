@@ -1,6 +1,12 @@
 """Tests for the provider registry (providers.py)."""
 
-from archie_shared.credentials.providers import PROVIDERS, OAuthProvider, StaticProvider
+import pytest
+from archie_shared.credentials.providers import (
+    PROVIDERS,
+    OAuthProvider,
+    StaticProvider,
+    is_secret_field,
+)
 
 
 def test_all_services_present():
@@ -247,6 +253,14 @@ def test_generated_providers_match_previous_registry_exactly():
             assert getattr(actual, field) == getattr(expected, field), f"{name}.{field}"
 
 
+def test_providers_have_no_scope():
+    """No credential belongs to a user, so no provider declares a scope."""
+    from archie_shared.credentials import providers
+
+    assert not hasattr(providers, "is_system")
+    assert all("scope" not in p.__struct_fields__ for p in PROVIDERS.values())
+
+
 def test_only_bedrock_is_hand_written():
     """Every non-bedrock provider has a plugin manifest declaring its credential."""
     from archie_shared.plugins import load_manifests
@@ -262,3 +276,18 @@ def test_aws_chain_login_providers():
         "aws",
         "bedrock",
     }
+
+
+@pytest.mark.parametrize(
+    ("name", "secret"),
+    [
+        ("api_token", True),
+        ("client_secret", True),
+        ("Password", True),
+        ("aws_access_key_id", True),
+        ("email", False),
+        ("cloud_id", False),
+    ],
+)
+def test_is_secret_field(name, secret):
+    assert is_secret_field(name) is secret

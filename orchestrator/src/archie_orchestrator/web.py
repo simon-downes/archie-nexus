@@ -1,7 +1,8 @@
 """Web console route handlers for the orchestrator.
 
-Provides read-only HTML views of orchestrator state: running sessions at GET /,
-credential status at /auth, and the session log viewer under /sessions. Every page
+Provides read-only HTML views of orchestrator state: running sessions at GET / and the
+session log viewer under /sessions (the /auth credentials page is in
+:mod:`archie_orchestrator.credentials_web`). Every page
 needs a logged-in user (see :mod:`archie_orchestrator.access`); page helpers pass it to
 their template as ``user`` so the layouts can show the username and a logout button.
 Read-only: no session control actions.
@@ -99,69 +100,6 @@ def _get_version() -> str:
     return __version__
 
 
-def _auth_expiry(value: str | None) -> tuple[str, str]:
-    if not value:
-        return "—", "—"
-    try:
-        expiry = datetime.fromisoformat(value)
-        if expiry.tzinfo is None:
-            expiry = expiry.replace(tzinfo=UTC)
-        expiry = expiry.astimezone(UTC)
-    except (TypeError, ValueError):
-        return value, "unknown"
-    delta = expiry - datetime.now(UTC)
-    seconds = int(abs(delta.total_seconds()))
-    days, remainder = divmod(seconds, 86400)
-    hours, remainder = divmod(remainder, 3600)
-    minutes, _ = divmod(remainder, 60)
-    parts = []
-    if days:
-        parts.append(f"{days}d")
-    if hours and len(parts) < 2:
-        parts.append(f"{hours}h")
-    if minutes and len(parts) < 2:
-        parts.append(f"{minutes}m")
-    relative = " ".join(parts) or "<1m"
-    return expiry.strftime("%Y-%m-%d %H:%M:%S UTC"), (
-        f"in {relative}" if delta.total_seconds() >= 0 else f"{relative} ago"
-    )
-
-
-def _auth_status_data(request: Request) -> dict[str, list[dict]]:
-    service = request.app.state.auth_service
-    grouped: dict[str, list[dict]] = {"oauth": [], "static": []}
-    for name in service.provider_names():
-        status = service.status(name)
-        item = {
-            "provider": status.provider,
-            "state": status.state,
-            "configured": status.configured,
-            "error": status.error,
-        }
-        if status.auth_type == "oauth":
-            item["expires"], item["relative"] = _auth_expiry(status.expires_at)
-            item["can_refresh"] = status.configured
-        grouped[status.auth_type].append(item)
-    for items in grouped.values():
-        items.sort(key=lambda item: item["provider"].lower())
-    return grouped
-
-
-async def auth_status_page(request: Request) -> HTMLResponse:
-    """GET /auth — render redacted credential status."""
-    grouped = _auth_status_data(request)
-    return templates.TemplateResponse(
-        request,
-        "auth_status.html",
-        {
-            "grouped": grouped,
-            "uptime": _uptime(request.app.state.start_time),
-            "version": _get_version(),
-            "user": access.current_user(request),
-        },
-    )
-
-
 def _fmt_activity(value: str | None) -> str:
     """Format a record's ISO 8601 ``last_activity_at`` for the sessions page."""
     if not value:
@@ -178,9 +116,10 @@ def _fmt_activity(value: str | None) -> str:
 async def sessions_page(request: Request) -> HTMLResponse:
     """GET / — render the session list as HTML.
 
-    Lists every session that has not ended with its name (unless it is only the ID),
-    workspace, status and last activity, from the tracker's records (no Docker call).
-    Auto-refreshes every 5 seconds via <meta http-equiv="refresh">.
+    Lists every session that has not ended, whoever started it, with its
+    name (unless it is only the ID), workspace, status and last activity, from the
+    tracker's records (no Docker call). Auto-refreshes every 5 seconds via
+    <meta http-equiv="refresh">.
     """
     records = await request.app.state.tracker.list()
     session_data = [
@@ -265,7 +204,8 @@ def _row(summary: SessionSummary, active: set[str]) -> dict:
 async def session_list_page(request: Request) -> HTMLResponse:
     """GET /sessions — persisted session logs, newest first, filtered by ``q``.
 
-    An htmx request (``HX-Request``) gets only the ``#results`` fragment; htmx
+    Every logged-in user sees every log, including logs with no session row. An
+    htmx request (``HX-Request``) gets only the ``#results`` fragment; htmx
     history restores (``HX-History-Restore-Request``) get the full page.
     """
     q = request.query_params.get("q", "")
@@ -342,6 +282,9 @@ async def session_detail_page(request: Request) -> HTMLResponse:
     Markdown, highlighting and template rendering of a large log take a few
     hundred milliseconds, so the whole render runs off the event loop. Opening a
     session that still has only its ID titles it in the background (plan 083 D4).
+
+    Every logged-in user may read every log, with live follow while the session runs,
+    whoever started it.
     """
     session_id = request.path_params["session_id"]
     path = session_log_path(session_id)
@@ -519,7 +462,10 @@ async def _live_events(
 
 
 async def session_live(request: Request):
-    """GET /sessions/{session_id}/live — server-sent transcript fragments."""
+    """GET /sessions/{session_id}/live — server-sent transcript fragments.
+
+    Open to every logged-in user; 404 for a session with no log.
+    """
     session_id = request.path_params["session_id"]
     path = session_log_path(session_id)
     if path is None:

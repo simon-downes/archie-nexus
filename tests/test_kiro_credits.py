@@ -79,11 +79,13 @@ def test_kiro_config_invalid(tmp_path, body):
 
 def test_kiro_credential_type(monkeypatch, tmp_path):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
-    from archie_shared.credentials import CREDENTIAL_TYPES, get_credential, set_credential
+    from archie_shared.credentials import CREDENTIAL_TYPES
+
+    from tests.credential_fakes import credential_store, seed_credential
 
     assert CREDENTIAL_TYPES["kiro"].__struct_fields__ == ("api_key",)
-    set_credential("kiro", {"api_key": "k-123"})
-    assert get_credential("kiro").api_key == "k-123"
+    seed_credential("kiro", {"api_key": "k-123"})
+    assert credential_store().typed("kiro").api_key == "k-123"
 
 
 def test_model_keys():

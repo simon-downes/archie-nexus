@@ -165,8 +165,9 @@ async def proxy_events(request: Request) -> Response:
     """Replay canonical events: proxied to a running agent, from the log once ended.
 
     The ``after`` cursor is forwarded unchanged; an ended session answers like the agent
-    (NDJSON, 409 ``cursor_not_found`` for an unknown cursor). 404 for an unknown ID and
-    503 for a session still starting.
+    (NDJSON, 409 ``cursor_not_found`` for an unknown cursor). 404 ``session not found``
+    for an unknown ID and 503 for a session still starting. Any logged-in user may read
+    any session's events.
 
     A load without ``after`` (a client opening the session, not resuming) titles a
     session that still has only its ID, in the background (plan 083 D4).
@@ -182,7 +183,7 @@ async def proxy_events(request: Request) -> Response:
         ended = await _ended_events(tracker, session_id, after)
         if ended is not None:
             return ended
-        return JSONResponse({"error": f"No session with ID '{session_id}'"}, status_code=404)
+        return JSONResponse({"error": "session not found"}, status_code=404)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=503)
     path = "/events" + (f"?after={after}" if after is not None else "")
@@ -195,7 +196,11 @@ async def proxy_events(request: Request) -> Response:
 
 
 async def proxy_stream(websocket: WebSocket) -> None:
-    """WS /api/sessions/{session_id}/stream — bidirectional relay to session /stream."""
+    """WS /api/sessions/{session_id}/stream — bidirectional relay to session /stream.
+
+    Any logged-in user may attach to any session. Closed with 4004 before
+    accept for an unknown session, and with 4003 for one still starting.
+    """
     session_id = websocket.path_params["session_id"]
 
     try:

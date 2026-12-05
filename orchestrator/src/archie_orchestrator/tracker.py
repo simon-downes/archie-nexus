@@ -593,7 +593,14 @@ class SessionTracker:
         return await asyncio.to_thread(self.store.get, session_id)
 
     async def list(self, include_ended: bool = False) -> list[SessionDescriptor]:
-        """Records newest first: live ones from memory, ended ones from the store."""
+        """Every record newest first: live ones from memory, ended ones from the store.
+
+        Args:
+            include_ended: Include sessions that have ended.
+
+        Raises:
+            sqlite3.Error: The store can't be read.
+        """
         if not include_ended:
             return _newest_first(r for r in self._records.values() if not r.ended)
         merged = {r.session_id: r for r in await asyncio.to_thread(self.store.list, True)}
@@ -626,7 +633,8 @@ class SessionTracker:
         """Start queueing every published record for one feed client (D20).
 
         Subscribe before reading the snapshot: a change made while the snapshot is read
-        is then queued as well, so none is lost (a client may see a record twice).
+        is then queued as well, so none is lost (a client may see a record twice). Every
+        client receives every session's records.
         """
         subscription = FeedSubscription(self, maxsize)
         self.add_listener(subscription._offer)
@@ -657,8 +665,8 @@ class SessionTracker:
             backend: ``native`` or ``kiro``.
             name: User-chosen name (already validated and trimmed), or None.
             config: Config as of the request.
-            owner_id: ID of the user who started the session, stored on its row (plan 100
-                D28); None leaves the row unowned.
+            owner_id: ID of the user who started the session, stored on its row for
+                attribution only; None leaves the row unowned.
 
         Returns:
             The ``starting`` record.

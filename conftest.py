@@ -81,12 +81,13 @@ def _isolated_nexus_home(per_test_dirs, monkeypatch):
 
 
 class FileSource:
-    """A ``host_config`` source answered from the test's ``ARCHIE_HOME_DIR`` files.
+    """A ``host_config`` source answered from the test's ``ARCHIE_HOME_DIR``.
 
-    It runs the orchestrator's own :func:`~archie_orchestrator.agent_api.answer_sync`, so
-    agent tests that write ``config.yaml`` or ``credentials.yaml`` into the temp home keep
-    working while versions and replies follow the real rules (plan 090 D10). Requests are
-    recorded in :attr:`requests`.
+    It runs the orchestrator's own :func:`~archie_orchestrator.agent_api.answer_sync` over
+    ``config.yaml`` and the stored credentials in the temp home's ``archie.db``, with the
+    test key (``tests/credential_fakes.py``), so agent tests that write ``config.yaml`` or
+    seed credentials keep working while versions and replies follow the real rules.
+    Requests are recorded in :attr:`requests`.
     """
 
     def __init__(self) -> None:
@@ -94,11 +95,17 @@ class FileSource:
 
     def sync(self, request):
         from archie_orchestrator.agent_api import answer_sync
-        from archie_shared.credentials.store import load_store
         from archie_shared.schemas import load_nexus_config
 
+        from tests.credential_fakes import credential_store
+
         self.requests.append(request)
-        return answer_sync(request, load_config=load_nexus_config, load_store=load_store)
+        store = credential_store()
+        return answer_sync(
+            request,
+            load_config=load_nexus_config,
+            lookup=store.get,
+        )
 
 
 _REAL_SOURCE_FROM_ENV = host_config.source_from_env
