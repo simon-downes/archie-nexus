@@ -1,6 +1,6 @@
 # 121 — Credentials on the new shell (interim)
 
-Status: reviewing
+Status: done
 Branch: build-it/121-web-ui-credentials (base: main @ 0904d03)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/121-web-ui-credentials
 
@@ -122,6 +122,8 @@ A template rewrite onto the shell, a static script, one context helper for badge
 - Merge risk: Low: the write routes and their tests are unchanged, the page is admin-gated as before, and the risk review found no exposure; the change is the page's markup, a static copy of its script and one optional dialog parameter.
 
 ## Outcome
+
+Delivered #92: `/auth` on the shared shell under `VIEWER_CSP`, one action per row with dialogs, state badges, a static `auth.js`, and `ui.dialog`'s `submit_variant`. Evidence: full suite (`scripts/dev test`) 6,862 passed before the review fixes; after them, `tests/test_web_auth_status.py` 26 passed; ruff clean. Browser checks as recorded under M1. Pressing Connect in the preview started a real Google OAuth flow with the deployment's client (it stopped at Google's redirect-URI error); later checks avoided Connect. Not verified: Refresh's reload (needs a refreshable token), Firefox and Safari.
 
 PR: pending
 
