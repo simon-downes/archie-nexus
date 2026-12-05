@@ -1,6 +1,6 @@
 # 118 — Brain browser on the new shell
 
-Status: building
+Status: reviewing
 Branch: build-it/118-web-ui-brain (base: main @ 0904d03)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/118-web-ui-brain
 
