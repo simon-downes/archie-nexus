@@ -608,7 +608,7 @@ async def test_background_loop_indexes_appended_requests(session_logs, tmp_path,
     w = session_logs
     path = w.write(SID, [w.llm(cost_usd=0.01)])
     monkeypatch.setattr(app_module, "METRICS_SYNC_INTERVAL", 0.01)
-    task = asyncio.create_task(app_module._metrics_sync_loop(_index(tmp_path)))
+    sync_loop = asyncio.create_task(app_module._metrics_sync_loop(_index(tmp_path)))
     try:
         for _ in range(200):
             await asyncio.sleep(0.01)
@@ -624,9 +624,9 @@ async def test_background_loop_indexes_appended_requests(session_logs, tmp_path,
             if _count(tmp_path, "metrics_requests") == 2:
                 break
     finally:
-        task.cancel()
+        sync_loop.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await task
+            await sync_loop
     assert _count(tmp_path, "metrics_requests") == 2
 
 

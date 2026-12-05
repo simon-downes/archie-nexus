@@ -463,7 +463,7 @@ async def _live_events(
                 finally:
                     await frames.put(done)
 
-            task = asyncio.create_task(reader())
+            reading = asyncio.create_task(reader())
             try:
                 # The agent appends to the log before broadcasting, so anything
                 # missing from this read arrives on the socket (deduped by id).
@@ -505,9 +505,9 @@ async def _live_events(
                     if message:
                         yield message
             finally:
-                task.cancel()
+                reading.cancel()
                 try:
-                    await task
+                    await reading
                 except (asyncio.CancelledError, Exception):  # noqa: BLE001 - socket teardown
                     pass
     except (ConnectionRefusedError, OSError, websockets.InvalidHandshake) as exc:

@@ -44,7 +44,7 @@ QUESTION = {"id": "tu1", "question": "Which?", "options": [{"label": "a"}], "rec
 
 
 async def until(predicate, timeout: float = 3.0):
-    """Wait for ``predicate()`` to become true while background tasks run."""
+    """Wait for ``predicate()`` to become true while background jobs run."""
     deadline = asyncio.get_running_loop().time() + timeout
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:
@@ -234,10 +234,10 @@ async def test_stream_close_with_container_running_resubscribes(fast_retry):
     tracker = make_tracker({SID: PORT}, runtime=runtime)
     agent = FakeAgent([status_frame("working")], [status_frame("idle")])
     with _patch_agent(agent):
-        task = asyncio.create_task(tracker._follow(SID))
+        following = asyncio.create_task(tracker._follow(SID))
         await until(lambda: len(agent.urls) >= 3)  # two scripts, then a refused connect
         runtime.alive = False
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(following, 2)
     assert agent.urls[:2] == [f"ws://127.0.0.1:{PORT}/stream"] * 2
     assert tracker.store.get(SID).status == "exited"
     await tracker.close()
@@ -252,14 +252,14 @@ async def test_stream_close_when_docker_cannot_tell_keeps_following(fast_retry):
     tracker.add_listener(snapshots.append)
     agent = FakeAgent([status_frame("working")])
     with _patch_agent(agent):
-        task = asyncio.create_task(tracker._follow(SID))
+        following = asyncio.create_task(tracker._follow(SID))
         await until(lambda: len(runtime.checked) >= 3)  # the close, then two refusals
         assert len(agent.urls) >= 3  # followed again after each check
         assert tracker.live(SID).status == "working"
         assert tracker.store.get(SID).status == "working"
         runtime.alive_error = None
         runtime.alive = False
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(following, 2)
     assert [s.status for s in snapshots] == ["working", "exited"]
     await tracker.close()
 
@@ -277,7 +277,7 @@ async def test_close_cancels_following_without_status_change():
     assert runtime.checked == []
     assert tracker.live(SID).status == "working"
     assert tracker.store.get(SID).status == "working"
-    assert tracker._tasks == {}
+    assert tracker._runners == {}
 
 
 # ---------------------------------------------------------------------------
@@ -469,7 +469,7 @@ async def test_activity_only_changes_are_throttled_with_a_trailing_flush(ticks):
             ("working", _tick(1)),
             ("working", _tick(4)),
         ]
-        assert tracker._flush_tasks == {}
+        assert tracker._activity_flushes == {}
 
 
 async def test_activity_after_the_window_is_written_at_once(ticks):
@@ -482,7 +482,7 @@ async def test_activity_after_the_window_is_written_at_once(ticks):
         clock.now += 10.0
         await until(lambda: len(snapshots) == 2)  # well before a 10 s trailing flush
         assert snapshots[1].last_activity_at == _tick(2)
-        assert tracker._flush_tasks == {}
+        assert tracker._activity_flushes == {}
 
 
 async def test_status_change_carries_the_latest_activity(ticks):
@@ -495,12 +495,12 @@ async def test_status_change_carries_the_latest_activity(ticks):
             ("working", _tick(1)),
             ("blocked", _tick(2)),
         ]
-        assert tracker._flush_tasks == {}
+        assert tracker._activity_flushes == {}
 
 
 async def test_close_writes_pending_activity(ticks):
     async with _tracking([user_frame(), delta_frame()], interval=10.0) as (tracker, snapshots, _):
-        await until(lambda: SID in tracker._flush_tasks)
+        await until(lambda: SID in tracker._activity_flushes)
         assert len(snapshots) == 1
         await tracker.close()
         assert tracker.store.get(SID).last_activity_at == _tick(2)
@@ -515,7 +515,7 @@ async def test_session_end_takes_pending_activity(ticks):
         ("exited", _tick(2)),
     ]
     assert tracker.store.get(SID).ended_at == _tick(3)
-    assert tracker._flush_tasks == {}
+    assert tracker._activity_flushes == {}
     await tracker.close()
 
 
@@ -544,10 +544,10 @@ async def test_resubscribe_backs_off_while_running_and_resets_after_a_frame(monk
     # Four streams that close without a frame, one that delivers a frame, then refusals.
     agent = FakeAgent([], [], [], [], [status_frame("working")])
     with _patch_agent(agent):
-        task = asyncio.create_task(tracker._follow(SID))
+        following = asyncio.create_task(tracker._follow(SID))
         await until(lambda: len(delays) >= 8)
         runtime.alive = False
-        await asyncio.wait_for(task, 2)
+        await asyncio.wait_for(following, 2)
     assert delays[:8] == [1.0, 2.0, 5.0, 5.0, 1.0, 2.0, 5.0, 5.0]
     # Backing off never changes the status; the container going away ends the session.
     assert [s.status for s in snapshots] == ["working", "exited"]
@@ -676,7 +676,7 @@ async def test_start_adopts_a_container_with_a_log_but_no_row(session_logs):
     assert adopted.ended_at is None
     # No port published yet, so nothing to follow until a later lookup finds one.
     assert tracker.port(SID) is None
-    assert tracker._tasks == {}
+    assert tracker._runners == {}
     assert tracker.store.get(SID) == adopted
     await tracker.close()
 
@@ -974,7 +974,7 @@ async def test_stop_failure_with_container_running_restores_status_and_follows_a
         await until(lambda: tracker.live(SID).status == "stopping")
         # The stream closes while stopping: the end check is skipped and following ends.
         tracker._spawn(SID, tracker._follow(SID))
-        await until(lambda: SID not in tracker._tasks)
+        await until(lambda: SID not in tracker._runners)
         assert runtime.checked == []
         runtime.stop_gate.set()
         with pytest.raises(DockerError):

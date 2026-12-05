@@ -238,25 +238,25 @@ async def proxy_stream(websocket: WebSocket) -> None:
                 ],
                 return_when=asyncio.FIRST_COMPLETED,
             )
-            for task in pending:
-                task.cancel()
+            for relay in pending:
+                relay.cancel()
                 try:
-                    await task
+                    await relay
                 except asyncio.CancelledError:
                     pass
                 except Exception as exc:  # noqa: BLE001
-                    log.warning("WS relay task error for %s: %s", session_id, exc)
-            # Surface (log) any exception from the task that completed first,
+                    log.warning("WS relay error for %s: %s", session_id, exc)
+            # Surface (log) any exception from the relay that completed first,
             # otherwise backend relay errors are silently swallowed.
-            for task in done:
+            for relay in done:
                 try:
-                    task.result()
+                    relay.result()
                 except (asyncio.CancelledError, WebSocketDisconnect):
                     pass
                 except ConnectionClosed:
                     raise
                 except Exception as exc:  # noqa: BLE001
-                    log.warning("WS relay task error for %s: %s", session_id, exc)
+                    log.warning("WS relay error for %s: %s", session_id, exc)
 
     except (ConnectionRefusedError, OSError) as exc:
         log.warning("Backend unreachable for %s: %s", session_id, exc)

@@ -37,7 +37,7 @@ async def until(predicate, timeout: float = 3.0):
 
 async def idle(tracker):
     """Wait until no title job is running."""
-    await until(lambda: not tracker._title_tasks)
+    await until(lambda: not tracker._title_jobs)
 
 
 @pytest.fixture

@@ -109,7 +109,7 @@ milestone so every commit is green; M3 removes the restriction.
 
 ## Milestones
 
-### [ ] M1 — Guard and orchestrator rename
+### [x] M1 — Guard and orchestrator rename
 
 - **Approach:** add `tests/test_naming.py` with `SCANNED = ("orchestrator",)` restricting
   `test_no_task_named_asyncio_handles`. Rename handles in `orchestrator/src/` (`app.py`,
@@ -123,7 +123,12 @@ milestone so every commit is green; M3 removes the restriction.
 - **Verify:** `scripts/dev test tests/test_naming.py tests/test_session_location.py` and the
   CONTRIBUTING rows for orchestrator pages/API/proxy and metrics/tracker/store pass;
   `scripts/dev ruff check .` clean.
-- **Outcome:**
+- **Outcome:** `tests/test_naming.py` added (11 flagged, 8 allowed snippets, repo test
+  limited by `SCANNED`). Orchestrator: tracker `_runners`, `_activity_flushes`, `_title_jobs`,
+  `_location_jobs`, `_background_job()`; app lifespan `metrics_loop`/`refresh_loop`/`purge_loop`
+  and `_log_loop_exit` (log text now "Background loop exited unexpectedly", which also fixes it
+  saying "Metrics writer" for all three loops); proxy `relay`; web `reading`. M1 Verify: 993
+  passed in 15 s; ruff check and format clean.
 
 ### [ ] M2 — Agent rename
 
