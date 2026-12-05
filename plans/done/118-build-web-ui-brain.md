@@ -1,6 +1,6 @@
 # 118 — Brain browser on the new shell
 
-Status: reviewing
+Status: done
 Branch: build-it/118-web-ui-brain (base: main @ 0904d03)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/118-web-ui-brain
 
@@ -127,6 +127,8 @@ rendered Markdown. No Python changes.
 - Merge risk: Low: templates and CSS for one page, with its behaviour (tree, file views, search, htmx fragment) covered by `tests/test_web_brain.py`; the only shared change is the new `.prose` class and a weight token.
 
 ## Outcome
+
+Delivered #86: the brain browser on the shared shell with the new sidebar, shared main-pane components and the new `.prose` class. Evidence: full suite (`scripts/dev test`) 6,857 passed before the review fixes; after them, `tests/test_web_brain.py` and `tests/test_web_design.py` 92 passed; ruff clean. Browser checks as recorded under M1 and M2, plus evidence screenshots on a sample brain. Not verified: Firefox and Safari.
 
 PR: pending
 
