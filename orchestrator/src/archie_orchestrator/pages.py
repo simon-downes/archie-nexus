@@ -12,6 +12,7 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET /insights[/sessions[/{id}]|/models|/tools|/subagents|/errors] — usage insights
   GET /brain[?q=<terms>]                — brain browser: tree, landing or search results
   GET /brain/{path}                     — brain browser: one file or directory
+  GET /design[?scheme=light|dark]       — design system style guide (design_web)
   GET /auth                             — credentials page (credentials_web)
   POST /auth/credentials/{provider}[/delete] — save or remove a credential (credentials_web)
   POST /auth/clients/{provider}[/delete]     — save or remove an OAuth client; admins
@@ -31,7 +32,14 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from archie_orchestrator import admin_web, brain_web, credentials_web, insights_web, login_web
+from archie_orchestrator import (
+    admin_web,
+    brain_web,
+    credentials_web,
+    design_web,
+    insights_web,
+    login_web,
+)
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.credential_store import CredentialsLocked
 from archie_orchestrator.web import (
@@ -125,6 +133,7 @@ routes = [
     Route("/insights/errors", insights_web.errors_page, methods=["GET"]),
     Route("/brain", brain_web.index_page, methods=["GET"]),
     Route("/brain/{path:path}", brain_web.path_page, methods=["GET"]),
+    Route("/design", design_web.design_page, methods=["GET"]),
     Route("/auth", credentials_web.credentials_page, methods=["GET"]),
     Route("/auth/credentials/{provider}", credentials_web.credential_save, methods=["POST"]),
     Route(

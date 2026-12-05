@@ -1,0 +1,10 @@
+{#- The brand-only shell for pages a visitor sees before logging in (login, setup,
+    device approval): no primary nav, no account controls and no scripts. -#}
+{% extends "ui/base.html" %}
+{% block shell_scripts %}{% endblock %}
+{% block topbar %}
+        <span class="brand">Archie</span>
+        <div class="account">
+            <span class="version">v{{ version }}</span>
+        </div>
+{%- endblock %}

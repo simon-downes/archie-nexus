@@ -158,6 +158,7 @@ Pages:
 | `GET` | `/insights/errors` | insights: request, turn and subagent errors |
 | `GET` | `/brain?q=<terms>` | brain browser: the brain's file tree beside a landing pane, or `brain_search` results for `q` (`HX-Request` gets the `#brain-main` fragment) |
 | `GET` | `/brain/{path}` | brain browser: one file (Markdown rendered, other text highlighted) or directory listing; 404 for dot-names, symlinks, the root `index.yaml` or a missing path |
+| `GET` | `/design?scheme=light\|dark` | design system style guide: every foundation and component rendered from the shared macros, with sample data; `scheme` forces a colour scheme (see [web-ui.md](web-ui.md)) |
 | `GET` | `/auth` | credentials page: every provider's credential status for any logged-in user (forms for admins) and, for admins, OAuth clients (see [Credentials page](auth-credentials.md#credentials-page)) |
 | `POST` | `/auth/credentials/{provider}` | save the provider's static credential; admin, else 403; 303 `/auth` |
 | `POST` | `/auth/credentials/{provider}/delete` | remove the provider's credential; admin, else 403; 303 `/auth` |

@@ -1,0 +1,233 @@
+{#- Design system macros. Import with {% import "ui/components.html" as ui %}.
+
+    Every macro emits the classes styled in static/ui/ui.css (layer archie.components),
+    and /design shows each one. Shared shapes:
+      tone     one of neutral, info, ok, warn, err
+      items    (label, href) pairs, for subnav and crumbs
+      columns  dicts {"label": str, "num": bool}; num right-aligns the column
+      options  (value, label) pairs, for select fields
+    Conventions (sentence case, mono only for code and IDs, an em dash for unknown
+    values) are in docs/web-ui.md. -#}
+
+{#- A button, or a link styled as one when href is given. variant: primary (default),
+    secondary, outline, danger, or nimble combinations such as "secondary outline".
+    attrs: extra attributes, for example {"data-dialog-open": "edit"} or htmx ones. -#}
+{%- macro button(label, variant="primary", type="button", href=none, attrs={}) -%}
+{%- set cls = "" if variant == "primary" else variant -%}
+{%- if href -%}
+<a class="nc-button{{ ' ' ~ cls if cls }}" href="{{ href }}"{{ attrs | xmlattr }}>{{ label }}</a>
+{%- else -%}
+<button type="{{ type }}"{% if cls %} class="{{ cls }}"{% endif %}{{ attrs | xmlattr }}>{{ label }}</button>
+{%- endif -%}
+{%- endmacro %}
+
+{#- The page's title, a one-line explanation, and its actions (the call block). -#}
+{%- macro page_header(title, description=none) -%}
+<header class="page-header">
+    <div class="page-header-text">
+        <h1>{{ title }}</h1>
+        {%- if description %}
+        <p class="muted">{{ description }}</p>
+        {%- endif %}
+    </div>
+    {%- if caller is defined %}
+    <div class="page-header-actions cluster">{{ caller() }}</div>
+    {%- endif %}
+</header>
+{%- endmacro %}
+
+{#- Views within one area (for example the Insights pages). current: the href of the
+    page being shown. -#}
+{%- macro subnav(items, current, label="Views") -%}
+<nav class="subnav" aria-label="{{ label }}">
+    <ul>
+        {%- for text, href in items %}
+        <li><a href="{{ href }}"{% if href == current %} aria-current="page"{% endif %}>{{ text }}</a></li>
+        {%- endfor %}
+    </ul>
+</nav>
+{%- endmacro %}
+
+{#- Breadcrumbs. The last item is the current page; give it href none. -#}
+{%- macro crumbs(items) -%}
+<nav class="crumbs" aria-label="Breadcrumb">
+    <ol>
+        {%- for text, href in items %}
+        <li>{% if href %}<a href="{{ href }}">{{ text }}</a>{% else %}<span aria-current="page">{{ text }}</span>{% endif %}</li>
+        {%- endfor %}
+    </ol>
+</nav>
+{%- endmacro %}
+
+{#- A data table. The call block renders one row's cells and receives the row:
+    {% call(row) ui.table(columns, rows) %}<td>{{ row.name }}</td>{% endcall %}
+    Give numeric cells class "num" to match their column. -#}
+{%- macro table(columns, rows, caption=none, empty="Nothing to show.") -%}
+<div class="table-wrap">
+    <table class="data-table">
+        {%- if caption %}
+        <caption>{{ caption }}</caption>
+        {%- endif %}
+        <thead>
+            <tr>
+                {%- for column in columns %}
+                <th scope="col"{% if column.num %} class="num"{% endif %}>{{ column.label }}</th>
+                {%- endfor %}
+            </tr>
+        </thead>
+        <tbody>
+            {%- for row in rows %}
+            <tr>{{ caller(row) }}</tr>
+            {%- else %}
+            <tr><td class="muted" colspan="{{ columns | length }}">{{ empty }}</td></tr>
+            {%- endfor %}
+        </tbody>
+    </table>
+</div>
+{%- endmacro %}
+
+{#- A short status label, coloured by tone. -#}
+{%- macro badge(text, tone="neutral") -%}
+<span class="badge tone-{{ tone }}">{{ text }}</span>
+{%- endmacro %}
+
+{#- A label for a name such as a model or a brain tag, with an optional count. -#}
+{%- macro tag(text, count=none) -%}
+<span class="tag">{{ text }}{% if count is not none %} <span class="tag-count">×{{ count }}</span>{% endif %}</span>
+{%- endmacro %}
+
+{#- A message about the page or an action. text, or a call block for richer content.
+    role: "status" for a result the user just caused, "alert" for an error they must
+    see; none for static information. -#}
+{%- macro notice(text=none, tone="info", role=none) -%}
+<div class="notice tone-{{ tone }}"{% if role %} role="{{ role }}"{% endif %}>
+    {%- if caller is defined %}{{ caller() }}{% else %}<p>{{ text }}</p>{% endif -%}
+</div>
+{%- endmacro %}
+
+{#- What a list or pane shows when it has nothing in it. -#}
+{%- macro empty(title, hint=none) -%}
+<div class="empty">
+    <p class="empty-title">{{ title }}</p>
+    {%- if hint %}
+    <p class="muted">{{ hint }}</p>
+    {%- endif %}
+</div>
+{%- endmacro %}
+
+{#- One headline figure. Put stats inside <dl class="stats">. -#}
+{%- macro stat(label, value, hint=none) -%}
+<div class="stat">
+    <dt>{{ label }}</dt>
+    <dd class="stat-value">{{ value | dash }}</dd>
+    {%- if hint %}
+    <dd class="stat-hint muted">{{ hint }}</dd>
+    {%- endif %}
+</div>
+{%- endmacro %}
+
+{#- One form field: label, control, hint and error, wired for assistive technology.
+    type: text, email, password, number, date, textarea, select (options), toggle
+    (a role="switch" checkbox; checked), or secret (write-only: is_set says whether a
+    value is stored; the stored value is never rendered). The label is a sibling
+    <label for>, never a wrapper, except for toggles. -#}
+{%- macro field(name, label, type="text", value=none, id=none, hint=none, error=none,
+                required=false, options=[], checked=false, is_set=false, attrs={}) -%}
+{#- attrs adds attributes (for example class or htmx ones); it can't override the id,
+    name or ARIA wiring, or give a secret field a value. Select values compare as
+    strings, so an int setting matches its option. -#}
+{%- set fid = id or "field-" ~ name -%}
+{%- if type == "secret" and is_set -%}
+{%- set hint = (hint ~ " " if hint else "") ~ "Leave it empty to keep the current value." -%}
+{%- endif -%}
+{%- set described = [] -%}
+{%- if hint %}{% set _ = described.append(fid ~ "-hint") %}{% endif -%}
+{%- if error %}{% set _ = described.append(fid ~ "-error") %}{% endif -%}
+{%- set common = dict(attrs) -%}
+{%- if type == "secret" %}{% set _ = common.pop("value", none) %}{% endif -%}
+{%- set _ = common.update({"id": fid, "name": name}) -%}
+{%- if described %}{% set _ = common.update({"aria-describedby": described | join(" ")}) %}{% endif -%}
+{%- if error %}{% set _ = common.update({"aria-invalid": "true"}) %}{% endif -%}
+<div class="field field-{{ type }}{% if error %} has-error{% endif %}">
+    {%- if type == "toggle" %}
+    <label for="{{ fid }}"><input type="checkbox" role="switch"{{ common | xmlattr }}{% if value is not none %} value="{{ value }}"{% endif %}{% if checked %} checked{% endif %}{% if required %} required{% endif %}> {{ label }}</label>
+    {%- else %}
+    <div class="field-label">
+        <label for="{{ fid }}">{{ label }}</label>
+        {%- if type == "secret" %}
+        {{ badge("Set", "ok") if is_set else badge("Not set") }}
+        {%- endif %}
+    </div>
+    {%- if type == "select" %}
+    <select{{ common | xmlattr }}{% if required %} required{% endif %}>
+        {%- for option_value, option_label in options %}
+        <option value="{{ option_value }}"{% if value is not none and option_value | string == value | string %} selected{% endif %}>{{ option_label }}</option>
+        {%- endfor %}
+    </select>
+    {%- elif type == "textarea" %}
+    <textarea rows="4"{{ common | xmlattr }}{% if required %} required{% endif %}>{{ value if value is not none }}</textarea>
+    {%- elif type == "secret" %}
+    <input type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false"{{ common | xmlattr }}{% if required and not is_set %} required{% endif %}>
+    {%- else %}
+    <input type="{{ type }}"{{ common | xmlattr }}{% if value is not none %} value="{{ value }}"{% endif %}{% if required %} required{% endif %}>
+    {%- endif %}
+    {%- endif %}
+    {%- if hint %}
+    <p class="field-hint" id="{{ fid }}-hint">{{ hint }}</p>
+    {%- endif %}
+    {%- if error %}
+    <p class="field-error" id="{{ fid }}-error">{{ error }}</p>
+    {%- endif %}
+</div>
+{%- endmacro %}
+
+{#- A row of filters for a list or report: a GET form whose call block holds the
+    fields (without hints), then Apply and a Reset link. -#}
+{%- macro filter_bar(action="", reset_href="?", label="Filters") -%}
+<form class="filter-bar compact" method="get" action="{{ action }}" aria-label="{{ label }}">
+    {{ caller() }}
+    <div class="filter-bar-actions">
+        <button type="submit">Apply</button>
+        <a href="{{ reset_href }}">Reset</a>
+    </div>
+</form>
+{%- endmacro %}
+
+{#- A modal dialog, opened by a button with data-dialog-open="<id>" (static/ui/ui.js).
+    With action, one form wraps the body and footer: Save submits it, and Cancel
+    closes the dialog without validating. Save is the form's first submit button, so
+    Enter saves; the footer shows Cancel to its left. danger_action is the URL of an
+    optional destructive action (danger_label, default Remove), posted with the same
+    form from the footer's far left. Don't put submit buttons in the body: one before
+    Save would take over Enter. Without action, the footer has Close. -#}
+{%- macro dialog(id, title, description=none, action=none, method="post", submit_label="Save",
+                 danger_action=none, danger_label="Remove") -%}
+<dialog id="{{ id }}" class="ui-dialog" aria-labelledby="{{ id }}-title"{% if description %} aria-describedby="{{ id }}-desc"{% endif %}>
+    {%- if action %}
+    <form method="{{ method }}" action="{{ action }}" autocomplete="off">
+    {%- endif %}
+    <header class="dialog-header">
+        <h2 id="{{ id }}-title">{{ title }}</h2>
+        {%- if description %}
+        <p class="muted" id="{{ id }}-desc">{{ description }}</p>
+        {%- endif %}
+    </header>
+    <div class="dialog-body">
+        {%- if caller is defined %}{{ caller() }}{% endif %}
+    </div>
+    {%- if action %}
+    <footer class="dialog-footer">
+        <button type="submit">{{ submit_label }}</button>
+        <button type="submit" class="secondary outline" formmethod="dialog" formnovalidate>Cancel</button>
+        {%- if danger_action %}
+        <button type="submit" class="danger outline dialog-extra" formaction="{{ danger_action }}" formnovalidate>{{ danger_label }}</button>
+        {%- endif %}
+    </footer>
+    </form>
+    {%- else %}
+    <form class="dialog-footer" method="dialog">
+        <button type="submit" class="secondary outline">Close</button>
+    </form>
+    {%- endif %}
+</dialog>
+{%- endmacro %}

@@ -59,6 +59,8 @@ _TEMPLATES_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
 templates.env.filters["tokens"] = lambda value: f"{value:,}"
 templates.env.filters["usd"] = lambda value: f"${value:.4f}"
+# An unknown value (None or "") shows as an em dash; 0 is a real value and stays 0.
+templates.env.filters["dash"] = lambda value: "—" if value is None or value == "" else value
 templates.env.globals.update(
     # Looked up at call time so tests can patch the module's render_markdown.
     markdown=lambda text: transcript_html.render_markdown(text),
