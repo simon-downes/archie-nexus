@@ -217,7 +217,7 @@ def test_logs_css_is_layered_without_capitals_and_mono_only_where_needed():
     assert css.strip().startswith("@layer archie.pages {")
     assert "text-transform" not in css
     assert css.count("var(--ui-mono)") == 1
-    assert re.search(r"\.row-target \{[^}]*font-family: var\(--ui-mono\)", css)
+    assert re.search(r"\.row-line2 \{[^}]*font-family: var\(--ui-mono\)", css)
 
 
 def _render(macro: str, node) -> str:

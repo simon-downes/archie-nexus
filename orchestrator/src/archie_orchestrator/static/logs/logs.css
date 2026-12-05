@@ -292,15 +292,19 @@
         grid-column: 1 / -1;
         grid-row: 2;
         display: grid;
-        grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+        /* The suffix follows the target; the target gives way when space runs out. */
+        grid-template-columns: 1.25rem minmax(0, max-content) auto;
+        justify-content: start;
         color: var(--ui-muted);
+        /* Line 2 is what the call acted on: a path, command or query. */
+        font-family: var(--ui-mono);
+        font-size: 0.9em;
+        white-space: pre;
     }
 
     .row-target {
         overflow: hidden;
         text-overflow: ellipsis;
-        font-family: var(--ui-mono);
-        font-size: 0.9em;
     }
 
     .row-label {

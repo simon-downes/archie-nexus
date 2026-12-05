@@ -1,6 +1,6 @@
 # 120 — Session logs on the new shell, with TUI-style tool rows
 
-Status: reviewing
+Status: done
 Branch: build-it/120-web-ui-session-logs (base: main @ 0904d03)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/120-web-ui-session-logs
 
@@ -154,6 +154,8 @@ classes `live.js` and `overlay.js` use) is unchanged.
 - Merge risk: Medium: the transcript's markup changed throughout, and the live view, which can't run in the preview, depends on its ids and macros; the live tests pass and the ids are unchanged, and the risk review found no escaping gaps.
 
 ## Outcome
+
+Delivered #84: the session log list, transcript and not-found pages on the shared shell, with TUI-style two-line tool rows from `tool_rows.tool_row`, the shared reading style, notices, stats, tags and badges, and `—` for Kiro-style unknown tokens. Evidence: full suite (`scripts/dev test`) 6,866 passed before the review fixes; after them, `tests/test_web_*.py` passed and ruff is clean. A last browser fix put a shell row's suffix (" · in website") straight after its target in the same mono face, where the grid had pushed it to the far right in sans. Not verified: the live view in a browser (no running agent in the preview); Firefox and Safari.
 
 PR: pending
 
