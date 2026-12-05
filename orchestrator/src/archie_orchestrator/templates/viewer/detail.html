@@ -1,25 +1,28 @@
-{% extends "viewer/base.html" %}
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
 {% import "viewer/_nodes.html" as n %}
+{% set active_nav = "logs" %}
 {% block title %}{{ session_id }}{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/viewer/pygments.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/viewer/pygments.css">
+    <link rel="stylesheet" href="/static/logs/logs.css">{% endblock %}
 {% block scripts %}<script src="/static/viewer/overlay.js" defer></script>{% if active %}<script src="/static/viewer/live.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
-<section class="chrome session-head">
-    <p class="crumbs"><a href="/sessions">Session logs</a> /</p>
-    <h1 class="session-id">{{ session_id }}
-        {%- if active %} <span class="live" id="live-wrap"><span class="dot"></span><span id="live-state">connecting</span></span>{% endif %}</h1>
-    <p class="facts">
-        <span><span class="dim">workspace</span> <span class="workspace">{{ workspace }}</span></span>
-        <span><span class="dim">started</span> {{ started }} UTC</span>
+<header class="session-head">
+    {{ ui.crumbs([("Logs", "/sessions"), (session_id, none)]) }}
+    <h1><span class="session-id mono">{{ session_id }}</span>
+        {%- if active %} <span class="live" id="live-wrap"><span class="dot" aria-hidden="true"></span><span id="live-state">connecting</span></span>{% endif %}</h1>
+    <p class="session-facts cluster text-sm">
+        <span><span class="muted">Workspace</span> <span class="workspace">{{ workspace }}</span></span>
+        <span><span class="muted">Started</span> {{ started }}{% if started != "—" %} UTC{% endif %}</span>
         {%- if models %}
-        <span><span class="dim">models</span> {% for key, turns in models %}<span class="model">{{ key }} <span class="n">×{{ turns }}</span></span>{% endfor %}</span>
+        <span class="models"><span class="muted">Models</span> {% for key, turns in models %}{{ ui.tag(key, turns) }}{% endfor %}</span>
         {%- endif %}
     </p>
     {{ n.usage(usage) }}
-</section>
+</header>
 
 {% if error %}
-<p class="notice">This log could not be read: {{ error }}</p>
+{{ ui.notice("This log could not be read: " ~ error, "err") }}
 {% endif %}
 
 <div id="transcript" class="transcript"
@@ -28,7 +31,7 @@
     {%- for item in preamble %}{{ n.node(item) }}{% endfor %}
     {%- for turn in turns %}{{ n.turn(turn) }}{% endfor %}
     {%- if not turns and not preamble and not error %}
-    <p class="empty chrome" id="no-messages">No messages in this session yet.</p>
+    <p class="muted" id="no-messages">No messages in this session yet.</p>
     {%- endif %}
 </div>
 {% endblock %}

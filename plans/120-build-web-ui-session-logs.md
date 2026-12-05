@@ -1,6 +1,6 @@
 # 120 — Session logs on the new shell, with TUI-style tool rows
 
-Status: building
+Status: reviewing
 Branch: build-it/120-web-ui-session-logs (base: main @ 0904d03)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/120-web-ui-session-logs
 
@@ -109,31 +109,34 @@ classes `live.js` and `overlay.js` use) is unchanged.
 
 ## Milestones
 
-### [ ] M1 — Transcript on the shell with two-line tool rows
+### [x] M1 — Transcript on the shell with two-line tool rows
 
 - **Approach:** `detail.html` on `ui/base.html` with `logs.css`; `tool_head` and the dialog heading from `tool_row`; register the globals; `.prose` in `ui.css`; update the tool pins.
 - **Test seam:** `GET /sessions/{id}` through the ASGI app with `session_logs` fixtures (patterns in `tests/test_web_session_detail.py`); `web.render_change` for live fragments.
 - **Deliverable:** a transcript renders on the new shell with TUI-style tool rows.
 - **Verify:** `scripts/dev test tests/test_web_session_detail.py tests/test_web_session_live.py tests/test_tool_rows.py` passes; browser: a real session's transcript in light and dark, rows two lines (each row's `getBoundingClientRect().height` below 3× its computed `line-height` plus padding), dialogs open.
-- **Outcome:**
+- **Outcome:** `_nodes.html` draws tool rows and the dialog heading from `tool_row` through a `tool_lines` macro; `web.py` registers `tool_row`, `glyphs` and `tokens_unknown`, and drops the `tool_summary`, `tool_extra` and `tool_preview` globals (D14; `transcript.tool_summary_html`/`tool_extra_html` removed); `.prose` copied from #94's branch into `ui.css`; new `static/logs/logs.css`. Browser on a real 23-turn session (1440×900): every visible row is at most 44.6px against a 20.3px line height (two lines); the page is 59,518px tall instead of 92,570px; a row click opens its dialog with the row as its heading; light and dark.
 
-### [ ] M2 — Messages, turns, subagents, notices and the session header
+### [x] M2 — Messages, turns, subagents, notices and the session header
 
 - **Approach:** D5–D11 in `_nodes.html` and `detail.html`; `tokens_unknown`; test updates.
 - **Test seam:** as M1.
 - **Deliverable:** the whole transcript page uses the shared look.
 - **Verify:** `scripts/dev test tests/test_web_session_detail.py tests/test_web_session_live.py` passes; browser: a session with subagents and a compaction, light and dark.
-- **Outcome:**
+- **Outcome:** messages with sentence-case role labels and `.prose` bodies, the user's in a tinted box; "Turn N" dividers and one-line footers; subagent rows as row line 1 under a guide line; notices and compactions with tones (class order keeps the `notice-block …` pins); the header with crumbs, the mono ID, the facts cluster and the usage stats, with `—` for Kiro-style tokens. Browser: the nested subagent row and the transcript in dark mode.
 
-### [ ] M3 — List page
+### [x] M3 — List page
 
 - **Approach:** D12 in `list.html` and `_results.html`; `not_found.html`; the brand pin in `test_web_brain.py`; test updates; the CSS checks.
 - **Test seam:** `GET /sessions` (full page and `HX-Request` fragment).
 - **Deliverable:** the list uses the shared look with `—` for unknown tokens.
 - **Verify:** `scripts/dev test tests/test_web_*.py` passes; `scripts/dev ruff check .` and `ruff format --check .` pass; browser: the list and a search, light and dark.
-- **Outcome:**
+- **Outcome:** the list on the shell with the page header, search and hint, a `data-table` with sentence-case headers, mono IDs, a Running badge, model tags and `—` for Kiro sessions' tokens; not found on the shell. A flex `td.models` broke the table's row alignment in the browser, so tags are inline. New `tests/test_web_logs_design.py` covers the ACs; pins updated in the detail, list and brain tests.
 
 ## Deviations
+
+- M1–M3 landed in one commit: `_nodes.html`, the page templates and `logs.css` were written together, since the old page left `viewer.css` all at once.
+- M1: the shell row's target reads `$ ls /nope` (the shell rule's prompt), so `test_detail_tool_rows` pins that; the exec row test now checks there's no preview on the row instead of counting preview lines.
 
 ## Risks
 

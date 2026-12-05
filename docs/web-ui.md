@@ -92,6 +92,8 @@ Classes without a macro style HTML that something else produces: `.prose` styles
 
 Field types are `text`, `email`, `password`, `number`, `date`, `search`, `textarea`, `select`, `toggle` (a `role="switch"` checkbox) and `secret`. `attrs` adds attributes but can't override the id, name or ARIA wiring. Select values compare as strings. A secret field is write-only. It shows whether a value is set and renders an empty password input with `autocomplete="new-password"`, so browsers don't fill in a saved login password. It never renders a value, even one passed through `attrs`. When a value is set, it says that leaving the input empty keeps the current value, so a handler must treat an empty secret as "no change".
 
+Transcript rows: the session log viewer draws each tool call as the TUI does, two lines from `tool_rows.tool_row` (`shared/src/archie_shared/tool_rows.py`), in the `tool_lines` macro of `templates/viewer/_nodes.html`, styled in `static/logs/logs.css`. Use the same row model wherever a page lists tool calls.
+
 ## Dialog or page
 
 Use a dialog to edit one thing with a few fields, over the list it belongs to, such as configuring a plugin. Use a page when the settings need more room, have several sections, or link to further pages.

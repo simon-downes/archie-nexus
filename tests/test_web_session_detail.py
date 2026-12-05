@@ -183,7 +183,7 @@ async def test_detail_header_and_turns(session_logs):
     assert "live.js" not in html
     assert 'id="live-state"' not in html
     assert 'href="/sessions"' in html
-    assert "/ui/" not in html
+    assert 'href="/ui/' not in html
 
 
 @pytest.mark.asyncio
@@ -206,7 +206,7 @@ async def test_detail_markdown_is_distinct_and_safe(session_logs):
         ],
     )
     html = (await _get(f"/sessions/{SID}")).text
-    assert '<div class="md">' in html
+    assert '<div class="prose">' in html
     assert 'class="highlight"' in html
     assert "<script>alert" not in html
     assert 'href="javascript:' not in html
@@ -232,7 +232,7 @@ async def test_detail_tool_rows(session_logs):
 
     err = _tool(html, "t-err")
     assert 'class="tool is-error"' in err
-    assert '<span class="b">ls /nope</span>' in err
+    assert '<span class="row-target">$ ls /nope</span>' in err
     assert "1.5s" in err
     assert "ls: cannot access" in err
 
@@ -319,8 +319,8 @@ async def test_detail_notices(session_logs):
     assert html.count('class="notice-block compaction') == 2
     assert "9,000" in html and "900" in html and "<strong>work</strong>" in html
     assert "boom" in html
-    assert 'class="notice-block turn-error"' in html and "provider exploded" in html
-    assert 'class="notice-block turn-interrupted"' in html
+    assert 'class="notice-block turn-error notice tone-err"' in html and "provider exploded" in html
+    assert 'class="notice-block turn-interrupted notice tone-warn"' in html
 
 
 def test_kiro_compaction_text_has_no_token_figures():
@@ -481,11 +481,11 @@ async def test_tool_row_opens_dialog_with_highlighted_detail(session_logs):
     html = (await _get(f"/sessions/{SID}")).text
     assert '<script src="/static/viewer/overlay.js" defer></script>' in html
     row = _tool(html, "t-exec")
-    button = re.search(r"<button[^>]*tool-line.*?</button>", row, re.S).group(0)
+    button = re.search(r'<button[^>]*class="tool-row[^"]*".*?</button>', row, re.S).group(0)
     assert 'data-dialog="tool-t-exec-dialog"' in button
-    preview = re.search(r'<span class="tool-preview">(.*?)</span>', button, re.S).group(1)
-    assert preview.count("\n") == 10 and "x9 = 9" in preview and "x10" not in preview
-    assert "… +15 lines" in button
+    # Two lines, as in the TUI: no source preview on the row, only in the dialog.
+    assert "tool-preview" not in button and "x9 = 9" not in button
+    assert '<span class="row-label">Exec</span>' in button
     dialog = re.search(
         r'<dialog class="overlay tool-dialog" id="tool-t-exec-dialog".*?</dialog>', row, re.S
     ).group(0)
@@ -497,7 +497,7 @@ async def test_tool_row_opens_dialog_with_highlighted_detail(session_logs):
 
     shell = _tool(html, "t-sh")
     assert 'data-crumb="Shell ls -la"' in shell
-    assert '<span class="tool-preview">pwd' in shell
+    assert "tool-preview" not in shell
     assert '<span class="nb">pwd</span>' in shell  # Bash highlighting in the overlay
 
 
@@ -515,7 +515,7 @@ async def test_subagent_row_opens_dialog_holding_its_transcript(session_logs):
         ],
     )
     html = (await _get(f"/sessions/{SID}")).text
-    row = re.search(r'<button[^>]*class="chrome sub-row[^"]*".*?</button>', html, re.S).group(0)
+    row = re.search(r'<button[^>]*class="tool-row sub-row[^"]*".*?</button>', html, re.S).group(0)
     assert 'data-dialog="sub-tk-0-dialog"' in row and 'id="sub-tk-0-row"' in row
     assert "general #0" in row and "$0.1250" in row
     dialog = re.search(

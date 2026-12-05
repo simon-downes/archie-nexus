@@ -1,0 +1,489 @@
+/* Session log pages: the list, the transcript and its tool and subagent dialogs.
+   Components (crumbs, stats, tags, badges, notices, .prose) come from ui.css; these
+   are the pages' own rules (docs/web-ui.md). Tool rows follow the TUI's two-line
+   layout (shared/src/archie_shared/tool_rows.py, plans/tui-tool-rows.md). */
+
+@layer archie.pages {
+    /* --- list ------------------------------------------------------------ */
+
+    .log-search {
+        margin: 0 0 var(--ui-space-4);
+    }
+
+    .log-search input {
+        margin: 0;
+    }
+
+    .log-search .hint {
+        margin: var(--ui-space-1) 0 0;
+        font-size: var(--ui-text-sm);
+        color: var(--ui-muted);
+    }
+
+    .sessions td.id,
+    .sessions td.when {
+        white-space: nowrap;
+    }
+
+    /* Tags stay inline: a flex cell would break the table's row alignment. */
+    .sessions td.models .tag + .tag {
+        margin-inline-start: var(--ui-space-1);
+    }
+
+    /* --- session header -------------------------------------------------- */
+
+    .session-head {
+        margin-block-end: var(--ui-space-5);
+    }
+
+    .session-head h1 {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-3);
+        overflow-wrap: anywhere;
+    }
+
+    .session-head h1 .session-id {
+        font-size: inherit;
+    }
+
+    .session-facts {
+        margin-block: 0 var(--ui-space-4);
+    }
+
+    .session-facts .models {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: var(--ui-space-1);
+    }
+
+    .live {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--ui-space-2);
+        padding: 0.125rem var(--ui-space-2);
+        border-radius: var(--ui-radius-pill);
+        background: color-mix(in oklab, var(--ui-info) 14%, transparent);
+        color: var(--ui-info);
+        font-family: var(--ui-font);
+        font-size: var(--ui-text-xs);
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .live .dot {
+        inline-size: 0.5rem;
+        block-size: 0.5rem;
+        border-radius: 50%;
+        background: currentColor;
+        animation: logs-pulse 1.6s ease-in-out infinite;
+    }
+
+    @keyframes logs-pulse {
+        50% {
+            opacity: 0.3;
+        }
+    }
+
+    /* --- transcript ------------------------------------------------------ */
+
+    .transcript {
+        display: flex;
+        flex-direction: column;
+        gap: var(--ui-space-3);
+    }
+
+    .turn {
+        display: flex;
+        flex-direction: column;
+        gap: var(--ui-space-3);
+        margin-block-start: var(--ui-space-4);
+    }
+
+    /* A turn opens with a labelled divider. */
+    .turn-head {
+        display: flex;
+        align-items: center;
+        gap: var(--ui-space-3);
+        color: var(--ui-muted);
+        font-size: var(--ui-text-sm);
+    }
+
+    .turn-head::after {
+        content: "";
+        flex: 1;
+        border-block-start: 1px solid var(--ui-border);
+    }
+
+    .turn-items {
+        display: flex;
+        flex-direction: column;
+        gap: var(--ui-space-3);
+    }
+
+    .turn-foot {
+        color: var(--ui-muted);
+        font-size: var(--ui-text-sm);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .turn-foot:empty {
+        display: none;
+    }
+
+    .msg-role {
+        margin-block-end: var(--ui-space-1);
+        font-size: var(--ui-text-sm);
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .msg-role .muted {
+        font-weight: 400;
+    }
+
+    .msg-user {
+        padding: var(--ui-space-3) var(--ui-space-4);
+        border-radius: var(--ui-radius);
+        background: var(--ui-surface-2);
+    }
+
+    .prose.stream {
+        white-space: pre-wrap;
+    }
+
+    .streaming .prose.stream::after {
+        content: "▍";
+        color: var(--ui-muted);
+        animation: logs-pulse 1s steps(2) infinite;
+    }
+
+    .streaming.stale {
+        opacity: 0.5;
+    }
+
+    /* One provider response's calls sit tight; responses are spaced apart. */
+    .iteration-tools {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .tool {
+        margin: 0;
+    }
+
+    /* --- tool rows: two lines, as in the TUI ----------------------------- */
+
+    .tool-row {
+        display: grid;
+        grid-template-columns: 1.25rem minmax(0, 1fr);
+        inline-size: 100%;
+        min-block-size: 0;
+        margin: 0;
+        padding: 0.125rem var(--ui-space-2);
+        border: 0;
+        border-radius: var(--ui-radius);
+        background: none;
+        color: var(--ui-text);
+        font: inherit;
+        font-size: var(--ui-text-sm);
+        font-weight: 400;
+        line-height: 1.45;
+        text-align: start;
+        cursor: pointer;
+    }
+
+    .tool-row:hover {
+        background: var(--ui-surface-2);
+    }
+
+    .tool-row:focus-visible {
+        outline: 2px solid var(--ui-accent);
+        outline-offset: 1px;
+    }
+
+    .row-glyph {
+        grid-column: 1;
+        grid-row: 1;
+        color: var(--ui-muted);
+    }
+
+    .is-ok > .row-glyph {
+        color: var(--ui-ok);
+    }
+
+    .is-error > .row-glyph {
+        color: var(--ui-err);
+    }
+
+    .is-waiting > .row-glyph,
+    .is-interrupted > .row-glyph {
+        color: var(--ui-warn);
+    }
+
+    /* A running call spins; with reduced motion it shows an ellipsis. */
+    .is-running > .row-glyph::before {
+        content: "";
+        display: inline-block;
+        inline-size: 0.6rem;
+        block-size: 0.6rem;
+        border: 2px solid currentColor;
+        border-inline-end-color: transparent;
+        border-radius: 50%;
+        animation: logs-spin 0.8s linear infinite;
+    }
+
+    @keyframes logs-spin {
+        to {
+            rotate: 360deg;
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .is-running > .row-glyph::before {
+            content: "…";
+            border: 0;
+            animation: none;
+        }
+
+        .live .dot,
+        .streaming .prose.stream::after {
+            animation: none;
+        }
+    }
+
+    .row-line1,
+    .row-line2 {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .row-line1 {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    /* Line 2 starts under the glyph, so the target lines up with the label. */
+    .row-line2 {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        display: grid;
+        grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+        color: var(--ui-muted);
+    }
+
+    .row-target {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-family: var(--ui-mono);
+        font-size: 0.9em;
+    }
+
+    .row-label {
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .row-sep,
+    .row-muted,
+    .row-connector {
+        color: var(--ui-muted);
+    }
+
+    .row-added {
+        color: var(--ui-ok);
+    }
+
+    .row-removed,
+    .row-error {
+        color: var(--ui-err);
+    }
+
+    /* --- subagents ------------------------------------------------------- */
+
+    .subagents:empty {
+        display: none;
+    }
+
+    .subagents {
+        display: flex;
+        flex-direction: column;
+        margin-inline-start: 0.6rem;
+        padding-inline-start: var(--ui-space-3);
+        border-inline-start: 1px solid var(--ui-border);
+    }
+
+    .is-error > .row-line1 .sub-status {
+        color: var(--ui-err);
+    }
+
+    /* --- dialogs --------------------------------------------------------- */
+
+    dialog.overlay {
+        inline-size: min(70rem, 94vw);
+        max-inline-size: none;
+        max-block-size: 88vh;
+        padding: 0;
+        border: 1px solid var(--ui-border);
+        border-radius: calc(var(--ui-radius) * 2);
+        background: var(--ui-surface);
+        color: var(--ui-text);
+        overflow: hidden;
+    }
+
+    dialog.overlay[open] {
+        display: flex;
+        flex-direction: column;
+    }
+
+    dialog.overlay::backdrop {
+        background: color-mix(in oklab, black 45%, transparent);
+    }
+
+    .overlay-head {
+        display: flex;
+        align-items: center;
+        gap: var(--ui-space-3);
+        padding: var(--ui-space-2) var(--ui-space-4);
+        border-block-end: 1px solid var(--ui-border);
+        background: var(--ui-surface-2);
+        font-size: var(--ui-text-sm);
+    }
+
+    /* overlay.js fills these crumbs with buttons, not ui.crumbs' list. */
+    .overlay .crumbs {
+        display: flex;
+        flex: 1;
+        flex-wrap: nowrap;
+        align-items: baseline;
+        gap: var(--ui-space-2);
+        min-inline-size: 0;
+        margin: 0;
+        overflow: hidden;
+    }
+
+    .overlay .crumb {
+        flex-shrink: 0;
+        min-block-size: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--ui-accent);
+        font: inherit;
+        white-space: nowrap;
+        cursor: pointer;
+    }
+
+    .overlay .crumb.is-current {
+        flex-shrink: 1;
+        min-inline-size: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--ui-text);
+        font-weight: var(--ui-weight-strong);
+        cursor: default;
+    }
+
+    .overlay .crumb-sep {
+        color: var(--ui-muted);
+    }
+
+    .overlay-close {
+        margin: 0;
+        min-block-size: 0;
+        padding: 0.125rem var(--ui-space-2);
+        font-size: var(--ui-text-sm);
+    }
+
+    .overlay-body {
+        overflow: auto;
+        padding: var(--ui-space-4);
+    }
+
+    .sub-dialog .overlay-body {
+        display: flex;
+        flex-direction: column;
+        gap: var(--ui-space-3);
+    }
+
+    /* The dialog repeats the row as its heading; it isn't clickable there. */
+    .tool-meta {
+        margin: 0 0 var(--ui-space-2);
+        padding-inline: 0;
+        cursor: default;
+    }
+
+    .tool-meta:hover {
+        background: none;
+    }
+
+    .tool-section h4 {
+        margin-block: var(--ui-space-4) var(--ui-space-1);
+        font-size: var(--ui-text-sm);
+        color: var(--ui-muted);
+    }
+
+    .tool-section pre {
+        margin: 0;
+        padding: var(--ui-space-2) var(--ui-space-3);
+        border-radius: var(--ui-radius);
+        background: var(--ui-surface-2);
+        color: var(--ui-text);
+        font-size: var(--ui-text-sm);
+        line-height: 1.45;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    /* Rich markup classes in tool output (markup_to_html). */
+    .overlay .b {
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .overlay .i {
+        font-style: italic;
+    }
+
+    .overlay .default {
+        color: var(--ui-muted);
+    }
+
+    .omitted {
+        margin: var(--ui-space-1) 0 0;
+        color: var(--ui-muted);
+        font-size: var(--ui-text-xs);
+        font-style: italic;
+    }
+
+    /* --- notices in the transcript --------------------------------------- */
+
+    .notice-block {
+        margin: 0;
+    }
+
+    .notice-block p {
+        margin: 0;
+    }
+
+    .notice-block .detail {
+        margin-inline-start: var(--ui-space-2);
+        color: var(--ui-muted);
+    }
+
+    .notice-block details {
+        margin-block-start: var(--ui-space-2);
+        padding: 0;
+        border: 0;
+        background: none;
+    }
+
+    .notice-block summary {
+        cursor: pointer;
+        color: var(--ui-accent);
+    }
+
+    .notice-block details .prose {
+        margin-block-start: var(--ui-space-2);
+    }
+}

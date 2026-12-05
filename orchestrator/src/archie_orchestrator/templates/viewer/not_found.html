@@ -1,8 +1,10 @@
-{% extends "viewer/base.html" %}
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% set active_nav = "logs" %}
 {% block title %}Not found{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/logs/logs.css">{% endblock %}
 {% block content %}
-<section class="chrome">
-    <h1>Session not found</h1>
-    <p>No session log named <code>{{ session_id }}</code>. <a href="/sessions">Back to session logs</a>.</p>
-</section>
+{{ ui.crumbs([("Logs", "/sessions"), ("Not found", none)]) }}
+{{ ui.page_header("Session not found", "No session log has that ID.") }}
+<p><code>{{ session_id }}</code> · <a href="/sessions">Back to session logs</a></p>
 {% endblock %}

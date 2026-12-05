@@ -23,6 +23,7 @@ import websockets
 from archie_shared import __version__
 from archie_shared.events import ErrorNotice, Handshake, SessionStatus, decode_event
 from archie_shared.session.accounting import UsageTotals
+from archie_shared.tool_rows import GLYPHS, tool_row
 from archie_shared.transcript import (
     Change,
     SubagentNode,
@@ -32,7 +33,6 @@ from archie_shared.transcript import (
     build,
     subagent_status_text,
     tool_crumb,
-    tool_preview,
 )
 from markupsafe import escape
 from starlette.requests import Request
@@ -64,15 +64,29 @@ templates.env.filters["dash"] = lambda value: "—" if value is None or value ==
 templates.env.globals.update(
     # Looked up at call time so tests can patch the module's render_markdown.
     markdown=lambda text: transcript_html.render_markdown(text),
-    tool_summary=transcript_html.tool_summary_html,
-    tool_extra=transcript_html.tool_extra_html,
+    tool_row=tool_row,
+    glyphs=GLYPHS,
     tool_sections=transcript_html.tool_sections_html,
-    tool_preview=tool_preview,
     tool_crumb=tool_crumb,
     compaction_text=transcript_html.compaction_text,
     subagent_status=subagent_status_text,
+    tokens_unknown=lambda usage: tokens_unknown(usage),
 )
 # brain_web registers brain_href here too (it builds brain URLs from this module's env).
+
+def tokens_unknown(usage) -> bool:
+    """True when a usage total has cost but no token counts, as Kiro sessions record.
+
+    Kiro reports credits, not tokens, so its requests carry zero tokens; showing those
+    zeros would claim a fact the backend never reported. ``usage`` is a ``UsageTotals``
+    or a session list row dict.
+    """
+    def get(name: str):
+        return usage[name] if isinstance(usage, dict) else getattr(usage, name)
+
+    tokens = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+    return get("cost_usd") > 0 and not any(get(name) for name in tokens)
+
 
 log = logging.getLogger(__name__)
 

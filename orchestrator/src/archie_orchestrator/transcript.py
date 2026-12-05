@@ -17,8 +17,6 @@ from archie_shared.transcript import (
     CompactionNode,
     ToolNode,
     tool_detail_sections,
-    tool_extra,
-    tool_headline,
 )
 from markdown_it import MarkdownIt
 from markupsafe import Markup
@@ -140,17 +138,6 @@ def markup_to_html(markup: str) -> Markup:
 # ---------------------------------------------------------------------------
 # Node rendering helpers (registered as Jinja globals by ``web.py``)
 # ---------------------------------------------------------------------------
-
-
-def tool_summary_html(tool: ToolNode) -> Markup:
-    """The tool row's one-line summary."""
-    return markup_to_html(tool_headline(tool))
-
-
-def tool_extra_html(tool: ToolNode) -> Markup:
-    """Lines under the summary: a diff or condensed error output."""
-    extra = tool_extra(tool)
-    return markup_to_html(extra) if extra else Markup("")
 
 
 def tool_sections_html(tool: ToolNode) -> list[dict]:
