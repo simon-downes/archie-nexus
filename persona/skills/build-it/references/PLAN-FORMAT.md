@@ -43,7 +43,7 @@ Every file, module and dependency the plan names exists or is marked new.
 ## Template
 
 Omit optional fields and Design subsections that don't apply. Keep the `Status:`,
-`Branch:`, `PR:` and `CI:` lines in exactly this form, and the filename as
+`Branch:` and `PR:` lines in exactly this form, and the filename as
 `<NNN>-build-<slug>.md`: the scripts parse them.
 
 ```markdown
@@ -119,7 +119,6 @@ Out of scope: <explicit exclusions>
 <Filled at the end: what was delivered, verification evidence, what was not verified.>
 
 PR: <pending | URL | no remote | no change | the error>
-CI: <pending | passed | none | still running after 20 minutes | failing check, cause, what was done>
 
 ## Follow-ups
 

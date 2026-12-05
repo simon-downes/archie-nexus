@@ -70,14 +70,15 @@ def listed(repo: Path, branch: str) -> dict:
     ("outcome_lines", "unfinished"),
     [
         ("PR: pending", True),
-        ("PR: https://github.com/o/r/pull/1", True),
-        ("PR: https://github.com/o/r/pull/1\nCI: pending", True),
-        ("PR: https://github.com/o/r/pull/1\nCI: passed", False),
+        ("", True),
+        ("PR: https://github.com/o/r/pull/1", False),
+        # Plans written before the CI line was dropped still parse.
+        ("PR: https://github.com/o/r/pull/1\nCI: pending", False),
         ("PR: no remote", False),
         ("PR: no change", False),
     ],
 )
-def test_list_reports_done_builds_awaiting_pr_or_ci_as_unfinished(
+def test_list_reports_done_builds_awaiting_pr_as_unfinished(
     repo: Path, outcome_lines: str, unfinished: bool
 ):
     started = build_with_plan(repo, outcome_lines)
