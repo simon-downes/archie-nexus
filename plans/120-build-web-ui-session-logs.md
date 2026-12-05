@@ -14,8 +14,9 @@ shorter, and web and TUI describe a tool call the same way.
 
 ## Context
 
-Part of the web UI redesign (#81). Foundations are merged (#90). #93 (Running, login), #94
-(brain, adds `.prose`) and #95 (Insights) are open; until they merge, brain and Insights
+Part of the web UI redesign (#81). Foundations are merged (#90). PR #93 (branch
+`build-it/117-web-ui-running-login`), PR #94 (`build-it/118-web-ui-brain`, adds `.prose` to
+`static/ui/ui.css`) and PR #95 (`build-it/119-web-ui-insights`) are open; until they merge, brain and Insights
 still use `templates/viewer/base.html` and `static/viewer/viewer.css` on `main`, so this
 build leaves both files in place (#88 retires them).
 
@@ -61,13 +62,15 @@ build leaves both files in place (#88 retires them).
 | D3 | Tool detail | the dialog keeps its sections (`tool_sections`) and crumbs; its heading line becomes the same two-line row (not a button); command bodies and previews appear only in the dialog | keep previews on the row | That is what makes rows two lines; the detail is one click away, as in the TUI | self |
 | D4 | Iterations | the iteration wrapper and ids stay (live contract) with no border; consecutive rows sit tight (no gap inside an iteration, `--ui-space-2` between iterations) | the dim left rule per iteration (today) | The TUI doesn't group calls; spacing alone separates provider responses | self |
 | D5 | Messages | each message keeps `id` and a role label ("You", "Archie", plus "interrupted"/"streaming" as muted text) in sentence case; the body is `<div class="prose">`; the user message sits in a `--ui-surface-2` box with a radius, the assistant's text is plain | uppercase labels and coloured left borders (today) | Sentence case, `.prose` reading type, less chrome | self |
-| D6 | `.prose` | `logs.css` defines the transcript's reading type under the class `prose` only if `ui.css` lacks it: this build adds `.prose` to `ui.css` exactly as #94 does (same rules), so whichever merges second has an identical block to drop in the rebase | wait for #94 | Keeps this PR independent; the duplicate is trivially resolved | self |
+| D6 | `.prose` | copy the `.prose` CSS block from `origin/build-it/118-web-ui-brain:orchestrator/src/archie_orchestrator/static/ui/ui.css` into this branch's `ui.css` at the same place (before the stats rules), byte for byte; the `/design` section, docs sentence and test that #94 adds with it are not copied (they arrive with #94). Whichever PR merges second gets a conflict between two identical blocks, resolved by keeping one | wait for #94; a transcript-only reading style in `logs.css` | Keeps this PR independent of #94's merge order without a second reading style | self |
 | D7 | Turns | a turn starts with a divider line labelled "Turn N" (muted, `--ui-text-sm`); the footer is one muted sans line: "3 requests · 1,234 in · cache 56,789 / 1,234 · 567 out · $0.1234" plus the stop reason; ids unchanged | today's uppercase label and spaced spans | Sentence case and one quiet line | self |
-| D8 | Subagents | the subagent row matches a tool row's line 1: glyph by status, the label (strong), then status text and cost muted; its dialog unchanged | today's bordered row | One row style for the transcript | self |
-| D9 | Compactions and notices | the `aside` blocks keep ids and classes (`notice-block`, `compaction`, variants) and gain the shared notice look via `notice tone-*` classes: compaction info, error variants err, warning variants warn | new markup | Live replacement targets those ids; the tests pin the classes | self |
-| D10 | Session header | `ui.crumbs` (Logs, the ID); `h1` with the mono ID (`.session-id`, which `overlay.js` reads) and the live badge (`#live-wrap`/`#live-state` kept); facts as a `.cluster` ("Workspace", "Started … UTC", models as `ui.tag(model, turns)`); usage as `<dl class="stats" id="session-usage">` of five `ui.stat`s | today's mono header and lowercase facts | Shared components; ids stay for live and overlay | self |
-| D11 | Unknown tokens | a `tokens_unknown(u)` template global: true when a usage total has cost but zero input, output, cache read and cache write tokens (Kiro); the list's token cells and the usage stats then show `—` | a new summary field; show `0` | No data change; a non-Kiro session can't cost money with zero tokens | self |
-| D12 | List page | `ui.page_header("Session logs", …)`; the search input full width with its hint (sans; the filter syntax stays in `<code>`); results as `data-table` with sentence-case headers ("Input", "Cache read", "Cache write", "Output", "Cost"); a running session gets `ui.badge("Running", "info")` in the status column; models as `ui.tag`; notices as `ui.notice`; no results as `ui.empty`; session IDs mono | today's markup | Shared components; uppercase abbreviations ("CACHE R") go | self |
+| D8 | Subagents | the subagent row matches a tool row's line 1: glyph by status (running: the spinner; complete: `●` ok; error: `✕` err; interrupted: `✕` in the warn colour), the label (strong), then status text and cost muted; its dialog unchanged | today's bordered row | One row style for the transcript | self |
+| D9 | Compactions and notices | the `aside` blocks keep ids and classes (`notice-block`, `compaction`, variants) and gain the shared notice look via `notice tone-*` classes: `turn-error` err, `turn-interrupted` warn; a compaction by status: success info, failure err, interrupted warn | new markup | Live replacement targets those ids; the tests pin the classes | self |
+| D10 | Session header | `ui.crumbs` (Logs, the ID); `h1` with the mono ID (`.session-id`, which `overlay.js` reads) and the live badge (`#live-wrap`/`#live-state` kept); facts as a `.cluster` ("Workspace", "Started … UTC", with the "UTC" dropped when the start is unknown and shows `—`, models as `ui.tag(model, turns)`); usage as `<dl class="stats" id="session-usage">` of five `ui.stat`s | today's mono header and lowercase facts | Shared components; ids stay for live and overlay | self |
+| D11 | Unknown tokens | a `tokens_unknown(u)` template global that reads the five figures from either a `UsageTotals` (attributes, transcript and live usage) or a list row dict (`web._row`, keys): true when cost is above 0 and input, output, cache read and cache write are all 0 (Kiro); accepted limit: with Kiro's `rate_usd` at 0 a Kiro session costs nothing and shows `0` tokens as today; the list's token cells and the usage stats then show `—` | a new summary field; show `0` | No data change; a non-Kiro session can't cost money with zero tokens | self |
+| D12 | List page | `ui.page_header("Session logs", …)`; the search input full width with its hint (sans; the filter syntax stays in `<code>`); results as a hand-written `<table class="data-table sessions">` (not `ui.table`: rows keep `data-session-id`, `class="active"` and the unreadable row's `colspan`) with sentence-case headers ("Input", "Cache read", "Cache write", "Output", "Cost"); a running session gets `ui.badge("Running", "info")` in the status column; models as `ui.tag`; notices as `ui.notice`; no results as `ui.empty`; session IDs mono | today's markup | Shared components; uppercase abbreviations ("CACHE R") go | self |
+| D14 | Old row helpers | the orchestrator-side `tool_summary`, `tool_extra` and `tool_preview` template globals and `transcript.tool_summary_html`/`tool_extra_html` are removed if nothing else uses them; `shared/.../transcript.py`'s `tool_preview` and its tests stay (shared contract) | keep dead globals | Dead code in the orchestrator is cheap to drop now | self |
+| D15 | Glyph details | hidden status text uses nimble's `.visually-hidden` utility; the running spinner is a CSS animation in `logs.css` that stops under `prefers-reduced-motion` (a static `…` instead); the dialog's `.overlay` and `overlay.js` crumb rules (`span.crumb`, `.crumb-sep`) move to `logs.css` scoped to `.overlay .crumbs`, so they don't clash with `ui.css`'s `ol`-based `.crumbs` | glyph characters only; keep overlay rules in `viewer.css` | The page no longer loads `viewer.css` | self |
 | D13 | Page weight | out of scope: each row still carries its dialog | lazy-load dialogs | Changes the live contract and needs a new endpoint; the two-line rows already cut the height; listed under Follow-ups | self |
 
 ## Requirements
@@ -75,12 +78,12 @@ build leaves both files in place (#88 retires them).
 - MUST render the list, transcript and not-found pages on `ui/base.html` under `VIEWER_CSP`, with Logs marked current, `ui.css`, `logs.css` and `pygments.css`, and no `viewer.css`; the htmx results fragment and live fragments keep working.
   - AC: tests: `<a href="/sessions" aria-current="page">Logs</a>`, the assets, no `viewer.css`, on all three; the existing list fragment and live tests pass.
 - MUST render every tool call as a two-line row from `tool_row` (D2), and the dialog heading the same way (D3).
-  - AC: tests on a session with read, shell (ok and failed) and edit calls: the row has `tool-row is-ok|is-error`, the label, a metric, the duration, `╰` and the target, no `tool-preview`; a failed shell row shows its error text; a running call renders `is-running` with hidden "Running" text; the row text matches `tool_rows.row_text`'s words (label, metrics, target) for the same node.
+  - AC: tests on a session with read, shell (ok and failed) and edit calls: the row has `tool-row is-ok|is-error`, the label, a metric, the duration, `╰` and the target, no `tool-preview`; a failed shell row shows its error text; a running call renders `is-running` with hidden "Running" text; the row's label, metric texts, duration, error and full target equal `tool_rows.tool_row(node)`'s parts for the same node.
   - AC: browser: rows are two lines, a click opens the dialog, light and dark.
 - MUST restyle messages, turns, subagents, compactions and notices per D5–D9, keeping every id the live view targets.
   - AC: live tests pass unchanged except for markup assertions; tests: role label "You" without `text-transform` (CSS has none), the body in `class="prose"`, the turn label "Turn 1", the footer text, a subagent row with its glyph, a compaction with `notice tone-info`.
 - MUST build the session header and list page from the shared components (D10, D12), with `—` for unknown tokens (D11).
-  - AC: tests: crumbs and the mono `.session-id`; `<dl class="stats" id="session-usage">`; a Kiro-style session (cost, no tokens) shows `—` for its token cells on the list and in the stats, and a normal one shows numbers; `ui.badge("Running")` for an active row; `ui.tag` models.
+  - AC: tests: crumbs and the mono `.session-id`; `<dl class="stats" id="session-usage">`; a Kiro-style session (cost, no tokens) shows `—` for its token cells on the list and in the stats, and a normal one shows numbers; `ui.badge("Running")` for an active row; `ui.tag` models; `web.render_change` of a Kiro-style `UsageTotals` replace shows `—` for its token stats.
 - MUST not set the transcript chrome in capitals or the list's numbers in mono.
   - AC: `logs.css` has no `text-transform` and uses `--ui-mono` only for tool targets, IDs and code; test reads the file.
 
@@ -101,7 +104,8 @@ classes `live.js` and `overlay.js` use) is unchanged.
 - `static/logs/logs.css` (new): transcript, rows, messages, turns, header and list rules in `archie.pages`.
 - `static/ui/ui.css`: `.prose` (D6).
 - Tests: update pins in `test_web_session_detail.py`, `test_web_session_list.py`, `test_web_session_live.py`, `test_web_brain.py::test_nav_links_to_brain`; new assertions per the ACs.
-- `docs/web-ui.md`: mention the tool row under Components (a pattern for transcript pages).
+- `docs/web-ui.md`: a short "Transcript rows" paragraph at the end of Components: tool rows come from `tool_rows.tool_row` in `viewer/_nodes.html`, styled in `logs.css`.
+- `web.py`, `transcript.py`: drop the unused row globals and helpers (D14).
 
 ## Milestones
 
@@ -110,7 +114,7 @@ classes `live.js` and `overlay.js` use) is unchanged.
 - **Approach:** `detail.html` on `ui/base.html` with `logs.css`; `tool_head` and the dialog heading from `tool_row`; register the globals; `.prose` in `ui.css`; update the tool pins.
 - **Test seam:** `GET /sessions/{id}` through the ASGI app with `session_logs` fixtures (patterns in `tests/test_web_session_detail.py`); `web.render_change` for live fragments.
 - **Deliverable:** a transcript renders on the new shell with TUI-style tool rows.
-- **Verify:** `scripts/dev test tests/test_web_session_detail.py tests/test_web_session_live.py tests/test_tool_rows.py` passes; browser: a real session's transcript in light and dark, rows two lines (`getBoundingClientRect` height under 3 lines), dialogs open.
+- **Verify:** `scripts/dev test tests/test_web_session_detail.py tests/test_web_session_live.py tests/test_tool_rows.py` passes; browser: a real session's transcript in light and dark, rows two lines (each row's `getBoundingClientRect().height` below 3× its computed `line-height` plus padding), dialogs open.
 - **Outcome:**
 
 ### [ ] M2 — Messages, turns, subagents, notices and the session header
@@ -137,6 +141,8 @@ classes `live.js` and `overlay.js` use) is unchanged.
 - The live view isn't checked in a browser (no running agent in the preview); its fragments are covered by `tests/test_web_session_live.py`.
 
 ## Review
+
+- Plan review: 1 pass (1 ❌, 6 ⚠️, 8 ℹ️); all agreed and fixed: D6 now copies only the CSS block, from a named branch and place; the subagent glyph map (D8); notice and compaction tones per actual variants and statuses (D9); `tokens_unknown`'s two input shapes and the zero-rate limit (D11); a hand-written list table (D12); the old row helpers (new D14); hidden text, spinner, reduced motion and overlay crumbs (new D15); unknown start; the row AC compares with `tool_row` parts; a live usage AC; a measurable row-height check; PR-to-branch mapping; where the docs note goes.
 
 ## Outcome
 
