@@ -199,21 +199,20 @@ Set `Status: reviewing` and commit.
    Browser evidence section of `references/PR-BODY.md`. If the flow fails, fix it, re-run
    the checks and commit; if the fix is more than a few lines, run the `general` reviewer
    on it, within the two-round limit.
-7. **Close the plan.** Fill its Outcome with `PR: pending` and `CI: pending`, set
-   `Status: done`, `git mv` it into `<plans_dir>/done/`, and commit.
+7. **Close the plan.** Fill its Outcome with `PR: pending`, set `Status: done`, `git mv` it into `<plans_dir>/done/`, and commit.
 8. **Open the PR.** Write the title and body per `references/PR-BODY.md`, saving the body
    to a file outside the worktree. Run `pr.py open --worktree <wt> --title "<title>"
    --body-file <file> [--attach '<path>#<alt>' ...]`.
    - Put the URL, or the outcome (`no remote`, `no change`, or the error), on the plan's
-     `PR:` line. With no URL, set `CI: none`. On an error, don't retry another way.
+     `PR:` line. On an error, don't retry another way.
    - Record `warnings` and `mismatches` under Risks. If a warning says the PR includes
      unreviewed commits, add it to the PR body and run `open` again.
    - Commit the plan, and run `pr.py push` if a push has already succeeded.
 9. **Wait for CI** if there is a PR URL: `pr.py ci --worktree <wt> --url <url>`, with a
    shell timeout over 20 minutes. If a check fails because of this change, fix it once,
    run the checks, commit, `pr.py push`, and run `ci` again. Leave failures outside the
-   change alone. Record the result on the plan's `CI:` line (`timeout` is recorded as
-   "still running after 20 minutes"), commit, and `pr.py push`.
+   change alone. Report the result in the Final report only: the PR's checks are the
+   record, and a commit pushed just to note the result starts another full CI run.
 10. **Clean up**: `worktree.py remove --repo <target> --worktree <wt>
     [--leftover <path> ...]`, naming each Setup leftover. If it refuses, keep the worktree
     and report why.
@@ -235,7 +234,8 @@ Then continue from the earliest incomplete step:
 - `building`: the first milestone not done.
 - `reviewing`: stage 4 step 1.
 - `done` with `PR: pending`: stage 4 step 8.
-- `done` with a PR URL and `CI: pending` or no `CI:` line: stage 4 step 9.
+- `done` with a PR URL: stage 4 step 9. Waiting for CI is read-only, so repeating it is
+  safe.
 
 Plans from before this version may say `interviewing` (treat it as `planning`) or
 `implementing` (treat it as `building`).
