@@ -337,7 +337,7 @@ async def test_every_session_is_titled_with_the_homes_kiro_key(docker, session_l
         conn.execute("UPDATE sessions SET owner_id = ?", (owner_id,))
 
     await tracker._on_frame(SID, user_frame(turn=1))
-    while tracker._title_tasks:
+    while tracker._title_jobs:
         await asyncio.sleep(0.01)
 
     assert [call["env"]["KIRO_API_KEY"] for call in docker.calls] == ["home-key"]
