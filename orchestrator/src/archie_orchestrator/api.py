@@ -53,7 +53,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route, WebSocketRoute
 
-from archie_orchestrator import access, agent_api, device, store, workspaces
+from archie_orchestrator import access, agent_api, device, stopping, store, workspaces
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import LOCKED_MESSAGE, CredentialsLocked
@@ -154,7 +154,7 @@ async def sessions_feed(request: Request) -> Response:
         log.error("Session store read failed: %s", exc)
         return JSONResponse({"error": "Session store unavailable"}, status_code=500)
     return StreamingResponse(
-        _feed_events(subscription, records),
+        _feed_events(subscription, records, stopping.event(request.app)),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -166,17 +166,28 @@ def _feed_message(event: str, value: object) -> str:
 
 
 async def _feed_events(
-    subscription: FeedSubscription, records: list[SessionDescriptor]
+    subscription: FeedSubscription,
+    records: list[SessionDescriptor],
+    stop: asyncio.Event | None,
 ) -> AsyncIterator[str]:
-    """The feed body; closes the subscription when the stream ends or is cancelled."""
+    """The feed body; closes the subscription when the stream ends or is cancelled.
+
+    The body ends without a final event when the orchestrator starts shutting down
+    (``stop``, plan 115); the client reconnects as it does after any end.
+    """
     try:
         yield _feed_message("snapshot", {"sessions": records})
         while True:
             try:
-                record = await asyncio.wait_for(subscription.get(), FEED_PING_INTERVAL)
+                record = await stopping.wait_unless_stopping(
+                    subscription.get(), stop, FEED_PING_INTERVAL
+                )
             except TimeoutError:
                 yield ": ping\n\n"
                 continue
+            if record is stopping.STOPPED:
+                log.info("Sessions feed: ended for shutdown")
+                return
             if record is None:
                 log.info("Sessions feed: subscriber dropped after falling behind")
                 return

@@ -39,7 +39,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, StreamingResponse
 from starlette.templating import Jinja2Templates
 
-from archie_orchestrator import access
+from archie_orchestrator import access, stopping
 from archie_orchestrator import transcript as transcript_html
 from archie_orchestrator.proxy import AgentEndpoint, resolve_session
 from archie_orchestrator.session_index import (
@@ -384,8 +384,17 @@ async def _resolve_live(tracker: SessionTracker, session_id: str) -> AgentEndpoi
 
 
 async def _live_events(
-    tracker: SessionTracker, session_id: str, path: Path, cursor: str | None
+    tracker: SessionTracker,
+    session_id: str,
+    path: Path,
+    cursor: str | None,
+    stop: asyncio.Event | None,
 ) -> AsyncIterator[str]:
+    """The live view body.
+
+    When the orchestrator starts shutting down (``stop``, plan 115) the body ends with no
+    ``end`` event, so ``live.js`` reconnects instead of marking the session ended.
+    """
     session = await _resolve_live(tracker, session_id)
     if session is None:
         yield _sse("end", _live_notice("Session is not running."))
@@ -429,10 +438,15 @@ async def _live_events(
 
                 while True:
                     try:
-                        frame = await asyncio.wait_for(frames.get(), PING_INTERVAL)
+                        frame = await stopping.wait_unless_stopping(
+                            frames.get(), stop, PING_INTERVAL
+                        )
                     except TimeoutError:
                         yield ": ping\n\n"
                         continue
+                    if frame is stopping.STOPPED:
+                        log.info("Live view ended for shutdown: %s", session_id)
+                        return
                     if frame is done:
                         break
                     if not isinstance(frame, str):
@@ -472,7 +486,9 @@ async def session_live(request: Request):
         return _not_found(request, session_id)
     cursor = request.headers.get("last-event-id") or request.query_params.get("after") or None
     return StreamingResponse(
-        _live_events(request.app.state.tracker, session_id, path, cursor),
+        _live_events(
+            request.app.state.tracker, session_id, path, cursor, stopping.event(request.app)
+        ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

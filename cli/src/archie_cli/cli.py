@@ -7,7 +7,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from types import FrameType
@@ -538,6 +538,7 @@ class _Server(uvicorn.Server):
         config: The uvicorn config.
         peers: Servers told to exit when this one receives a signal.
         signals: Whether this server captures the process signals.
+        on_shutdown: Called as shutdown starts, before uvicorn waits for open responses.
     """
 
     def __init__(
@@ -546,15 +547,22 @@ class _Server(uvicorn.Server):
         *,
         peers: Sequence[uvicorn.Server] = (),
         signals: bool = True,
+        on_shutdown: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(config)
         self.peers = tuple(peers)
         self.signals = signals
+        self.on_shutdown = on_shutdown
         self._loop: asyncio.AbstractEventLoop | None = None
 
     async def serve(self, sockets: list[socket.socket] | None = None) -> None:
         self._loop = asyncio.get_running_loop()
         await super().serve(sockets)
+
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        if self.on_shutdown is not None:
+            self.on_shutdown()
+        await super().shutdown(sockets)
 
     def capture_signals(self) -> AbstractContextManager[None]:
         if not self.signals:
@@ -587,6 +595,7 @@ async def _serve_servers(
     The main server is never cut short here, so its lifespan shutdown always runs; the
     gateway gets a backstop in case its drain hangs.
     """
+    from archie_orchestrator import stopping
     from archie_orchestrator.agent_gateway import AgentGateway, upstream_url
 
     # Imported when called, not at module level: tests/serve_shutdown_app.py swaps it.
@@ -613,6 +622,8 @@ async def _serve_servers(
             timeout_graceful_shutdown=graceful,
         ),
         peers=(gateway_server,),
+        # Ends the SSE streams, which would otherwise hold the drain open.
+        on_shutdown=lambda: stopping.begin(app),
     )
     main_run = asyncio.create_task(main_server.serve(), name="archie-orchestrator")
     gateway_run = asyncio.create_task(gateway_server.serve(), name="archie-agent-gateway")

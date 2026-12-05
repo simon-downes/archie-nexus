@@ -44,6 +44,13 @@ def _until(condition: Callable[[], bool], timeout: float, what: str) -> None:
         time.sleep(0.02)
 
 
+def _read_to_eof(sock: socket.socket) -> bytes:
+    received = b""
+    while chunk := sock.recv(4096):
+        received += chunk
+    return received
+
+
 class Child:
     """The child process and its two ports."""
 
@@ -121,6 +128,22 @@ def child_factory(tmp_path) -> Iterator[Callable[[float], Child]]:
         if child.proc.poll() is None:
             child.proc.kill()
             child.proc.wait()
+
+
+def test_one_sigint_ends_streams_that_watch_for_shutdown(child_factory):
+    # With a 30 s bound, a quick exit means the stream ended as shutdown started.
+    child = child_factory(30.0)
+    stream = child.open_stream("honour=1")
+    try:
+        child.interrupt()
+        child.wait_exit(timeout=3.0)
+        rest = _read_to_eof(stream)
+    finally:
+        stream.close()
+    assert child.proc.returncode == 130, child.log()
+    # The chunked body ended cleanly: no error, no further event.
+    assert rest.endswith(b"0\r\n\r\n"), rest
+    assert b"event:" not in rest
 
 
 def test_one_sigint_stops_within_the_graceful_bound(child_factory):

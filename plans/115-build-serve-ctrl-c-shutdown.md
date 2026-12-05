@@ -194,17 +194,19 @@ Failure paths:
   exit logs a `CancelledError` traceback from the lifespan, which uvicorn's force path
   never shuts down and asyncio cancels at exit.
 
-### [ ] M3 — SSE streams end when shutdown starts
+### [x] M3 — SSE streams end when shutdown starts
 
 - **Approach:** Add `stopping.py`, the lifespan install/uninstall, and the waits in
   `_feed_events` and `_live_events` as in Code structure; `_serve_servers` passes the app
   object (D10) and `on_shutdown`. Tests: in `tests/test_sessions_feed.py` (the `Feed` raw
   ASGI harness), install an event on `app.state`, set it after the snapshot, and check
-  `feed.next()` returns None (body ended). In `tests/test_web_session_live.py`, extend
-  that file's `FakeAgent` so a callable frame is called instead of yielded; the frames
-  are one event, a callable that sets the event, then a 30 s pause; the buffered
-  `_live` response must complete well inside its 5 s timeout with the fragment and no
-  `end`. Unit tests for
+  `feed.next()` returns None (body ended). In `tests/test_web_session_live.py`, drive
+  `web._live_events` directly with a `FakeAgent` sending one event then a 30 s pause:
+  take the first message, set the event, and the rest of the body must be empty within
+  5 s. A route-level test opens `/sessions/{id}/live` with the event already set and
+  checks the log replay is followed by the end of the body, with no `end`. (Setting the
+  event from inside the agent's frames races the generator's first wait, which returns
+  `STOPPED` at once when the event is already set.) Unit tests for
   `wait_unless_stopping` (result, STOPPED when set before or during, TimeoutError,
   `stopping=None`) in new `tests/test_stopping.py`. A new lifespan test in
   `tests/test_orchestrator_bounce.py` (which already drives `lifespan(app)` with a fake
@@ -224,7 +226,17 @@ Failure paths:
   tests/test_orchestrator_bounce.py tests/test_login_web.py
   tests/test_orchestrator_logging.py tests/test_stopping.py tests/test_serve_shutdown.py
   tests/test_agent_gateway.py` passes.
-- **Outcome:**
+- **Outcome:** Done. New `stopping.py` (`install`, `uninstall`, `event`, `begin`,
+  `STOPPED`, `wait_unless_stopping`); the lifespan installs the event and removes it in a
+  `finally`; `_feed_events` and `_live_events` take the event (a required argument; each
+  has one caller) and return on `STOPPED` with an info log; `_Server` gained `on_shutdown`,
+  and `_serve_servers` passes `lambda: stopping.begin(app)`. Tests: `tests/test_stopping.py`
+  (7), two feed tests, two live-view tests, the lifespan test in
+  `tests/test_orchestrator_bounce.py`, the clean-exit subprocess test (checks the chunked
+  terminator and no further event), and a `use_stopping` helper in `tests/session_fakes.py`.
+  M3 Verify set: 559 passed; `scripts/dev ruff check .` and `ruff format --check .` clean.
+  With `wait_unless_stopping` mutated to ignore the event, the 7 stop tests fail. The
+  architecture doc's `archie serve` step describes the shutdown.
 
 ## Deviations
 

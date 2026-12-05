@@ -4,15 +4,19 @@ Usage: ``python -m tests.serve_shutdown_app <main-port> <gateway-port> <graceful
 
 Runs :func:`archie_cli.cli._serve_servers` on 127.0.0.1 with the orchestrator app swapped
 for a small one: ``/health``, and ``/stream``, a server-sent events response that sends one
-``hello`` message and then never ends. Exits 130 when SIGINT ends it, as a shell would
+``hello`` message and then never ends. With ``?honour=1`` the stream waits as the
+orchestrator's streams do, and ends when shutdown starts. Like the orchestrator's, the
+app's lifespan installs the stop event. Exits 130 when SIGINT ends it, as a shell would
 report.
 """
 
 import asyncio
 import sys
+from contextlib import asynccontextmanager
 
 import archie_orchestrator.app as orchestrator_app
 from archie_cli import cli
+from archie_orchestrator import stopping
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse, StreamingResponse
@@ -24,15 +28,31 @@ async def health(request: Request) -> PlainTextResponse:
 
 
 async def stream(request: Request) -> StreamingResponse:
+    stop = stopping.event(request.app) if request.query_params.get("honour") else None
+
     async def body():
         yield "event: hello\ndata: {}\n\n"
         while True:
-            await asyncio.sleep(3600)
+            try:
+                result = await stopping.wait_unless_stopping(asyncio.Event().wait(), stop, 3600)
+            except TimeoutError:
+                continue
+            if result is stopping.STOPPED:
+                return
 
     return StreamingResponse(body(), media_type="text/event-stream")
 
 
-app = Starlette(routes=[Route("/health", health), Route("/stream", stream)])
+@asynccontextmanager
+async def lifespan(app: Starlette):
+    stopping.install(app)
+    try:
+        yield
+    finally:
+        stopping.uninstall(app)
+
+
+app = Starlette(routes=[Route("/health", health), Route("/stream", stream)], lifespan=lifespan)
 
 
 def main(argv: list[str]) -> int:
