@@ -123,6 +123,9 @@ rendered Markdown. No Python changes.
 
 - Plan review: 1 pass (0 ❌, 5 ⚠️, 13 ℹ️); all agreed and fixed: row height maths (line-height 1.5); an Overview; the `/design` and docs ACs; file-name headings in sans; landing and missing views; alignment classes, `overflow-wrap` and the Pygments split in `.prose` (D2, Risks); D1's reason; where `.prose` goes in the docs; the full list of test assertions to change and the new empty titles; the root crumb relabel in the template; `ui.js` is new on the page; the brand-pin context; `_main.html` imports the macros itself; the search failure is an alert; tags stay in one wrapper; M1 expects the main pane unstyled.
 
+- Code review: `general`, one round, no ❌; `risk` skipped because the change is templates and CSS with no new input handling, auth or Python, and escaping is unchanged (the excerpt is still the `Markup` from `brain_web._mark`). Fixed: tests now pin the search failure's `notice tone-err` with `role="alert"` and the binary file's `notice tone-info`; a test checks `.prose` sits in `archie.components`; the docs and the `ui.css` comment no longer claim session messages use `.prose` (that arrives with #84); the folder weight is a new `--ui-weight-medium` token, documented. Answered the ❓: `aria-describedby` on the search box is intended (the hint describes it), now pinned by a test; D4's "unchanged" referred to the existing attributes. No rejections.
+- Merge risk: Low: templates and CSS for one page, with its behaviour (tree, file views, search, htmx fragment) covered by `tests/test_web_brain.py`; the only shared change is the new `.prose` class and a weight token.
+
 ## Outcome
 
 PR: pending

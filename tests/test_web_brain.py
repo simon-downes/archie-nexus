@@ -311,7 +311,7 @@ async def test_binary_large_and_empty_files_show_a_notice(brain):
     limit = await _get("/brain/limit.txt")
     empty = _main((await _get("/brain/empty.md")).text)
 
-    assert "Binary file (15 bytes)." in binary
+    assert '<div class="notice tone-info"><p>Binary file (15 bytes).</p></div>' in binary
     assert "Binary file (16 bytes)." in latin
     assert "This file is too large to show (1.0 MiB)." in big
     for main in (binary, latin, big):
@@ -476,7 +476,8 @@ async def test_search_failure_shows_a_notice(brain):
     finally:
         locked.chmod(0o644)
     assert resp.status_code == 200
-    assert "Search failed: ripgrep error:" in _main(resp.text)
+    main = _main(resp.text)
+    assert '<div class="notice tone-err" role="alert"><p>Search failed: ripgrep error:' in main
 
 
 @pytest.mark.asyncio
@@ -558,6 +559,9 @@ async def test_csp_and_assets(brain):
         assert '<a href="/brain" aria-current="page">Brain</a>' in resp.text
         assert "/static/ui/ui.css" in resp.text
         assert "/static/viewer/pygments.css" in resp.text
+        # The hint is the search box's description.
+        assert 'aria-describedby="brain-search-hint"' in resp.text
+        assert '<p class="hint" id="brain-search-hint">' in resp.text
         assert "viewer.css" not in resp.text.replace("/static/viewer/pygments.css", "")
     css = await _get("/static/brain/brain.css")
     js = await _get("/static/brain/brain.js")

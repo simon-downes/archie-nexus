@@ -73,7 +73,7 @@
         margin: 0;
         list-style: none;
         cursor: pointer;
-        font-weight: 500;
+        font-weight: var(--ui-weight-medium);
     }
 
     .brain-tree summary::-webkit-details-marker {
@@ -175,7 +175,7 @@
     }
 
     .dir-list a.dir {
-        font-weight: 500;
+        font-weight: var(--ui-weight-medium);
     }
 
     .code pre.highlight {

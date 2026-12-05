@@ -32,6 +32,7 @@
         --ui-text-xl: 1.5rem;
         --ui-leading-tight: 1.25;
         --ui-leading: 1.5;
+        --ui-weight-medium: 500;
         --ui-weight-strong: 600;
 
         /* Space: a 4px-based scale. */
@@ -556,7 +557,7 @@
         margin: 0;
     }
 
-    /* Prose: rendered Markdown (brain entries, session messages). Code colours,
+    /* Prose: rendered Markdown, such as brain entries. Code colours,
        background and line height come from the generated pygments.css. */
     .prose {
         max-inline-size: 52rem;
