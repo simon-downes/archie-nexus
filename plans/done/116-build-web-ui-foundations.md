@@ -175,6 +175,6 @@ sample data. Later issues move pages onto the shell one area at a time.
 
 Delivered the design system foundations for GitHub #82: `static/ui/ui.css` (cascade layers over the unmodified full nimble.css, tokens, base, components), `static/ui/ui.js` (dialog opener), the `templates/ui/` shell, minimal shell and macros, the `/design` style guide with a light/dark/system switch, the `dash` filter and `docs/web-ui.md`. No existing page changed. Evidence: full suite (`scripts/dev test`) 6,836 passed after the review fixes, `ruff check` and `ruff format --check` clean. Browser checks (headless Chromium, 1440x900): filter-bar controls level at 33.5px, default controls 42px, chevron stays right of the value closed and open and shows in dark mode, dialogs open and close with Esc, Cancel and Close. Not verified: Firefox and Safari (no `base-select`, native selects); real password-manager behaviour with `autocomplete="new-password"`.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/90
 
 ## Follow-ups
