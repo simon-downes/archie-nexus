@@ -74,6 +74,7 @@ templates.env.globals.update(
 )
 # brain_web registers brain_href here too (it builds brain URLs from this module's env).
 
+
 def tokens_unknown(usage) -> bool:
     """True when a usage total has cost but no token counts, as Kiro sessions record.
 
@@ -81,6 +82,7 @@ def tokens_unknown(usage) -> bool:
     zeros would claim a fact the backend never reported. ``usage`` is a ``UsageTotals``
     or a session list row dict.
     """
+
     def get(name: str):
         return usage[name] if isinstance(usage, dict) else getattr(usage, name)
 
