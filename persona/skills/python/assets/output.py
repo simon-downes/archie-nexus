@@ -18,6 +18,7 @@ console_err = Console(stderr=True, width=WIDTH)
 
 # --- Semantic colour palette ---
 # Adjust these to suit your project. Keep the semantic roles stable.
+# fmt: off
 C_HEADING = "bright_magenta"  # section titles
 C_KEY = "bright_blue"         # resource names, identifiers
 C_CMD = "bright_cyan"         # runnable commands
@@ -29,6 +30,7 @@ C_CHROME = "dim"              # rules, bullets, separators
 C_OK = "#50c878"              # success icon only
 C_WARN = "#f0c050"            # warning icon only
 C_ERR = "bright_red"          # error icon only
+# fmt: on
 
 
 def _icon(ok: bool | None) -> str:

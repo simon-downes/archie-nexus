@@ -1,0 +1,92 @@
+# Checks every pull request to main. The jobs are independent and run in parallel.
+# The Ruff and test jobs use the scripts/dev commands from CONTRIBUTING.md (with
+# CI-only flags: GitHub annotations, and a format check that doesn't rewrite).
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Pinned so a new uv release can't change how uv.lock is read under an unchanged PR.
+# Dependabot doesn't update this; bump it by hand.
+env:
+  UV_VERSION: "0.13.13"
+
+# A new push to a PR cancels that PR's run still in progress.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Ruff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Sync the locked environment
+        run: scripts/dev sync --locked
+      - name: Lint
+        run: scripts/dev ruff check --output-format=github .
+      - name: Check formatting
+        run: scripts/dev ruff format --check .
+
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Checks every tracked file whose first line is an sh, bash or dash shebang,
+      # direct (#!/bin/sh) or through env (#!/usr/bin/env bash). Uses the runner
+      # image's shellcheck.
+      - name: ShellCheck
+        shell: bash
+        run: |
+          mapfile -d '' files < <(
+            git ls-files -z | while IFS= read -r -d '' f; do
+              [[ -f "$f" ]] || continue
+              if head -n 1 -- "$f" | grep -qE '^#!.*[/[:space:]](ba|da)?sh([[:space:]]|$)'; then
+                printf '%s\0' "$f"
+              fi
+            done
+          )
+          if (( ${#files[@]} == 0 )); then
+            echo "::error::no tracked shell scripts found"
+            exit 1
+          fi
+          shellcheck --version
+          printf 'Checking %s\n' "${files[@]}"
+          shellcheck -- "${files[@]}"
+
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # tests/test_brain.py needs rg on PATH; the runner image doesn't ship it.
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: true
+      - name: Sync the locked environment
+        run: scripts/dev sync --locked
+      # -rs lists skip reasons, so tests that skip only on the runner stay visible.
+      - name: Run the test suite
+        run: scripts/dev test -rs
