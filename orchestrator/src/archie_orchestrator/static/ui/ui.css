@@ -493,7 +493,11 @@
         padding: var(--ui-space-3) var(--ui-space-4);
         border-inline-start: 3px solid var(--tone, var(--ui-info));
         border-radius: var(--ui-radius);
-        background: color-mix(in oklab, var(--tone, var(--ui-info)) 9%, transparent);
+        /* A stronger tint in dark mode, where 9% barely lifts off the surface. */
+        background: light-dark(
+            color-mix(in oklab, var(--tone, var(--ui-info)) 9%, transparent),
+            color-mix(in oklab, var(--tone, var(--ui-info)) 20%, transparent)
+        );
         font-size: var(--ui-text-sm);
     }
 
@@ -677,8 +681,10 @@
         font-size: var(--ui-text-sm);
     }
 
+    /* The body's bottom padding spaces it from the footer: the footer can be a
+       <form>, whose margin the rule above resets. */
     .dialog-body {
-        padding: var(--ui-space-4) var(--ui-space-5) 0;
+        padding: var(--ui-space-4) var(--ui-space-5) var(--ui-space-5);
     }
 
     .dialog-body > :last-child {
@@ -691,7 +697,6 @@
         flex-direction: row-reverse;
         flex-wrap: wrap;
         gap: var(--ui-space-2);
-        margin-block-start: var(--ui-space-5);
         padding: var(--ui-space-3) var(--ui-space-5);
         border-block-start: 1px solid var(--ui-border);
         background: var(--ui-surface-2);
