@@ -1,5 +1,4 @@
-"""The OAuth refresh sweep over the home's stored rows, once per provider (plan 101 D20,
-plan 104)."""
+"""The OAuth refresh sweep over the stored rows, once per provider."""
 
 from datetime import UTC, datetime, timedelta
 
@@ -102,7 +101,7 @@ async def test_rows_not_near_expiry_or_without_a_refresh_token_are_untouched():
 
 @pytest.mark.asyncio
 async def test_the_sweep_uses_the_admin_client_and_keeps_only_token_fields():
-    """D15: the refresh sends the oauth_clients secret; the row holds only tokens."""
+    """The refresh sends the oauth_clients secret; the row holds only tokens."""
     credential_store().put_oauth_client("google", "admin-client", "admin-secret")
     seed_credential("google", {**_row("google-r"), "client_secret": "stale"})
     endpoint = TokenEndpoint()

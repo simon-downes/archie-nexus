@@ -1,4 +1,4 @@
-"""Admin pages (plan 101): setting up the credentials key on an existing install (D11).
+"""Admin pages: setting up the credentials key on an existing install.
 
   GET  /admin/key — generate a key and show it once, with a form to paste it back
   POST /admin/key — check the pasted key; on a match, write the key check value,
@@ -58,8 +58,8 @@ def create_key(
     """Set up ``key`` on an existing install in one ``BEGIN IMMEDIATE`` transaction.
 
     Writes the key check value, encrypts every plaintext TOTP secret and, with
-    ``import_legacy``, imports ``credentials.yaml`` into the home's rows (D11, D19; plan
-    104 D10; the caller deletes the file afterwards). Freed bytes are overwritten
+    ``import_legacy``, imports ``credentials.yaml`` into the ``credentials`` rows (the caller deletes the
+    file afterwards). Freed bytes are overwritten
     (``secure_delete``) and the WAL is checkpointed and truncated afterwards (best effort:
     a busy reader can delay it), so the old plaintext doesn't linger in the files.
 

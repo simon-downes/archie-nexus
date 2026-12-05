@@ -91,7 +91,7 @@ async def _user_session_purge_loop(state: LoginState) -> None:
 
 
 def _warn_legacy_credentials(db: Path) -> None:
-    """Warn about a ``credentials.yaml`` left after a key was set up (plan 101 D30).
+    """Warn about a ``credentials.yaml`` left after a key was set up.
 
     It is never read again (a second import could overwrite newer rows), so the user
     should delete it. Before a key exists, ``/admin/key`` imports it.

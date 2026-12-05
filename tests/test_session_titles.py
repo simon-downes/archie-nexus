@@ -344,7 +344,7 @@ BEDROCK_KEYS = {"aws_access_key_id": "AKIA", "aws_secret_access_key": "secret"}
 
 @pytest.fixture
 def bedrock_keys():
-    """The system ``bedrock`` credential (plan 101 D28)."""
+    """The stored ``bedrock`` credential."""
     seed_credential("bedrock", {**BEDROCK_KEYS, "aws_session_token": "tok"})
 
 
@@ -468,7 +468,7 @@ def test_openai_uses_the_stored_key(fake_bedrock_openai, monkeypatch):
 
 
 def test_titles_take_no_owner():
-    """Plan 104 D12: every session is titled with the home's credentials."""
+    """Every session is titled with the same stored credentials."""
     import inspect
 
     assert list(inspect.signature(Titler.generate).parameters) == [

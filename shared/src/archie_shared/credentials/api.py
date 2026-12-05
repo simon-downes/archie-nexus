@@ -62,7 +62,7 @@ class OAuthLoginResponse(msgspec.Struct, forbid_unknown_fields=True):
 
 
 class OAuthClientRequest(msgspec.Struct, forbid_unknown_fields=True):
-    """The body of ``PUT /api/auth/clients/{provider}`` (plan 101 D15, D27)."""
+    """The body of ``PUT /api/auth/clients/{provider}``."""
 
     client_id: str
     client_secret: str | None = None

@@ -1,5 +1,5 @@
 """Migration 6, the ``archie.db`` mode, the key check value, ``reset_key``, the credential
-store and the ``credentials.yaml`` import (plan 101; one home row per provider, plan 104)."""
+store and the ``credentials.yaml`` import (one row per provider)."""
 
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ def _write_check(db, key=KEY):
 def test_migration_6_on_a_fresh_database_creates_both_tables(tmp_path):
     db = db_path(tmp_path)
     assert migrate(db) == 6
-    # Plan 104 D5: one row per provider, no scope or owner column.
+    # One row per provider, no scope or owner column.
     assert _columns(db, "credentials") == [
         ("provider", "TEXT", 0, None, 1),
         ("kind", "TEXT", 1, None, 0),
@@ -214,7 +214,7 @@ def test_encrypt_totp_secrets_encrypts_only_plaintext(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# reset_key (D13)
+# reset_key
 # ---------------------------------------------------------------------------
 
 
@@ -266,7 +266,7 @@ def test_reset_key_deletes_every_secret_and_the_check_value(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# CredentialStore (M3)
+# CredentialStore
 # ---------------------------------------------------------------------------
 
 
@@ -282,7 +282,7 @@ def _rows(tmp_path):
 
 
 def test_every_provider_has_one_home_row(tmp_path):
-    """Plan 104 D1: a second write of a provider replaces its one row."""
+    """A second write of a provider replaces its one row."""
     store = _store(tmp_path)
     store.put("bedrock", {"aws_access_key_id": "AKIA-SYS"})
     store.put("jira", {"email": "a@example.com", "api_token": "first-token"})
@@ -362,7 +362,7 @@ def test_another_key_or_a_moved_secret_does_not_decrypt(tmp_path):
     _store(tmp_path).put("jira", {"api_token": "alice-token"})
     with pytest.raises(DecryptError):
         _store(tmp_path, key=OTHER_KEY).get("jira")
-    # Copy jira's ciphertext into slack's row: the associated data names jira (plan 104 D6).
+    # Copy jira's ciphertext into slack's row: the associated data names jira.
     with closing(sqlite3.connect(db_path(tmp_path))) as conn, conn:
         conn.execute(
             "INSERT INTO credentials (provider, kind, secret, updated_at) "
@@ -403,14 +403,14 @@ def test_oauth_rows_record_expiry_and_refresh_token_for_refreshable(tmp_path):
     assert (rows["google"]["expires_at"], rows["google"]["has_refresh"]) == (soon, 1)
     assert rows["slack"]["has_refresh"] == 0
     assert rows["jira"]["expires_at"] is None
-    # Provider names only (plan 104): an unparseable expiry fails safe.
+    # Provider names only: an unparseable expiry fails safe.
     assert store.refreshable(now + timedelta(minutes=5)) == ["google", "notion"]
     store.put("google", {"access_token": "a", "refresh_token": "r", "expires_at": later})
     assert store.refreshable(now + timedelta(minutes=5)) == ["notion"]
 
 
 # ---------------------------------------------------------------------------
-# import_legacy and remove_legacy_file (D19)
+# import_legacy and remove_legacy_file
 # ---------------------------------------------------------------------------
 
 LEGACY = """\
@@ -469,7 +469,7 @@ def test_import_maps_every_provider_to_a_home_row(tmp_path, monkeypatch):
     store = _store(tmp_path)
     assert store.get("bedrock")["aws_secret_access_key"] == "bedrock-secret"
     assert store.get("mystery") == {"key": "value", "count": 3}
-    # D19: google's client goes to oauth_clients; its row keeps only the tokens.
+    # Google's client goes to oauth_clients; its row keeps only the tokens.
     assert store.get("google") == {
         "access_token": "g-access",
         "refresh_token": "g-refresh",
@@ -530,7 +530,7 @@ def test_import_keeps_notions_dynamic_registration_in_its_row(tmp_path, monkeypa
 
 
 # ---------------------------------------------------------------------------
-# OAuth clients (D15)
+# OAuth clients
 # ---------------------------------------------------------------------------
 
 
@@ -628,7 +628,7 @@ def test_remove_legacy_file_reports_what_it_could_not_delete(tmp_path, monkeypat
 
 
 def test_a_leftover_file_is_warned_about_only_once_a_key_exists(tmp_path, monkeypatch, caplog):
-    """D30: after the import the file is never read again; the lifespan names it."""
+    """After the import the file is never read again; the lifespan names it."""
     import logging
 
     from archie_orchestrator.app import _warn_legacy_credentials

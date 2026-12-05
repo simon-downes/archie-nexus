@@ -1,4 +1,4 @@
-"""OAuth discovery and dynamic registration (notion), kept in the home row (plan 104 D17)."""
+"""OAuth discovery and dynamic registration (notion), kept in the provider's row."""
 
 import pytest
 from archie_orchestrator.auth import AuthService
@@ -70,7 +70,7 @@ async def test_discovery_and_registration_are_used_for_server_url_provider(monke
     assert flow.client_id == "dynamic-client"
     assert "dynamic-client" in url
     assert any(call[1].endswith("register") for call in transport.calls)
-    # Notion's discovered endpoints and registration land in the home row (D15; plan 104 D17).
+    # Notion's discovered endpoints and registration land in its row.
     assert stored_credential("notion") == {
         "authorization_endpoint": "https://auth.example/authorize",
         "token_endpoint": "https://auth.example/token",
@@ -93,7 +93,7 @@ async def test_a_second_login_reuses_the_homes_registration(monkeypatch, tmp_pat
 
 @pytest.mark.asyncio
 async def test_another_admins_login_reuses_the_stored_client_and_endpoints(monkeypatch, tmp_path):
-    """Plan 104 D17: one home, one registration; the second admin doesn't register again."""
+    """One registration for every admin; the second admin doesn't register again."""
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     transport = Transport()
     service = AuthService(NexusConfig(), transport=transport)
@@ -112,7 +112,7 @@ async def test_another_admins_login_reuses_the_stored_client_and_endpoints(monke
 
 @pytest.mark.asyncio
 async def test_notion_completion_keeps_its_registration_beside_the_tokens(monkeypatch, tmp_path):
-    """D15: a server_url provider's row keeps endpoints and client; no oauth_clients row."""
+    """A server_url provider's row keeps endpoints and client; no oauth_clients row."""
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     transport = Transport()
     service = AuthService(NexusConfig(), transport=transport)

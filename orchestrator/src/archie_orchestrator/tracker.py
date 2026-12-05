@@ -634,7 +634,7 @@ class SessionTracker:
 
         Subscribe before reading the snapshot: a change made while the snapshot is read
         is then queued as well, so none is lost (a client may see a record twice). Every
-        client receives every session's records (plan 104 D3).
+        client receives every session's records.
         """
         subscription = FeedSubscription(self, maxsize)
         self.add_listener(subscription._offer)
@@ -666,7 +666,7 @@ class SessionTracker:
             name: User-chosen name (already validated and trimmed), or None.
             config: Config as of the request.
             owner_id: ID of the user who started the session, stored on its row for
-                attribution only (plan 100 D28, plan 104 D4); None leaves the row unowned.
+                attribution only; None leaves the row unowned.
 
         Returns:
             The ``starting`` record.

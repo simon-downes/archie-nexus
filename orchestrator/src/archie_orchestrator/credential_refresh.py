@@ -1,4 +1,4 @@
-"""Periodic proactive refresh of the home's stored OAuth credentials (plan 101 D20)."""
+"""Periodic proactive refresh of the stored OAuth credentials."""
 
 from __future__ import annotations
 

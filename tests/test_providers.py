@@ -254,7 +254,7 @@ def test_generated_providers_match_previous_registry_exactly():
 
 
 def test_providers_have_no_scope():
-    """Plan 104 D7: every credential is the home's, so no provider declares a scope."""
+    """No credential belongs to a user, so no provider declares a scope."""
     from archie_shared.credentials import providers
 
     assert not hasattr(providers, "is_system")

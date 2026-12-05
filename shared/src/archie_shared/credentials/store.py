@@ -1,4 +1,4 @@
-"""The legacy credential file, read only to import it into ``archie.db`` (plan 101 D18, D19).
+"""The legacy credential file, read only to import it into ``archie.db``.
 
 Credentials live encrypted in ``archie.db`` (``archie_orchestrator.credential_store``).
 An install from before that keeps them in ``<ARCHIE_HOME_DIR>/credentials.yaml``: a YAML

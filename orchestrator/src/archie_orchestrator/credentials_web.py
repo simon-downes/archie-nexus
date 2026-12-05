@@ -1,9 +1,9 @@
-"""The ``/auth`` credentials page and its form routes (plan 101 D26).
+"""The ``/auth`` credentials page and its form routes.
 
-The page has two sections (plan 104 D11):
+The page has two sections:
 
-- *Credentials*: every enabled provider's home credential, which every session uses.
-  Everyone sees its state; only admins get the forms (plan 104 D2). Static providers get
+- *Credentials*: every enabled provider's stored credential, which every session uses.
+  Everyone sees its state; only admins get the forms. Static providers get
   a form with one input per field (never filled with stored values) and Remove; OAuth
   providers get Connect and Refresh (the page's script calls ``/api/auth/*``) and Remove.
 - *OAuth clients* (admins only): the admin-managed app registration of each OAuth

@@ -1,4 +1,4 @@
-"""Admin management of OAuth clients: ``/api/auth/clients`` (plan 101 D15, D16, D27)."""
+"""Admin management of OAuth clients: ``/api/auth/clients``."""
 
 import sqlite3
 from contextlib import closing

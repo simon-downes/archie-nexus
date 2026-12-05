@@ -1,16 +1,16 @@
-"""Credentials in ``archie.db`` (plan 101): the credential store, the key check value,
+"""Credentials in ``archie.db``: the credential store, the key check value,
 TOTP secret encryption and the import of the legacy ``credentials.yaml``.
 
 :class:`CredentialStore` keeps one ``credentials`` row per provider: the provider's fields
-as one JSON object encrypted with the loaded key (D5, D17). Every credential belongs to the
-home, not to a user, and every session gets the same ones (plan 104 D1). Every
-read-modify-write re-reads and writes its row in one ``BEGIN IMMEDIATE`` transaction (D20).
+as one JSON object encrypted with the loaded key. No credential belongs to a user, and every
+session gets the same ones. Every read-modify-write re-reads and writes its row in one
+``BEGIN IMMEDIATE`` transaction, so a concurrent write to the row isn't lost.
 
-The key check value (D7) is two ``meta`` rows: ``credentials_key_id`` and
+The key check value is two ``meta`` rows: ``credentials_key_id`` and
 ``credentials_key_check``, the encryption of :data:`KEY_CHECK_PLAINTEXT` with the
 associated data ``key_check``. Their presence means a key has been set up, and
-``archie serve`` then refuses to start without it (D8). :func:`reset_key` is the
-destructive recovery from a lost key (D13).
+``archie serve`` then refuses to start without it. :func:`reset_key` is the
+destructive recovery from a lost key.
 
 Like :mod:`archie_orchestrator.store`, everything here is synchronous ``sqlite3``.
 """
@@ -139,7 +139,7 @@ def encrypt_totp_secrets(conn: sqlite3.Connection, box: SecretBox) -> int:
 
 
 def reset_key(db: Path) -> None:
-    """Forget the credentials key and everything encrypted with it (D13, ``--reset-key``).
+    """Forget the credentials key and everything encrypted with it (``--reset-key``).
 
     In one ``BEGIN IMMEDIATE`` transaction: deletes every ``credentials`` and
     ``oauth_clients`` row, sets every ``users.totp_secret`` to NULL (users re-enrol at
@@ -172,7 +172,7 @@ LOCKED_MESSAGE: Final = "credentials key not set up"
 
 
 class CredentialsLocked(Exception):  # noqa: N818 — a state, like ``InteractiveReauthRequired``
-    """No credentials key is loaded, so credentials can't be read or written (D12)."""
+    """No credentials key is loaded, so credentials can't be read or written."""
 
     def __init__(self) -> None:
         super().__init__(LOCKED_MESSAGE)
@@ -215,7 +215,7 @@ def _write_row(
     kind: Kind | None = None,
 ) -> None:
     """Insert or replace one row: the fields encrypted, ``expires_at`` and ``has_refresh``
-    copied out of OAuth fields so the refresh loop and status needn't decrypt (D17)."""
+    copied out of OAuth fields so the refresh loop and status needn't decrypt."""
     kind = kind or _kind(provider)
     expires = fields.get("expires_at") if kind == "oauth" else None
     plaintext = json.dumps(fields, sort_keys=True)
@@ -252,12 +252,12 @@ def _read_row(conn: sqlite3.Connection, box: SecretBox, provider: str) -> dict[s
 
 
 class CredentialStore:
-    """Reads and writes ``credentials`` rows, encrypted with the loaded key (D17-D20).
+    """Reads and writes ``credentials`` rows, encrypted with the loaded key.
 
     Each call opens and closes its own connection, so one store can be used from worker
     threads. The database is migrated on first use when its schema isn't current (a current
     schema skips ``migrate`` and its ``archie.db.lock`` flock). Rows are keyed by provider
-    alone: every credential is the home's (plan 104 D1).
+    alone: no credential belongs to a user.
 
     Args:
         db: The ``archie.db`` path.
@@ -345,7 +345,7 @@ class CredentialStore:
         provider: str,
         update: Callable[[dict[str, Any] | None], dict[str, Any] | None],
     ) -> dict[str, Any] | None:
-        """Re-read the row and write ``update(current)`` in one transaction (D20).
+        """Re-read the row and write ``update(current)`` in one transaction.
 
         ``update`` gets the current fields (None when there is no row or it can't be
         decrypted, so a fresh login replaces a broken row) and returns the new fields, or
@@ -375,7 +375,7 @@ class CredentialStore:
         """Delete the provider's row; a missing row is fine.
 
         Raises:
-            CredentialsLocked: No key is loaded (like every credential write, D12).
+            CredentialsLocked: No key is loaded (like every credential write).
         """
         self.box()
         with self._transaction() as conn:
@@ -407,7 +407,7 @@ class CredentialStore:
                 due.append(provider)
         return due
 
-    # -- OAuth clients (D15) ------------------------------------------------
+    # -- OAuth clients ------------------------------------------------------
 
     def oauth_client(self, provider: str) -> OAuthClient | None:
         """The admin-managed OAuth client of ``provider``, its secret decrypted.
@@ -470,7 +470,7 @@ class CredentialStore:
             Whether the client has a secret.
 
         Raises:
-            CredentialsLocked: No key is loaded (like every credential write, D12).
+            CredentialsLocked: No key is loaded (like every credential write).
         """
         self.box()
         with self._transaction() as conn:
@@ -492,7 +492,7 @@ class CredentialStore:
             Whether there was one.
 
         Raises:
-            CredentialsLocked: No key is loaded (like every credential write, D12).
+            CredentialsLocked: No key is loaded (like every credential write).
         """
         self.box()
         with self._transaction() as conn:
@@ -501,7 +501,7 @@ class CredentialStore:
 
 
 class OAuthClient(NamedTuple):
-    """An admin-managed OAuth app registration (D15), its secret decrypted."""
+    """An admin-managed OAuth app registration, its secret decrypted."""
 
     provider: str
     client_id: str
@@ -531,21 +531,21 @@ def _write_client(
 
 
 TOKEN_FIELDS: Final = ("access_token", "refresh_token", "expires_at")
-"""The only fields the row of an admin-client OAuth provider holds (D15)."""
+"""The only fields the row of an admin-client OAuth provider holds."""
 
 
 def uses_admin_client(provider: object) -> bool:
-    """Whether an OAuth provider takes its client from ``oauth_clients`` (D15, D16).
+    """Whether an OAuth provider takes its client from ``oauth_clients``.
 
     OAuth providers without ``server_url`` (google, slack) use one admin-managed app
     registration; providers with one (notion) register dynamically, and the registration is
-    kept in the provider's row (plan 104 D17).
+    kept in the provider's row.
     """
     return isinstance(provider, OAuthProvider) and not provider.server_url
 
 
 # ---------------------------------------------------------------------------
-# Importing the legacy credentials.yaml (D19)
+# Importing the legacy credentials.yaml
 # ---------------------------------------------------------------------------
 
 
@@ -565,11 +565,11 @@ def import_legacy(
     box: SecretBox,
     config: NexusConfig | None = None,
 ) -> int:
-    """Import ``credentials.yaml`` into ``credentials`` inside the caller's transaction (D19).
+    """Import ``credentials.yaml`` into ``credentials`` inside the caller's transaction.
 
     Every provider, unknown ones included (``kind`` ``static``, so no ``expires_at`` or
-    ``has_refresh``), becomes the home's row for that provider with its fields as they
-    are, so nothing is lost when the file is deleted (plan 104 D10). OAuth providers with
+    ``has_refresh``), becomes the ``credentials`` row for that provider with its fields as
+    they are, so nothing is lost when the file is deleted. OAuth providers with
     an admin-managed client (google, slack: :func:`uses_admin_client`) are split: the
     ``oauth_clients`` row gets the client_id (the config's ``plugins.<id>.auth.client_id``,
     else the stored one) and the stored ``client_secret``, and the provider's row keeps
@@ -615,7 +615,7 @@ def import_legacy(
 
 
 def _import_splits_client(provider: str, config: NexusConfig | None) -> bool:
-    """Whether ``provider``'s imported record is split into a client and tokens (D19)."""
+    """Whether ``provider``'s imported record is split into a client and tokens."""
     if provider not in PROVIDERS:
         return False
     override = provider_override(config, provider) if config is not None else None
@@ -630,7 +630,7 @@ def _import_client(
     config: NexusConfig | None,
 ) -> dict[str, Any]:
     """Write ``provider``'s ``oauth_clients`` row from an imported record; returns the
-    record's token fields, which are all its provider row keeps (D15, D19)."""
+    record's token fields, which are all its provider row keeps."""
     override = provider_override(config, provider) if config is not None else None
     client_id = (override.client_id if override is not None else None) or fields.get("client_id")
     client_secret = fields.get("client_secret")
@@ -666,7 +666,7 @@ def remove_legacy_file() -> str | None:
 
 
 def legacy_file() -> Path | None:
-    """The leftover ``credentials.yaml`` (D30), or None when there is none."""
+    """The leftover ``credentials.yaml``, or None when there is none."""
     from archie_shared.credentials.store import store_path
 
     path = store_path()

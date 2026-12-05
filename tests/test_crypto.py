@@ -1,4 +1,4 @@
-"""The credentials key and AES-256-GCM box (plan 101 D3-D6, D9)."""
+"""The credentials key and AES-256-GCM box."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from archie_orchestrator.crypto import (
 
 @pytest.fixture(autouse=True)
 def _no_credentials_key():
-    """These tests start from the no-key state (plan 101): no key loaded."""
+    """These tests start from the no-key state: no key loaded."""
     from archie_orchestrator import crypto
 
     crypto.set_key(None)
@@ -113,7 +113,7 @@ def test_flipping_one_character_fails():
 
 
 def test_credential_associated_data_names_only_the_provider():
-    """Plan 104 D6: no scope or owner is left to bind."""
+    """No scope or owner is left to bind."""
     assert credential_aad("jira") == "credential|jira"
 
 

@@ -100,7 +100,7 @@ class FakeDocker:
 @pytest.fixture(autouse=True)
 def _migrated_home():
     """Migrate ``archie.db`` first, as ``archie serve`` does, so the ``kiro`` row lookup
-    (plan 104 D12) logs no migrations into a test's captured records."""
+    logs no migrations into a test's captured records."""
     credential_store().get("kiro")
 
 
@@ -315,7 +315,7 @@ def test_no_key_fails_before_docker_runs(docker, monkeypatch, caplog):
 
 @pytest.mark.title_calls
 def test_the_homes_stored_key_wins_over_the_environment(docker):
-    """Plan 104 D12: the home's ``kiro`` key."""
+    """The stored ``kiro`` key is used, not ``KIRO_API_KEY``."""
     seed_credential("kiro", {"api_key": "home-key"})
     Titler(lambda: _config()).generate(SID, UNTITLED)
     assert [call["env"]["KIRO_API_KEY"] for call in docker.calls] == ["home-key"]
@@ -324,7 +324,7 @@ def test_the_homes_stored_key_wins_over_the_environment(docker):
 @pytest.mark.title_calls
 @pytest.mark.parametrize("owner_id", ["root", "alice", None], ids=["admin", "member", "unowned"])
 async def test_every_session_is_titled_with_the_homes_kiro_key(docker, session_logs, owner_id):
-    """Plan 104 D12, D18: an admin's, a member's and an unowned session all use the
+    """An admin's, a member's and an unowned session all use the
     stored ``kiro`` key, through the tracker as in ``archie serve``."""
     from tests.session_fakes import make_tracker, record, user_frame
 

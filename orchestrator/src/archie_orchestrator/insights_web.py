@@ -5,7 +5,7 @@ lock), runs one :mod:`archie_orchestrator.insights` query, and renders it
 with the session log viewer's base template and Content-Security-Policy.
 Chart data is embedded as ``<script type="application/json">`` blocks that
 ``static/insights/insights.js`` draws with the vendored Chart.js. Every logged-in
-user may open every page (plan 104 D3): the queries aggregate every session in the home.
+user may open every page: the queries aggregate every session.
 """
 
 from __future__ import annotations

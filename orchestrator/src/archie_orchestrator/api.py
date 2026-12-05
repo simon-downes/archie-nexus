@@ -80,7 +80,7 @@ _INVALID_NAME = (
 
 
 def _not_found() -> JSONResponse:
-    """The 404 for a session that doesn't exist (plan 104 D14)."""
+    """The 404 for a session that doesn't exist."""
     return JSONResponse({"error": "session not found"}, status_code=404)
 
 
@@ -112,7 +112,7 @@ async def sessions_get(request: Request) -> Response:
     """Return session records as a JSON array of SessionDescriptors, newest first.
 
     Sessions that have not ended by default; ``?include=ended`` returns every record.
-    Every logged-in user sees every session, whoever started it (plan 104 D3). Served
+    Every logged-in user sees every session, whoever started it. Served
     from the tracker's memory and the store, never Docker.
     """
     include = request.query_params.get("include")
@@ -135,7 +135,7 @@ async def sessions_feed(request: Request) -> Response:
     whatever the filter, so a client sees a session's final terminal record. A ``: ping``
     comment is sent after :data:`FEED_PING_INTERVAL` seconds without an event. The stream
     ends if the client falls too far behind; it reconnects to a fresh snapshot. Snapshot
-    and changes cover every session, whoever started it (plan 104 D3).
+    and changes cover every session, whoever started it.
 
     Returns:
         200 ``text/event-stream``; 400 for an ``include`` other than ``ended``; 500 if
@@ -470,7 +470,7 @@ async def get_metrics(request: Request) -> Response:
 async def get_session_metrics(request: Request) -> Response:
     """GET /api/sessions/{session_id}/metrics — metrics for a single session.
 
-    Returns 404 ``session not found`` for an unknown session (plan 104 D14), 404 if no
+    Returns 404 ``session not found`` for an unknown session, 404 if no
     metrics have been recorded for that session, and 500 if the session store can't be
     read.
     """
@@ -558,14 +558,14 @@ async def workspace_get(request: Request) -> Response:
 
 
 # ---------------------------------------------------------------------------
-# Auth — every route acts on the home's credentials (plan 104 D1). Every logged-in user reads
-# status; only an ADMIN writes (static PUT/DELETE, OAuth login, refresh), refused before any
-# store access (plan 104 D2).
+# Auth — every route acts on the stored credentials, one per provider. Every logged-in user
+# reads status; only an ADMIN writes (static PUT/DELETE, OAuth login, refresh), refused before
+# any store access.
 # ---------------------------------------------------------------------------
 
 
 def _locked() -> JSONResponse:
-    """The answer to a credential route while no credentials key is loaded (D12)."""
+    """The answer to a credential route while no credentials key is loaded."""
     return JSONResponse({"error": LOCKED_MESSAGE}, status_code=503)
 
 
@@ -648,7 +648,7 @@ async def auth_refresh(request: Request) -> Response:
 
 
 async def auth_flow(request: Request) -> Response:
-    """The caller's OAuth flow; another user's flow is 404 (plan 104 D9)."""
+    """The caller's OAuth flow; another user's flow is 404."""
     try:
         result = request.app.state.auth_service.flow_status(
             request.path_params["flow_id"], access.current_user(request)
@@ -672,7 +672,7 @@ async def auth_credential_delete(request: Request) -> Response:
     return Response(msgspec.json.encode(status), media_type="application/json")
 
 
-# Admin-managed OAuth clients (D15). Only providers that take one (OAuth without
+# Admin-managed OAuth clients. Only providers that take one (OAuth without
 # server_url: google, slack) have a client: an unknown or disabled provider is 404; a static
 # provider, or one with server_url that registers dynamically (notion), is 400. No response
 # ever holds a client_secret, only has_secret.

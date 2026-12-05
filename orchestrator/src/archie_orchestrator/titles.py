@@ -14,12 +14,12 @@ The orchestrator may not import the agent's LLM clients (host/container boundary
 the one-shot calls here follow ``agent/.../llm/bedrock_openai.py`` for endpoints. Unlike
 the agent, they never fall back to the default AWS chain: on the host that is the user's
 own profiles, which may point at any account. Bedrock title models need the stored
-``bedrock`` credential; OpenAI ones the ``openai`` key (both home credentials, plan 104).
+``bedrock`` credential; OpenAI ones the ``openai`` key.
 
 ``title_model: kiro`` is not a catalogue key: it titles with Kiro on the ``light`` subagent
 tier's model (``agent.subagents.kiro.light``) through :mod:`archie_orchestrator.kiro_titles`,
-priced from Kiro credits at ``kiro.credits`` rates (plan 099), with the home's ``kiro``
-key, whoever started the session (plan 104 D12, D18).
+priced from Kiro credits at ``kiro.credits`` rates, with the stored ``kiro`` key,
+whoever started the session.
 """
 
 from __future__ import annotations
@@ -459,8 +459,8 @@ class Titler:
         config: Returns the config to use; the lifespan passes ``config_source.latest``
             so an invalid file doesn't stop titles (D10).
         catalog: The model catalogue (the built-in one by default).
-        credentials: Where model keys are read: the home's ``bedrock``, ``openai`` and
-            ``kiro`` rows (plan 104 D12). Defaults to ``archie.db`` in the Archie home.
+        credentials: Where model keys are read: the ``bedrock``, ``openai`` and ``kiro``
+            rows. Defaults to ``archie.db`` in the Archie home.
     """
 
     def __init__(
@@ -490,8 +490,8 @@ class Titler:
         The config is read once, for the model key and ``global.region`` (or, for
         ``kiro``, the light tier's model and ``kiro.credits``). A reply of ``KEEP`` keeps
         the current title; with no current title it is rejected, as are replies
-        :func:`clean_title` refuses. Kiro titles use the home's ``kiro`` key for every
-        session, owned or not (plan 104 D12, D18).
+        :func:`clean_title` refuses. Kiro titles use the stored ``kiro`` key for every
+        session, owned or not.
         """
         model_key: str | None = None
         usage: dict = {}

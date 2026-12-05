@@ -2,7 +2,7 @@
 
 Agent code never reads ``config.yaml`` or the credential store in ``archie.db``.
 :class:`HostConfig` holds the config and the credentials it has been asked for in memory
-(the home's, the same for every session, plan 104), and refreshes
+(the same for every session), and refreshes
 them with :meth:`HostConfig.sync`, which sends the held versions and gets back only what
 changed (``archie_shared.agent_sync``). A credential that isn't held is fetched on
 first read, and an absent one is held as absent, so repeated reads make no request.
@@ -342,7 +342,7 @@ def get_credential[T](service: str, credential_type: type[T] | None = None) -> T
     """A provider's credential from this process's :class:`HostConfig`.
 
     The agent's only way to read a credential: agents never read the credential store
-    and get credentials through the orchestrator sync (plans 090, 101).
+    and get credentials through the orchestrator sync.
     """
     return current().get_credential(service, credential_type)
 

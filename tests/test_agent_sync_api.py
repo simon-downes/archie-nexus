@@ -1,5 +1,5 @@
-"""Agent config sync on the orchestrator: replies, token auth, home credentials and storage
-(plans 090, 104 D8)."""
+"""Agent config sync on the orchestrator: replies, token auth, stored credentials and
+storage."""
 
 import dataclasses
 import sqlite3
@@ -177,7 +177,7 @@ def home_credentials():
 
 @pytest.mark.parametrize("owner_id", ["alice", "bob", None], ids=["alice", "bob", "unowned"])
 def test_every_session_gets_the_homes_credentials(home_credentials, owner_id):
-    """Plan 104 D1, D8: whoever owns the session, or nobody, the credentials are the same."""
+    """Whoever owns the session, or nobody, the credentials are the same."""
     body = _sync_as(owner_id)
     assert body.credentials["jira"] == SyncItem(version=version_of(JIRA), value=JIRA)
     assert body.credentials["bedrock"] == SyncItem(version=version_of(BEDROCK), value=BEDROCK)

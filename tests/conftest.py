@@ -50,7 +50,7 @@ def _no_title_model_calls(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _test_credentials_key():
-    """Run every test with :data:`TEST_KEY` loaded, and clear it after (plan 101 D9).
+    """Run every test with :data:`TEST_KEY` loaded, and clear it after.
 
     ``archie serve`` and the key setup pages load the key into a process-wide holder;
     resetting it around each test keeps one test's key out of the next. Tests of the

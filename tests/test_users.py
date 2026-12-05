@@ -40,7 +40,7 @@ from tests.session_fakes import SID, record
 
 @pytest.fixture(autouse=True)
 def _no_credentials_key():
-    """These tests start from the no-key state (plan 101): no key loaded."""
+    """These tests start from the no-key state: no key loaded."""
     from archie_orchestrator import crypto
 
     crypto.set_key(None)
@@ -253,7 +253,7 @@ def test_set_totp_secret(db, users):
 
 
 # ---------------------------------------------------------------------------
-# TOTP secrets and the credentials key (plan 101)
+# TOTP secrets and the credentials key
 # ---------------------------------------------------------------------------
 
 KEY = bytes(range(32))

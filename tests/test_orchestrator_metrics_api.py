@@ -285,7 +285,7 @@ async def test_get_session_metrics(tmp_path):
     )
 
     with (
-        serve(app, records=[record(sid)]),  # metrics need a known session (plan 104 D14)
+        serve(app, records=[record(sid)]),  # metrics need a known session
         patch("archie_orchestrator.api.home_dir", return_value=tmp_path),
     ):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:

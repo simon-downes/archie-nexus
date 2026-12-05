@@ -1,4 +1,4 @@
-"""``/admin/key``: setting up the credentials key on an existing install (plan 101 M1)."""
+"""``/admin/key``: setting up the credentials key on an existing install."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from tests.session_fakes import serve
 
 @pytest.fixture(autouse=True)
 def _no_credentials_key():
-    """These tests start from the no-key state (plan 101): no key loaded."""
+    """These tests start from the no-key state: no key loaded."""
     from archie_orchestrator import crypto
 
     crypto.set_key(None)
@@ -345,7 +345,7 @@ def test_a_failed_create_key_does_not_call_on_commit(users, admin):
 
 
 # ---------------------------------------------------------------------------
-# Importing credentials.yaml, and the no-key state (plan 101 M3)
+# Importing credentials.yaml, and the no-key state
 # ---------------------------------------------------------------------------
 
 LEGACY = """\
@@ -391,7 +391,7 @@ def auth_service(monkeypatch):
 
 
 async def test_completion_imports_credentials_yaml_and_deletes_it(users, admin):
-    """Plan 104 D10: every provider becomes a home row; google's client goes to oauth_clients."""
+    """Every provider becomes a ``credentials`` row; google's client goes to oauth_clients."""
     from archie_orchestrator.credential_store import CredentialStore
 
     path = _legacy_file()

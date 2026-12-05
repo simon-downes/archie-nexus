@@ -34,7 +34,7 @@ from tests.session_fakes import SID, FakeRuntime, record, serve, use_runtime
 
 @pytest.fixture(autouse=True)
 def _no_credentials_key():
-    """These tests start from the no-key state of a fresh install (plan 101)."""
+    """These tests start from the no-key state of a fresh install."""
     crypto.set_key(None)
 
 
@@ -395,8 +395,8 @@ github:
 
 
 async def test_setup_imports_credentials_yaml_into_home_rows_and_deletes_it(tracker):
-    """Plan 101 D10, D19: the import joins the setup transaction; plan 104 D10: every
-    provider becomes a home row."""
+    """The import joins the setup transaction, and every provider becomes a
+    ``credentials`` row."""
     from archie_orchestrator.credential_store import CredentialStore
 
     path = home_dir() / "credentials.yaml"
@@ -838,7 +838,7 @@ async def test_a_user_without_a_secret_still_needs_the_password(admin):
 
 
 # ---------------------------------------------------------------------------
-# TOTP secrets and the credentials key (plan 101)
+# TOTP secrets and the credentials key
 # ---------------------------------------------------------------------------
 
 KEY = bytes(range(32))

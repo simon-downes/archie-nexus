@@ -1,5 +1,5 @@
-"""Tests for orchestrator auth provider and credential endpoints: the home's credentials,
-written only by admins (plan 104 D1, D2)."""
+"""Tests for orchestrator auth provider and credential endpoints: one stored
+credential per provider, written only by admins."""
 
 import pytest
 from archie_orchestrator import access, crypto
@@ -142,7 +142,7 @@ async def test_an_admins_put_of_jira_is_the_home_credential_members_see(act_as):
     assert put.status_code == 200
     assert status["jira"]["configured"] is True
     assert status["jira"]["state"] == "configured"
-    assert "scope" not in status["jira"]  # plan 104 D7
+    assert "scope" not in status["jira"]
     assert stored_credential("jira") == JIRA
     assert [row["provider"] for row in credential_rows()] == ["jira"]
 
@@ -162,7 +162,7 @@ async def test_a_second_admins_put_replaces_the_one_home_row(act_as):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["jira", "bedrock"])
 async def test_a_member_cannot_write_a_credential(act_as, provider):
-    """Plan 104 D2: a member's PUT or DELETE is 403 and changes nothing."""
+    """A member's PUT or DELETE is 403 and changes nothing."""
     seed_credential("jira", JIRA)
     seed_credential("bedrock", BEDROCK)
     before = credential_rows()

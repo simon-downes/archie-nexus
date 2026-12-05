@@ -19,9 +19,8 @@ scopes, in this order:
    for WebSockets.
 6. An unsafe request with no ``Origin`` that wasn't authenticated by the bearer gets 403
    (D13): browsers always send ``Origin`` on writes; our CLI and TUI send a bearer.
-7. While no credentials key is loaded, an ``ADMIN``'s page requests go to ``/admin/key``
-   (plan 101 D12), except :data:`KEY_SETUP_PATHS`: a 303 for pages, ``HX-Redirect`` for
-   htmx and 503 for ``EventSource``. API routes answer for themselves.
+7. While no credentials key is loaded, an ``ADMIN``'s page requests go to ``/admin/key``,
+   except :data:`KEY_SETUP_PATHS`: a 303 for pages, ``HX-Redirect`` for htmx and 503 for ``EventSource``. API routes answer for themselves.
 
 The middleware calls :func:`resolve_user`, :func:`host_allowed` and :func:`origin_allowed`
 as module globals, so the test suite's ``_login_bypass`` fixture can patch them (D34).
@@ -75,7 +74,7 @@ SAFE_METHODS: Final = frozenset({"GET", "HEAD", "OPTIONS"})
 
 KEY_SETUP_PATH: Final = "/admin/key"
 KEY_SETUP_PATHS: Final = frozenset({KEY_SETUP_PATH, "/logout"})
-"""Pages an ``ADMIN`` can still reach while no credentials key is loaded (plan 101 D12)."""
+"""Pages an ``ADMIN`` can still reach while no credentials key is loaded."""
 
 LoginVia = Literal["cookie", "bearer"]
 """What carried the login token, recorded by :func:`resolve_user` as ``login_via``."""
@@ -304,7 +303,7 @@ def current_user(request: HTTPConnection) -> User | None:
 
 
 def require_admin(request: Request) -> Response | None:
-    """None when the caller is an ``ADMIN``, else the 403 response to return (plan 101 D25).
+    """None when the caller is an ``ADMIN``, else the 403 response to return.
 
     API requests get ``{"error": "admin required"}``; pages get a 403 page.
     """
@@ -410,7 +409,7 @@ def _unauthenticated(scope: dict[str, Any], headers: Headers, setup: bool) -> Re
 
 
 def _key_required(scope: dict[str, Any], user: User) -> bool:
-    """Whether an admin's page request goes to the key setup instead (plan 101 D12)."""
+    """Whether an admin's page request goes to the key setup instead."""
     return (
         scope["type"] == "http"
         and user.role == "ADMIN"

@@ -6,7 +6,7 @@ checks the setup gate itself; ``/logout`` and ``/device`` are not public, so the
 middleware has already found the user:
 
   GET  /setup?token=<t>   — on a fresh install, a generated credentials key to save and
-                            paste back (plan 101 D10); else the first-admin form. Only
+                            paste back; else the first-admin form. Only
                             with the current setup token
   POST /setup/key         — check the token and the pasted key; show the first-admin form
   POST /setup             — check the token, username and password; show the enrolment
@@ -230,7 +230,7 @@ def _setup_key_page(
     error: str | None = None,
     status_code: int = 200,
 ) -> Response:
-    """Show the pending setup key ``key_ref``, or a newly generated one (plan 101 D10)."""
+    """Show the pending setup key ``key_ref``, or a newly generated one."""
     pending = state.pending_key(key_ref) if key_ref else None
     if pending is None:
         key_ref = state.add_pending_key(crypto.parse_key(crypto.generate_key()))
@@ -356,8 +356,8 @@ async def setup_post(request: Request) -> Response:
 
 
 def _importer(key: bytes):
-    """``create_first_admin``'s ``on_create``: import ``credentials.yaml`` into the home's
-    rows (plan 104 D10)."""
+    """``create_first_admin``'s ``on_create``: import ``credentials.yaml`` into the
+    ``credentials`` rows."""
     box = crypto.SecretBox(key)
     config = config_source.latest()
 
@@ -456,7 +456,7 @@ async def setup_enrol(request: Request) -> Response:
     if key is not None:
         crypto.set_key(key)
     if had_file:
-        # A failure is logged; the leftover file is never read again (D30).
+        # A failure is logged; the leftover file is never read again.
         await asyncio.to_thread(remove_legacy_file)
     state.drop_pending_key(pending.key_ref)
     state.accept_step(user.user_id, step)

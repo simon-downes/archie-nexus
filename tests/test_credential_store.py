@@ -1,4 +1,4 @@
-"""Tests for the legacy credential file reader (``credentials/store.py``, plan 101 D18).
+"""Tests for the legacy credential file reader (``credentials/store.py``).
 
 Only ``store_path`` and ``load_store`` remain, to import ``credentials.yaml``; the
 database store is tested in ``test_credential_db.py``.

@@ -1,5 +1,4 @@
-"""OAuth login, callback and refresh on the home's credential rows (plan 101; plan 104 D1,
-D2, D9): only admins start logins or refresh; a flow stays bound to the user who started it."""
+"""OAuth login, callback and refresh on the stored credential rows: only admins start logins or refresh; a flow stays bound to the user who started it."""
 
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
@@ -175,7 +174,7 @@ async def test_the_public_callback_stores_tokens_in_the_home_row(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_completion_merges_into_the_row_as_it_is_after_the_token_call():
-    """D20: a refresh token written while the token call ran isn't lost."""
+    """A refresh token written while the token call ran isn't lost."""
 
     class WritingTransport:
         async def request(self, method, url, **kwargs):
@@ -243,7 +242,7 @@ NOTION_ROW = {
 @pytest.mark.asyncio
 async def test_refresh_stores_rotated_tokens_and_new_expiry_and_keeps_client_fields(fixed_clock):
     """A ``server_url`` provider's refresh: the config client_id overrides the stored one, the
-    stored secret is sent, and the row keeps its client fields (plan 104 D17)."""
+    stored secret is sent, and the row keeps its client fields."""
     seed_credential(
         "notion",
         {**NOTION_ROW, "refresh_token": "old-refresh", "expires_at": "2026-01-01T11:59:00+00:00"},
@@ -314,8 +313,8 @@ async def test_refresh_rejects_a_non_object_token_response_and_keeps_the_credent
 
 @pytest.mark.asyncio
 async def test_login_completion_keeps_stored_fields_and_sends_the_flow_secret(fixed_clock):
-    """A ``server_url`` provider's login reuses the row's client and endpoints (plan 104
-    D17), sends its stored secret, and completion merges the tokens into the row."""
+    """A ``server_url`` provider's login reuses the row's client and endpoints, sends
+    its stored secret, and completion merges the tokens into the row."""
     seed_credential("notion", NOTION_ROW)
     transport = RecordingTransport(
         {"access_token": "access", "refresh_token": "refresh", "expires_in": 7200}
@@ -350,7 +349,7 @@ async def test_login_completion_keeps_stored_fields_and_sends_the_flow_secret(fi
 
 
 # ---------------------------------------------------------------------------
-# Admin-managed OAuth clients (plan 101 D15, D16) and admin-only writes (plan 104 D2)
+# Admin-managed OAuth clients and admin-only writes
 # ---------------------------------------------------------------------------
 
 BOB = User(
@@ -407,7 +406,7 @@ async def test_google_login_uses_the_admin_client_and_the_callback_stores_only_t
     )
     service = AuthService(NexusConfig(), transport=endpoint.client())
     monkeypatch.setattr(app.state, "auth_service", service, raising=False)
-    # An old row from before M4 still carries client fields.
+    # A row from before admin-managed clients still carries client fields.
     seed_credential("google", {"access_token": "old", "client_id": "x", "client_secret": "y"})
     redirect = service.redirect_uri("http://test", "google")
     flow, url = await service.start_login("google", redirect, ALICE)
@@ -515,7 +514,7 @@ async def test_another_user_polling_a_flow_gets_404(act_as, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_another_admin_polling_a_flow_gets_404(act_as, monkeypatch):
-    """Plan 104 D9: the flow is bound to the admin who started it, not to the role."""
+    """The flow is bound to the admin who started it, not to the role."""
     service = AuthService(GOOGLE)
     monkeypatch.setattr(app.state, "auth_service", service, raising=False)
     carol = User(
@@ -538,7 +537,7 @@ async def test_another_admin_polling_a_flow_gets_404(act_as, monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["login", "refresh"])
 async def test_a_member_cannot_start_a_login_or_refresh(act_as, monkeypatch, action):
-    """Plan 104 D2: 403 before any flow or store access."""
+    """403 before any flow or store access."""
     seed_credential("google", {"access_token": "a", "refresh_token": "r"})
     service = AuthService(GOOGLE, transport=FakeTransport())
     monkeypatch.setattr(app.state, "auth_service", service, raising=False)

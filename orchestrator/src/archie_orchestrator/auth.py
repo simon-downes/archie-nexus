@@ -1,11 +1,11 @@
 """Orchestrator-owned provider and credential authentication.
 
-Every operation acts on the home's credentials (plan 104 D1): one row per provider in
+Every operation acts on the stored credentials: one row per provider in
 :class:`~archie_orchestrator.credential_store.CredentialStore`, whoever is logged in. The
-callers let only admins write (plan 104 D2); an OAuth flow stays bound to the user who
-started it, so only they can poll it (plan 104 D9). Read-modify-writes
-(OAuth completion, refresh, discovered endpoints) re-read and write the row in one
-transaction after the provider's HTTP call (D20).
+callers let only admins write; an OAuth flow stays bound to the user who started it, so
+only they can poll it. Read-modify-writes (OAuth completion, refresh, discovered endpoints)
+re-read and write the row in one transaction after the provider's HTTP call, so a change
+made to the row during that call isn't lost.
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ class ProviderUnavailableError(AuthError):
 
 
 class FlowNotFoundError(AuthError):
-    """Another user's OAuth flow: answered as if it didn't exist (plan 104 D9)."""
+    """Another user's OAuth flow: answered as if it didn't exist."""
 
     status_code = 404
 
@@ -101,7 +101,7 @@ class AuthFlow:
     expires_at: datetime
     user_id: str | None = None
     """The user who started the flow, the only one who may poll it; its callback writes the
-    home's row (plan 104 D9)."""
+    provider's row."""
     status: str = "pending"
     error: str | None = None
     credential_status: CredentialStatus | None = None
@@ -246,7 +246,7 @@ class AuthService:
         if not access:
             raise AuthError("OAuth provider returned no access token")
         admin_client = uses_admin_client(provider)
-        # An admin-client provider's row holds only its tokens (D15); a dynamic one keeps
+        # An admin-client provider's row holds only its tokens; a dynamic one keeps
         # the client it registered.
         update = {"access_token": access}
         if not admin_client:
@@ -265,14 +265,14 @@ class AuthService:
             stored = (current or {}).get("refresh_token")
             return {**({"refresh_token": stored} if stored else {}), **update}
 
-        # Merged into the home's row, re-read now (D20; plan 104 D9).
+        # Merged into the provider's row, re-read now.
         self.credentials.merge(flow.provider, merged)
         return self.status(flow.provider)
 
     async def refresh(self, provider_name: str) -> CredentialStatus:
         """Refresh the provider's OAuth credential with its refresh token.
 
-        The new tokens are merged into the row as it is after the token call (D20).
+        The new tokens are merged into the row as it is after the token call.
         """
         provider = self.provider(provider_name)
         if not isinstance(provider, OAuthProvider):
@@ -286,7 +286,7 @@ class AuthService:
             raise AuthError(f"Provider '{provider_name}' requires reauthentication")
         admin_client = uses_admin_client(provider)
         if admin_client:
-            # The admin-managed client (D15, D16); the row holds only tokens.
+            # The admin-managed client; the row holds only tokens.
             client_id, client_secret = self._admin_client(provider_name)
             token_endpoint = provider.token_endpoint
         else:
@@ -342,7 +342,7 @@ class AuthService:
             ) from exc
 
         # A row deleted during the token call stays deleted; an admin-client provider's
-        # row keeps only its tokens (D15).
+        # row keeps only its tokens.
         def merged(current: dict | None) -> dict | None:
             if current is None:
                 return None
@@ -356,12 +356,12 @@ class AuthService:
     async def start_login(
         self, provider_name: str, redirect_uri: str, user: User | None
     ) -> tuple[AuthFlow, str]:
-        """Start an OAuth login of the home's credential, bound to ``user`` (plan 104 D9).
+        """Start an OAuth login of the provider's credential, bound to ``user``.
 
-        A provider without ``server_url`` (google, slack) uses its admin-managed client
-        (D15, D16) and reads nothing from the provider's row; one with ``server_url``
-        (notion) stores its discovered endpoints and dynamic registration in the provider's
-        row, which later logins reuse (plan 104 D17).
+        A provider without ``server_url`` (google, slack) uses its admin-managed client and
+        reads nothing from the provider's row; one with ``server_url`` (notion) stores its
+        discovered endpoints and dynamic registration in the provider's row, which later
+        logins reuse.
 
         Raises:
             AuthError: Not an OAuth provider, incomplete endpoints, or no client (for an
@@ -406,7 +406,7 @@ class AuthService:
         )
 
     def _admin_client(self, provider_name: str) -> tuple[str, str | None]:
-        """``(client_id, client_secret)`` of an admin-client provider (D16).
+        """``(client_id, client_secret)`` of an admin-client provider.
 
         The ``oauth_clients`` row wins; without one, ``plugins.<id>.auth.client_id`` from
         config with no secret.
@@ -436,7 +436,7 @@ class AuthService:
     ) -> tuple[str, str, str, str | None]:
         """Endpoints and client of a ``server_url`` provider, from the provider's row,
         discovery and dynamic registration; what is found is merged into that row. A row
-        with a ``client_id`` is reused without registering again (plan 104 D17).
+        with a ``client_id`` is reused without registering again.
 
         Returns:
             ``(authorization_endpoint, token_endpoint, client_id, client_secret)``.
@@ -510,11 +510,11 @@ class AuthService:
         )
 
     def _merge_metadata(self, provider_name: str, metadata: dict) -> None:
-        """Merge discovered OAuth metadata into the provider's row, re-read now (D20)."""
+        """Merge discovered OAuth metadata into the provider's row, re-read now."""
         self.credentials.merge(provider_name, lambda current: {**(current or {}), **metadata})
 
     def flow_status(self, flow_id: str, user: User | None) -> OAuthFlowStatus:
-        """The status of ``user``'s flow ``flow_id`` (plan 104 D9).
+        """The status of ``user``'s flow ``flow_id``.
 
         Raises:
             AuthError: No such flow, or it expired (400).
@@ -572,7 +572,7 @@ class AuthService:
             else:
                 override = provider_override(self.config, name) or PluginAuthConfig()
                 if uses_admin_client(provider):
-                    # The row holds only tokens; the client is the admin-managed one (D16).
+                    # The row holds only tokens; the client is the admin-managed one.
                     try:
                         client = self.credentials.oauth_client(name)
                     except DecryptError:
@@ -674,7 +674,7 @@ class AuthService:
         self.credentials.delete(name)
         return self.status(name)
 
-    # -- Admin-managed OAuth clients (D15, D16); the caller checks for ADMIN --
+    # -- Admin-managed OAuth clients; the caller checks for ADMIN --
 
     def _client_provider(self, name: str) -> OAuthProvider:
         """The provider ``name`` if it takes an admin-managed OAuth client.

@@ -82,7 +82,7 @@ async def test_the_first_prompt_titles_the_session(log):
 
 
 async def test_sessions_owned_by_anyone_or_nobody_are_titled_alike(log):
-    """Plan 104 D12, D18: the owner plays no part; every session is titled the same way."""
+    """The owner plays no part; every session is titled the same way."""
     titler = FakeTitler("First", "Second")
     tracker = _tracker(titler)  # make_tracker's rows are owned by the test admin
     await tracker._on_frame(SID, user_frame(turn=1))

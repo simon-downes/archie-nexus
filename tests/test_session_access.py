@@ -1,4 +1,4 @@
-"""Shared session access and insights for every logged-in user (plan 104 D3, D14).
+"""Shared session access and insights for every logged-in user.
 
 The caller is a MEMBER (or, where noted, a second ADMIN), set by patching
 ``access.resolve_user`` as the suite's login bypass does. Each test has two live
@@ -195,7 +195,7 @@ async def test_member_reads_a_log_with_no_session_row(tracker):
 
 
 # ---------------------------------------------------------------------------
-# Unknown sessions: still 404 and 4004 (D14)
+# Unknown sessions: still 404 and 4004
 # ---------------------------------------------------------------------------
 
 

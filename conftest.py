@@ -86,9 +86,8 @@ class FileSource:
     It runs the orchestrator's own :func:`~archie_orchestrator.agent_api.answer_sync` over
     ``config.yaml`` and the home's credentials in the temp home's ``archie.db``, with the
     test key (``tests/credential_fakes.py``), so agent tests that write ``config.yaml`` or
-    seed credentials keep working while versions and replies follow the real rules (plan
-    090 D10, plan 104 D8). Requests are recorded in
-    :attr:`requests`.
+    seed credentials keep working while versions and replies follow the real rules.
+    Requests are recorded in :attr:`requests`.
     """
 
     def __init__(self) -> None:

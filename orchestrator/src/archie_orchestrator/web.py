@@ -116,7 +116,7 @@ def _fmt_activity(value: str | None) -> str:
 async def sessions_page(request: Request) -> HTMLResponse:
     """GET / — render the session list as HTML.
 
-    Lists every session that has not ended, whoever started it (plan 104 D3), with its
+    Lists every session that has not ended, whoever started it, with its
     name (unless it is only the ID), workspace, status and last activity, from the
     tracker's records (no Docker call). Auto-refreshes every 5 seconds via
     <meta http-equiv="refresh">.
@@ -204,8 +204,8 @@ def _row(summary: SessionSummary, active: set[str]) -> dict:
 async def session_list_page(request: Request) -> HTMLResponse:
     """GET /sessions — persisted session logs, newest first, filtered by ``q``.
 
-    Every logged-in user sees every log, including logs with no session row (plan 104
-    D3). An htmx request (``HX-Request``) gets only the ``#results`` fragment; htmx
+    Every logged-in user sees every log, including logs with no session row. An
+    htmx request (``HX-Request``) gets only the ``#results`` fragment; htmx
     history restores (``HX-History-Restore-Request``) get the full page.
     """
     q = request.query_params.get("q", "")
@@ -284,7 +284,7 @@ async def session_detail_page(request: Request) -> HTMLResponse:
     session that still has only its ID titles it in the background (plan 083 D4).
 
     Every logged-in user may read every log, with live follow while the session runs,
-    whoever started it (plan 104 D3).
+    whoever started it.
     """
     session_id = request.path_params["session_id"]
     path = session_log_path(session_id)
@@ -464,7 +464,7 @@ async def _live_events(
 async def session_live(request: Request):
     """GET /sessions/{session_id}/live — server-sent transcript fragments.
 
-    Open to every logged-in user (plan 104 D3); 404 for a session with no log.
+    Open to every logged-in user; 404 for a session with no log.
     """
     session_id = request.path_params["session_id"]
     path = session_log_path(session_id)

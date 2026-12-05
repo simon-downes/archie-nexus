@@ -1,9 +1,9 @@
-"""Seeding and reading encrypted credentials in the test's ``archie.db`` (plan 101).
+"""Seeding and reading encrypted credentials in the test's ``archie.db``.
 
 Every test runs with :data:`TEST_KEY` loaded (``tests/conftest.py``), and the root
 ``conftest.py`` answers agent syncs from the same store, so a credential seeded here is
-what orchestrator and agent code under test read. Every credential is the home's: one
-row per provider (plan 104 D1).
+what orchestrator and agent code under test read. There is one
+credential row per provider.
 """
 
 from __future__ import annotations

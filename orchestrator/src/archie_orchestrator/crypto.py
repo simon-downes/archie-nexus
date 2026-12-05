@@ -1,12 +1,12 @@
-"""The credentials key and the AES-256-GCM box that encrypts secrets in ``archie.db`` (plan 101).
+"""The credentials key and the AES-256-GCM box that encrypts secrets in ``archie.db``.
 
 The key is 32 random bytes, shown to the user once as unpadded base64url (43 characters)
-and supplied at each start (D6, D8); it is never stored. A value is encrypted with a
-random 96-bit nonce and associated data naming its place (D3, D5), and stored as text:
-``v1.<key_id>.<base64url(nonce + ciphertext)>`` (D4). Base32 TOTP secrets never contain
+and supplied at each start; it is never stored. A value is encrypted with a
+random 96-bit nonce and associated data naming its place, and stored as text:
+``v1.<key_id>.<base64url(nonce + ciphertext)>``. Base32 TOTP secrets never contain
 ``.``, so a stored value that doesn't start ``v1.`` is legacy plaintext.
 
-The loaded key lives in a module-level holder (D9): ``archie serve`` (or the key setup
+The loaded key lives in a module-level holder: ``archie serve`` (or the key setup
 page) calls :func:`set_key`, and readers call :func:`box`, which is None while no key is
 loaded.
 """
@@ -26,10 +26,10 @@ KEY_BYTES: Final = 32
 NONCE_BYTES: Final = 12
 VERSION: Final = "v1"
 KEY_ENV: Final = "ARCHIE_CREDENTIALS_KEY"
-"""The environment variable ``archie serve`` reads the key from (D8)."""
+"""The environment variable ``archie serve`` reads the key from."""
 
 KEY_CHECK_AAD: Final = "key_check"
-"""Associated data of the stored key check value (D7)."""
+"""Associated data of the stored key check value."""
 
 _KEY_ID_PREFIX: Final = b"archie-key-id:"
 
@@ -59,7 +59,7 @@ def _b64decode(text: str) -> bytes:
 
 
 def generate_key() -> str:
-    """A new random key as shown to the user: 43 base64url characters (D6)."""
+    """A new random key as shown to the user: 43 base64url characters."""
     return format_key(secrets.token_bytes(KEY_BYTES))
 
 
@@ -95,22 +95,22 @@ def is_encrypted(value: str) -> bool:
 
 
 def credential_aad(provider: str) -> str:
-    """Associated data of a ``credentials`` row's secret (D5; plan 104 D6)."""
+    """Associated data of a ``credentials`` row's secret."""
     return f"credential|{provider}"
 
 
 def oauth_client_aad(provider: str) -> str:
-    """Associated data of an ``oauth_clients`` row's client secret (D5)."""
+    """Associated data of an ``oauth_clients`` row's client secret."""
     return f"oauth_client|{provider}"
 
 
 def totp_aad(user_id: str) -> str:
-    """Associated data of a user's TOTP secret (D5)."""
+    """Associated data of a user's TOTP secret."""
     return f"totp|{user_id}"
 
 
 class SecretBox:
-    """Encrypts and decrypts text values with one key (AES-256-GCM, D3-D5)."""
+    """Encrypts and decrypts text values with one key (AES-256-GCM)."""
 
     def __init__(self, key: bytes) -> None:
         if len(key) != KEY_BYTES:
@@ -156,7 +156,7 @@ class SecretBox:
 
 
 # ---------------------------------------------------------------------------
-# The key holder (D9)
+# The key holder
 # ---------------------------------------------------------------------------
 
 _box: SecretBox | None = None

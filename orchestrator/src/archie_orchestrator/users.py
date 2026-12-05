@@ -207,7 +207,7 @@ class UserStore:
     Each call opens and closes its own connection, so one store can be used from
     worker threads.
 
-    TOTP secrets go through the box from ``box_source`` (plan 101): while a key is loaded
+    TOTP secrets go through the box from ``box_source``: while a key is loaded
     they are written encrypted; while none exists they are written as plaintext, which key
     creation encrypts. Once a key exists but isn't loaded (it is being set up), a secret
     can't be written at all. Reads decrypt ``v1.`` values and return legacy plaintext unchanged.
@@ -286,8 +286,8 @@ class UserStore:
         """Create the first ``ACTIVE`` ``ADMIN`` and make it the owner of unowned sessions.
 
         The check for an existing active admin, the insert and the ``sessions.owner_id``
-        backfill run in one ``BEGIN IMMEDIATE`` transaction (D28, D39). The TOTP secret is
-        stored encrypted when a key is loaded (plan 101); the returned user holds it in
+        backfill run in one ``BEGIN IMMEDIATE`` transaction. The TOTP secret is stored
+        encrypted when a key is loaded; the returned user holds it in
         plaintext.
 
         Args:
@@ -295,8 +295,8 @@ class UserStore:
             password_hash: The argon2id hash of the admin's password.
             totp_secret: The admin's base32 TOTP secret.
             now: The creation time; defaults to the current time.
-            key: A new credentials key set up with the admin (fresh-install setup, plan 101
-                D10): its key check value is written in the same transaction and the TOTP
+            key: A new credentials key set up with the admin (fresh-install setup): its
+                key check value is written in the same transaction and the TOTP
                 secret is encrypted with it instead of the loaded key. The holder isn't
                 changed; the caller loads the key after this returns.
             on_create: Called with the connection and the new user's ID inside the

@@ -12,7 +12,7 @@ from click.testing import CliRunner
 
 @pytest.fixture(autouse=True)
 def _no_credentials_key():
-    """These tests start from the no-key state (plan 101): no key loaded."""
+    """These tests start from the no-key state: no key loaded."""
     from archie_orchestrator import crypto
 
     crypto.set_key(None)
@@ -257,7 +257,7 @@ def test_serve_uses_default_port_when_no_config(monkeypatch, tmp_path):
     )
 
 
-# --- archie serve: the credentials key (plan 101 D8) ---
+# --- archie serve: the credentials key ---
 
 KEY = bytes(range(32))
 KEY_TEXT = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
@@ -430,7 +430,7 @@ def test_serve_without_a_check_value_ignores_the_variable_with_a_warning(monkeyp
     assert crypto.box() is None
 
 
-# --- archie serve --reset-key (plan 101 D13) ---
+# --- archie serve --reset-key ---
 
 
 def _seed_secrets(home) -> None:

@@ -577,7 +577,7 @@ def _stdin_is_terminal() -> bool:
 
 
 def _load_credentials_key() -> None:
-    """Load the credentials key into the orchestrator's holder (plan 101 D8, D9).
+    """Load the credentials key into the orchestrator's holder.
 
     ``ARCHIE_CREDENTIALS_KEY`` is always removed from the environment, so no child process
     inherits it. When the database holds a key check value the key is required: from the
@@ -620,7 +620,7 @@ RESET_WORD = "RESET"
 
 
 def _reset_credentials_key() -> None:
-    """Delete the credentials key and everything encrypted with it, after confirmation (D13).
+    """Delete the credentials key and everything encrypted with it, after confirmation.
 
     Only on a terminal, and only when the user types ``RESET``; otherwise nothing changes.
     The database is migrated first so the tables exist.

@@ -10,8 +10,8 @@ migration 3 adds the ``location`` column (JSON, plan 084 D25); migration 4 adds
 ``agent_token_hash``, the SHA-256 of the session's agent token (plan 090 D1); migration 5
 adds the ``users`` and ``user_sessions`` tables (read and written by
 :mod:`archie_orchestrator.users`) and ``owner_id``, the user who started the session
-(plan 100; attribution only, plan 104 D4). Migration 6 adds the encrypted
-``credentials`` and ``oauth_clients`` tables (plan 101). ``agent_token_hash`` and
+(for attribution only). Migration 6 adds the encrypted ``credentials`` and
+``oauth_clients`` tables. ``agent_token_hash`` and
 ``owner_id`` aren't part of ``SessionDescriptor``, so they aren't in :data:`COLUMNS` and
 record writes leave them alone.
 
@@ -302,12 +302,11 @@ def _migration_5(conn: sqlite3.Connection, sessions_dir: Path) -> None:
 
 
 def _migration_6(conn: sqlite3.Connection, sessions_dir: Path) -> None:
-    """Add ``credentials`` and ``oauth_clients`` (plan 101 D15, D17; plan 104 D5).
+    """Add ``credentials`` and ``oauth_clients``.
 
     ``secret`` columns hold values encrypted by :mod:`archie_orchestrator.crypto`; a
     ``credentials`` row is one provider's fields as one encrypted JSON object. Every
-    credential belongs to the home, so there is one row per provider. No foreign keys
-    (plan 100 D4).
+    session gets the same credentials, so there is one row per provider. No foreign keys.
     """
     del sessions_dir
     conn.execute(
@@ -348,8 +347,8 @@ def migrate(db: Path, sessions_dir: Path | None = None) -> int:
 
     Runs under the ``archie.db.lock`` flock, so concurrent callers (the orchestrator,
     ``archie stats``) migrate once. Callers must not already hold that lock. The database
-    file (and its WAL and SHM files, when present) is then set to mode 0600 (plan 101
-    D29); SQLite gives WAL and SHM files the database file's mode when it creates them.
+    file (and its WAL and SHM files, when present) is then set to mode 0600;
+    SQLite gives WAL and SHM files the database file's mode when it creates them.
 
     Args:
         db: Database path (``<home>/archie.db``).
@@ -494,7 +493,7 @@ class SessionStore:
             agent_token_hash: SHA-256 of the session's agent token (plan 090).
             owner_id: ID of the user who started the session (plan 100 D28); store-only,
                 like ``agent_token_hash``, and attribution only: nothing reads it to decide
-                access (plan 104 D4).
+                access.
 
         Raises:
             sqlite3.IntegrityError: If a row with that session ID (or token hash) exists.
@@ -513,7 +512,7 @@ class SessionStore:
                 )
 
     def session_for_token_hash(self, agent_token_hash: str) -> str | None:
-        """The ID of the session whose agent token has this hash, or None (plan 104 D8)."""
+        """The ID of the session whose agent token has this hash, or None."""
         with self._conn() as conn:
             row = conn.execute(
                 "SELECT session_id FROM sessions WHERE agent_token_hash = ?",

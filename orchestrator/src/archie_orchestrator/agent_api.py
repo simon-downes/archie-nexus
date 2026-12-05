@@ -7,7 +7,7 @@ Agents don't read ``config.yaml`` or the credential store; they sync them from h
 Every request needs ``Authorization: Bearer <ARCHIE_AGENT_TOKEN>``. The token hashes to
 one session's ``agent_token_hash``, and that session must still be live. A token
 identifies its session only; it carries none of the user's authority. Every session,
-whoever started it (or nobody), gets the home's credentials (plan 104 D1, D8).
+whoever started it (or nobody), gets the same stored credentials.
 """
 
 from __future__ import annotations
@@ -50,8 +50,8 @@ def answer_sync(
     Args:
         request: The versions the agent holds.
         load_config: Returns the validated host config; raises ``ConfigError`` when invalid.
-        lookup: Returns one provider's stored fields, or None: the home's row, the same
-            for every session (plan 104 D8). Called only for requested providers.
+        lookup: Returns one provider's stored fields, or None: the provider's row, the
+            same for every session. Called only for requested providers.
 
     Returns:
         The changed config and credentials, and the errors for what couldn't be answered.

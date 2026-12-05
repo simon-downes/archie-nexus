@@ -52,7 +52,7 @@ def test_credential_store_access_raises(in_container, read):
 
 
 def test_runtime_environment_reads_only_through_its_lookup(in_container):
-    """It has no default reader of the host's store (plan 101): the lookup is required."""
+    """It has no default reader of the host's store: the lookup is required."""
     with pytest.raises(TypeError):
         runtime_environment(NexusConfig())  # type: ignore[call-arg]
     assert isinstance(runtime_environment(NexusConfig(), lookup=lambda name, kind: None), dict)

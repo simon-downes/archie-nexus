@@ -2,8 +2,8 @@
 
 :class:`LoginState` holds the access policy (built on first use by
 :func:`archie_orchestrator.access.policy`), the one-time setup token, pending TOTP
-enrolments, device grants (D23, D24, D38), the last accepted TOTP step per user (D19) and
-generated credentials keys waiting to be confirmed (plan 101). None of it survives a
+enrolments, device grants, the last accepted TOTP step per user and generated
+credentials keys waiting to be confirmed. None of it survives a
 restart: a restart prints a new setup token and drops pending enrolments, device grants
 and keys.
 
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 ENROLMENT_TTL = timedelta(minutes=10)
 KEY_TTL = timedelta(minutes=10)
-"""How long a generated credentials key can be confirmed (plan 101)."""
+"""How long a generated credentials key can be confirmed."""
 
 DEVICE_TTL = timedelta(seconds=600)
 """How long a device grant can be approved and polled (D23)."""
@@ -124,7 +124,7 @@ class PendingEnrolment:
     """A TOTP enrolment shown to the user and waiting for its first code.
 
     ``setup`` enrolments carry the new admin's username and password hash, and on a fresh
-    install the reference of the confirmed credentials key (plan 101); ``login``
+    install the reference of the confirmed credentials key; ``login``
     enrolments carry the ID of a user whose ``totp_secret`` is NULL.
     """
 
@@ -140,7 +140,7 @@ class PendingEnrolment:
 
 @dataclass
 class PendingKey:
-    """A generated credentials key shown to the user and waiting to be pasted back (plan 101).
+    """A generated credentials key shown to the user and waiting to be pasted back.
 
     Attributes:
         key: The key bytes.
@@ -249,7 +249,7 @@ class LoginState:
         now = self.now()
         self.enrolments = {k: v for k, v in self.enrolments.items() if v.expires_at > now}
 
-    # -- pending credentials keys (plan 101) ---------------------------------
+    # -- pending credentials keys ------------------------------------------
 
     def add_pending_key(self, key: bytes, user_id: str = "") -> str:
         """Hold a generated key for 10 minutes and return its reference."""

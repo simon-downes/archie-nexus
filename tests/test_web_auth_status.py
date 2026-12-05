@@ -1,5 +1,5 @@
-"""The ``/auth`` credentials page and its form routes (plan 101 D26): one section of home
-credentials, forms and writes for admins only (plan 104 D2, D11)."""
+"""The ``/auth`` credentials page and its form routes: one section of stored
+credentials, forms and writes for admins only."""
 
 import re
 from datetime import UTC, datetime
@@ -96,7 +96,7 @@ async def test_member_sees_every_providers_state_and_no_forms(act_as):
     assert "Only an admin can change them" in section
     assert "OAuth clients" not in response.text
     assert "jira-secret" not in response.text and "ya29-secret" not in response.text
-    assert 'href="/insights"' in response.text  # insights are open to members (plan 104 D3)
+    assert 'href="/insights"' in response.text  # insights are open to members
 
 
 @pytest.mark.asyncio
@@ -253,7 +253,7 @@ async def test_the_client_form_without_a_secret_keeps_the_stored_one(act_as):
     ],
 )
 async def test_member_writes_are_forbidden(act_as, path, data):
-    """Plan 104 D2: every credential or client write by a member is the 403 page."""
+    """Every credential or client write by a member is the 403 page."""
     jira = {"email": "e", "token": "t", "cloud_id": "c"}
     seed_credential("jira", jira)
     seed_credential("bedrock", {"aws_access_key_id": "a"})
@@ -325,7 +325,7 @@ async def test_without_a_key_the_page_says_so_and_writes_are_refused(act_as):
     assert "credentials key is not set up" in page.text
     assert 'action="/auth/credentials/jira"' not in page.text
     assert member.status_code == 403
-    # An admin is sent to set the key up first (plan 101 D12).
+    # An admin is sent to set the key up first.
     assert (admin.status_code, admin.headers["location"]) == (303, "/admin/key")
 
 
