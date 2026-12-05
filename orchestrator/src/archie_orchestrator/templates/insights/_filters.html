@@ -1,40 +1,21 @@
-<form class="chrome insights-filters" method="get" action="">
-    <label>Since
-        <select name="since">
-            {%- set since = raw.since or "30d" %}
-            {%- set preset = namespace(found=false) %}
-            {%- for value, label in since_presets %}
-            <option value="{{ value }}"{% if value == since %}{% set preset.found = true %} selected{% endif %}>{{ label }}</option>
-            {%- endfor %}
-            {%- if not preset.found %}<option value="{{ since }}" selected>{{ since }}</option>{% endif %}
-        </select>
-    </label>
-    <label>Or from <input type="date" name="from" value="{{ raw['from'] }}"></label>
-    <label>Until <input type="date" name="until" value="{{ raw.until }}"></label>
-    <label>Workspace
-        <select name="workspace">
-            <option value="">All</option>
-            {%- for w in options.workspaces %}
-            <option value="{{ w }}"{% if w == raw.workspace %} selected{% endif %}>{{ w }}</option>
-            {%- endfor %}
-        </select>
-    </label>
-    <label>Model
-        <select name="model">
-            <option value="">All</option>
-            {%- for m in options.models %}
-            <option value="{{ m }}"{% if m == raw.model %} selected{% endif %}>{{ m }}</option>
-            {%- endfor %}
-        </select>
-    </label>
-    <label>Scope
-        <select name="scope">
-            {%- for s in options.scopes %}
-            <option value="{{ s }}"{% if s == (raw.scope or "all") %} selected{% endif %}>{{ {"all": "Main + subagents", "root": "Main agent", "subagent": "Subagents"}[s] }}</option>
-            {%- endfor %}
-        </select>
-    </label>
+{#- The shared filter bar: one control height, a label above each control. -#}
+{%- import "ui/components.html" as ui -%}
+{%- set since = raw.since or "30d" %}
+{%- set since_options = since_presets | list %}
+{%- if since not in since_presets | map(attribute=0) | list %}{% set since_options = since_options + [(since, since)] %}{% endif %}
+{%- set workspace_options = [("", "All")] %}
+{%- for w in options.workspaces %}{% set _ = workspace_options.append((w, w)) %}{% endfor %}
+{%- set model_options = [("", "All")] %}
+{%- for m in options.models %}{% set _ = model_options.append((m, m)) %}{% endfor %}
+{%- set scope_labels = {"all": "Main + subagents", "root": "Main agent", "subagent": "Subagents"} %}
+{%- set scope_options = [] %}
+{%- for s in options.scopes %}{% set _ = scope_options.append((s, scope_labels[s])) %}{% endfor %}
+{%- call ui.filter_bar(label="Insights filters") %}
+    {{ ui.field("since", "Since", type="select", value=since, options=since_options) }}
+    {{ ui.field("from", "Or from", type="date", value=raw["from"]) }}
+    {{ ui.field("until", "Until", type="date", value=raw.until) }}
+    {{ ui.field("workspace", "Workspace", type="select", value=raw.workspace or "", options=workspace_options) }}
+    {{ ui.field("model", "Model", type="select", value=raw.model or "", options=model_options) }}
+    {{ ui.field("scope", "Scope", type="select", value=raw.scope or "all", options=scope_options) }}
     {%- if sort is defined %}<input type="hidden" name="sort" value="{{ sort }}">{% endif %}
-    <button type="submit">Apply</button>
-    <a class="reset" href="?">Reset</a>
-</form>
+{%- endcall %}

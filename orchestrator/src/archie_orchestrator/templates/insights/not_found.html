@@ -1,8 +1,9 @@
-{% extends "viewer/base.html" %}
+{% extends "insights/base.html" %}
+{% import "ui/components.html" as ui %}
+{% set filters_bar = false %}
 {% block title %}Not found — Insights{% endblock %}
-{% block content %}
-<section class="chrome">
-    <h1>Session not found</h1>
-    <p>No indexed session named <code>{{ session_id }}</code>. <a href="/insights/sessions">Back to sessions</a>.</p>
-</section>
+{% block page_head %}
+<h1>Session not found</h1>
+<p>No indexed session named <code>{{ session_id }}</code>. <a href="/insights/sessions">Back to sessions</a>.</p>
 {% endblock %}
+{% block body %}{% endblock %}

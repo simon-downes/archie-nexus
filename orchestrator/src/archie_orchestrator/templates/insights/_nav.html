@@ -1,5 +1,10 @@
-<nav class="chrome insights-nav" aria-label="Insights views">
-    {%- for key, path, label in views %}
-    <a href="{{ link(path) if link is defined else path }}"{% if key == view %} aria-current="page"{% endif %}>{{ label }}</a>
-    {%- endfor %}
-</nav>
+{#- The Insights views as the shell's sub-nav; the current item is the one whose key is view. -#}
+{%- import "ui/components.html" as ui -%}
+{%- set items = [] %}
+{%- set current = namespace(href=none) %}
+{%- for key, path, label in views %}
+{%- set href = link(path) %}
+{%- set _ = items.append((label, href)) %}
+{%- if key == view %}{% set current.href = href %}{% endif %}
+{%- endfor %}
+{{ ui.subnav(items, current.href, label="Insights views") }}

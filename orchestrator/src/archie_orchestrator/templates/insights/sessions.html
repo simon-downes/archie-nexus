@@ -1,17 +1,18 @@
 {% extends "insights/base.html" %}
 {% import "insights/_macros.html" as m %}
+{% import "ui/components.html" as ui %}
 {% block title %}Sessions — Insights{% endblock %}
 {% block insights %}
-<p class="chrome count">{% if data.sessions|length < data.total %}Showing {{ data.sessions|length }} of {{ data.total }}{% else %}{{ data.total }} session{{ "" if data.total == 1 else "s" }}{% endif %}</p>
+<p class="count muted text-sm">{% if data.sessions|length < data.total %}Showing {{ data.sessions|length }} of {{ data.total }}{% else %}{{ data.total }} session{{ "" if data.total == 1 else "s" }}{% endif %}</p>
 {% macro th(key, label, numeric=true) -%}
 <th{% if numeric %} class="num"{% endif %}>{% if key == sort %}<span aria-sort="descending">{{ label }} ▾</span>{% else %}<a href="{{ link('/insights/sessions', sort=key) }}">{{ label }}</a>{% endif %}</th>
 {%- endmacro %}
-<div class="table-wrap chrome"><table class="insights sessions-table">
+<div class="table-wrap"><table class="data-table insights sessions-table">
     <thead><tr>
         {{ th("started", "Started (UTC)", false) }}
-        <th>Session</th><th>Workspace</th><th>Name</th>
+        <th scope="col">Session</th><th scope="col">Workspace</th><th scope="col">Name</th>
         {{ th("turns", "Turns") }}{{ th("requests", "Requests") }}{{ th("cost", "Cost") }}
-        <th class="num">Cache hit</th>{{ th("errors", "Errors") }}{{ th("duration", "Duration") }}
+        <th scope="col" class="num">Cache hit</th>{{ th("errors", "Errors") }}{{ th("duration", "Duration") }}
     </tr></thead>
     <tbody>
     {%- for s in data.sessions %}
@@ -27,7 +28,7 @@
             <td class="num{% if s.errors %} err{% endif %}">{{ m.num(s.errors) }}</td>
             <td class="num">{{ m.duration(s.duration_s) }}</td>
         </tr>
-    {%- else %}<tr><td colspan="10" class="dim">No sessions in range.</td></tr>
+    {%- else %}<tr><td colspan="10" class="muted">No sessions in range.</td></tr>
     {%- endfor %}
     </tbody>
 </table></div>

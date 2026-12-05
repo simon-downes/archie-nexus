@@ -1,15 +1,20 @@
-{% extends "viewer/base.html" %}
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% set active_nav = "insights" %}
 {% block title %}Insights{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/insights/insights.css">{% endblock %}
 {% block scripts %}<script src="/static/vendor/chart.umd.min.js" defer></script>
     <script src="/static/insights/insights.js" defer></script>{% endblock %}
 {% block content %}
+{% block page_head %}{{ ui.page_header("Insights", "Usage, cost and errors across sessions, from the session logs.") }}{% endblock %}
 {% include "insights/_nav.html" %}
 {% if filters_bar is not defined or filters_bar %}{% include "insights/_filters.html" %}{% endif %}
-{% for notice in notices %}<p class="notice chrome">{{ notice }}</p>{% endfor %}
+{% for notice in notices %}{{ ui.notice(notice) }}{% endfor %}
+{% block body %}
 {% if data is none %}
-<p class="empty chrome">No data yet.</p>
+{{ ui.empty("No data yet.", "Figures appear once sessions record requests.") }}
 {% else %}
 {% block insights %}{% endblock %}
 {% endif %}
+{% endblock %}
 {% endblock %}

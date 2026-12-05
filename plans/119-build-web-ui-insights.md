@@ -1,6 +1,6 @@
 # 119 — Insights on the new shell
 
-Status: building
+Status: reviewing
 Branch: build-it/119-web-ui-insights (base: main @ 0904d03)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/119-web-ui-insights
 
@@ -92,23 +92,27 @@ is `_not_found` passing `link` and `raw`. `ui.css` gains the six chart tokens.
 
 ## Milestones
 
-### [ ] M1 — Shell, sub-nav, filter bar and overview
+### [x] M1 — Shell, sub-nav, filter bar and overview
 
 - **Approach:** base, nav and filters on the shell and macros; overview stats and tables; chart tokens and `insights.js` colours; `insights.css` rewrite (it restyles every view, so the other views look unfinished until M2; both land in one PR); tests for the shell, filter bar, stats and JS/CSS checks.
 - **Test seam:** the Insights routes through the ASGI app (patterns in `tests/test_web_insights.py`).
 - **Deliverable:** `/insights` renders on the new shell with the shared filter bar, stats and token-coloured chart.
 - **Verify:** `scripts/dev test tests/test_web_insights.py tests/test_web_design.py` passes; browser: `/insights` in light and dark, filter control heights equal, chevron right of the value closed and open, chart bars coloured from the tokens, no console errors.
-- **Outcome:**
+- **Outcome:** `insights/base.html` on `ui/base.html` with a `page_head` block, `_nav.html` as `ui.subnav`, `_filters.html` as `ui.filter_bar`, overview stats as `ui.stat`; `--ui-chart-1`…`6` tokens with `/design` swatches and a docs line; `insights.js` resolves tokens through a probe and a 1×1 canvas; `insights.css` rewritten in `archie.pages`. Browser fixes to shared CSS on the way: filter fields now size to their content (a long scope label pushed Apply onto a second row, then hid its own chevron); selects don't wrap their value; `.mono` no longer shrinks headings (the session ID `h1` was 14px). Browser (1440×900): the filter bar is one row with every control 33.5px; the chevron stays right of the value closed and open in light and dark; the chart uses different token colours per scheme; no console errors.
 
-### [ ] M2 — The other views
+### [x] M2 — The other views
 
 - **Approach:** sessions, session (header per D6, status badges), models, tools, subagents, errors and not found on the shared classes; remaining tests.
 - **Test seam:** as M1.
 - **Deliverable:** every Insights view uses the shell and shared components.
 - **Verify:** `scripts/dev test tests/test_web_insights.py tests/test_insights.py tests/test_web_design.py` passes; `scripts/dev ruff check .` and `ruff format --check .` pass; browser: each view in light and dark with no console errors and no leftover `chrome`/`dim` classes (`document.querySelectorAll('.chrome, .dim').length === 0`).
-- **Outcome:**
+- **Outcome:** sessions, session (crumbs, mono `h1`, Transcript button, sentence-case facts, status badges via `m.status`), models, tools, subagents, errors and not found (`_not_found` passes `link`, `raw` and `notices`; the page overrides `page_head` and a new `body` block) on the shared classes. `scripts/dev test tests/test_web_insights.py tests/test_insights.py tests/test_web_design.py` passes. Browser: all eight pages have no `.chrome`/`.dim` left and exactly one `h1`.
 
 ## Deviations
+
+- M1 and M2 landed in one commit, because the shared `insights.css` rewrite restyles every view at once.
+- M1: three shared `ui.css` fixes found in the browser (filter fields sized to content, selects on one line, `.mono` not shrinking headings). They change `/design`'s filter bar the same way; its controls still measure 33.5px in one row.
+- M2: header cells gained `scope="col"`, so `test_sessions_page_names_only_fixed_and_lists_only_indexed`'s `<th>Name</th>` pin became `<th scope="col">Name</th>`; `test_pages_render_with_csp_and_nav`'s `"/ui/" not in` became `'href="/ui/' not in`, since `/static/ui/` is now linked.
 
 ## Risks
 

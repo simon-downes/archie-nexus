@@ -6,12 +6,18 @@
 {% macro duration(s) -%}{% if s is none %}—{% elif s >= 3600 %}{{ s // 3600 }}h{{ "%02d"|format((s % 3600) // 60) }}m{% elif s >= 60 %}{{ s // 60 }}m{{ "%02d"|format(s % 60) }}s{% else %}{{ s }}s{% endif %}{%- endmacro %}
 {% macro when(ts) -%}{% if ts %}{{ ts[:16]|replace("T", " ") }}{% else %}—{% endif %}{%- endmacro %}
 {% macro chart(id, kind, payload, label) -%}
-<figure class="chart chrome">
+<figure class="chart">
     <canvas data-chart="{{ id }}" data-kind="{{ kind }}" role="img" aria-label="{{ label }}"></canvas>
     <script type="application/json" id="chart-{{ id }}">{{ payload|tojson }}</script>
     <figcaption>{{ label }}</figcaption>
 </figure>
 {%- endmacro %}
 {% macro session_links(sid) -%}
-<a href="/insights/sessions/{{ sid }}">{{ sid }}</a> <a class="dim transcript" href="/sessions/{{ sid }}" title="Transcript">log</a>
+<a class="mono" href="/insights/sessions/{{ sid }}">{{ sid }}</a> <a class="muted transcript" href="/sessions/{{ sid }}" title="Transcript">log</a>
+{%- endmacro %}
+{#- A turn or subagent status as a badge. -#}
+{% macro status(value) -%}
+{%- set known = {"completed": ("Completed", "ok"), "error": ("Error", "err"), "interrupted": ("Interrupted", "warn")} -%}
+{%- set label, tone = known.get(value, (value, "neutral")) -%}
+<span class="badge tone-{{ tone }}">{{ label }}</span>
 {%- endmacro %}

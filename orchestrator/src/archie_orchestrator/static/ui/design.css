@@ -134,6 +134,12 @@
     .chip-ok { background: var(--ui-ok); }
     .chip-warn { background: var(--ui-warn); }
     .chip-err { background: var(--ui-err); }
+    .chip-chart-1 { background: var(--ui-chart-1); }
+    .chip-chart-2 { background: var(--ui-chart-2); }
+    .chip-chart-3 { background: var(--ui-chart-3); }
+    .chip-chart-4 { background: var(--ui-chart-4); }
+    .chip-chart-5 { background: var(--ui-chart-5); }
+    .chip-chart-6 { background: var(--ui-chart-6); }
 
     .spacing li {
         display: grid;

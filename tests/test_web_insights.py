@@ -85,7 +85,17 @@ async def test_pages_render_with_csp_and_nav(home, path):
     assert resp.headers["content-security-policy"] == VIEWER_CSP
     for other in PAGES:
         assert f'href="{other}' in resp.text
-    assert "/ui/" not in resp.text
+    assert 'href="/ui/' not in resp.text
+    # The design system shell: Insights current, one current view, no viewer styles.
+    assert '<a href="/insights" aria-current="page">Insights</a>' in resp.text
+    nav = re.search(r'<nav class="subnav" aria-label="Insights views">.*?</nav>', resp.text, re.S)
+    current = re.findall(r'<a href="([^"?]*)[^"]*" aria-current="page"', nav.group(0))
+    assert current == [path if path in PAGES else "/insights/sessions"]
+    for asset in ("/static/ui/ui.css", "/static/insights/insights.css", "chart.umd.min.js"):
+        assert asset in resp.text
+    assert "/static/insights/insights.js" in resp.text
+    assert "viewer.css" not in resp.text
+    assert 'class="chrome' not in resp.text and 'class="dim' not in resp.text
 
 
 @pytest.mark.asyncio
@@ -145,7 +155,7 @@ async def test_sessions_rows_link_to_detail_and_transcript(home):
 @pytest.mark.asyncio
 async def test_sessions_page_names_only_fixed_and_lists_only_indexed(home):
     resp = await _get("/insights/sessions?since=all")
-    assert "<th>Name</th>" in resp.text and "<th>Title</th>" not in resp.text
+    assert '<th scope="col">Name</th>' in resp.text and "Title</th>" not in resp.text
     other = re.search(r'<tr data-session-id="other-01k0000001">.*?</tr>', resp.text, re.S).group(0)
     assert '<td class="title"></td>' in other
     assert "unfixed-name" not in resp.text
@@ -308,3 +318,80 @@ async def test_session_page_native_context_unchanged(home):
     payload = json.loads(re.search(r'id="chart-context">(.*?)</script>', html).group(1))
     assert payload["label"] == "Context tokens"
     assert payload["values"] == [100, 100]
+
+
+# --- design system ---------------------------------------------------------
+
+INSIGHTS_STATIC = Path(__file__).parents[1] / "orchestrator/src/archie_orchestrator/static/insights"
+
+
+@pytest.mark.asyncio
+async def test_filters_use_the_shared_filter_bar(home):
+    overview = (await _get("/insights?since=45d")).text
+    sessions = (await _get("/insights/sessions?sort=cost")).text
+
+    assert (
+        '<form class="filter-bar compact" method="get" action="" aria-label="Insights filters">'
+        in overview
+    )
+    assert '<label for="field-since">Since</label>' in overview
+    assert '<label for="field-from">Or from</label>' in overview
+    assert '<option value="45d" selected>45d</option>' in overview
+    assert '<input type="hidden" name="sort" value="cost">' in sessions
+
+
+@pytest.mark.asyncio
+async def test_overview_shows_stats_and_shared_tables(home):
+    html = (await _get("/insights?since=all")).text
+
+    assert '<dl class="stats">' in html
+    assert "<dt>Cost</dt>" in html
+    assert 'class="data-table insights"' in html
+
+
+@pytest.mark.asyncio
+async def test_session_page_header_and_status_badges(home):
+    html = (await _get(f"/insights/sessions/{SID}?since=all")).text
+
+    assert '<nav class="crumbs" aria-label="Breadcrumb">' in html
+    assert f'<h1 class="mono session-id">{SID}</h1>' in html
+    assert f'<a class="nc-button secondary outline" href="/sessions/{SID}">Transcript</a>' in html
+    assert '<span class="muted">Workspace</span>' in html
+    assert '<span class="muted">Started</span>' in html
+    assert re.search(r'<span class="badge tone-(ok|err|warn|neutral)">', html)
+    assert html.count("<h1") == 1
+
+
+@pytest.mark.asyncio
+async def test_missing_session_keeps_the_sub_nav_and_one_heading(home):
+    resp = await _get("/insights/sessions/nope-01k0000009")
+
+    assert resp.status_code == 404
+    assert "<h1>Session not found</h1>" in resp.text
+    assert resp.text.count("<h1") == 1
+    assert '<nav class="subnav" aria-label="Insights views">' in resp.text
+    assert "filter-bar" not in resp.text
+    assert "No data yet" not in resp.text
+
+
+def test_status_macro_maps_known_statuses_to_tones():
+    from archie_orchestrator.web import templates
+
+    render = templates.env.from_string(
+        '{% import "insights/_macros.html" as m %}{{ m.status(value) }}'
+    ).render
+    assert render(value="completed") == '<span class="badge tone-ok">Completed</span>'
+    assert render(value="error") == '<span class="badge tone-err">Error</span>'
+    assert render(value="interrupted") == '<span class="badge tone-warn">Interrupted</span>'
+    assert render(value="running") == '<span class="badge tone-neutral">running</span>'
+
+
+def test_insights_assets_use_tokens_not_mono_capitals_or_hex_colours():
+    css = re.sub(r"/\*.*?\*/", "", (INSIGHTS_STATIC / "insights.css").read_text(), flags=re.S)
+    js = (INSIGHTS_STATIC / "insights.js").read_text()
+
+    assert css.strip().startswith("@layer archie.pages {")
+    assert "font-family" not in css and "--ui-mono" not in css
+    assert "text-transform" not in css
+    assert not re.search(r"#[0-9a-fA-F]{3,6}\b", js)
+    assert 'token("--ui-chart-" + n)' in js
