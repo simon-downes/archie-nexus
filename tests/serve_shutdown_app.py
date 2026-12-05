@@ -11,6 +11,7 @@ report.
 """
 
 import asyncio
+import signal
 import sys
 from contextlib import asynccontextmanager
 
@@ -57,6 +58,9 @@ app = Starlette(routes=[Route("/health", health), Route("/stream", stream)], lif
 
 def main(argv: list[str]) -> int:
     main_port, gateway_port, graceful = int(argv[0]), int(argv[1]), float(argv[2])
+    # As in a terminal: a parent started in the background may pass SIGINT on ignored, and
+    # then uvicorn's re-raised SIGINT would be dropped.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     # _serve_servers imports the app when it runs, so this swap reaches it.
     orchestrator_app.app = app
     cli.GRACEFUL_SHUTDOWN_SECONDS = graceful

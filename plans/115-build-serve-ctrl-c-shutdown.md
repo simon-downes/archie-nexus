@@ -242,6 +242,13 @@ Failure paths:
 
 ## Risks
 
+- sse_starlette (pulled in by the MCP SDK) patches `uvicorn.Server.handle_exit` to set
+  its process-wide `AppStatus.should_exit`, which is never reset. The full suite showed
+  a unit test that calls `handle_exit` in-process broke later Kiro harness tests (their
+  MCP streams ended at once); the test now resets that flag with `monkeypatch`.
+- A child started from a background shell inherits SIGINT as ignored, so uvicorn's
+  re-raised signal is dropped and the process exits 0; the shutdown test child restores
+  the default SIGINT handler so the suite behaves the same run in the background.
 - A hang inside lifespan shutdown (`tracker.close()`) or in an `asyncio.to_thread`
   worker at interpreter exit isn't covered by the bound or by force-exit (force-exit
   skips lifespan shutdown only if it arrives before it starts).

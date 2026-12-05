@@ -384,10 +384,16 @@ async def test_main_server_shutdown_is_not_cut_short_when_the_gateway_stops_firs
     assert all(server.finished for server in servers)
 
 
-def test_only_the_main_server_captures_signals_and_it_stops_the_gateway():
+def test_only_the_main_server_captures_signals_and_it_stops_the_gateway(monkeypatch):
     from archie_cli import cli
 
-    config = uvicorn.Config(app=None)
+    # sse_starlette (imported by the MCP SDK) patches uvicorn.Server.handle_exit to set its
+    # process-wide AppStatus.should_exit, which would end later tests' MCP streams.
+    sse = pytest.importorskip("sse_starlette.sse")
+    monkeypatch.setattr(sse.AppStatus, "should_exit", False)
+
+    # log_config=None as in _serve_servers: the default reconfigures the process's logging.
+    config = uvicorn.Config(app=None, log_config=None)
     gateway = cli._Server(config, signals=False)
     main = cli._Server(config, peers=(gateway,))
     assert isinstance(gateway.capture_signals(), nullcontext)
