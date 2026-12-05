@@ -157,7 +157,7 @@ classes `live.js` and `overlay.js` use) is unchanged.
 
 Delivered #84: the session log list, transcript and not-found pages on the shared shell, with TUI-style two-line tool rows from `tool_rows.tool_row`, the shared reading style, notices, stats, tags and badges, and `—` for Kiro-style unknown tokens. Evidence: full suite (`scripts/dev test`) 6,866 passed before the review fixes; after them, `tests/test_web_*.py` passed and ruff is clean. A last browser fix put a shell row's suffix (" · in website") straight after its target in the same mono face, where the grid had pushed it to the far right in sans. Not verified: the live view in a browser (no running agent in the preview); Firefox and Safari.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/96
 
 ## Follow-ups
 
