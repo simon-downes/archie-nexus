@@ -129,7 +129,7 @@ Failure paths:
 
 ## Milestones
 
-### [ ] M1 — One Ctrl+C stops both servers within the bound
+### [x] M1 — One Ctrl+C stops both servers within the bound
 
 - **Approach:** Bug fix: write the subprocess tests first and see them fail (time out) on
   the current code. New helper script `tests/serve_shutdown_app.py`: it builds a small
@@ -162,7 +162,15 @@ Failure paths:
   tests/test_logout.py tests/test_users.py tests/test_device_flow.py
   tests/test_agent_sync_api.py tests/test_agent_gateway.py` passes (CONTRIBUTING rows for
   other CLI code and the agent gateway), and the M1 subprocess tests failed before the fix.
-- **Outcome:**
+- **Outcome:** Done. `_Server` (peers, `signals`), `GRACEFUL_SHUTDOWN_SECONDS = 5.0`,
+  `GATEWAY_BACKSTOP_SECONDS = 5.0` (added over the bound at call time, as a named
+  constant so the D8 test can shrink it) and the D8 supervisor waits are in `cli.py`;
+  `_serve_servers` passes the app object. Before the fix both subprocess tests failed
+  ("child still running 6.0s after SIGINT"; "timed out after 2.0s waiting for the gateway
+  to stop"). After it, the M1 Verify set passed (620 passed); Ruff check and format are
+  clean. The D8 test fails when the main wait is given the gateway backstop (checked by
+  mutation). A manual run shows uvicorn logs one "Task cancelled, timeout graceful
+  shutdown exceeded" traceback per request it cancels at the bound.
 
 ### [ ] M2 — A second Ctrl+C forces exit
 

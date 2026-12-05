@@ -7,9 +7,10 @@ import sqlite3
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from collections.abc import Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
+from types import FrameType
 from typing import NoReturn
 
 import click
@@ -516,48 +517,98 @@ def _upstream_host(bind_host: str) -> str:
     return {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(bind_host, bind_host)
 
 
+# Seconds each server waits for open requests on shutdown before uvicorn cancels them.
+GRACEFUL_SHUTDOWN_SECONDS = 5.0
+# Seconds past that bound the supervisor waits for the gateway before cancelling it.
+GATEWAY_BACKSTOP_SECONDS = 5.0
+
+
+class _Server(uvicorn.Server):
+    """One of ``archie serve``'s two uvicorn servers (plan 115).
+
+    Only one server may capture SIGINT/SIGTERM: uvicorn restores and re-raises the signals
+    it captured once ``serve()`` returns. That server passes each signal on to its peers,
+    so they stop at the same moment.
+
+    Args:
+        config: The uvicorn config.
+        peers: Servers told to exit when this one receives a signal.
+        signals: Whether this server captures the process signals.
+    """
+
+    def __init__(
+        self,
+        config: uvicorn.Config,
+        *,
+        peers: Sequence[uvicorn.Server] = (),
+        signals: bool = True,
+    ) -> None:
+        super().__init__(config)
+        self.peers = tuple(peers)
+        self.signals = signals
+
+    def capture_signals(self) -> AbstractContextManager[None]:
+        if not self.signals:
+            return nullcontext()
+        return super().capture_signals()
+
+    def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+        super().handle_exit(sig, frame)
+        for peer in self.peers:
+            peer.should_exit = True
+
+
 async def _serve_servers(
     *, main_host: str, main_port: int, gateway_host: str, gateway_port: int, upstream_host: str
 ) -> None:
-    """Run the main orchestrator and agent gateway until either one exits."""
+    """Run the main orchestrator and agent gateway until either one exits.
+
+    A signal stops both together. Each drain is bounded by ``GRACEFUL_SHUTDOWN_SECONDS``.
+    The main server is never cut short here, so its lifespan shutdown always runs; the
+    gateway gets a backstop in case its drain hangs.
+    """
     from archie_orchestrator.agent_gateway import AgentGateway, upstream_url
 
+    # Imported when called, not at module level: tests/serve_shutdown_app.py swaps it.
+    from archie_orchestrator.app import app
+
+    graceful = GRACEFUL_SHUTDOWN_SECONDS
     gateway = AgentGateway(upstream_url(upstream_host, main_port))
-    main_server = uvicorn.Server(
+    gateway_server = _Server(
         uvicorn.Config(
-            "archie_orchestrator.app:app", host=main_host, port=main_port, log_config=None
-        )
+            gateway,
+            host=gateway_host,
+            port=gateway_port,
+            log_config=None,
+            timeout_graceful_shutdown=graceful,
+        ),
+        signals=False,
     )
-    gateway_server = uvicorn.Server(
-        uvicorn.Config(gateway, host=gateway_host, port=gateway_port, log_config=None)
+    main_server = _Server(
+        uvicorn.Config(
+            app,
+            host=main_host,
+            port=main_port,
+            log_config=None,
+            timeout_graceful_shutdown=graceful,
+        ),
+        peers=(gateway_server,),
     )
-    # Only the main server captures process signals. The supervisor shuts down the gateway
-    # when the main server receives SIGINT/SIGTERM or when either server fails.
-    gateway_server.capture_signals = lambda: nullcontext()
-    server_runs = [
-        asyncio.create_task(main_server.serve(), name="archie-orchestrator"),
-        asyncio.create_task(gateway_server.serve(), name="archie-agent-gateway"),
-    ]
+    main_run = asyncio.create_task(main_server.serve(), name="archie-orchestrator")
+    gateway_run = asyncio.create_task(gateway_server.serve(), name="archie-agent-gateway")
+    server_runs = [main_run, gateway_run]
     try:
-        done, pending = await asyncio.wait(server_runs, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait(server_runs, return_when=asyncio.FIRST_COMPLETED)
         main_server.should_exit = True
         gateway_server.should_exit = True
-        pending_results: list[object] = []
+        await asyncio.wait([main_run])
+        _, pending = await asyncio.wait([gateway_run], timeout=graceful + GATEWAY_BACKSTOP_SECONDS)
         if pending:
-            try:
-                pending_results = await asyncio.wait_for(
-                    asyncio.gather(*pending, return_exceptions=True), timeout=5.0
-                )
-            except TimeoutError:
-                for run in pending:
-                    run.cancel()
-                await asyncio.gather(*pending, return_exceptions=True)
-        for run in done:
+            gateway_run.cancel()
+            await asyncio.gather(gateway_run, return_exceptions=True)
+        for run in server_runs:
             if not run.cancelled() and (exception := run.exception()) is not None:
                 raise exception
-        for result in pending_results:
-            if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
-                raise result
     finally:
         for server in (main_server, gateway_server):
             server.should_exit = True
