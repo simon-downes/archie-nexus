@@ -11,6 +11,20 @@
         max-inline-size: var(--ui-reading-width);
     }
 
+    .design section > .cluster + .cluster {
+        margin-block-start: var(--ui-space-3);
+    }
+
+    .design-frame {
+        padding: var(--ui-space-4);
+        border: 1px dashed var(--ui-border);
+        border-radius: var(--ui-radius);
+    }
+
+    .design-frame > :last-child {
+        margin-block-end: 0;
+    }
+
     .design-toc {
         margin-block: var(--ui-space-2);
     }

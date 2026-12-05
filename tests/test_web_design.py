@@ -82,7 +82,7 @@ async def test_design_page_shell_has_nav_account_and_version():
     assert '<span class="username">test-admin</span>' in html
     assert re.search(
         r'<form class="logout" method="post" action="/logout">\s*'
-        r'<button type="submit" class="secondary">Log out</button>',
+        r'<button type="submit" class="secondary outline">Log out</button>',
         html,
     )
 
@@ -223,3 +223,136 @@ def test_ui_css_defines_the_tokens():
 )
 def test_dash_filter_marks_only_unknown_values(value, shown):
     assert _render("{{ value | dash }}", value=value) == shown
+
+
+# --- display components -------------------------------------------------
+
+COMPONENTS = ["button", "page-header", "subnav", "crumbs", "table", "badge", "tag"]
+COMPONENTS += ["notice", "empty", "stat"]
+
+
+def _ui(call: str, **context) -> str:
+    return _render('{% import "ui/components.html" as ui %}' + call, **context).strip()
+
+
+@pytest.mark.asyncio
+async def test_design_page_has_a_section_per_component():
+    resp = await _get("/design")
+
+    for name in COMPONENTS:
+        assert f'<section id="c-{name}">' in resp.text, name
+        assert f'href="#c-{name}"' in resp.text, name
+
+
+@pytest.mark.parametrize(
+    ("call", "html"),
+    [
+        ('{{ ui.button("Save", type="submit") }}', '<button type="submit">Save</button>'),
+        (
+            '{{ ui.button("Remove", "danger outline") }}',
+            '<button type="button" class="danger outline">Remove</button>',
+        ),
+        (
+            '{{ ui.button("Open", "secondary", href="/sessions") }}',
+            '<a class="nc-button secondary" href="/sessions">Open</a>',
+        ),
+        ('{{ ui.button("Go", href="/x") }}', '<a class="nc-button" href="/x">Go</a>'),
+        (
+            '{{ ui.button("Edit", attrs={"data-dialog-open": "edit"}) }}',
+            '<button type="button" data-dialog-open="edit">Edit</button>',
+        ),
+    ],
+)
+def test_button_variants(call, html):
+    assert _ui(call) == html
+
+
+def test_button_escapes_label_and_attributes():
+    html = _ui('{{ ui.button(label, attrs={"title": label}) }}', label='<b>"x"</b>')
+
+    assert "<b>" not in html
+    assert "&lt;b&gt;" in html
+
+
+def test_page_header_with_and_without_actions():
+    bare = _ui('{{ ui.page_header("Plugins") }}')
+    full = _ui(
+        '{% call ui.page_header("Plugins", "What it is for.") %}<button>Go</button>{% endcall %}'
+    )
+
+    assert "<h1>Plugins</h1>" in bare
+    assert "page-header-actions" not in bare
+    assert "<p" not in bare
+    assert '<p class="muted">What it is for.</p>' in full
+    assert '<div class="page-header-actions cluster"><button>Go</button></div>' in full
+
+
+def test_subnav_marks_current_item():
+    html = _ui('{{ ui.subnav([("One", "/a"), ("Two", "/b")], "/b", label="Insights views") }}')
+
+    assert '<nav class="subnav" aria-label="Insights views">' in html
+    assert '<a href="/a">One</a>' in html
+    assert '<a href="/b" aria-current="page">Two</a>' in html
+
+
+def test_crumbs_last_item_is_current_and_not_a_link():
+    html = _ui('{{ ui.crumbs([("Brain", "/brain"), ("notes.md", none)]) }}')
+
+    assert '<nav class="crumbs" aria-label="Breadcrumb">' in html
+    assert '<a href="/brain">Brain</a>' in html
+    assert '<span aria-current="page">notes.md</span>' in html
+
+
+def test_table_renders_headers_rows_and_numeric_columns():
+    html = _ui(
+        "{% call(row) ui.table(columns, rows, caption='Sessions') %}"
+        '<td>{{ row.name }}</td><td class="num">{{ row.n | dash }}</td>{% endcall %}',
+        columns=[{"label": "Name"}, {"label": "Count", "num": True}],
+        rows=[{"name": "a", "n": 3}, {"name": "b", "n": None}],
+    )
+
+    assert "<caption>Sessions</caption>" in html
+    assert '<th scope="col">Name</th>' in html
+    assert '<th scope="col" class="num">Count</th>' in html
+    assert '<tr><td>a</td><td class="num">3</td></tr>' in html
+    assert '<tr><td>b</td><td class="num">—</td></tr>' in html
+
+
+def test_table_without_rows_shows_empty_message_across_columns():
+    html = _ui(
+        "{% call(row) ui.table(columns, [], empty='Nothing here.') %}{% endcall %}",
+        columns=[{"label": "A"}, {"label": "B"}, {"label": "C"}],
+    )
+
+    assert '<td class="muted" colspan="3">Nothing here.</td>' in html
+
+
+def test_badge_tag_and_stat():
+    assert _ui('{{ ui.badge("Connected", "ok") }}') == (
+        '<span class="badge tone-ok">Connected</span>'
+    )
+    assert _ui('{{ ui.badge("Not set") }}') == '<span class="badge tone-neutral">Not set</span>'
+    assert _ui('{{ ui.tag("model", 3) }}') == (
+        '<span class="tag">model <span class="tag-count">×3</span></span>'
+    )
+    assert _ui('{{ ui.tag("email") }}') == '<span class="tag">email</span>'
+    stat = _ui('{{ ui.stat("Credits", none, "Not reported") }}')
+    assert '<dd class="stat-value">—</dd>' in stat
+    assert '<dd class="stat-hint muted">Not reported</dd>' in stat
+    assert '<dd class="stat-value">0</dd>' in _ui('{{ ui.stat("Errors", 0) }}')
+
+
+def test_notice_text_call_and_role():
+    plain = _ui('{{ ui.notice("Saved.", "ok", role="status") }}')
+    rich = _ui('{% call ui.notice(tone="err") %}<p>Broken <a href="/x">fix</a></p>{% endcall %}')
+
+    assert plain == '<div class="notice tone-ok" role="status"><p>Saved.</p></div>'
+    assert rich == '<div class="notice tone-err"><p>Broken <a href="/x">fix</a></p></div>'
+
+
+def test_empty_state_with_hint():
+    html = _ui('{{ ui.empty("No running sessions", "Start one.") }}')
+
+    assert '<p class="empty-title">No running sessions</p>' in html
+    assert '<p class="muted">Start one.</p>' in html
+    assert "muted" not in _ui('{{ ui.empty("Nothing") }}')

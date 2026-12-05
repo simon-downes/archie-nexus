@@ -267,4 +267,281 @@
     .topbar .version {
         color: var(--ui-muted);
     }
+
+    /* Buttons: nimble's own (default primary, .secondary, .outline, .nc-button for
+       links) plus .danger for destructive actions. "secondary outline" is a neutral
+       outline, for quiet actions such as log out. */
+    .secondary.outline {
+        background-color: transparent;
+        border-color: var(--ui-border);
+        color: var(--ui-text);
+    }
+
+    .secondary.outline:hover {
+        background-color: var(--ui-surface-2);
+        border-color: var(--ui-muted);
+    }
+
+    .danger {
+        --_danger-text: light-dark(#fff, oklch(0.2 0.02 25));
+        background-color: var(--ui-err);
+        border-color: var(--ui-err);
+        color: var(--_danger-text);
+    }
+
+    .danger:hover {
+        background-color: color-mix(in oklab, var(--ui-err) 85%, var(--ui-text));
+        border-color: color-mix(in oklab, var(--ui-err) 85%, var(--ui-text));
+    }
+
+    .danger:focus-visible {
+        box-shadow: 0 0 0 2px color-mix(in oklab, var(--ui-err) 40%, transparent);
+    }
+
+    .danger.outline {
+        background-color: transparent;
+        color: var(--ui-err);
+    }
+
+    .danger.outline:hover {
+        background-color: color-mix(in oklab, var(--ui-err) 10%, transparent);
+    }
+
+    /* Page header: title and explanation on the left, actions on the right. */
+    .page-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: var(--ui-space-3) var(--ui-space-5);
+        margin-block-end: var(--ui-space-5);
+    }
+
+    .page-header h1 {
+        margin: 0;
+    }
+
+    .page-header-text p {
+        margin: var(--ui-space-1) 0 0;
+        max-inline-size: var(--ui-reading-width);
+    }
+
+    .page-header-actions > *,
+    .page-header-actions button {
+        margin: 0;
+    }
+
+    /* Sub-nav: the views within one area, as tabs under the page header. */
+    .subnav {
+        margin-block-end: var(--ui-space-5);
+        border-block-end: 1px solid var(--ui-border);
+        font-size: var(--ui-text-sm);
+    }
+
+    .subnav ul {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--ui-space-5);
+        margin: 0;
+        padding: 0;
+    }
+
+    .subnav li {
+        margin: 0;
+    }
+
+    .subnav a {
+        display: block;
+        padding-block: var(--ui-space-2);
+        margin-block-end: -1px;
+        border-block-end: 2px solid transparent;
+        color: var(--ui-muted);
+        text-decoration: none;
+    }
+
+    .subnav a:hover {
+        color: var(--ui-text);
+    }
+
+    .subnav a[aria-current="page"] {
+        color: var(--ui-text);
+        border-block-end-color: var(--ui-accent);
+    }
+
+    /* Breadcrumbs. */
+    .crumbs {
+        margin-block-end: var(--ui-space-2);
+        font-size: var(--ui-text-sm);
+    }
+
+    .crumbs ol {
+        display: flex;
+        flex-wrap: wrap;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .crumbs li {
+        margin: 0;
+    }
+
+    .crumbs li + li::before {
+        content: "/";
+        margin-inline: var(--ui-space-2);
+        color: var(--ui-muted);
+    }
+
+    .crumbs [aria-current="page"] {
+        color: var(--ui-muted);
+    }
+
+    /* Data table: sans text with tabular numerals; .num columns align right. */
+    .table-wrap {
+        overflow-x: auto;
+        margin-block: 0 var(--ui-space-5);
+    }
+
+    .data-table {
+        inline-size: 100%;
+        margin: 0;
+        border-collapse: collapse;
+        font-size: var(--ui-text-sm);
+    }
+
+    .data-table caption {
+        padding-block-end: var(--ui-space-2);
+        text-align: start;
+        color: var(--ui-muted);
+    }
+
+    .data-table th,
+    .data-table td {
+        padding: var(--ui-space-2) var(--ui-space-3);
+        border: 0;
+        border-block-end: 1px solid var(--ui-border);
+        text-align: start;
+        vertical-align: baseline;
+    }
+
+    .data-table th {
+        font-weight: var(--ui-weight-strong);
+        color: var(--ui-muted);
+        white-space: nowrap;
+    }
+
+    .data-table .num {
+        text-align: end;
+        white-space: nowrap;
+    }
+
+    .data-table tbody tr:hover {
+        background: var(--ui-surface-2);
+    }
+
+    /* Badge: a short status label tinted by its tone. */
+    .badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.125rem var(--ui-space-2);
+        border-radius: var(--ui-radius-pill);
+        background: color-mix(in oklab, var(--tone, var(--ui-neutral)) 14%, transparent);
+        color: var(--tone, var(--ui-neutral));
+        font-size: var(--ui-text-xs);
+        font-weight: var(--ui-weight-strong);
+        line-height: 1.4;
+        white-space: nowrap;
+    }
+
+    /* Tag: a name such as a model or brain tag, with an optional count. */
+    .tag {
+        display: inline-flex;
+        align-items: baseline;
+        gap: var(--ui-space-1);
+        padding: 0 var(--ui-space-2);
+        border: 1px solid var(--ui-border);
+        border-radius: var(--ui-radius-pill);
+        background: var(--ui-surface-2);
+        font-size: var(--ui-text-xs);
+        line-height: 1.6;
+        white-space: nowrap;
+    }
+
+    .tag-count {
+        color: var(--ui-muted);
+    }
+
+    /* Notice: a message about the page or an action. */
+    .notice {
+        margin-block: 0 var(--ui-space-4);
+        padding: var(--ui-space-3) var(--ui-space-4);
+        border-inline-start: 3px solid var(--tone, var(--ui-info));
+        border-radius: var(--ui-radius);
+        background: color-mix(in oklab, var(--tone, var(--ui-info)) 9%, transparent);
+        font-size: var(--ui-text-sm);
+    }
+
+    .notice > :first-child {
+        margin-block-start: 0;
+    }
+
+    .notice > :last-child {
+        margin-block-end: 0;
+    }
+
+    /* Empty state. */
+    .empty {
+        padding: var(--ui-space-6) var(--ui-space-4);
+        border: 1px dashed var(--ui-border);
+        border-radius: var(--ui-radius);
+        text-align: center;
+    }
+
+    .empty p {
+        margin: 0;
+    }
+
+    .empty-title {
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .empty .muted {
+        margin-block-start: var(--ui-space-1);
+        font-size: var(--ui-text-sm);
+    }
+
+    /* Stats: headline figures in a grid. */
+    .stats {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+        gap: var(--ui-space-3);
+        margin: 0 0 var(--ui-space-5);
+    }
+
+    .stat {
+        padding: var(--ui-space-3) var(--ui-space-4);
+        border: 1px solid var(--ui-border);
+        border-radius: var(--ui-radius);
+    }
+
+    .stat dt {
+        font-size: var(--ui-text-sm);
+        font-weight: 400;
+        color: var(--ui-muted);
+    }
+
+    .stat dd {
+        margin: 0;
+    }
+
+    .stat-value {
+        font-size: var(--ui-text-xl);
+        font-weight: var(--ui-weight-strong);
+        font-variant-numeric: tabular-nums;
+        line-height: var(--ui-leading-tight);
+    }
+
+    .stat-hint {
+        font-size: var(--ui-text-sm);
+    }
 }

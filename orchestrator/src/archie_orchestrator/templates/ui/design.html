@@ -1,7 +1,13 @@
 {% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
 {% block title %}Design system{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/ui/design.css">{% endblock %}
 {%- set foundations = [("f-type", "Type"), ("f-colour", "Colour"), ("f-spacing", "Spacing")] %}
+{%- set components = [
+    ("c-button", "Button"), ("c-page-header", "Page header"), ("c-subnav", "Sub-nav"),
+    ("c-crumbs", "Breadcrumbs"), ("c-table", "Table"), ("c-badge", "Badge"), ("c-tag", "Tag"),
+    ("c-notice", "Notice"), ("c-empty", "Empty state"), ("c-stat", "Stat"),
+] %}
 {%- set schemes = [("light", "Light"), ("dark", "Dark"), (none, "System")] %}
 {% block content %}
 <div class="design">
@@ -17,6 +23,12 @@
     <nav class="design-toc cluster text-sm" aria-label="Sections">
         <span class="muted">Foundations</span>
         {%- for id, label in foundations %}
+        <a href="#{{ id }}">{{ label }}</a>
+        {%- endfor %}
+    </nav>
+    <nav class="design-toc cluster text-sm" aria-label="Components">
+        <span class="muted">Components</span>
+        {%- for id, label in components %}
         <a href="#{{ id }}">{{ label }}</a>
         {%- endfor %}
     </nav>
@@ -70,6 +82,120 @@
             <li><code>--ui-space-{{ n }}</code> <span class="muted">{{ size }}</span><span class="bar space-{{ n }}"></span></li>
             {%- endfor %}
         </ul>
+    </section>
+
+    <section id="c-button">
+        <h2>Button</h2>
+        <p>One primary action per view. Secondary for other actions, outline for low-emphasis ones, danger for destructive ones. Labels are verbs in sentence case.</p>
+        <div class="cluster">
+            {{ ui.button("Save", type="submit") }}
+            {{ ui.button("Refresh", "secondary") }}
+            {{ ui.button("Cancel", "outline") }}
+            {{ ui.button("Log out", "secondary outline") }}
+            {{ ui.button("Remove", "danger") }}
+            {{ ui.button("Remove", "danger outline") }}
+            {{ ui.button("Open logs", "secondary", href="/sessions") }}
+            <button type="button" disabled>Disabled</button>
+        </div>
+        <div class="cluster compact">
+            <span class="muted text-sm">In <code>.compact</code></span>
+            {{ ui.button("Apply", type="submit") }}
+            {{ ui.button("Refresh", "secondary") }}
+            {{ ui.button("Cancel", "outline") }}
+        </div>
+    </section>
+
+    <section id="c-page-header">
+        <h2>Page header</h2>
+        <p>Every page starts with one: the title, a one-line explanation of what the page is for, and the page's actions.</p>
+        <div class="design-frame">
+            {%- call ui.page_header("Plugins", "Each plugin connects Archie to one service. Configure a plugin to give every session access to it.") %}
+            {{ ui.button("Refresh", "secondary") }}
+            {%- endcall %}
+        </div>
+    </section>
+
+    <section id="c-subnav">
+        <h2>Sub-nav</h2>
+        <p>Views within one area, under the page header. The current view is marked for assistive technology as well as visually.</p>
+        {{ ui.subnav([("Overview", "#c-subnav"), ("Sessions", "#sessions"), ("Models", "#models"), ("Tools", "#tools"), ("Errors", "#errors")], "#c-subnav", label="Insights views") }}
+    </section>
+
+    <section id="c-crumbs">
+        <h2>Breadcrumbs</h2>
+        <p>The path to a nested page. The last item is the current page and isn't a link.</p>
+        {{ ui.crumbs([("Brain", "#c-crumbs"), ("projects", "#c-crumbs"), ("archie", "#c-crumbs"), ("roadmap.md", none)]) }}
+    </section>
+
+    <section id="c-table">
+        <h2>Table</h2>
+        <p>Sans text with tabular numerals. Numeric columns align right. An unknown value is an em dash, not 0. IDs are the one place for monospace.</p>
+        {%- set columns = [{"label": "Session"}, {"label": "Workspace"}, {"label": "Status"}, {"label": "Input tokens", "num": true}, {"label": "Cost", "num": true}] %}
+        {%- set rows = [
+            {"id": "archie-01m92xg17y", "workspace": "archie", "status": ("Completed", "ok"), "input": 1234567, "cost": 3.3115},
+            {"id": "website-01m92wm3fj", "workspace": "website", "status": ("Interrupted", "warn"), "input": none, "cost": 0.0094},
+            {"id": "archie-01m91vwh7e", "workspace": "archie", "status": ("Error", "err"), "input": 0, "cost": 0.0},
+        ] %}
+        {%- call(row) ui.table(columns, rows, caption="Recent sessions (sample data)") %}
+            <td><a class="mono" href="#c-table">{{ row.id }}</a></td>
+            <td>{{ row.workspace }}</td>
+            <td>{{ ui.badge(*row.status) }}</td>
+            <td class="num">{{ row.input | tokens if row.input is not none else row.input | dash }}</td>
+            <td class="num">{{ row.cost | usd }}</td>
+        {%- endcall %}
+        {%- call(row) ui.table(columns, [], empty="No sessions match these filters.") %}{% endcall %}
+    </section>
+
+    <section id="c-badge">
+        <h2>Badge</h2>
+        <p>A short status, coloured by tone. The text carries the meaning; colour only reinforces it.</p>
+        <div class="cluster">
+            {{ ui.badge("Not set") }}
+            {{ ui.badge("Running", "info") }}
+            {{ ui.badge("Connected", "ok") }}
+            {{ ui.badge("Expires soon", "warn") }}
+            {{ ui.badge("Needs login", "err") }}
+        </div>
+    </section>
+
+    <section id="c-tag">
+        <h2>Tag</h2>
+        <p>A name, such as a model or a brain tag, with an optional count.</p>
+        <div class="cluster">
+            {{ ui.tag("kiro/claude-opus-5.5", 11) }}
+            {{ ui.tag("bedrock-openai-gpt-6-luna", 1) }}
+            {{ ui.tag("email") }}
+            {{ ui.tag("triage") }}
+        </div>
+    </section>
+
+    <section id="c-notice">
+        <h2>Notice</h2>
+        <p>A message about the page or about what the user just did. Say what happened and what to do next.</p>
+        {{ ui.notice("Showing the 200 newest of 436 sessions. Narrow the search to see older ones.") }}
+        {{ ui.notice("Saved the GitHub token. New sessions use it straight away.", "ok", role="status") }}
+        {{ ui.notice("The Google login expires in 2 days. Connect again to renew it.", "warn") }}
+        {%- call ui.notice(tone="err", role="alert") %}
+        <p>The credentials key isn't set up, so credentials can't be read or changed. An admin can set it up on the <a href="#c-notice">key page</a>.</p>
+        {%- endcall %}
+    </section>
+
+    <section id="c-empty">
+        <h2>Empty state</h2>
+        <p>What a list or pane shows when it has nothing in it: what's missing and how to change that.</p>
+        {{ ui.empty("No running sessions", "Start one with archie start <workspace>.") }}
+    </section>
+
+    <section id="c-stat">
+        <h2>Stat</h2>
+        <p>Headline figures above a chart or table.</p>
+        <dl class="stats">
+            {{ ui.stat("Cost", "$508.95", "Last 30 days") }}
+            {{ ui.stat("Sessions", "94") }}
+            {{ ui.stat("Cache hit", "90.7%") }}
+            {{ ui.stat("Output tokens", "1,806,306") }}
+            {{ ui.stat("Credits", none, "Not reported by this backend") }}
+        </dl>
     </section>
 </div>
 {% endblock %}
