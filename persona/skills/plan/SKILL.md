@@ -106,9 +106,9 @@ can't judge it with a clean context.
 3. **Record** the pass in a `## Plan review` section at the end of `plan.md`: the counts by
    severity, what was fixed, each rejection with its reason, and any finding that blocks. Then
    block if one does.
-4. **Second pass** only if you fixed a ❌, with `Pass: 2`, resolved and recorded the same way.
-   Stop after two passes. Move an open ⚠️ or ℹ️ into the Plan's Risks; an open ❌ blocks the
-   work, because implement must not start from a Plan with a known gap.
+4. **Second pass** only if you fixed a ❌, with `Pass: 2`, resolved and recorded the same
+   way. Stop after two passes. Move an open ⚠️ or ℹ️ into the Plan's Risks; an open ❌ blocks
+   the work, because implement must not start from a Plan with a known gap.
 
 ## 6. Hand on
 
