@@ -411,7 +411,7 @@ before code review; the skill row plus `tests/test_agents.py` 139 passed after t
 Not verified: refine's interview with a real user, review spawning `reviewer` subagents, a
 real PR and CI wait through raise-pr, and the round-2 resolve paths in a run.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/103
 
 ## Follow-ups
 
