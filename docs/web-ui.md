@@ -57,7 +57,7 @@ Padding, gaps and margins use `--ui-space-1` to `--ui-space-8`, which are 0.25, 
 
 ## Colour
 
-Colours come from nimble's surfaces and text (`--ui-text`, `--ui-muted`, `--ui-border`, `--ui-surface`, `--ui-surface-2`, `--ui-surface-3`, `--ui-accent`). Status uses five tones: `neutral`, `info`, `ok`, `warn` and `err`. Each is a `light-dark()` value, so `color-scheme` switches every colour. nimble's `data-theme="light|dark"` on `<html>` forces a scheme. A component takes a tone through a `tone-<name>` class, which sets `--tone`. Colour only reinforces meaning, so the text must make sense without it.
+Colours come from nimble's surfaces and text (`--ui-text`, `--ui-muted`, `--ui-border`, `--ui-surface`, `--ui-surface-2`, `--ui-surface-3`, `--ui-accent`). Status uses five tones: `neutral`, `info`, `ok`, `warn` and `err`. Each is a `light-dark()` value, so `color-scheme` switches every colour. nimble's `data-theme="light|dark"` on `<html>` forces a scheme. A component takes a tone through a `tone-<name>` class, which sets `--tone`. Charts colour their series with `--ui-chart-1` to `--ui-chart-6` in order. `insights.js` resolves a token to an `rgba()` value through a probe element and a 1×1 canvas, because Chart.js can't read `light-dark()`. Colour only reinforces meaning, so the text must make sense without it.
 
 ## Values
 

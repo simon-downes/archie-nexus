@@ -4,13 +4,26 @@
 (function () {
     "use strict";
 
-    var PALETTE = ["#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#b07aa1", "#9c755f"];
+    // Resolve a design token (often a light-dark() or oklch() value, which Chart.js can't
+    // parse) to rgba() in the current colour scheme: a probe element resolves the
+    // variable, and a 1x1 canvas turns whatever colour syntax that gives into pixels.
+    var probe = document.createElement("span");
+    probe.hidden = true;
+    document.body.appendChild(probe);
+    var pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
 
-    // The theme's text colour as the browser resolved it (CSS variables may hold
-    // light-dark() values, which Chart.js can't parse).
-    function textColor() {
-        return getComputedStyle(document.body).color || "#444";
+    function token(name) {
+        probe.style.color = "var(" + name + ")";
+        var resolved = getComputedStyle(probe).color;
+        pixel.clearRect(0, 0, 1, 1);
+        pixel.fillStyle = resolved;
+        pixel.fillRect(0, 0, 1, 1);
+        var p = pixel.getImageData(0, 0, 1, 1).data;
+        return "rgba(" + p[0] + ", " + p[1] + ", " + p[2] + ", " + (p[3] / 255).toFixed(3) + ")";
     }
+
+    var PALETTE = [1, 2, 3, 4, 5, 6].map(function (n) { return token("--ui-chart-" + n); });
+    var TONES = { err: token("--ui-err"), warn: token("--ui-warn"), neutral: token("--ui-neutral") };
 
     function money(value) {
         return "$" + Number(value).toFixed(2);
@@ -103,9 +116,9 @@
         // {days, request_errors, turn_errors, interruptions}
         "multi-line": function (d, opts) {
             opts.scales.y.ticks.precision = 0;
-            var series = [["Request errors", d.request_errors, PALETTE[3]],
-                          ["Turn errors", d.turn_errors, PALETTE[1]],
-                          ["Interruptions", d.interruptions, PALETTE[4]]];
+            var series = [["Request errors", d.request_errors, TONES.err],
+                          ["Turn errors", d.turn_errors, TONES.warn],
+                          ["Interruptions", d.interruptions, TONES.neutral]];
             return {
                 type: "line",
                 data: {
@@ -124,9 +137,8 @@
         if (typeof Chart === "undefined") {
             return;
         }
-        var text = textColor();
-        // A fixed translucent grey reads on both light and dark themes.
-        var gridColor = "rgba(127, 127, 127, 0.18)";
+        var text = token("--ui-muted");
+        var gridColor = token("--ui-border");
         document.querySelectorAll("canvas[data-chart]").forEach(function (canvas) {
             var d = data(canvas.dataset.chart);
             var build = builders[canvas.dataset.kind];
