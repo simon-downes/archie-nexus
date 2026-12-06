@@ -215,7 +215,7 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
 
 ## Milestones
 
-### [ ] M1 — Artefact reference, refine and plan
+### [x] M1 — Artefact reference, refine and plan
 
 - **Approach:** write `work/README.md`, `work/references/ARTEFACTS.md`, `refine/SKILL.md`,
   `plan/SKILL.md`. ARTEFACTS takes the template style of build-it's `PLAN-FORMAT.md` (rules,
@@ -227,7 +227,12 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
 - **Test seam:** the files on disk, through `discover_skills` and path checks.
 - **Deliverable:** a session can turn a request into `item.md`, `brief.md` and `plan.md`.
 - **Verify:** `scripts/dev test tests/test_skills.py tests/test_work_skills.py` passes.
-- **Outcome:**
+- **Outcome:** `work/README.md`, `work/references/ARTEFACTS.md` (321 lines: layout, `item.md`,
+  statuses, shared rules, kinds, Brief, Plan, Journal, Review, Result), `refine/SKILL.md`
+  (127 lines) and `plan/SKILL.md` (104 lines). `tests/test_work_skills.py` checks the skills
+  exist, `work/` has no `SKILL.md`, each skill names ARTEFACTS.md and every path it names
+  exists. Before M2 the path check failed on refine's `../work/scripts/worktree.py`, as
+  intended; after M2, 60 passed with the skill and script tests.
 
 ### [x] M2 — Scripts reworked for work branches
 
