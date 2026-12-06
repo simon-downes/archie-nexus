@@ -71,7 +71,7 @@ Run `pr.py ci --worktree <wt> --url <url>` with a shell timeout over 20 minutes.
 
 - `passed`, `none` or `timeout`: continue, recording `passed`, `none` or `still running`.
 - `failed` because of this change: append a Journal `problem` naming the check and its cause.
-  If fewer than two fix rounds are spent (the Journal's `review round` entries), set
+  If fewer than two fix rounds are spent (counted as ARTEFACTS, Review says), set
   `status: implement` with `status_reason: CI: <check> failed`; otherwise block the work. Then
   follow ARTEFACTS, Status: continue with `implement`, or stop and tell the user. Don't write
   Result yet.

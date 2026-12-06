@@ -16,8 +16,9 @@ rewrites.
      contradicts the Brief.
    - **Journal:** every entry is a claim ("tests pass", "declined because..."). Check the ones
      your lens depends on against the code and by re-running the command.
-   - **Earlier review rounds:** don't raise a finding that was Declined again unless its
-     evidence is wrong; say why if so. Check that each `Fixed` finding is fixed.
+   - **Earlier review rounds:** don't raise a finding that was Declined, or that a `resolved:`
+     Journal decision accepts, again unless its evidence is wrong; say why if so. Check that
+     each `Fixed` finding is fixed.
    - With no artefacts (an ad-hoc review), the request or the PR description is the intended
      outcome.
 3. Read the output in your prompt's scope:

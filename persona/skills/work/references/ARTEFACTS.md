@@ -236,9 +236,9 @@ Plan rules:
 
 ## Journal
 
-Written by implement, append-only. Short, dated entries that record what happened, including
-approaches that failed and why. It is the handoff to a later fix session and the source for
-Result.
+Append-only. implement writes most entries; refine's resolve mode, raise-pr and a stage that
+blocks add their own. Short, dated entries that record what happened, including approaches
+that failed and why. It is the handoff to a later fix session and the source for Result.
 
 ```markdown
 ## <YYYY-MM-DD HH:MM> · <tag> · <session id>
@@ -256,18 +256,23 @@ Result.
   change an earlier entry. The same applies to `review.md`.
 - A `done` entry names the step, the Verify command and its result, and the commit.
 - A `deviation` records where reality disagreed with the Plan and what was done instead.
-- A `review round` entry summarises how implement resolved a round: `round 1: 3 fixed, 1
-  declined`.
+- A `review round` entry ends every fix round, CI fixes included, and summarises it: `round 1:
+  3 fixed, 1 declined`.
+- A `decision` entry starting `resolved:` is written by refine's resolve mode and says what the
+  next stage must do. A stage whose `status_reason` starts `resolved:` reads the latest such
+  entry first and follows it.
 
 ---
 
 ## Review
 
-Written by review, append-only, one section per round, headed `## Round <N>: approved`,
-`changes requested` or `blocked`. implement adds a resolution under each finding.
+Written by review, append-only, one section per round, headed `## Round <N>: <verdict> ·
+<YYYY-MM-DD HH:MM>` with the verdict `approved`, `changes requested` or `blocked`. The time lets
+a stage tell whether Journal entries came after the round. implement adds resolutions under
+the findings.
 
 ```markdown
-## Round 1: changes requested
+## Round 1: changes requested · 2026-12-07 14:05
 
 Scope: <base sha>..<head sha> · Lenses: general, risk
 
@@ -279,7 +284,7 @@ Scope: <base sha>..<head sha> · Lenses: general, risk
 - R1-3 ❓ `Plan M2`: <intent the reviewer couldn't determine>
   - Answered: <answer>
 
-## Round 2: approved
+## Round 2: approved · 2026-12-07 15:20
 
 Scope: <...> · Lenses: general
 Risk: <low | medium | high | severe>: <the worst failure the change can still cause, and what limits it>
@@ -288,16 +293,17 @@ Risk: <low | medium | high | severe>: <the worst failure the change can still ca
 - Severities: ❌ incorrect, unsafe, or violates a requirement; ⚠️ a concrete defect; ℹ️ a smaller
   in-scope improvement (duplicated logic that can drift, dead code, a stale doc); ❓ unclear intent.
 - Resolutions: `Fixed: <sha>` and `Declined: <evidence>` close a finding. `Answered: <answer>`
-  closes a ❓. `Blocked: <reason>` blocks the work.
+  closes a ❓. `Blocked: <reason>` blocks the work. A finding's last resolution counts: after
+  blocked work is resolved, implement adds a new resolution under the `Blocked:` one.
 - Verdict: a round is `changes requested` when it raises any ❌, ⚠️ or ℹ️, and `approved`
   otherwise. ❓ alone never requests changes.
 - Fix rounds: at most two, counting a fix for a CI failure. Count them as the Journal's
   `review round` entries after the latest `decision` entry that starts `resolved:`, so
-  resolving blocked work gives it a fresh budget. The round after the second fix round is
-  `approved` if no ❌ remains, and `blocked` if one does.
+  resolving blocked work gives it a fresh budget. review and raise-pr both use this count. The
+  round after the second fix round is `approved` if no ❌ remains, and `blocked` if one does.
 - An approving round's open findings, including unanswered ❓, go to Result's follow-ups.
-- A later round reads earlier rounds and doesn't raise a Declined finding again unless its
-  evidence is wrong.
+- A later round reads earlier rounds and doesn't raise a Declined finding, or one a `resolved:`
+  Journal decision accepts, again unless its evidence is wrong.
 - Risk, on the approving round: **low** (narrow, no credible failure path that matters, easy to
   notice and revert), **medium** (a reachable failure with limited impact; the default for
   ordinary code), **high** (a credible failure on a critical path, with sensitive data, or

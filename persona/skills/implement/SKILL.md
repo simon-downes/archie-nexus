@@ -44,12 +44,16 @@ stop.
 1. Find the work (`projects/*/work/<slug>/`). Read `item.md`, `brief.md`, `plan.md`,
    `journal.md` and the latest round in `review.md`. If `status` isn't `implement`, stop and
    tell the user which stage it is at.
-2. Decide the mode. It is a fix round if `status_reason` names a CI failure, or the latest
-   review round has a finding with no resolution, or one whose last resolution is `Blocked:`
-   (refine has since resolved it; act on the Brief's new decision). Otherwise build.
+2. Decide the mode, taking the first that applies:
+   - `status_reason` starts `resolved:`: do what the latest `resolved:` Journal entry says (act
+     on a `Blocked:` finding, fix a CI failure, or build a re-planned Plan);
+   - `status_reason` names a CI failure: fix mode, for that failure only;
+   - the latest review round has findings with no resolution: fix mode, for those findings;
+   - otherwise: build mode.
 3. **Reconcile with what exists.** A step is done only if the Journal has its `done` entry, its
-   commit is in `git log`, and its Verify passes now. Keep uncommitted work you find, verify it,
-   and commit it, or record why you discarded it.
+   commit is in `git log`, and its Verify passes now. After a re-plan, only `done` entries newer
+   than the Plan's `Re-planned` date count. Keep uncommitted work you find, verify it, and
+   commit it, or record why you discarded it.
 
 ## 2. Set up (code and infra)
 
@@ -94,8 +98,8 @@ work a requirement needs joins the current step; anything else is a follow-up in
 
 ## 4. Fix mode
 
-For each finding in the latest round, read the cited code or evidence first: a finding is a
-claim, not a fact. Then add exactly one resolution under it:
+For each finding step 1.2 chose, read the cited code or evidence first: a finding is a claim,
+not a fact. Then add one resolution under it, which becomes its last resolution:
 
 - `Fixed: <sha>`: the change caused the problem, or made it materially worse, and the trigger
   is realistic. Fix it with a test where behaviour changed, run the checks, and commit.
@@ -115,7 +119,8 @@ resolutions: review and raise-pr count these entries to enforce the two-round li
 In build mode, run every check on the whole change first; there must be no new failures.
 When every step is done (build mode) or every finding is resolved (fix mode), set
 `status: review`, with `status_reason: ''` in build mode or the fix summary in fix mode
-(`fix round 1: 3 fixed, 1 declined`). If any resolution is `Blocked`, block the work instead.
+(`fix round 1: 3 fixed, 1 declined`). If any finding's last resolution is `Blocked`, block the work
+instead.
 Then follow ARTEFACTS, Status: continue with the `review` skill, or stop and tell the user to
 say `run review on <slug>`.
 

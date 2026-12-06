@@ -42,13 +42,12 @@ fix-round rules, Result and the shared rules. The reviewers follow
    `review.md`. If `status` isn't `review`, stop and tell the user which stage it is at.
 2. Count the fix rounds so far (ARTEFACTS, Review).
 3. **Reconcile.** Rounds are written whole, and `status` changes only after the round is
-   appended, so an interrupted session leaves `status: review` behind a finished round:
-   - the latest round is `approved`: delivery didn't finish. Go to step 5 and deliver again
-     (raise-pr updates an existing PR);
-   - the latest round is `changes requested` or `blocked` and some finding has no resolution:
-     go to step 5 and hand that round on;
-   - otherwise implement has resolved the latest round, or there is none: this is round N,
-     one more than the last.
+   appended, so compare the latest round's time with the Journal:
+   - there is no round yet, or a `review round` entry or `resolved:` decision is newer than
+     the latest round: this is round N, one more than the last;
+   - otherwise, if the latest round is `approved`, delivery didn't finish: go to step 5 and
+     deliver again (raise-pr updates an existing PR);
+   - otherwise the latest round wasn't handed on: go to step 5 with it.
 
 ## 2. Scope and lenses
 
@@ -84,7 +83,8 @@ work isn't independent.
 
 ## 4. Write the round
 
-1. Number the findings `R<N>-1`, `R<N>-2`, ... in the ARTEFACTS Review format, merging
+1. Head the round with its verdict and the current time, and number the findings `R<N>-1`,
+   `R<N>-2`, ... in the ARTEFACTS Review format, merging
    duplicates across lenses and keeping each reviewer's evidence. Don't drop or soften a
    finding: weighing it is implement's job.
 2. Set the verdict by the ARTEFACTS rules. When the round approves, add the `Risk:` line,
@@ -111,9 +111,9 @@ work isn't independent.
 
 For "review this PR" or a branch with no work artefacts, the request, or the PR description
 (`gh pr view`), stands in for the Brief. Check the change out read-only (`gh pr diff`, or a
-worktree at the PR head, removed afterwards), choose lenses as in step 2, run the reviewers, and give the user the
-round in the Review format with a verdict. Write no artefacts and change no status. Post
-nothing to the PR unless the user asks.
+worktree at the PR head, removed afterwards), choose lenses as in step 2, run the reviewers,
+and give the user the round in the Review format with a verdict. Write no artefacts and change
+no status. Post nothing to the PR unless the user asks.
 
 ---
 

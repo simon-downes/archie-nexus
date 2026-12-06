@@ -329,6 +329,15 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
 - M4: `worktree.py remove --leftover` also accepts a directory and deletes the untracked
   files inside it, because `git status --short` (what implement records) shows new
   directories, not their files. Found by the dry run.
+- Review: posting Result to the source issue is now authorised in ARTEFACTS (only for done
+  work, with no brain paths; cancelled work asks first), from `work-items.md` ("Result is the
+  closing comment"); before, ARTEFACTS asked for it without a Decision behind it.
+- Review: resolve mode writes a Journal `decision` starting `resolved:`, which resets the
+  fix-round count, tells implement what to do, and lets plan tell a re-plan from a crash
+  re-run. Review rounds carry a time in their heading so review's reconcile step can tell an
+  unfinished delivery from a new fix round. A finding's last resolution counts.
+- Review: `worktree.py remove` refuses the main checkout before deleting anything, and
+  `resume` checks the recorded base before recreating a worktree.
 
 ## Risks
 
@@ -337,6 +346,9 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
 - After merge, `~/.agents/skills/workflow-plan` and `workflow-implement` become visible (D19).
 - The three unfinished build-it branches lose their skill once sessions pick up the new
   persona; they would need finishing by hand or on an older image.
+- The resolve and re-run paths (`resolved:` entries, round times, the fix-round count) were
+  reworked in the second code-review round and haven't had a third review or a dry run. A
+  wrong reading strands work at a status; the fix is a manual `item.md` edit.
 - M4's dry run can't exercise review spawning `reviewer` subagents (D6); that path is first
   exercised in real use.
 - This build runs on the build-it copy in `/opt/archie`, which the change deletes from the
@@ -360,11 +372,52 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   rounds count and `timeout`/`none` handling (D7, D14); worktree cleanup owner (D14); re-read
   `item.md` before editing (D1); ❓ resolution (D7); first AC pins the five names; skill row
   changes in M2; the dry run's inline review and project name (M4, Risks).
+- Code review: roles `general` and `risk` (risk ran because the diff changes script CLIs, file
+  deletion in `remove`, and instructions for external writes). Two rounds.
+  - Round 1, general: 1 ❌ (refine lacked the weak-issue rule from the Rule map), 5 ⚠️
+    (review's reconcile deadlocked after an interruption; contradictory later-round lens
+    rules; ❓ on an approved round dropped; the `review round` entry only mentioned for CI
+    fixes; resolve mode vs `Blocked:` and the fix-round budget), 3 ℹ️ (plan crash vs
+    re-plan, resume docstring, `pr.py ci` exit 1), 2 ❓ (several PR templates; the blocked
+    round's heading). All fixed or answered in c758513.
+  - Round 1, risk: 2 ⚠️ (`remove` accepted the main checkout and deleted leftovers there,
+    reproduced by the reviewer; Result posted to the source issue without authorisation and
+    could leak brain paths), 3 ℹ️ (resume created a worktree before failing; directory
+    leftovers could catch later files, now narrowed by implement's rule to name only
+    directories setup made whole; ad-hoc review worktree cleanup). All fixed. ❓ on the
+    unfinished build-it branches: answered in the PR body and the final report.
+  - Round 2, general: 1 ❌ (after a CI fix, review's new reconcile rule re-delivered instead of
+    reviewing the fix), 4 ⚠️ (a resolved `Blocked:` re-blocked at hand-on; a resolved blocked
+    round re-blocked in review; raise-pr's fix-round count ignored the reset; implement's mode
+    check missed re-plans and resolved CI failures), 3 ℹ️ (CI fix mode touching follow-ups;
+    stale "written by implement"; a long line), 1 ❓ (old `done` entries after a re-plan). All
+    fixed: round times, `resolved:` entries read first, last-resolution rule, one count
+    definition, re-plan date filter.
+  - Spec check: every MUST traces to the Rule map, the tests in `tests/test_work_skills.py`
+    and `tests/test_work_scripts.py`, or `tests/test_agents.py`; nothing in the diff traces to
+    no requirement except the dry-run fixes, logged as deviations.
+- Merge risk: medium: every session that would have loaded build-it or a `workflow-*` skill
+  now follows the new skills, so an instruction defect misroutes or stalls agent work across
+  sessions; it can't lose data (the only deletion, `worktree.py remove`, refuses the main
+  checkout and tracked or unnamed files) and a revert restores the old skills.
 
 ## Outcome
+
+Five work skills (refine, plan, implement, review, raise-pr), the shared `work/` directory
+(ARTEFACTS.md, worktree.py, pr.py) and the `reviewer` agent replace build-it, the three
+`workflow-*` skills, review-plan and build-it-reviewer. Evidence: full suite 6933 passed
+before code review; the skill row plus `tests/test_agents.py` 139 passed after the last fix;
+`ruff check .` and `ruff format --check .` clean; the M4 dry run reached `done` end to end.
+Not verified: refine's interview with a real user, review spawning `reviewer` subagents, a
+real PR and CI wait through raise-pr, and the round-2 resolve paths in a run.
 
 PR: pending
 
 ## Follow-ups
 
 - Per-skill evals with partial and edge inputs (D16).
+- Delete `~/.agents/skills/workflow-plan` and `workflow-implement`, which become visible once
+  the persona copies are gone (D19).
+- Finish or delete the unfinished `build-it/079`, `087` and `122` branches.
+- Update `projects/archie/nexus-roadmap/work-skills.md` and `roadmap.md` to record item 1 as
+  shipped and the open questions it settled.

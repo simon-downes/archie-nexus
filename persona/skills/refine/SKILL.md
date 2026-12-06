@@ -104,7 +104,8 @@ and its links. Don't change anything yet. Never ask the user a fact you can look
    budget of 10.
 3. Record the outcome where it belongs: new or changed requirements and `Q<n>` decisions in
    `brief.md`, and, if `journal.md` exists, a Journal `decision` entry starting `resolved:`
-   (it resets the fix-round count). Don't edit the Plan or the review rounds.
+   that tells the next stage what to do, such as which findings to fix or accept (it also
+   resets the fix-round count). Don't edit the Plan or the review rounds.
 4. Set `status` to the stage that should run next: `plan` if the Plan must change (a re-plan),
    `implement` if it holds, or `review` if only the review must run again. Set
    `status_reason` to `resolved: <one line>`, then continue with that skill.
