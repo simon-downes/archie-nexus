@@ -12,11 +12,9 @@ global:
   region: eu-west-1
   workspace_root: ~/dev
   scratch_workspace: chat
-cli: {}
-web: {}
 agent:
   subagents:
-    max_concurrent: 5
+    max_concurrent: 5             # 1-10
     native:                       # catalogue model key per tier
       light: bedrock-openai-gpt-6-luna
       standard: bedrock-claude-sonnet-5-5
@@ -38,7 +36,7 @@ orchestrator:
 plugins: {}
 ```
 
-The agent gets the config from the orchestrator (it never reads the file itself) and uses each section as it was when the session started, except `plugins.<id>.policy`, which it takes from its latest copy at each exec call (see below). It syncs that copy every 5 minutes. `cli` and `web` are currently reserved for future settings.
+The agent gets the config from the orchestrator (it never reads the file itself) and uses each section as it was when the session started, except `plugins.<id>.policy`, which it takes from its latest copy at each exec call (see below). It syncs that copy every 5 minutes.
 
 The orchestrator re-reads `config.yaml` when it uses it, so most edits apply without
 restarting it:
@@ -256,6 +254,7 @@ It then removes the keys that are no longer config, printing a note for each:
 - `orchestrator.title_model`: titles are always on and use the session backend's light
   tier (`agent.subagents.native.light` or `agent.subagents.kiro.light`).
 - `agent.compaction.model`: compaction uses `agent.subagents.native.light`.
+- `cli` and `web`: removed; they had no settings.
 - `plugins.<id>.auth`: credential settings come from the plugin's manifest. A Google or
   Slack `client_id` is stored in `archie.db` as that provider's OAuth client (with no
   secret) unless one is already there, in which case the stored client is kept. The

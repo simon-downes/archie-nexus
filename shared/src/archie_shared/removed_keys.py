@@ -57,6 +57,10 @@ PLUGIN_AUTH = ("plugins", WILDCARD, "auth")
 
 
 REMOVED_KEYS: tuple[RemovedKey, ...] = (
+    *(
+        RemovedKey((section,), "it had no settings", lambda key, value: f"removed {key}")
+        for section in ("cli", "web")
+    ),
     RemovedKey(
         ("agent", "compaction", "model"),
         "compaction uses agent.subagents.native.light",

@@ -74,10 +74,8 @@ def test_gpt_56_luna_catalog_entry():
     ]
 
 
-def test_load_models_returns_built_in_catalog_and_ignores_models_yaml(tmp_path):
-    models_file = tmp_path / "models.yaml"
-    models_file.write_text("custom:\n  name: Should be ignored\n")
-    assert load_models(overrides_path=models_file) == DEFAULT_MODELS
+def test_load_models_returns_the_built_in_catalog():
+    assert load_models() == DEFAULT_MODELS
 
 
 def test_replacement_catalog_membership_and_metadata():

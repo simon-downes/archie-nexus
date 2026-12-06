@@ -179,13 +179,13 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
 - **Verify:** the OAuth/credentials row from CONTRIBUTING plus `tests/test_config_migrate.py tests/test_nexus_config.py tests/test_plugin_*.py` pass, then the full suite (M3 changes `shared/credentials/`; `tests/test_orchestrator_routes.py` uses the overrides); `rg 'PluginAuthConfig|provider_override|effective_provider' --glob '!plans/**'` is empty.
 - **Outcome:** `PluginAuthConfig`, `provider_override`, `effective_provider` and the auth validation are gone; `auth.py`, `runtime.py`, `cli/auth.py` and the legacy import use manifest providers, admin clients only from `oauth_clients`. `import_legacy`/`create_key` lost their `config` parameter (`admin_web.py`, `login_web.py`). `plugins.*.auth` is a removed key; `strip_removed` collects `client_id`s and the CLI stores them via new `credential_store.adopt_client_ids` before replacing the file. Tests rewritten to seed `oauth_clients` (worker) and new migrate tests (stored/kept/same/dynamic/070-era/DB failure). Full suite: 6924 passed; ruff clean; `rg` for the removed names is empty.
 
-### [ ] M4 — Small schema settles
+### [x] M4 — Small schema settles
 
 - **Approach:** `max_concurrent: Annotated[int, msgspec.Meta(ge=1, le=10)] = 5`; remove `CliConfig`/`WebConfig` and the `cli`/`web` fields (+ removed keys, migrate drops them); remove `overrides_path` and `test_load_models_returns_built_in_catalog_and_ignores_models_yaml` (`tests/test_models_catalog.py`); the `models.yaml` tests in `tests/test_config_loader.py` test generic `load_config` and stay. `AgentHarness`'s own `max_concurrent <= 0` check stays (directly built structs). Docs/README.
 - **Test seam:** `load_nexus_config`, `load_models`.
 - **Deliverable:** bounds enforced, dead sections and parameter gone.
 - **Verify:** `scripts/dev test tests/test_subagents_config.py tests/test_models_catalog.py tests/test_config_loader.py tests/test_nexus_config.py tests/test_config_migrate.py` passes.
-- **Outcome:**
+- **Outcome:** `max_concurrent` is `Meta(ge=1, le=10)` (0/11 rejected, 1/10 load); `CliConfig`/`WebConfig` and the sections gone, `cli`/`web` are removed keys; `load_models()` takes no arguments and its `models.yaml` test became a plain catalogue test. Verify set plus task_tool/harness: passed; ruff clean.
 
 ### [ ] M5 — Default backend
 

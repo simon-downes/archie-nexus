@@ -230,3 +230,19 @@ def test_a_database_failure_writes_nothing(tmp_path, monkeypatch):
     assert "database is locked" in result.output
     assert path.read_bytes() == original
     assert list(tmp_path.iterdir()) == [path]
+
+
+# --- cli and web --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("section", ["cli", "web"])
+def test_empty_sections_fail_to_load_and_migrate_removes_them(tmp_path, section):
+    path = _write(tmp_path, f"{section}: {{}}\nglobal:\n  region: eu-west-2\n")
+    with pytest.raises(ConfigError, match=rf"removed key: '{section}' \(it had no settings\)"):
+        load_nexus_config(path)
+
+    result = _migrate(path)
+
+    assert result.exit_code == 0, result.output
+    assert f"removed {section}" in result.output
+    assert load_nexus_config(path).global_.region == "eu-west-2"

@@ -81,7 +81,7 @@ class KiroSubagentTiers(msgspec.Struct, forbid_unknown_fields=True):
 class SubagentsConfig(msgspec.Struct, forbid_unknown_fields=True):
     """Child-agent delegation: concurrency, and the model behind each tier per backend."""
 
-    max_concurrent: int = 5
+    max_concurrent: Annotated[int, msgspec.Meta(ge=1, le=10)] = 5
     native: NativeSubagentTiers = msgspec.field(default_factory=NativeSubagentTiers)
     kiro: KiroSubagentTiers = msgspec.field(default_factory=KiroSubagentTiers)
 
@@ -100,14 +100,6 @@ class AgentConfig(msgspec.Struct, forbid_unknown_fields=True):
     subagents: SubagentsConfig = msgspec.field(default_factory=SubagentsConfig)
     turn_cost_limit: float = 50.0
     compaction: CompactionConfig = msgspec.field(default_factory=CompactionConfig)
-
-
-class CliConfig(msgspec.Struct, forbid_unknown_fields=True):
-    """CLI-specific settings (placeholder for future fields)."""
-
-
-class WebConfig(msgspec.Struct, forbid_unknown_fields=True):
-    """Web UI-specific settings (placeholder for future fields)."""
 
 
 class OrchestratorProfile(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
@@ -217,14 +209,12 @@ MountConfig = str | tuple[str, str]
 class NexusConfig(msgspec.Struct, forbid_unknown_fields=True):
     """Top-level application configuration.
 
-    Maps to config.yaml with sections: global, cli, agent, web, orchestrator.
+    Maps to config.yaml with sections: global, agent, orchestrator, plugins, mounts, kiro.
     The `global` key is renamed to `global_` in Python (reserved keyword).
     """
 
     global_: GlobalConfig = msgspec.field(default_factory=GlobalConfig, name="global")
-    cli: CliConfig = msgspec.field(default_factory=CliConfig)
     agent: AgentConfig = msgspec.field(default_factory=AgentConfig)
-    web: WebConfig = msgspec.field(default_factory=WebConfig)
     orchestrator: OrchestratorConfig = msgspec.field(default_factory=OrchestratorConfig)
     plugins: dict[str, PluginConfig] = msgspec.field(default_factory=dict)
     mounts: tuple[MountConfig, ...] = ()

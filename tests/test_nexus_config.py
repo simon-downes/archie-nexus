@@ -80,9 +80,8 @@ def test_load_nexus_config_full(tmp_path):
         "  model: bedrock-claude-sonnet-5-5\n"
         "  workspace_root: ~/projects\n"
         "  region: us-east-1\n"
-        "cli: {}\n"
         "agent: {}\n"
-        "web: {}\n"
+        "orchestrator: {}\n"
     )
     config = load_nexus_config(path=cfg)
     assert config.global_.model == "bedrock-claude-sonnet-5-5"
