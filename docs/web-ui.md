@@ -86,7 +86,7 @@ Each macro in `templates/ui/components.html` has a section on `/design` (`#c-<na
 | `stat(label, value, hint)` inside `<dl class="stats">` | headline figures |
 | `field(name, label, type, …)` | a labelled control with hint and error (`aria-describedby`, `aria-invalid`) |
 | `filter_bar(action, reset_href, label)` + call block | a GET form of compact fields, with Apply and Reset |
-| `dialog(id, title, description, action, method, submit_label, danger_action, danger_label)` + call block | a modal form or message |
+| `dialog(id, title, description, action, method, submit_label, danger_action, danger_label, submit_variant)` + call block | a modal form or message; `submit_variant="danger"` for a confirmation whose submit is the destructive action |
 
 Classes without a macro style HTML that something else produces: `.prose` styles rendered Markdown, such as brain entries. Code colours inside `.prose` come from the generated `pygments.css`.
 

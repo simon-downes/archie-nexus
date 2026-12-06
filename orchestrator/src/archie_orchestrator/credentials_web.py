@@ -42,7 +42,7 @@ from archie_orchestrator.credential_store import (
     uses_admin_client,
 )
 from archie_orchestrator.login_web import _form
-from archie_orchestrator.web import _get_version, _uptime, templates
+from archie_orchestrator.web import _viewer_response
 
 OK_MESSAGES: Final = {
     "saved": "Saved the {provider} credential.",
@@ -58,6 +58,15 @@ ERROR_MESSAGES: Final = {
     "bad_form": "The form couldn't be read. Try again.",
 }
 """The only notices the page shows: fixed texts, so a crafted URL can't put text on it."""
+STATE_BADGES: Final = {
+    "valid": ("Valid", "ok"),
+    "configured": ("Set", "ok"),
+    "expired": ("Expired", "warn"),
+    "needs_reauthentication": ("Needs login", "err"),
+    "missing": ("Not set", "neutral"),
+    "unavailable": ("Unavailable", "err"),
+}
+"""Each credential state as a badge: its label and tone (docs/web-ui.md)."""
 
 
 def _expiry(value: str | None) -> tuple[str, str]:
@@ -111,6 +120,7 @@ def _item(service, name: str, editable: bool) -> dict:
         "error": status.error,
         "editable": editable,
         "removable": editable and status.state not in ("missing", "unavailable"),
+        "badge": STATE_BADGES.get(status.state, (status.state, "neutral")),
     }
     if static:
         item["fields"] = [
@@ -178,15 +188,8 @@ def _page_data(request: Request) -> dict:
 async def credentials_page(request: Request) -> HTMLResponse:
     """GET /auth — the stored credentials and (admins) OAuth clients."""
     data = await asyncio.to_thread(_page_data, request)
-    response = templates.TemplateResponse(
-        request,
-        "auth_status.html",
-        {
-            **data,
-            "uptime": _uptime(request.app.state.start_time),
-            "version": _get_version(),
-            "user": access.current_user(request),
-        },
+    response = _viewer_response(
+        request, "auth_status.html", {**data, "user": access.current_user(request)}
     )
     response.headers["Cache-Control"] = "no-store"
     return response

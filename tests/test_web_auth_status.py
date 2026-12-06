@@ -64,7 +64,7 @@ def _client() -> AsyncClient:
 
 def _section(html: str, heading: str) -> str:
     """The page's ``<section>`` whose heading is ``heading``."""
-    start = html.index(f">{heading}</h3>")
+    start = html.index(f">{heading}</h2>")
     end = html.find("</section>", start)
     return html[start:end]
 
@@ -85,12 +85,12 @@ async def test_member_sees_every_providers_state_and_no_forms(act_as):
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert "Your credentials" not in response.text and ">System</h3>" not in response.text
-    section = _section(response.text, "Credentials")
+    section = _section(response.text, "Providers")
     for provider in AuthService(NexusConfig()).provider_names():
         assert f'id="credential-{provider}"' in section
-    assert "configured" in _row(section, "credential-jira")
-    assert "valid" in _row(section, "credential-google")
-    assert "missing" in _row(section, "credential-bedrock")
+    assert ">Set</span>" in _row(section, "credential-jira")
+    assert ">Valid</span>" in _row(section, "credential-google")
+    assert ">Not set</span>" in _row(section, "credential-bedrock")
     assert "<form" not in section and 'action="/auth/' not in response.text
     assert "data-action=" not in response.text  # no Connect or Refresh either
     assert "Only an admin can change them" in section
@@ -105,13 +105,14 @@ async def test_admin_sees_forms_for_every_provider(act_as):
     async with _client() as http:
         response = await http.get("/auth")
 
-    section = _section(response.text, "Credentials")
+    section = _section(response.text, "Providers")
     jira = _row(section, "credential-jira")
     assert 'action="/auth/credentials/jira"' in jira
     for field in ("email", "token", "cloud_id"):
         assert f'<label for="field-jira-{field}">{field}</label>' in jira
-    assert re.search(r'name="token" type="password"', jira)
-    assert re.search(r'name="email" type="text"', jira)
+    # Attribute order comes from the field macro; match the input by type and name.
+    assert re.search(r'<input type="password"[^>]*\bname="token"', jira)
+    assert re.search(r'<input type="text"[^>]*\bname="email"', jira)
     assert 'autocomplete="off"' in jira and "value=" not in jira
     google = _row(section, "credential-google")
     assert 'data-action="login"' in google and "Connect" in google
@@ -137,7 +138,7 @@ async def test_admin_post_saves_the_static_credential_encrypted(act_as):
     assert row["secret"].startswith("v1.")
     assert not any(value in row["secret"] for value in fields.values())
     assert "Saved the jira credential." in page.text
-    assert "configured" in _row(page.text, "credential-jira")
+    assert ">Set</span>" in _row(page.text, "credential-jira")
     assert "new-jira-token" not in page.text
 
 
@@ -173,7 +174,7 @@ async def test_the_page_never_contains_a_stored_secret(act_as):
     for secret in ("gh-secret-p", "gh-secret-w", "sk-system-secret", "ya29-secret", "1//r"):
         assert secret not in response.text
     assert "g-client-secret" not in response.text
-    assert "configured" in _row(response.text, "credential-github")
+    assert ">Set</span>" in _row(response.text, "credential-github")
 
 
 @pytest.mark.asyncio
@@ -183,15 +184,15 @@ async def test_admin_sees_oauth_clients(act_as):
     async with _client() as http:
         response = await http.get("/auth")
 
-    openai = _row(_section(response.text, "Credentials"), "credential-openai")
-    assert re.search(r'name="api_key" type="password"', openai)
+    openai = _row(_section(response.text, "Providers"), "credential-openai")
+    assert re.search(r'<input type="password"[^>]*\bname="api_key"', openai)
     clients = _section(response.text, "OAuth clients")
     google = _row(clients, "client-google")
-    assert "g-client" in google and ">set<" in google
+    assert "g-client" in google and ">Set</span>" in google
     assert 'action="/auth/clients/google"' in google
     assert 'action="/auth/clients/google/delete"' in google
     slack = _row(clients, "client-slack")
-    assert "not set" in slack and "/delete" not in slack
+    assert ">Not set</span>" in slack and "/delete" not in slack
     assert "client-notion" not in clients
     assert 'href="/insights"' in response.text
 
@@ -234,7 +235,7 @@ async def test_the_client_form_without_a_secret_keeps_the_stored_one(act_as):
     assert (stored.client_id, stored.client_secret) == ("g-new", "g-secret")
     assert credential_store().oauth_client("slack").client_secret is None  # a public client
     clients = _section(page.text, "OAuth clients")
-    assert ">set<" in _row(clients, "client-google")
+    assert ">Set</span>" in _row(clients, "client-google")
     assert "leave the secret empty to keep the current secret" in clients.lower()
     assert "Remove the client to clear it" in clients
 
@@ -338,3 +339,124 @@ async def test_auth_status_endpoint_remains_json(act_as):
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("application/json")
     assert {item["provider"] for item in response.json()} >= {"bedrock", "jira"}
+
+
+# --- the design system page (#92) ------------------------------------------
+
+
+def _main(html: str) -> str:
+    return html[html.index("<main>") : html.index("</main>")]
+
+
+def _dialog(html: str, dialog_id: str) -> str:
+    return re.search(rf'<dialog id="{dialog_id}".*?</dialog>', html, re.S).group(0)
+
+
+@pytest.mark.asyncio
+async def test_page_is_on_the_shell_under_the_csp(act_as):
+    from archie_orchestrator.web import VIEWER_CSP
+
+    act_as(ADMIN)
+    async with _client() as http:
+        response = await http.get("/auth")
+
+    html = response.text
+    assert response.headers["content-security-policy"] == VIEWER_CSP
+    assert response.headers["cache-control"] == "no-store"
+    assert '<a href="/auth" aria-current="page">Credentials</a>' in html
+    assert '<script src="/static/auth/auth.js" defer></script>' in html
+    assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", html)
+    assert "/static/style.css" not in html
+    assert '<div id="auth-message" class="notice" role="status" hidden><p></p></div>' in html
+
+
+@pytest.mark.asyncio
+async def test_static_provider_has_one_button_opening_its_dialog(act_as):
+    seed_credential("jira", {"email": "e", "token": "jira-secret", "cloud_id": "c"})
+    act_as(ADMIN)
+    async with _client() as http:
+        html = (await http.get("/auth")).text
+
+    jira, bedrock = _row(html, "credential-jira"), _row(html, "credential-bedrock")
+    assert jira.count("data-dialog-open=") == 1
+    assert 'data-dialog-open="cred-jira">Configure</button>' in jira
+    assert 'data-dialog-open="cred-bedrock">Set up</button>' in bedrock
+    dialog = _dialog(html, "cred-jira")
+    assert '<form method="post" action="/auth/credentials/jira"' in dialog
+    assert 'formaction="/auth/credentials/jira/delete"' in dialog
+    assert "value=" not in re.search(r'<input[^>]*name="token"[^>]*>', dialog).group(0)
+    assert "jira-secret" not in html
+    assert "formaction=" not in _dialog(html, "cred-bedrock")  # nothing to remove
+
+
+@pytest.mark.asyncio
+async def test_oauth_provider_has_connect_refresh_and_a_confirmed_remove(act_as):
+    seed_credential("google", {"access_token": "ya29-secret", "refresh_token": "1//r"})
+    act_as(ADMIN)
+    async with _client() as http:
+        html = (await http.get("/auth")).text
+
+    google, slack = _row(html, "credential-google"), _row(html, "credential-slack")
+    assert re.search(r'data-action="login"[^>]*>Reconnect</button>', google)
+    assert 'data-action="refresh"' in google
+    assert re.search(r'data-action="login"[^>]*>Connect</button>', slack)
+    assert 'data-action="refresh"' not in slack and "remove-slack" not in slack
+    confirm = _dialog(html, "remove-google")
+    assert '<form method="post" action="/auth/credentials/google/delete"' in confirm
+    assert '<button type="submit" class="danger">Remove</button>' in confirm
+
+
+@pytest.mark.asyncio
+async def test_oauth_client_dialog_has_a_write_only_secret(act_as):
+    from tests.credential_fakes import credential_store
+
+    credential_store().put_oauth_client("google", "g-client", "g-secret")
+    act_as(ADMIN)
+    async with _client() as http:
+        html = (await http.get("/auth")).text
+
+    dialog = _dialog(html, "client-dialog-google")
+    assert '<form method="post" action="/auth/clients/google"' in dialog
+    assert re.search(r'<input type="text"[^>]*name="client_id"[^>]*value="g-client"', dialog)
+    secret = re.search(r'<input type="password"[^>]*name="client_secret"[^>]*>', dialog).group(0)
+    assert "value=" not in secret and "g-secret" not in html
+    assert "Leave it empty to keep the current value." in dialog
+    assert 'formaction="/auth/clients/google/delete"' in dialog
+    assert '<span class="badge tone-ok">Set</span>' in _row(html, "client-google")
+
+
+@pytest.mark.asyncio
+async def test_member_view_is_read_only_inside_main(act_as):
+    act_as(MEMBER)
+    async with _client() as http:
+        main = _main((await http.get("/auth")).text)
+
+    assert '<span class="badge tone-neutral">Not set</span>' in main
+    for absent in ("<form", "<dialog", "data-action", "data-dialog-open", "OAuth clients"):
+        assert absent not in main
+
+
+@pytest.mark.asyncio
+async def test_every_dialog_opener_names_a_unique_dialog(act_as):
+    seed_credential("google", {"access_token": "ya29-secret", "refresh_token": "1//r"})
+    act_as(ADMIN)
+    async with _client() as http:
+        html = (await http.get("/auth")).text
+
+    ids = re.findall(r'\bid="([^"]+)"', html)
+    assert len(ids) == len(set(ids))
+    for target in re.findall(r'data-dialog-open="([^"]+)"', html):
+        assert f'<dialog id="{target}"' in html
+
+
+def test_every_credential_state_has_a_badge():
+    from archie_orchestrator.credentials_web import STATE_BADGES
+
+    assert STATE_BADGES == {
+        "valid": ("Valid", "ok"),
+        "configured": ("Set", "ok"),
+        "expired": ("Expired", "warn"),
+        "needs_reauthentication": ("Needs login", "err"),
+        "missing": ("Not set", "neutral"),
+        "unavailable": ("Unavailable", "err"),
+    }
