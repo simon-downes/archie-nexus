@@ -24,7 +24,13 @@ from archie_shared.models import (
     Rate,
     load_models,
 )
-from archie_shared.schemas import GlobalConfig, NexusConfig, OrchestratorConfig
+from archie_shared.schemas import (
+    AgentConfig,
+    GlobalConfig,
+    NativeSubagentTiers,
+    NexusConfig,
+    SubagentsConfig,
+)
 
 from tests.credential_fakes import seed_credential
 
@@ -32,9 +38,11 @@ SID = "proj-01kx77jkz8"
 LUNA = "bedrock-openai-gpt-5-6-luna"
 
 
-def _config(model: str | None = LUNA, region: str = "eu-west-1") -> NexusConfig:
+def _config(model: str = LUNA, region: str = "eu-west-1") -> NexusConfig:
+    """A config whose native light tier (the native title model, plan 122) is ``model``."""
     return NexusConfig(
-        global_=GlobalConfig(region=region), orchestrator=OrchestratorConfig(title_model=model)
+        global_=GlobalConfig(region=region),
+        agent=AgentConfig(subagents=SubagentsConfig(native=NativeSubagentTiers(light=model))),
     )
 
 
@@ -211,10 +219,25 @@ def _fake_complete(monkeypatch, reply: str = "Workspaces API", **usage):
     return calls
 
 
+def test_native_titles_use_the_native_light_tier_not_the_session_model(monkeypatch):
+    """122: the title model is ``agent.subagents.native.light``."""
+    calls = _fake_complete(monkeypatch)
+    config = NexusConfig(
+        global_=GlobalConfig(model="bedrock-claude-opus-5-5"),
+        agent=_config(model="bedrock-claude-sonnet-5-5").agent,
+    )
+
+    result = Titler(lambda: config).generate(SID, UNTITLED, "native")
+
+    assert result.model_key == "bedrock-claude-sonnet-5-5"
+    [(model, *_)] = calls
+    assert model == load_models()["bedrock-claude-sonnet-5-5"]
+
+
 def test_generate_returns_the_title_with_usage_and_cost(monkeypatch):
     calls = _fake_complete(monkeypatch, cache_read_tokens=200)
 
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "native")
 
     assert (result.title, result.keep, result.error) == ("Workspaces API", False, None)
     assert (result.model_key, result.input_tokens, result.output_tokens) == (LUNA, 1200, 10)
@@ -231,7 +254,7 @@ def test_generate_logs_one_line_without_content(monkeypatch, caplog):
     _fake_complete(monkeypatch)
     caplog.set_level(logging.INFO, logger="archie_orchestrator.titles")
 
-    Titler(lambda: _config()).generate(SID, UNTITLED)
+    Titler(lambda: _config()).generate(SID, UNTITLED, "native")
 
     [entry] = caplog.records
     assert entry.levelno == logging.INFO
@@ -245,7 +268,7 @@ def test_keep_keeps_a_current_title(monkeypatch, caplog):
     _fake_complete(monkeypatch, reply="KEEP")
     caplog.set_level(logging.INFO, logger="archie_orchestrator.titles")
 
-    result = Titler(lambda: _config()).generate(SID, TITLED)
+    result = Titler(lambda: _config()).generate(SID, TITLED, "native")
 
     assert (result.title, result.keep, result.error) == (None, True, None)
     assert caplog.records[0].getMessage().endswith("result=keep")
@@ -255,7 +278,7 @@ def test_keep_keeps_a_current_title(monkeypatch, caplog):
 def test_keep_without_a_title_and_bad_replies_are_rejected(monkeypatch, caplog, reply):
     _fake_complete(monkeypatch, reply=reply)
 
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "native")
 
     assert (result.title, result.keep, result.error) == (None, False, "rejected reply")
     assert result.output_tokens == 10  # the call still cost something
@@ -270,7 +293,7 @@ def test_a_call_error_is_logged_and_returned(monkeypatch, caplog):
 
     monkeypatch.setattr(titles, "_complete", complete)
 
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "native")
 
     assert result.title is None
     assert result.error == "TimeoutError: Request timed out. retry later"
@@ -285,20 +308,10 @@ def test_a_call_error_is_logged_and_returned(monkeypatch, caplog):
 def test_an_unknown_model_key_fails_the_call(monkeypatch):
     calls = _fake_complete(monkeypatch)
 
-    result = Titler(lambda: _config(model="no-such-model")).generate(SID, UNTITLED)
+    result = Titler(lambda: _config(model="no-such-model")).generate(SID, UNTITLED, "native")
 
     assert result.error.startswith("KeyError") and "no-such-model" in result.error
     assert calls == []
-
-
-def test_enabled_follows_the_config():
-    assert Titler(lambda: _config()).enabled() is True
-    assert Titler(lambda: _config(model=None)).enabled() is False
-
-    def broken():
-        raise RuntimeError("no config")
-
-    assert Titler(broken).enabled() is False
 
 
 def test_the_config_is_read_once_per_call(monkeypatch):
@@ -309,7 +322,7 @@ def test_the_config_is_read_once_per_call(monkeypatch):
         reads.append(1)
         return _config()
 
-    Titler(config).generate(SID, UNTITLED)
+    Titler(config).generate(SID, UNTITLED, "native")
     assert len(reads) == 1
 
 
@@ -359,7 +372,7 @@ def fake_bedrock_openai(monkeypatch, bedrock_keys):
 
 @pytest.mark.title_calls
 def test_bedrock_openai_sends_one_responses_request(fake_bedrock_openai):
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "native")
 
     [client] = fake_bedrock_openai.instances
     assert client.kwargs["aws_region"] == "us-east-1"  # the catalogue entry's region
@@ -395,7 +408,7 @@ def test_bedrock_openai_tokens_come_from_the_stored_credential(fake_bedrock_open
         return "token"
 
     monkeypatch.setattr(aws_bedrock_token_generator, "provide_token", provide_token)
-    Titler(lambda: _config()).generate(SID, UNTITLED)
+    Titler(lambda: _config()).generate(SID, UNTITLED, "native")
 
     token = fake_bedrock_openai.instances[0].kwargs["bedrock_token_provider"]()
     assert token == "token"
@@ -422,7 +435,7 @@ def test_bedrock_models_never_use_the_default_aws_chain(monkeypatch, model):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIA-AMBIENT")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "ambient")
 
-    result = Titler(lambda: _config(model=model)).generate(SID, UNTITLED)
+    result = Titler(lambda: _config(model=model)).generate(SID, UNTITLED, "native")
 
     assert result.error == ("RuntimeError: No bedrock credential: run `archie auth login bedrock`")
 
@@ -438,7 +451,7 @@ def test_a_provider_without_a_region_uses_global_region(fake_bedrock_openai):
         )
     }
     Titler(lambda: _config(model="titles", region="ap-south-1"), catalog=catalog).generate(
-        SID, UNTITLED
+        SID, UNTITLED, "native"
     )
     assert fake_bedrock_openai.instances[0].kwargs["aws_region"] == "ap-south-1"
 
@@ -453,7 +466,7 @@ def test_openai_uses_the_stored_key(fake_bedrock_openai, monkeypatch):
     model = "openai-gpt-6-luna"
     assert model in load_models()
 
-    result = Titler(lambda: _config(model=model)).generate(SID, UNTITLED)
+    result = Titler(lambda: _config(model=model)).generate(SID, UNTITLED, "native")
 
     [client] = _FakeClient.instances
     assert client.kwargs == {
@@ -475,6 +488,7 @@ def test_titles_take_no_owner():
         "self",
         "session_id",
         "title_input",
+        "backend",
     ]
 
 
@@ -483,7 +497,7 @@ def test_without_a_credentials_key_titles_fail_as_no_key(fake_bedrock_openai):
     from archie_orchestrator import crypto
 
     crypto.set_key(None)
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "native")
     assert result.error == "CredentialsLocked: credentials key not set up"
     assert fake_bedrock_openai.instances == []
 
@@ -492,7 +506,7 @@ def test_without_a_credentials_key_titles_fail_as_no_key(fake_bedrock_openai):
 def test_openai_without_a_key_is_a_logged_error(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
-    result = Titler(lambda: _config(model="openai-gpt-6-luna")).generate(SID, UNTITLED)
+    result = Titler(lambda: _config(model="openai-gpt-6-luna")).generate(SID, UNTITLED, "native")
 
     assert result.error == "RuntimeError: No OpenAI API key: run `archie auth login openai`"
 
@@ -524,7 +538,9 @@ def test_bedrock_converse_sends_one_request(monkeypatch):
     seed_credential("bedrock", BEDROCK_KEYS)
     model = "bedrock-claude-haiku-4-5"
 
-    result = Titler(lambda: _config(model=model, region="eu-west-2")).generate(SID, UNTITLED)
+    result = Titler(lambda: _config(model=model, region="eu-west-2")).generate(
+        SID, UNTITLED, "native"
+    )
 
     assert fake.client_kwargs["region_name"] == "eu-west-2"  # Haiku's entry has no region
     assert (
@@ -557,12 +573,14 @@ def test_bedrock_converse_sends_one_request(monkeypatch):
 def test_an_unsupported_provider_is_a_logged_error(caplog):
     catalog = {"local": ModelEntry(name="L", context=1000, provider=OllamaProvider(model_id="x"))}
 
-    result = Titler(lambda: _config(model="local"), catalog=catalog).generate(SID, UNTITLED)
+    result = Titler(lambda: _config(model="local"), catalog=catalog).generate(
+        SID, UNTITLED, "native"
+    )
 
     assert result.error == "ValueError: Unsupported title model provider: ollama"
     assert "Unsupported title model provider: ollama" in caplog.records[0].getMessage()
 
 
 def test_title_model_calls_are_blocked_outside_marked_tests():
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "native")
     assert result.error == "RuntimeError: title model calls are disabled in tests"

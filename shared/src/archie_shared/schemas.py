@@ -16,6 +16,7 @@ from archie_shared.config import ConfigError, guard_host_files, home_dir, load_c
 from archie_shared.plugins.config import PluginConfig, validate_plugins
 from archie_shared.plugins.errors import PluginManifestError
 from archie_shared.plugins.manifest import load_manifests
+from archie_shared.removed_keys import find_removed
 from archie_shared.workspaces import is_single_name
 
 # Sections replaced by ``plugins:`` (070 M4); ``archie config migrate`` converts them.
@@ -119,7 +120,7 @@ class OrchestratorProfile(msgspec.Struct, frozen=True, forbid_unknown_fields=Tru
 
 
 class OrchestratorConfig(msgspec.Struct, forbid_unknown_fields=True):
-    """Orchestrator configuration — profiles keyed by name, and session titles.
+    """Orchestrator configuration — profiles keyed by name, and login lifetime.
 
     Named profiles are resolved by the CLI for multi-host addressing.
     The 'default' profile (or OrchestratorProfile() if absent) is used
@@ -127,15 +128,11 @@ class OrchestratorConfig(msgspec.Struct, forbid_unknown_fields=True):
 
     Attributes:
         profiles: Orchestrator addresses keyed by profile name.
-        title_model: Catalogue key of the model that writes session titles, or ``kiro``
-            for Kiro on the ``light`` subagent tier's model (``agent.subagents.kiro.light``,
-            plan 099); null turns titles off (sessions keep their ID unless renamed).
         user_session_days: Days a login (browser or CLI/TUI user session) lasts before
             the user must log in again (plan 100 D6); fixed at login, not sliding.
     """
 
     profiles: dict[str, OrchestratorProfile] = msgspec.field(default_factory=dict)
-    title_model: str | None = "bedrock-openai-gpt-5-6-luna"
     user_session_days: Annotated[int, msgspec.Meta(ge=1)] = 30
 
 
@@ -236,6 +233,7 @@ class NexusConfig(msgspec.Struct, forbid_unknown_fields=True):
 
 
 def _reject_removed_sections(path: Path, data: object) -> None:
+    """Fail on the 070 ``tools``/``auth`` sections, then on any key in ``REMOVED_KEYS``."""
     if not isinstance(data, dict):
         return
     present = [name for name in _REMOVED_SECTIONS if name in data]
@@ -245,6 +243,13 @@ def _reject_removed_sections(path: Path, data: object) -> None:
         raise ConfigError(
             f"{path}: the {names} {noun} replaced by 'plugins'. "
             "Run `archie config migrate` to convert this file."
+        )
+    removed = find_removed(data)
+    if removed:
+        noun = "removed keys" if len(removed) > 1 else "removed key"
+        listed = "; ".join(f"'{key}' ({replacement})" for key, replacement in removed)
+        raise ConfigError(
+            f"{path}: {noun}: {listed}. Run `archie config migrate` to convert this file."
         )
 
 
@@ -272,7 +277,7 @@ def load_nexus_config(path: Path | None = None) -> NexusConfig:
 
     Raises:
         ConfigError: On explicit path missing, malformed YAML, validation failure,
-            or a removed ``tools``/``auth`` section.
+            a removed ``tools``/``auth`` section, or a key in ``REMOVED_KEYS``.
     """
     if path is not None:
         return _load(Path(path))

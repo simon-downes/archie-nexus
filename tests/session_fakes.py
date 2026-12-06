@@ -230,21 +230,19 @@ class FakeTitler:
     call wait for it (at most 5 s), so tests can hold calls open.
     """
 
-    def __init__(self, *results, enabled: bool = True, gate: threading.Event | None = None):
+    def __init__(self, *results, gate: threading.Event | None = None):
         self.results = list(results)
-        self.is_enabled = enabled
         self.gate = gate
         self.calls: list[tuple[str, TitleInput]] = []
+        self.backends: list[str] = []
         self.active = 0
         self.max_active = 0
         self._lock = threading.Lock()
 
-    def enabled(self) -> bool:
-        return self.is_enabled
-
-    def generate(self, session_id: str, title_input: TitleInput) -> TitleResult:
+    def generate(self, session_id: str, title_input: TitleInput, backend: str) -> TitleResult:
         with self._lock:
             self.calls.append((session_id, title_input))
+            self.backends.append(backend)
             self.active += 1
             self.max_active = max(self.max_active, self.active)
             result = self.results.pop(0) if self.results else "Default title"

@@ -168,8 +168,8 @@ to re-check that later.
 
 ## Session titles
 
-`orchestrator.title_model: kiro` has the orchestrator title sessions (of either backend) with
-Kiro, on the light tier's model (`agent.subagents.kiro.light`). The orchestrator runs on the
+The orchestrator titles Kiro sessions with Kiro, on the light tier's model
+(`agent.subagents.kiro.light`); native sessions use `agent.subagents.native.light`. The orchestrator runs on the
 host, where there is no `kiro-cli`, so each title is one `docker run --rm -i --pull never
 archie:latest` container running `kiro-cli chat --v3 --no-interactive --agent archie-title
 --output-format stream-json`. `archie-title` is written inside the container: the title

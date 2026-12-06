@@ -1,4 +1,4 @@
-"""Tests for Kiro session titles: ``title_model: kiro`` in a one-shot container (plan 099).
+"""Tests for Kiro session titles in a one-shot container (plan 099; always on, plan 122).
 
 The container is never started: ``kiro_titles._run_docker`` is replaced by a fake that
 records its arguments and replays streams captured from kiro-cli 3.1.0.
@@ -28,7 +28,6 @@ from archie_shared.schemas import (
     KiroCreditsConfig,
     KiroSubagentTiers,
     NexusConfig,
-    OrchestratorConfig,
     SubagentsConfig,
 )
 
@@ -45,12 +44,9 @@ TITLED = TitleInput("proj", "Workspaces API", REQUEST)
 OK_CREDITS = 0.02679405711442786  # the turn_completion usage in title_ok.jsonl
 
 
-def _config(
-    light: str = "gpt-5.6-luna", model: str | None = "kiro", rate: float = 0.02
-) -> NexusConfig:
+def _config(light: str = "gpt-5.6-luna", rate: float = 0.02) -> NexusConfig:
     return NexusConfig(
         agent=AgentConfig(subagents=SubagentsConfig(kiro=KiroSubagentTiers(light=light))),
-        orchestrator=OrchestratorConfig(title_model=model),
         kiro=KiroConfig(credits=KiroCreditsConfig(rate_usd=rate)),
     )
 
@@ -156,7 +152,7 @@ def test_parse_joins_chunks_without_a_final_text_and_skips_junk():
 
 
 # ---------------------------------------------------------------------------
-# Titler.generate with title_model: kiro
+# Titler.generate for a Kiro session
 # ---------------------------------------------------------------------------
 
 
@@ -166,7 +162,7 @@ def test_kiro_titles_on_the_light_tier_model(docker, caplog):
     docker.stdout = _stream("“Kiro light titles”", usage=0.0123)
     caplog.set_level(logging.INFO, logger="archie_orchestrator.titles")
 
-    result = Titler(lambda: _config(light="claude-haiku-5.5")).generate(SID, UNTITLED)
+    result = Titler(lambda: _config(light="claude-haiku-5.5")).generate(SID, UNTITLED, "kiro")
 
     assert (result.title, result.error) == ("Kiro light titles", None)
     assert result.model_key == "kiro/claude-haiku-5.5"
@@ -184,7 +180,7 @@ def test_kiro_titles_on_the_light_tier_model(docker, caplog):
 
 @pytest.mark.title_calls
 def test_the_captured_stream_titles_the_session(docker):
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert (result.title, result.model_key) == (
         "Kiro session title generation",
         "kiro/gpt-5.6-luna",
@@ -196,8 +192,8 @@ def test_the_captured_stream_titles_the_session(docker):
 def test_each_call_reads_the_current_light_tier(docker):
     configs = iter([_config(light="gpt-5.6-luna"), _config(light="claude-haiku-5.5")])
     titler = Titler(lambda: next(configs))
-    titler.generate(SID, UNTITLED)
-    titler.generate(SID, UNTITLED)
+    titler.generate(SID, UNTITLED, "kiro")
+    titler.generate(SID, UNTITLED, "kiro")
     models = [json.loads(c["env"]["ARCHIE_TITLE_AGENT"])["model"] for c in docker.calls]
     assert models == ["gpt-5.6-luna", "claude-haiku-5.5"]
 
@@ -205,7 +201,7 @@ def test_each_call_reads_the_current_light_tier(docker):
 @pytest.mark.title_calls
 def test_the_container_is_one_shot_with_no_mounts(docker):
     """R2: --rm, -i, --pull never, an archie_title_ name, no mounts, the session image."""
-    Titler(lambda: _config()).generate(SID, UNTITLED)
+    Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     [call] = docker.calls
     argv = call["argv"]
     assert argv[:2] == ["docker", "run"]
@@ -220,7 +216,7 @@ def test_the_container_is_one_shot_with_no_mounts(docker):
 @pytest.mark.title_calls
 def test_the_agent_is_tool_less_and_the_conversation_goes_on_stdin(docker):
     """R4: the D3 agent with the title prompt; render_input on stdin."""
-    Titler(lambda: _config()).generate(SID, UNTITLED)
+    Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     [call] = docker.calls
     agent = json.loads(call["env"]["ARCHIE_TITLE_AGENT"])
     assert agent == {
@@ -253,7 +249,7 @@ def test_the_key_and_conversation_stay_out_of_argv_logs_and_errors(docker, caplo
     docker.stdout, docker.stderr, docker.code = error + "\n", f"auth {KEY} failed\n", 1
     caplog.set_level(logging.DEBUG)
 
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
 
     [call] = docker.calls
     assert call["env"]["KIRO_API_KEY"] == KEY  # only in the docker CLI's environment
@@ -266,7 +262,7 @@ def test_the_key_and_conversation_stay_out_of_argv_logs_and_errors(docker, caplo
 @pytest.mark.title_calls
 def test_a_non_zero_exit_redacts_stderr(docker):
     docker.stdout, docker.stderr, docker.code = "", f"line one\nkey {KEY} rejected\n", 2
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert result.error == "KiroTitleError: kiro-cli exited 2: key [redacted] rejected"
 
 
@@ -274,7 +270,7 @@ def test_a_non_zero_exit_redacts_stderr(docker):
 def test_keep_keeps_a_current_title(docker):
     """R5: the shared reply handling."""
     docker.stdout = _stream("KEEP")
-    result = Titler(lambda: _config()).generate(SID, TITLED)
+    result = Titler(lambda: _config()).generate(SID, TITLED, "kiro")
     assert (result.title, result.keep, result.error) == (None, True, None)
 
 
@@ -285,7 +281,7 @@ def test_keep_keeps_a_current_title(docker):
 )
 def test_bad_replies_are_rejected_and_still_cost(docker, caplog, reply, title_input):
     docker.stdout = _stream(reply, usage=0.01)
-    result = Titler(lambda: _config()).generate(SID, title_input)
+    result = Titler(lambda: _config()).generate(SID, title_input, "kiro")
     assert (result.title, result.keep, result.error) == (None, False, "rejected reply")
     assert result.credits == pytest.approx(0.01)
     [entry] = caplog.records
@@ -301,7 +297,7 @@ def test_bad_replies_are_rejected_and_still_cost(docker, caplog, reply, title_in
 @pytest.mark.title_calls
 def test_no_key_fails_before_docker_runs(docker, monkeypatch, caplog):
     monkeypatch.delenv("KIRO_API_KEY")
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert result.error == "KiroTitleError: No Kiro API key: run `archie auth login kiro`"
     assert result.model_key == "kiro/gpt-5.6-luna" and result.credits == 0.0
     assert docker.calls == []
@@ -317,7 +313,7 @@ def test_no_key_fails_before_docker_runs(docker, monkeypatch, caplog):
 def test_the_stored_key_wins_over_the_environment(docker):
     """The stored ``kiro`` key is used, not ``KIRO_API_KEY``."""
     seed_credential("kiro", {"api_key": "stored-key"})
-    Titler(lambda: _config()).generate(SID, UNTITLED)
+    Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert [call["env"]["KIRO_API_KEY"] for call in docker.calls] == ["stored-key"]
 
 
@@ -332,7 +328,7 @@ async def test_every_session_is_titled_with_the_stored_kiro_key(docker, session_
     session_logs.write(
         SID, [session_logs.user(REQUEST, turn=1), session_logs.assistant("Done.", turn=1)]
     )
-    tracker = make_tracker(records=[record(SID)], titler=Titler(lambda: _config()))
+    tracker = make_tracker(records=[record(SID, backend="kiro")], titler=Titler(lambda: _config()))
     with tracker.store._conn() as conn:
         conn.execute("UPDATE sessions SET owner_id = ?", (owner_id,))
 
@@ -349,7 +345,7 @@ async def test_every_session_is_titled_with_the_stored_kiro_key(docker, session_
 def test_an_unreadable_stored_key_falls_back_to_the_environment(docker, caplog):
     seed_credential("kiro", {"api_key": "k", "stale_field": "x"})
     caplog.set_level(logging.WARNING, logger="archie_orchestrator.titles")
-    Titler(lambda: _config()).generate(SID, UNTITLED)
+    Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert docker.calls[0]["env"]["KIRO_API_KEY"] == KEY
     assert "Cannot read the kiro credential" in caplog.text
 
@@ -369,7 +365,7 @@ class _FailingCredentials:
 def test_a_locked_or_undecryptable_key_falls_back_to_the_environment(docker, caplog, exc):
     caplog.set_level(logging.WARNING, logger="archie_orchestrator.titles")
     titler = Titler(lambda: _config(), credentials=_FailingCredentials(exc))
-    result = titler.generate(SID, UNTITLED)
+    result = titler.generate(SID, UNTITLED, "kiro")
     assert result.error is None
     assert docker.calls[0]["env"]["KIRO_API_KEY"] == KEY
     assert "Cannot read the kiro credential" in caplog.text
@@ -379,14 +375,14 @@ def test_a_locked_or_undecryptable_key_falls_back_to_the_environment(docker, cap
 def test_a_missing_image(docker):
     docker.stdout, docker.code = "", 125
     docker.stderr = "docker: Error response from daemon: No such image: archie:latest\n"
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert "Image 'archie:latest' not found locally: run `archie build`" in result.error
 
 
 @pytest.mark.title_calls
 def test_docker_cannot_be_run(docker):
     docker.exc = FileNotFoundError(2, "No such file or directory", "docker")
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert result.error.startswith("KiroTitleError: Cannot run docker: ")
 
 
@@ -395,7 +391,7 @@ def test_docker_cannot_be_run(docker):
 def test_docker_failures_are_not_blamed_on_kiro(docker, code):
     docker.stdout, docker.code = "", code
     docker.stderr = "docker: Cannot connect to the Docker daemon. Is it running?\n"
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert result.error == (
         f"KiroTitleError: docker run failed (exit {code}): "
         "docker: Cannot connect to the Docker daemon. Is it running?"
@@ -405,7 +401,7 @@ def test_docker_failures_are_not_blamed_on_kiro(docker, code):
 @pytest.mark.title_calls
 def test_a_run_error_fails_with_its_message(docker):
     docker.stdout, docker.code = ERROR_STREAM, 1
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert result.error.startswith(
         "KiroTitleError: Agent 'archie-title' is configured to use model 'no-such-model'"
     )
@@ -417,7 +413,7 @@ def test_a_run_error_after_usage_still_logs_its_credits(docker, caplog):
     """R7: a synthetic stream (title_ok records, then a runError) keeps its credits."""
     error = _record("runError", {"stage": "prompt", "message": "model exploded"})
     docker.stdout, docker.code = OK_STREAM + error + "\n", 1
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert result.error == "KiroTitleError: model exploded"
     assert result.credits == pytest.approx(OK_CREDITS)
     [entry] = caplog.records
@@ -428,7 +424,7 @@ def test_a_run_error_after_usage_still_logs_its_credits(docker, caplog):
 @pytest.mark.title_calls
 def test_kiro_timing_out_inside_the_container(docker, removed):
     docker.stdout, docker.code = "", 124
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert result.error == "KiroTitleError: Kiro title call timed out after 20 s"
     assert removed == []  # the container ended itself
 
@@ -436,7 +432,7 @@ def test_kiro_timing_out_inside_the_container(docker, removed):
 @pytest.mark.title_calls
 def test_the_host_backstop_removes_the_container(docker, removed):
     docker.exc = subprocess.TimeoutExpired("docker", HOST_TIMEOUT)
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert result.error == "KiroTitleError: Kiro title call timed out after 20 s"
     assert result.credits == 0.0
     name = docker.calls[0]["argv"][docker.calls[0]["argv"].index("--name") + 1]
@@ -446,7 +442,7 @@ def test_the_host_backstop_removes_the_container(docker, removed):
 @pytest.mark.title_calls
 def test_the_host_backstop_keeps_credits_already_streamed(docker, removed):
     docker.exc = subprocess.TimeoutExpired("docker", HOST_TIMEOUT, output=OK_STREAM.encode())
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert result.error == "KiroTitleError: Kiro title call timed out after 20 s"
     assert result.credits == pytest.approx(OK_CREDITS)
 
@@ -467,7 +463,7 @@ def test_remove_force_removes_and_ignores_errors(monkeypatch):
 def test_a_kiro_exit_after_streaming_is_not_a_docker_failure(docker):
     """126/127 from ``timeout`` after Kiro streamed output keeps its credits."""
     docker.stdout, docker.stderr, docker.code = _stream("Partial", usage=0.02), "", 127
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert result.error == "KiroTitleError: kiro-cli exited 127: (no stderr)"
     assert result.credits == pytest.approx(0.02)
 
@@ -475,7 +471,7 @@ def test_a_kiro_exit_after_streaming_is_not_a_docker_failure(docker):
 @pytest.mark.title_calls
 def test_a_reply_echoing_the_key_is_redacted(docker):
     docker.stdout = _stream(f"Key {KEY}")
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert result.title is not None and KEY not in result.title
     assert result.title.startswith("Key [redacted]")
 
@@ -483,7 +479,7 @@ def test_a_reply_echoing_the_key_is_redacted(docker):
 @pytest.mark.title_calls
 def test_an_empty_reply_is_rejected(docker):
     docker.stdout = _record("runFinished", {"status": "success", "finalText": ""}) + "\n"
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert result.error == "rejected reply"
 
 
@@ -495,16 +491,12 @@ def test_an_empty_reply_is_rejected(docker):
 def test_catalogue_log_lines_have_no_credits(monkeypatch, caplog):
     monkeypatch.setattr(titles, "_complete", lambda *a: titles.Completion(text="Workspaces API"))
     caplog.set_level(logging.INFO, logger="archie_orchestrator.titles")
-    result = Titler(lambda: _config(model="bedrock-openai-gpt-5-6-luna")).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "native")
     assert result.credits is None
     assert "credits=" not in caplog.records[0].getMessage()
 
 
 def test_unmarked_tests_cannot_start_a_title_container(monkeypatch):
     monkeypatch.setenv("KIRO_API_KEY", KEY)
-    result = Titler(lambda: _config()).generate(SID, UNTITLED)
+    result = Titler(lambda: _config()).generate(SID, UNTITLED, "kiro")
     assert "title model calls are disabled in tests" in result.error
-
-
-def test_kiro_enables_titles():
-    assert Titler(lambda: _config()).enabled() is True

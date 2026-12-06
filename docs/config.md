@@ -35,7 +35,6 @@ orchestrator:
     default:
       host: 127.0.0.1
       port: 7600
-  title_model: bedrock-openai-gpt-5-6-luna
   user_session_days: 30
 plugins: {}
 ```
@@ -66,15 +65,15 @@ restarting it:
   login lasts, for browsers and for the CLI and TUI alike. Each login reads it when it
   creates its session, so a change applies to new logins; the expiry of an existing login
   is fixed and doesn't slide. See [User login](login.md#bearer-tokens).
-- `orchestrator.title_model` is the catalogue model that titles sessions the user hasn't
-  named (see [Session titles](architecture.md#session-titles)); `null` turns titles off.
-  Each title call reads it, with `global.region` for models whose catalogue entry has no
-  region. If the file becomes invalid, titles keep using the last valid config.
-  `title_model: kiro` titles with Kiro instead, on the `light` tier's Kiro model
-  (`agent.subagents.kiro.light`, see [Subagent tiers](#subagent-tiers)). Each call runs
-  `kiro-cli` in a one-shot `archie:latest` container, so it needs the image (`archie build`)
-  and a Kiro key (`archie auth login kiro`, or `KIRO_API_KEY` in the orchestrator's
-  environment). See [kiro.md](kiro.md#session-titles).
+- Session titles are always on (see [Session titles](architecture.md#session-titles)) and
+  use the session backend's light tier (see [Subagent tiers](#subagent-tiers)): the
+  catalogue model `agent.subagents.native.light` for native sessions, with `global.region`
+  for models whose catalogue entry has no region, and Kiro on `agent.subagents.kiro.light`
+  for Kiro sessions. Each title call reads them; if the file becomes invalid, titles keep
+  using the last valid config. A Kiro title runs `kiro-cli` in a one-shot `archie:latest`
+  container, so it needs the image (`archie build`) and a Kiro key
+  (`archie auth login kiro`, or `KIRO_API_KEY` in the orchestrator's environment). See
+  [kiro.md](kiro.md#session-titles).
 
 The file is parsed again only when its modification time, size or inode changes.
 

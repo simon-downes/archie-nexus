@@ -148,7 +148,7 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
 
 ## Milestones
 
-### [ ] M1 — Titles use the session backend's Light tier
+### [x] M1 — Titles use the session backend's Light tier
 
 - **Approach:** Add `removed_keys.py` with `orchestrator.title_model`; hook `find_removed`
   into the loader's `raw_check` (`schemas.py`); chain `strip_removed` after `migrate_config`
@@ -160,7 +160,7 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
 - **Test seam:** `Titler.generate`, the tracker with a fake titler, `load_nexus_config`, the `archie config migrate` Click command.
 - **Deliverable:** titles follow the backend; a file with `title_model` fails to load and migrate removes it.
 - **Verify:** `scripts/dev test tests/test_session_titles.py tests/test_kiro_titles.py tests/test_session_title_tracking.py tests/test_config_migrate.py tests/test_nexus_config.py tests/test_plugin_enabled.py` passes.
-- **Outcome:**
+- **Outcome:** `removed_keys.py` (table, `find_removed`, `strip_removed`) feeds the loader's `raw_check` and `archie config migrate`; `Titler.generate(..., backend)` with no `enabled()`; the tracker passes `record.backend`. New `tests/test_removed_keys.py`, a native-light title test and a tracker backend test. Verify set plus metrics/tracker/feed/app tests: 362 passed; ruff clean.
 
 ### [ ] M2 — Compaction uses the native Light tier
 
