@@ -1,0 +1,104 @@
+{#- PROTOTYPE ONLY: one plugin's page (mock_config_web.plugin_page). One form and one
+    Save for the credential, settings and tool access; enabling and disabling are
+    direct actions under the description.
+
+    htmx: #plugin-main is the swap unit. Every POST inside it (save, enable, disable)
+    answers with this whole page, and htmx swaps #plugin-main from it, so the server
+    renders one template whatever happened. Without htmx the same forms POST and get
+    a 303 back here (or the 422 page with errors). -#}
+{% extends "mock/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "mock/_fields.html" as cf with context %}
+{% set p = plugin %}
+{% set c = plugin.credential %}
+{% set url = "/design/mock/settings/plugins/" ~ p.id %}
+{% block title %}{{ p.title }} — Plugins{% endblock %}
+
+{% macro credential_body() -%}
+{%- if c.kind == "oauth" %}
+    {%- if c.client %}
+    {%- if member %}
+    <dl class="facts">
+        <dt>Client ID</dt><dd class="mono">{{ c.client.client_id }}</dd>
+        <dt>Client secret</dt><dd class="mono">{{ cf.masked(c.client.secret_mask) }}</dd>
+    </dl>
+    {%- else %}
+    <div class="field-stack">
+        {{ cf.control({"name": "client_id", "label": "OAuth client ID", "type": "text", "value": c.client.client_id, "code": true}, "client") }}
+        {{ cf.control({"name": "client_secret", "label": "OAuth client secret", "type": "secret", "mask": c.client.secret_mask, "hint": c.client.hint}, "client") }}
+        <dl class="facts compact-facts"><dt>Redirect URI</dt><dd class="mono">{{ c.client.redirect_uri }}</dd></dl>
+    </div>
+    {%- endif %}
+    {%- endif %}
+    <div class="account-line">
+        {%- if c.problem %}
+        {{ ui.notice(c.problem, "err") }}
+        {%- endif %}
+        {%- if c.account %}
+        <p>Connected as <strong>{{ c.account }}</strong>{% if c.refreshed %} <span class="muted text-sm">· token refreshed {{ c.refreshed }}</span>{% endif %}</p>
+        {%- else %}
+        <p class="muted">No account connected.{% if not p.enabled %} Connecting enables the plugin.{% endif %}</p>
+        {%- endif %}
+        {%- if not member %}
+        {{ ui.button("Reconnect" if c.account else "Connect " ~ p.title, "primary" if c.problem or not c.account else "secondary outline") }}
+        {%- endif %}
+    </div>
+{%- else %}
+    {{ cf.fields(c.fields, "cred", member) }}
+{%- endif %}
+{%- endmacro %}
+
+{% macro policy_body() -%}
+{%- if member %}
+{%- set toggles = [{"name": "read", "label": "Reads", "type": "toggle", "value": p.policy.read}] %}
+{%- if p.policy.write is not none %}{% set _ = toggles.append({"name": "write", "label": "Writes", "type": "toggle", "value": p.policy.write}) %}{% endif %}
+{{ cf.fields(toggles + p.policy.scope, "policy", true) }}
+{%- else %}
+<div class="field-stack">
+    {{ cf.control({"name": "read", "label": "Allow reads", "type": "toggle", "value": p.policy.read, "hint": p.policy.read_hint}, "policy") }}
+    {%- if p.policy.write is not none %}
+    {{ cf.control({"name": "write", "label": "Allow writes", "type": "toggle", "value": p.policy.write, "hint": p.policy.write_hint}, "policy") }}
+    {%- endif %}
+    {%- for f in p.policy.scope %}
+    {{ cf.control(f, "scope") }}
+    {%- endfor %}
+</div>
+{%- endif %}
+{%- endmacro %}
+
+{% macro rows() -%}
+{%- set aside %}
+{%- if c.cli and not member %}<p class="muted text-sm">Or run <code>{{ c.cli }}</code> on the host.</p>{% endif %}
+{%- if p.exported %}<p class="muted text-sm">Sessions get {{ p.exported }} in shell commands, for the CLI.</p>{% endif %}
+{%- endset %}
+<div class="settings-rows">
+    {%- call cf.row("credential", "Credential", none, aside) %}{{ credential_body() }}{% endcall %}
+    {%- if p.settings %}
+    {%- call cf.row("settings", "Settings") %}{{ cf.fields(p.settings, "set", member) }}{% endcall %}
+    {%- endif %}
+    {%- if p.policy %}
+    {%- call cf.row("policy", "Tool access") %}{{ policy_body() }}{% endcall %}
+    {%- endif %}
+</div>
+{%- endmacro %}
+
+{% block page %}
+{{ ui.crumbs([("Settings", "/design/mock/settings/general" ~ suffix), ("Plugins", "/design/mock/settings/plugins" ~ suffix), (p.title, none)]) }}
+{{ ui.page_header(p.title, p.summary) }}
+{%- if member %}
+<div class="status-line">{{ ui.badge(*p.status) }}</div>
+{{ rows() }}
+{%- else %}
+<div id="plugin-main" hx-target="this" hx-select="#plugin-main" hx-swap="outerHTML">
+    {{ cf.status_control(p, url) }}
+    {%- if notice %}
+    {{ ui.notice(notice, "ok", role="status") }}
+    {%- endif %}
+    {{ cf.error_summary() }}
+    <form class="settings-form" data-settings method="post" action="{{ url }}" hx-post="{{ url }}" hx-disabled-elt="find button[type=submit]" autocomplete="off">
+        {{ rows() }}
+        {{ cf.save_bar(("Back to plugins", "/design/mock/settings/plugins")) }}
+    </form>
+</div>
+{%- endif %}
+{% endblock %}

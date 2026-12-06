@@ -1,0 +1,146 @@
+{#- PROTOTYPE ONLY: the settings tabs (mock_config_web.settings_page). General,
+    Providers and Agents are one form each with one Save; Plugins is a card per plugin;
+    Host is read-only (those values stay in config.yaml); History is the audit trail. -#}
+{% extends "mock/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "mock/_fields.html" as cf with context %}
+{% block title %}{{ title }} — Settings{% endblock %}
+
+{#- A model select grouped by provider. Providers without a working credential show
+    but can't be picked. -#}
+{% macro model_select(name, label, groups, selected, strip="", provider=true) -%}
+<select name="{{ name }}" aria-label="{{ label }}">
+    {%- for g in groups %}
+    <optgroup label="{{ g.provider }}{% if not g.usable %} (not set up){% endif %}">
+        {%- for key, model in g.models %}
+        {%- set value = key | replace(strip, "") if strip else key %}
+        <option value="{{ value }}"{% if value == selected %} selected{% endif %}{% if not g.usable %} disabled{% endif %}>{{ model }}{% if provider %} ({{ g.short }}){% endif %}</option>
+        {%- endfor %}
+    </optgroup>
+    {%- endfor %}
+</select>
+{%- endmacro %}
+
+{% macro model_label(groups, selected, strip="") -%}
+{%- for g in groups %}{% for key, model in g.models if (key | replace(strip, "") if strip else key) == selected %}{{ model }} ({{ g.short }}){% endfor %}{% endfor -%}
+{%- endmacro %}
+
+{% macro section_rows(sections) -%}
+{%- for s in sections %}
+{%- call cf.row(s.key, s.title, s.description) %}
+    {%- if s.fields %}{{ cf.fields(s.fields, s.key, member) }}{% endif %}
+    {%- if s.row %}{{ cf.fields(s.row, s.key ~ "-row", member, row=true) }}{% endif %}
+    {%- if s.row_hint and not member %}<p class="field-hint">{{ s.row_hint }}</p>{% endif %}
+{%- endcall %}
+{%- endfor %}
+{%- endmacro %}
+
+{#- A tab's one form. htmx posts it and swaps the form from the response (the
+    whole page, re-rendered): "Saved" in the save bar on success, or the errors on a
+    422. Without htmx it's a plain POST, answered with a 303 or the 422 page. -#}
+{% macro editable(body) -%}
+{%- if member %}
+<div class="settings-rows">{{ body }}</div>
+{%- else %}
+{%- set url = "/design/mock/settings/" ~ tab %}
+<form id="settings-form" class="settings-form" data-settings method="post" action="{{ url }}"
+      hx-post="{{ url }}" hx-target="this" hx-select="#settings-form" hx-swap="outerHTML"
+      hx-disabled-elt="find button[type=submit]" autocomplete="off">
+    {{ cf.error_summary() }}
+    <div class="settings-rows">{{ body }}</div>
+    {{ cf.save_bar() }}
+</form>
+{%- endif %}
+{%- endmacro %}
+
+{% block page %}
+{{ ui.page_header("Settings") }}
+{{ ui.subnav(tabs, current, "Settings sections") }}
+
+{%- if tab == "general" %}
+{{ editable(section_rows(general)) }}
+
+{%- elif tab == "providers" %}
+{%- set body %}
+{%- for p in providers %}
+{%- set aside %}
+{#- A provider with nothing stored is Disabled without a check; the others are checked
+    after the page loads. -#}
+{%- if p.state == "disabled" %}
+<div class="status-line">{{ ui.badge("Disabled") }}</div>
+{%- else %}
+<div class="provider-status" hx-get="/design/mock/settings/providers/{{ p.id }}/status" hx-trigger="load" hx-swap="outerHTML">
+    <div class="status-line"><span class="muted text-sm">Checking…</span></div>
+</div>
+{%- endif %}
+{%- if p.cli and not member %}<p class="muted text-sm">Or run <code>{{ p.cli }}</code> on the host.</p>{% endif %}
+{%- endset %}
+{%- call cf.row("provider-" ~ p.id, p.title, p.summary, aside) %}
+    {{ cf.fields(p.fields, p.id, member) }}
+    {%- if p.row %}{{ cf.fields(p.row, p.id ~ "-row", member, row=true) }}{% endif %}
+    {%- if p.row_hint and not member %}<p class="field-hint">{{ p.row_hint }}</p>{% endif %}
+{%- endcall %}
+{%- endfor %}
+{%- endset %}
+<p class="muted tab-intro">A provider is on when its credential works. Clear its fields to turn it off.</p>
+{{ editable(body) }}
+
+{%- elif tab == "agents" %}
+{%- set body %}
+{%- call cf.row("default-model", "Default model", "New sessions start on this unless the user picks another.") %}
+    {%- if member %}<p>{{ model_label(model_groups, default_model) }}</p>
+    {%- else %}<div class="field">{{ model_select("model", "Default model", model_groups, default_model) }}</div>{% endif %}
+{%- endcall %}
+{%- call cf.row("tiers", "Agent tiers", "Each backend's model for each tier. Agents delegate by tier; session titles and compaction use Light.") %}
+    <div class="tier-grid" role="group" aria-labelledby="tiers-heading">
+        <span></span><span class="row-label">Native</span><span class="row-label">Kiro</span>
+        {%- for tier, native, kiro in tiers %}
+        <span class="tier-name">{{ tier }}</span>
+        {%- if member %}
+        <span>{{ model_label(native_groups, native) }}</span><span>{{ model_label(kiro_groups, kiro, "kiro/") }}</span>
+        {%- else %}
+        {{ model_select("native_" ~ (tier | lower), tier ~ " tier, native", native_groups, native) }}
+        {{ model_select("kiro_" ~ (tier | lower), tier ~ " tier, Kiro", kiro_groups, kiro, "kiro/", provider=false) }}
+        {%- endif %}
+        {%- endfor %}
+    </div>
+{%- endcall %}
+{{ section_rows(agent_sections) }}
+{%- endset %}
+{{ editable(body) }}
+
+{%- elif tab == "plugins" %}
+<ul class="plugin-cards">
+    {%- for p in plugins %}
+    <li class="plugin-card{% if not p.enabled %} is-disabled{% endif %}">
+        <div class="plugin-card-head">
+            <h2>{{ p.title }}</h2>
+            {{ ui.badge(*p.status) }}
+        </div>
+        <p class="muted text-sm">{{ p.summary }}</p>
+        {{ ui.button("View" if member else "Configure", "secondary outline" if member else "primary", href="/design/mock/settings/plugins/" ~ p.id ~ suffix, attrs={"aria-label": ("View " if member else "Configure ") ~ p.title}) }}
+    </li>
+    {%- endfor %}
+</ul>
+
+{%- elif tab == "host" %}
+<div class="settings-rows">
+{%- call cf.row("host", "Host", "These touch the host's network and files, so they stay in " ~ host.file ~ " and need shell access to change.") %}
+    <dl class="facts">
+        <dt>Listens on</dt><dd class="mono">{{ host.listen }}</dd>
+        <dt>Public URL</dt><dd class="mono">{{ host.public_url | dash }}</dd>
+        <dt>Workspace root</dt><dd class="mono">{{ host.workspace_root }}</dd>
+        <dt>Mounts</dt>
+        <dd>{% if host.mounts %}<ul class="plain-list">{% for m in host.mounts %}<li class="mono">{{ m }}</li>{% endfor %}</ul>{% else %}—{% endif %}</dd>
+    </dl>
+    <p class="field-hint">Mounts and the workspace root apply to the next session. The address and public URL need <code>archie serve</code> to restart.</p>
+{%- endcall %}
+</div>
+
+{%- elif tab == "history" %}
+<p class="muted tab-intro">Every change to settings, providers and plugins. Credential values are never recorded.</p>
+{%- call(row) ui.table([{"label": "When"}, {"label": "Who"}, {"label": "Area"}, {"label": "Change"}], history) %}
+    <td>{{ row[0] }}</td><td>{{ row[1] }}</td><td>{{ row[2] }}</td><td>{{ row[3] }}</td>
+{%- endcall %}
+{%- endif %}
+{% endblock %}

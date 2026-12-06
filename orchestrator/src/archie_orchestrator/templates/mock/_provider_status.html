@@ -1,0 +1,11 @@
+{#- PROTOTYPE ONLY: one provider's status from its check call, loaded into the
+    Providers tab after the page renders (hx-trigger="load"), so a slow provider
+    doesn't hold the page up. Context: p, a provider from mock_config_web. -#}
+{% import "ui/components.html" as ui %}
+{%- set labels = {"enabled": ("Enabled", "ok"), "expired": ("Expired", "warn"), "disabled": ("Disabled", "neutral")} -%}
+<div class="provider-status">
+    <div class="status-line">{{ ui.badge(*labels[p.state]) }}</div>
+    {%- if p.state == "expired" and p.check %}
+    <p class="muted text-sm">{{ p.check }}</p>
+    {%- endif %}
+</div>

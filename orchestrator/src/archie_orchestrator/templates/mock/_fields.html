@@ -1,0 +1,152 @@
+{#- PROTOTYPE ONLY: render config fields of sample data (mock_config_web._f) as form
+    controls, or as read-only values for members. Field types: text, number, select,
+    toggle, list (one per line), map (key = value per line), secret. A secret shows
+    its stored hint as the placeholder (ATATT••••••••Q8vk); typing replaces it. -#}
+{% import "ui/components.html" as ui %}
+
+{%- macro masked(mask) -%}{{ mask | replace("…", "••••••••") }}{%- endmacro %}
+
+{%- macro _hint(f) -%}
+{%- set parts = [] -%}
+{%- if f.hint %}{% set _ = parts.append(f.hint) %}{% endif -%}
+{%- if f.default is defined and f.default is not none %}{% set _ = parts.append("Default: " ~ f.default ~ ".") %}{% endif -%}
+{{ parts | join(" ") }}
+{%- endmacro %}
+
+{%- macro control(f, prefix) -%}
+{%- set fid = prefix ~ "-" ~ f.name -%}
+{%- set hint = _hint(f) | trim or none -%}
+{%- set error = f.error if f.error is defined else none -%}
+{%- set plain = {"autocomplete": "off", "autocapitalize": "none", "spellcheck": "false"} -%}
+{%- set code = {"autocomplete": "off", "autocapitalize": "none", "spellcheck": "false", "class": "mono"} -%}
+{%- if f.type == "list" -%}
+{{ ui.field(f.name, f.label, type="textarea", value=f.value | join("\n"), id=fid, hint=hint, error=error, attrs=code) }}
+{%- elif f.type == "map" -%}
+{%- set lines = [] %}{% for k, v in f.value.items() %}{% set _ = lines.append(k ~ " = " ~ v) %}{% endfor -%}
+{{ ui.field(f.name, f.label, type="textarea", value=lines | join("\n"), id=fid, hint=hint, error=error, attrs=code) }}
+{%- elif f.type == "toggle" -%}
+{{ ui.field(f.name, f.label, type="toggle", id=fid, checked=f.value, hint=hint) }}
+{%- elif f.type == "select" -%}
+{{ ui.field(f.name, f.label, type="select", value=f.value, options=f.options, id=fid, hint=hint, error=error) }}
+{%- elif f.type == "secret" -%}
+{#- The real page needs a ui.field variant for this; the macro's secret type shows a Set badge. -#}
+<div class="field field-secret">
+    <div class="field-label"><label for="{{ fid }}">{{ f.label }}</label></div>
+    <input type="password" id="{{ fid }}" name="{{ f.name }}" class="mono" autocomplete="new-password" autocapitalize="none" spellcheck="false"{% if f.mask %} placeholder="{{ masked(f.mask) }}"{% else %} placeholder="Not set"{% endif %}{% if hint %} aria-describedby="{{ fid }}-hint"{% endif %}{% if errors %} hx-preserve{% endif %}>
+    {%- if hint %}
+    <p class="field-hint" id="{{ fid }}-hint">{{ hint }}</p>
+    {%- endif %}
+</div>
+{%- elif f.type == "number" -%}
+{%- set nattrs = {"step": f.step if f.step is defined else "any", "inputmode": "decimal"} -%}
+{%- if f.min is defined %}{% set _ = nattrs.update({"min": f.min}) %}{% endif -%}
+{%- if f.max is defined %}{% set _ = nattrs.update({"max": f.max}) %}{% endif -%}
+{{ ui.field(f.name, f.label, type="number", value=f.value, id=fid, hint=hint, error=error, attrs=nattrs) }}
+{%- else -%}
+{{ ui.field(f.name, f.label, value=f.value, id=fid, hint=hint, error=error, attrs=code if f.code else plain) }}
+{%- endif -%}
+{%- endmacro %}
+
+{%- macro value(f) -%}
+{%- if f.type == "secret" -%}{% if f.mask %}<span class="mono">{{ masked(f.mask) }}</span>{% else %}<span class="muted">Not set</span>{% endif %}
+{%- elif f.type == "toggle" -%}{{ "On" if f.value else "Off" }}
+{%- elif f.type == "list" -%}{% if f.value %}{% for item in f.value %}<span class="mono">{{ item }}</span>{% if not loop.last %}, {% endif %}{% endfor %}{% else %}—{% endif %}
+{%- elif f.type == "map" -%}{% if f.value %}<ul class="plain-list">{% for k, v in f.value.items() %}<li><span class="mono">{{ k }}</span> → <span class="mono">{{ v }}</span></li>{% endfor %}</ul>{% else %}—{% endif %}
+{%- elif f.type == "select" -%}{% for option_value, option_label in f.options if option_value | string == f.value | string %}{{ option_label }}{% else %}{{ f.value | dash }}{% endfor %}
+{%- elif f.code -%}<span class="mono">{{ f.value | dash }}</span>
+{%- else -%}{{ f.value | dash }}
+{%- endif -%}
+{%- endmacro %}
+
+{#- Fields: controls for admins, a <dl class="facts"> for members. row lays them out
+    side by side (short numbers and selects). -#}
+{%- macro fields(items, prefix, member, row=false) -%}
+{%- if member %}
+<dl class="facts">
+    {%- for f in items %}
+    <dt>{{ f.label }}</dt><dd>{{ value(f) }}</dd>
+    {%- endfor %}
+</dl>
+{%- else %}
+<div class="{{ 'field-row' if row else 'field-stack' }}">
+{%- for f in items %}
+{{ control(f, prefix) }}
+{%- endfor %}
+</div>
+{%- endif %}
+{%- endmacro %}
+
+{#- One settings row: heading and description on the left, the fields on the right.
+    The call block renders the right-hand side. -#}
+{%- macro row(id, title, description=none, aside=none) -%}
+<section class="settings-row" aria-labelledby="{{ id }}-heading">
+    <div class="settings-row-text">
+        <h2 id="{{ id }}-heading">{{ title }}</h2>
+        {%- if description %}
+        <p class="muted">{{ description }}</p>
+        {%- endif %}
+        {%- if aside %}{{ aside }}{% endif %}
+    </div>
+    <div class="settings-row-body">{{ caller() }}</div>
+</section>
+{%- endmacro %}
+
+{#- The page's one Save, stuck to the bottom of the window while the form scrolls.
+    back is an optional (label, href) link to where the page was opened from. The
+    status says "Saved" after a save and "Unsaved changes" once the form is edited
+    (static/mock/mock.js); role="status" announces both. -#}
+{%- macro save_bar(back=none) -%}
+<div class="save-bar">
+    <button type="submit">Save changes</button>
+    {%- if back %}
+    <a href="{{ back[1] }}">{{ back[0] }}</a>
+    {%- endif %}
+    <span class="save-status{% if just_saved %} is-saved{% endif %}" role="status" data-save-status>{% if just_saved %}Saved{% endif %}</span>
+</div>
+{%- endmacro %}
+
+{#- Errors from a failed save, above the form, each linking to its field. -#}
+{%- macro error_summary() -%}
+{%- if errors %}
+{%- call ui.notice(tone="err", role="alert") %}
+<p>Nothing was saved. Fix {{ "this" if errors | length == 1 else "these" }} and save again:</p>
+<ul>{% for label, fid, message in errors %}<li><a href="#{{ fid }}">{{ label }}</a>: {{ message }}</li>{% endfor %}</ul>
+{%- endcall %}
+{%- endif %}
+{%- endmacro %}
+
+{#- Direct enable/disable (no Save needed), POSTed on their own: through htmx when it's
+    loaded (the hx-target and hx-select on #plugin-main swap the page body), as plain
+    forms when it isn't. Disable confirms first, because it deletes the stored
+    credential; Enable is offered only once the credential is saved. -#}
+{%- macro status_control(item, url) -%}
+<div class="status-line" id="plugin-status">
+    {{ ui.badge(*item.status) }}
+    {%- if item.enabled %}
+    {{ ui.button("Disable…", "link-button danger", attrs={"data-dialog-open": "disable-" ~ item.id}) }}
+    {%- elif item.missing %}
+    <span class="muted text-sm">{{ item.missing }}</span>
+    {%- else %}
+    <form method="post" action="{{ url }}/enable" hx-post="{{ url }}/enable">
+        {{ ui.button("Enable", "link-button", type="submit") }}
+    </form>
+    {%- endif %}
+</div>
+{%- if item.enabled %}
+{#- ui.dialog has no way to put htmx attributes on its submit button yet; the real
+    page would add one (submit_attrs). The markup here is the macro's. -#}
+<dialog id="disable-{{ item.id }}" class="ui-dialog" aria-labelledby="disable-{{ item.id }}-title" aria-describedby="disable-{{ item.id }}-desc">
+    <form method="post" action="{{ url }}/disable" autocomplete="off">
+    <header class="dialog-header">
+        <h2 id="disable-{{ item.id }}-title">Disable {{ item.title }}?</h2>
+        <p class="muted" id="disable-{{ item.id }}-desc">This deletes the stored credential. Its settings are kept, so enabling it again only needs the credential.</p>
+    </header>
+    <div class="dialog-body"><p class="text-sm">Running sessions lose its tools and credential within 5 minutes.</p></div>
+    <footer class="dialog-footer">
+        <button type="submit" class="danger" hx-post="{{ url }}/disable">Disable and delete credential</button>
+        <button type="submit" class="secondary outline" formmethod="dialog" formnovalidate>Cancel</button>
+    </footer>
+    </form>
+</dialog>
+{%- endif %}
+{%- endmacro %}

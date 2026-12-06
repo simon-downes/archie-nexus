@@ -1,0 +1,33 @@
+{#- PROTOTYPE ONLY (mock_config_web): the proposed navigation, with Settings in place of
+    Credentials, and a banner saying nothing is saved. Child templates fill the page
+    block. -#}
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{%- set mock_nav = [
+    ("running", "/", "Running"),
+    ("logs", "/sessions", "Logs"),
+    ("insights", "/insights", "Insights"),
+    ("brain", "/brain", "Brain"),
+    ("settings", "/design/mock/settings/general", "Settings"),
+] -%}
+{% block styles %}<link rel="stylesheet" href="/static/mock/mock.css">{% endblock %}
+{% block scripts %}<script src="/static/mock/mock.js" defer></script>{% endblock %}
+{% block topbar %}
+        <a class="brand" href="/">Archie</a>
+        <nav aria-label="Primary">
+            <ul>
+                {%- for key, href, label in mock_nav %}
+                <li><a href="{{ href }}"{% if key == "settings" %} aria-current="page"{% endif %}>{{ label }}</a></li>
+                {%- endfor %}
+            </ul>
+        </nav>
+        <div class="account compact">
+            <span class="version">v{{ version }}</span>
+            <span class="username">{{ user.username if user else "simon" }}</span>
+            <button type="button" class="secondary outline">Log out</button>
+        </div>
+{% endblock %}
+{% block content %}
+{{ ui.notice("Prototype with sample data. Nothing here reads or changes your config or credentials. Add ?as=member to see a member's view.", "info") }}
+{% block page %}{% endblock %}
+{% endblock %}

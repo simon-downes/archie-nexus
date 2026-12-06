@@ -39,6 +39,7 @@ from archie_orchestrator import (
     design_web,
     insights_web,
     login_web,
+    mock_config_web,
 )
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.credential_store import CredentialsLocked
@@ -134,6 +135,26 @@ routes = [
     Route("/brain", brain_web.index_page, methods=["GET"]),
     Route("/brain/{path:path}", brain_web.path_page, methods=["GET"]),
     Route("/design", design_web.design_page, methods=["GET"]),
+    # PROTOTYPE ONLY: mock settings pages (mock_config_web); remove with it.
+    Route("/design/mock/settings", mock_config_web.settings_page, methods=["GET"]),
+    Route("/design/mock/settings/{section}", mock_config_web.settings_page, methods=["GET"]),
+    Route("/design/mock/settings/{section}", mock_config_web.settings_save, methods=["POST"]),
+    Route(
+        "/design/mock/settings/providers/{provider_id}/status",
+        mock_config_web.provider_status,
+        methods=["GET"],
+    ),
+    Route(
+        "/design/mock/settings/plugins/{plugin_id}", mock_config_web.plugin_page, methods=["GET"]
+    ),
+    Route(
+        "/design/mock/settings/plugins/{plugin_id}", mock_config_web.plugin_save, methods=["POST"]
+    ),
+    Route(
+        "/design/mock/settings/plugins/{plugin_id}/{action}",
+        mock_config_web.plugin_enabled,
+        methods=["POST"],
+    ),
     Route("/auth", credentials_web.credentials_page, methods=["GET"]),
     Route("/auth/credentials/{provider}", credentials_web.credential_save, methods=["POST"]),
     Route(

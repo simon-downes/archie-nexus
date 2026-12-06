@@ -1,0 +1,248 @@
+/* PROTOTYPE ONLY: page rules for the mock settings pages (mock_config_web).
+   Components come from ui.css (docs/web-ui.md). */
+
+@layer archie.pages {
+    .subnav {
+        margin-block-end: var(--ui-space-2);
+    }
+
+    .tab-intro {
+        margin-block: var(--ui-space-4);
+        max-inline-size: var(--ui-reading-width);
+    }
+
+    /* Settings rows: heading and description on the left, fields on the right,
+       separated by a rule instead of boxed. */
+    .settings-rows {
+        max-inline-size: 64rem;
+    }
+
+    .settings-row {
+        display: grid;
+        grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr);
+        gap: var(--ui-space-3) var(--ui-space-7);
+        padding-block: var(--ui-space-5);
+        border-block-end: 1px solid var(--ui-border);
+    }
+
+    .settings-row-text h2 {
+        margin: 0 0 var(--ui-space-1);
+        font-size: var(--ui-text-md);
+    }
+
+    .settings-row-text p {
+        margin: 0 0 var(--ui-space-2);
+        font-size: var(--ui-text-sm);
+    }
+
+    .settings-row-body {
+        max-inline-size: 40rem;
+    }
+
+    .settings-row-body > * + * {
+        margin-block-start: var(--ui-space-3);
+    }
+
+    @media (width < 48rem) {
+        .settings-row {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    .group-heading {
+        margin: var(--ui-space-6) 0 0;
+        font-size: var(--ui-text-lg);
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .group-heading:first-child {
+        margin-block-start: var(--ui-space-4);
+    }
+
+    .row-label {
+        margin: 0;
+        font-size: var(--ui-text-sm);
+        color: var(--ui-muted);
+    }
+
+    .field-stack > * + * {
+        margin-block-start: var(--ui-space-3);
+    }
+
+    .field-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--ui-space-3);
+        align-items: start;
+    }
+
+    .tier-grid {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr);
+        gap: var(--ui-space-2) var(--ui-space-3);
+        align-items: center;
+    }
+
+    .tier-grid select {
+        margin: 0;
+        min-inline-size: 0;
+    }
+
+    .tier-name {
+        font-size: var(--ui-text-sm);
+        font-weight: var(--ui-weight-strong);
+        padding-inline-end: var(--ui-space-2);
+    }
+
+    .compact-facts {
+        margin: 0;
+        font-size: var(--ui-text-sm);
+    }
+
+    .account-line > * {
+        margin: 0;
+    }
+
+    .account-line > * + * {
+        margin-block-start: var(--ui-space-2);
+    }
+
+    /* Status: a pill, then a text-style action. */
+    .status-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-3);
+        margin: 0;
+    }
+
+    .page-header + .status-line {
+        margin-block: calc(-1 * var(--ui-space-2)) var(--ui-space-2);
+    }
+
+    button.link-button {
+        all: unset;
+        cursor: pointer;
+        color: var(--ui-accent);
+        font-size: var(--ui-text-sm);
+        text-decoration: underline;
+        text-underline-offset: 0.15em;
+    }
+
+    button.link-button.danger {
+        color: var(--ui-err);
+    }
+
+    button.link-button:focus-visible {
+        outline: 2px solid var(--ui-accent);
+        outline-offset: 2px;
+    }
+
+    .settings-row-text .status-line {
+        margin-block-end: var(--ui-space-2);
+    }
+
+    /* One Save per page, kept in view while the form scrolls. */
+    .save-bar {
+        position: sticky;
+        inset-block-end: 0;
+        display: flex;
+        gap: var(--ui-space-3);
+        align-items: center;
+        max-inline-size: 64rem;
+        padding-block: var(--ui-space-3);
+        background: var(--ui-surface);
+        border-block-start: 1px solid var(--ui-border);
+    }
+
+    .save-bar > * {
+        margin: 0;
+    }
+
+    /* Plugins: one card each, enabled first. */
+    .plugin-cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+        gap: var(--ui-space-4);
+        list-style: none;
+        margin: var(--ui-space-5) 0 0;
+        padding: 0;
+    }
+
+    .plugin-card {
+        display: flex;
+        flex-direction: column;
+        gap: var(--ui-space-2);
+        margin: 0;
+        padding: var(--ui-space-4);
+        border: 1px solid var(--ui-border);
+        border-radius: var(--ui-radius);
+        background: var(--ui-surface-2);
+    }
+
+    .plugin-card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--ui-space-2);
+    }
+
+    .plugin-card h2 {
+        margin: 0;
+        font-size: var(--ui-text-md);
+    }
+
+    .plugin-card p {
+        flex: 1;
+        margin: 0;
+    }
+
+    .plugin-card .nc-button {
+        align-self: flex-start;
+        margin: 0;
+    }
+
+    .plugin-card.is-disabled h2 {
+        color: var(--ui-muted);
+    }
+
+    .plain-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+    }
+}
+
+@layer archie.pages {
+    .save-status {
+        margin-inline-start: auto;
+        font-size: var(--ui-text-sm);
+        color: var(--ui-muted);
+    }
+
+    .save-status.is-saved {
+        color: var(--ui-ok);
+    }
+
+    .save-status.is-saved::before {
+        content: "✓ ";
+    }
+
+    #plugin-status form {
+        margin: 0;
+    }
+
+    .provider-status {
+        margin-block-end: var(--ui-space-2);
+    }
+
+    .provider-status > p {
+        margin: var(--ui-space-1) 0 0;
+    }
+
+    /* While htmx saves, the button shows it's busy. */
+    .save-bar button[disabled] {
+        opacity: 0.6;
+        cursor: progress;
+    }
+}
