@@ -11,20 +11,22 @@ stdout. Exit code 0 means success; on failure the exit code is 1 and the JSON is
       a detached HEAD). The base is --base, else the base the work skills' worktree.py
       recorded in git config (branch.<branch>.workbase), else the remote's default
       branch. Picks the remote (the base branch's upstream remote, then origin, then the
-      only remote), pushes the branch (never force), and opens a PR against the base,
-      or the remote's default branch when the base isn't on the remote. --draft opens it
-      as a draft. If the branch already has an open PR, updates its title and body.
-      Prints the URL and a check of what GitHub recorded. Outcomes: "created",
-      "updated", "no remote", "no change".
+      only remote), pushes the branch (never force), and opens a PR against the base.
+      A --base that isn't on the remote is an error; a recorded base that isn't falls
+      back to the remote's default branch. --draft opens it as a draft. If the branch
+      already has an open PR, updates its title and body. Prints the URL and a check of
+      what GitHub recorded. Outcomes: "created", "updated", "no remote", "no change"
+      ("no change" needs gh only when the base comes from the default branch).
 
   push --worktree PATH
       Push the current branch again (for commits made after "open"). Refuses main,
-      master, the recorded base and the remote's default branch.
+      master, the recorded base and the remote's default branch (asking GitHub when
+      <remote>/HEAD isn't known locally).
 
   ci --worktree PATH --url URL [--timeout SECONDS] [--settle SECONDS]
-      Wait for the PR's checks (default 1200 seconds). Checks can take a little while
-      to register after a push, so "none" is reported only if none appear within
-      --settle seconds (default 90). Prints "result": one of "passed", "none",
+      Wait for the PR's checks, at most --timeout seconds in all (default 1200). Checks
+      can take a little while to register after a push, so "none" is reported only if
+      none appear within --settle seconds (default 90). Prints "result": one of "passed", "none",
       "timeout", "failed" and, when failed, the failing checks with their links.
 
 Standard library only. Needs git and an authenticated gh.
@@ -43,6 +45,7 @@ from pathlib import Path
 
 BASE_KEY = "workbase"
 PROTECTED = ("main", "master")
+GH_CALL_TIMEOUT = 60
 REMOTE_URL_RE = re.compile(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$")
 
 
@@ -104,9 +107,21 @@ def github_repo(wt: Path, remote: str) -> str:
     return f"{match.group(1)}/{match.group(2)}"
 
 
-def gh_json(args: list[str], wt: Path):
-    out = run(["gh", *args], wt).stdout
+def gh_json(args: list[str], wt: Path, timeout: float | None = None):
+    out = run(["gh", *args], wt, timeout=timeout).stdout
     return json.loads(out) if out.strip() else None
+
+
+def default_branch(wt: Path, remote: str) -> str:
+    """The remote's default branch: from <remote>/HEAD if known locally, else from GitHub."""
+    head = git("symbolic-ref", "--short", "-q", f"refs/remotes/{remote}/HEAD", cwd=wt, check=False)
+    if head:
+        return head.partition("/")[2]
+    repo = github_repo(wt, remote)
+    run(["gh", "auth", "status"], wt)
+    return gh_json(["repo", "view", repo, "--json", "defaultBranchRef"], wt)["defaultBranchRef"][
+        "name"
+    ]
 
 
 def push(wt: Path, remote: str, branch: str) -> None:
@@ -169,7 +184,12 @@ def cmd_open(args: argparse.Namespace) -> dict:
         ).returncode
         if fetched != 0:
             raise ScriptError(f"base branch {info['base_branch']} is not on {remote}", **info)
-        info["base_sha"] = git("merge-base", "HEAD", "FETCH_HEAD", cwd=wt)
+        merge_base = git("merge-base", "HEAD", "FETCH_HEAD", cwd=wt, check=False)
+        if not merge_base:
+            raise ScriptError(
+                f"{info['branch']} shares no history with {remote}/{info['base_branch']}", **info
+            )
+        info["base_sha"] = merge_base
 
     changed = git("diff", "--name-only", f"{info['base_sha']}...HEAD", cwd=wt).splitlines()
     if not changed:
@@ -333,10 +353,8 @@ def cmd_push(args: argparse.Namespace) -> dict:
     info = resolve(wt)
     if info["remote"] is None:
         raise ScriptError("no remote")
-    remote_head = git(
-        "symbolic-ref", "--short", "-q", f"refs/remotes/{info['remote']}/HEAD", cwd=wt, check=False
-    )
-    refuse_base_branch(info, remote_head.partition("/")[2] or None)
+    refuse_base_branch(info)
+    refuse_base_branch(info, default_branch(wt, info["remote"]))
     push(wt, info["remote"], info["branch"])
     return {**info, "pushed": True}
 
@@ -348,19 +366,26 @@ def cmd_ci(args: argparse.Namespace) -> dict:
         raise ScriptError("no remote")
     repo = github_repo(wt, info["remote"])
     checks_cmd = ["gh", "pr", "checks", args.url, "--repo", repo]
-    deadline = time.monotonic() + args.settle
-    while True:
-        probe = run(checks_cmd, wt, check=False)
-        if "no checks reported" not in (probe.stdout + probe.stderr).lower():
-            break
-        if time.monotonic() >= deadline:
-            return {"url": args.url, "result": "none"}
-        time.sleep(min(5.0, args.settle / 5))
+    started = time.monotonic()
+    settle_by = started + min(args.settle, args.timeout)
     try:
-        proc = run([*checks_cmd, "--watch", "--fail-fast"], wt, check=False, timeout=args.timeout)
+        while True:
+            probe = run(checks_cmd, wt, check=False, timeout=GH_CALL_TIMEOUT)
+            if "no checks reported" not in (probe.stdout + probe.stderr).lower():
+                break
+            if time.monotonic() >= settle_by:
+                return {"url": args.url, "result": "none"}
+            time.sleep(min(5.0, args.settle / 5))
+        remaining = max(1.0, args.timeout - (time.monotonic() - started))
+        proc = run([*checks_cmd, "--watch", "--fail-fast"], wt, check=False, timeout=remaining)
+        checks = (
+            gh_json(
+                [*checks_cmd[1:], "--json", "name,state,bucket,link"], wt, timeout=GH_CALL_TIMEOUT
+            )
+            or []
+        )
     except subprocess.TimeoutExpired:
         return {"url": args.url, "result": "timeout", "waited_seconds": args.timeout}
-    checks = gh_json([*checks_cmd[1:], "--json", "name,state,bucket,link"], wt) or []
     failed = [c for c in checks if c.get("bucket") in ("fail", "cancel")]
     if failed:
         return {"url": args.url, "result": "failed", "failed": failed}

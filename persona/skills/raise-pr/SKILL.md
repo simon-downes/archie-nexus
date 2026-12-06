@@ -45,11 +45,14 @@ default branch.
 
 ## 2. Put it on a branch
 
-1. If HEAD is detached or on the base branch, create a branch from HEAD named
-   `<type>/<two-to-four-word-slug>`, using the commit types (`fix/ls-json-errors`).
+1. Create a branch from HEAD named `<type>/<two-to-four-word-slug>`, using the commit types
+   (`fix/ls-json-errors`), unless the current branch is this change's own: one made for it in
+   this session, a `work/<slug>` branch, or one the user names. Never put the change on a
+   shared branch such as `develop` or `release/*`, even when it isn't the PR's base.
 2. Commit uncommitted changes that belong to the change, staging only those paths, with a
    conventional-commit subject. If some changed files look unrelated, or you can't tell, ask the
-   user which to include; in a session with no user, leave them out and say so in the report.
+   user which to include. In a session with no user, or when the review skill invoked you,
+   leave them out and say so in the report.
    Never commit secrets (`.env`, credentials, tokens) or generated files.
 3. If a hook fails, fix the cause; never use `--no-verify`.
 
@@ -90,7 +93,7 @@ evidence section says.
 
 Give the PR URL (or why there is none), the branch and base, any `mismatches`, and anything
 not verified. To wait for CI when asked, run `python3 <skill-dir>/scripts/pr.py ci --worktree
-<path> --url <url>` with a shell timeout over 20 minutes; it returns `passed`, `none`,
+<path> --url <url>` with a shell timeout over 21 minutes; it returns `passed`, `none`,
 `timeout` or `failed` with the failing checks. Push later commits with `pr.py push`.
 
 ---

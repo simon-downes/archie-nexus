@@ -1,6 +1,6 @@
 # 123 — Workflow skills: refine, plan, implement, review, raise-pr
 
-Status: reviewing
+Status: done
 Branch: build-it/123-work-skills (base: main @ 1e604e0)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/123-work-skills
 
@@ -406,7 +406,18 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
     stale "written by implement"; a long line), 1 ❓ (old `done` entries after a re-plan). All
     fixed: round times, `resolved:` entries read first, last-resolution rule, one count
     definition, re-plan date filter.
-  - Round 3 (after the user's feedback): see below.
+  - Round 3, after the user's feedback, on `a6720e6...HEAD`, `general` and `risk`:
+    - risk: 3 ⚠️, all fixed: raise-pr could put a change on a shared branch such as
+      `develop` and push it (the skill now always branches unless the branch is the change's
+      own); `push` missed a non-main default branch without `origin/HEAD` (it now asks GitHub,
+      with a test); `ci`'s settle wait sat outside `--timeout` (now one total budget, with
+      timeouts on every gh call). 2 ℹ️ fixed (merge-base error names the base; docstring on when
+      `no change` needs gh). ❓ on secrets: guidance only, as build-it had; left as is.
+    - general: 3 ⚠️, all fixed: review's re-delivery had no worktree (Delivering code now
+      resumes it); no test for `ci` returning `none` and for default-branch refusals (added).
+      5 ℹ️ fixed (docstring on base fallback, shell timeout wording, skip CI with no PR,
+      "implement's last `done` entry", raise-pr not asking inside the work skills). ❓ on
+      cleanup after a CI failure: intended; now explicit.
   - Spec check: every MUST traces to the Rule map, the tests in `tests/test_work_skills.py`
     and `tests/test_work_scripts.py`, or `tests/test_agents.py`; nothing in the diff traces to
     no requirement except the dry-run fixes, logged as deviations.

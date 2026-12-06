@@ -273,34 +273,98 @@ def test_pr_push_refuses_main(repo: Path, tmp_path: Path):
 
 
 FAKE_GH = """#!/bin/sh
-# Reports no checks on the first plain `gh pr checks`, then passing checks.
+# A stand-in for gh. `pr checks` reports no checks on the first plain call (or on every
+# call with FAKE_GH_NO_CHECKS=always), then passing checks.
 calls="$FAKE_GH_DIR/calls"
 echo "$*" >> "$calls"
 case "$*" in
+  "auth status"*) exit 0 ;;
+  "repo view"*) printf '{"defaultBranchRef": {"name": "%s"}}\n' "$FAKE_GH_DEFAULT" ;;
   *--json*) echo '[{"name": "Tests", "state": "SUCCESS", "bucket": "pass", "link": ""}]' ;;
   *--watch*) echo "Tests pass" ;;
   *)
-    if [ "$(grep -c . "$calls")" -le 1 ]; then
-      echo "no checks reported on the 'fix/typo' branch" >&2
+    if [ "$FAKE_GH_NO_CHECKS" = always ] || [ "$(grep -c . "$calls")" -le 1 ]; then
+      echo "no checks reported on the branch" >&2
       exit 1
     fi
     echo "Tests pending" ;;
 esac
 """
+URL = "https://github.com/o/r/pull/1"
 
 
-def test_pr_ci_waits_for_checks_to_register(repo: Path, tmp_path: Path):
-    """Right after a push GitHub reports no checks; that must not read as "none"."""
+@pytest.fixture
+def fake_gh(repo: Path, tmp_path: Path) -> dict:
+    """Point origin at a GitHub URL and put a fake gh first on PATH; returns the env."""
     git("remote", "add", "origin", "https://github.com/o/r.git", cwd=repo)
-    git("switch", "-q", "-c", "fix/typo", cwd=repo)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "gh").write_text(FAKE_GH, encoding="utf-8")
     (bin_dir / "gh").chmod(0o755)
-    env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_GH_DIR": str(tmp_path)}
-    url = "https://github.com/o/r/pull/1"
+    return {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "FAKE_GH_DIR": str(tmp_path),
+        "FAKE_GH_DEFAULT": "trunk",
+    }
 
-    waited = script("pr.py", "ci", "--worktree", str(repo), "--url", url, "--settle", "5", env=env)
 
-    assert waited == {"url": url, "result": "passed", "checks": 1}
+def ci(repo: Path, env: dict, *extra: str) -> dict:
+    return script("pr.py", "ci", "--worktree", str(repo), "--url", URL, *extra, env=env)
+
+
+def test_pr_ci_waits_for_checks_to_register(repo: Path, tmp_path: Path, fake_gh: dict):
+    """Right after a push GitHub reports no checks; that must not read as "none"."""
+    git("switch", "-q", "-c", "fix/typo", cwd=repo)
+
+    waited = ci(repo, fake_gh, "--settle", "5")
+
+    assert waited == {"url": URL, "result": "passed", "checks": 1}
     assert (tmp_path / "calls").read_text(encoding="utf-8").count("pr checks") == 4
+
+
+def test_pr_ci_reports_none_once_settle_runs_out(repo: Path, fake_gh: dict):
+    git("switch", "-q", "-c", "fix/typo", cwd=repo)
+
+    waited = ci(repo, {**fake_gh, "FAKE_GH_NO_CHECKS": "always"}, "--settle", "0.5")
+
+    assert waited == {"url": URL, "result": "none"}
+
+
+def test_pr_push_refuses_the_default_branch_from_github(repo: Path, fake_gh: dict):
+    """Without origin/HEAD locally, push asks GitHub for the default branch."""
+    git("switch", "-q", "-c", "trunk", cwd=repo)
+
+    failed = script("pr.py", "push", "--worktree", str(repo), ok=False, env=fake_gh)
+
+    assert "trunk is a base branch" in failed["error"]
+
+
+def test_pr_open_refuses_the_default_branch_from_github(repo: Path, tmp_path: Path, fake_gh: dict):
+    git("switch", "-q", "-c", "trunk", cwd=repo)
+    body = tmp_path / "body.md"
+    body.write_text("Why.\n", encoding="utf-8")
+
+    failed = script(
+        "pr.py",
+        "open",
+        "--worktree",
+        str(repo),
+        "--title",
+        "feat: demo",
+        "--body-file",
+        str(body),
+        ok=False,
+        env=fake_gh,
+    )
+
+    assert "trunk is a base branch" in failed["error"]
+
+
+def test_pr_open_names_a_base_with_no_shared_history(repo: Path, tmp_path: Path):
+    add_origin(repo, tmp_path)
+    git("switch", "-q", "--orphan", "fresh", cwd=repo)
+    git("commit", "-q", "--allow-empty", "-m", "start", cwd=repo)
+
+    failed = open_pr(repo, tmp_path, "--base", "main", ok=False)
+
+    assert "fresh shares no history with origin/main" in failed["error"]

@@ -107,27 +107,30 @@ work isn't independent.
 
 ## Delivering code
 
-1. Run the `raise-pr` skill on the worktree. Its record of the checks is the Journal's last
-   `done` entry. Append a Journal `done` entry with the PR URL, or with the outcome if there is
-   no PR (`no remote`, `no change`, or the error, which blocks the work).
-2. **Wait for CI.** Run `python3 <skill-dir>/../raise-pr/scripts/pr.py ci --worktree <wt>
-   --url <url>` with a shell timeout over 20 minutes.
+1. Run `python3 <skill-dir>/../work/scripts/worktree.py resume --repo <workspace> --branch
+   work/<slug>` for the worktree `<wt>`; it recreates one that is gone.
+2. Run the `raise-pr` skill on `<wt>`. Its record of the checks is implement's last `done`
+   entry. Append a Journal `done` entry with the PR URL or the outcome. If raise-pr reports an
+   error, block the work and stop here. With `no remote` or `no change` there is no PR: record
+   it and skip to step 4.
+3. **Wait for CI.** Run `python3 <skill-dir>/../raise-pr/scripts/pr.py ci --worktree <wt>
+   --url <url>` with a shell timeout over 21 minutes.
    - `passed`, `none` or `timeout`: record `passed`, `none` or `still running`, and go on.
    - `failed` because of this change: append a Journal `problem` naming the check and its
      cause. If fewer than two fix rounds are spent (ARTEFACTS, Review), set `status: implement`
-     with `status_reason: CI: <check> failed`; otherwise block the work. Then follow ARTEFACTS,
-     Status, and don't write Result. The next approval runs raise-pr again, which updates the
-     PR.
+     with `status_reason: CI: <check> failed`; otherwise block the work. Delivery stops here:
+     keep the worktree for implement, don't write Result, and follow ARTEFACTS, Status. The next
+     approval runs raise-pr again, which updates the PR.
    - `failed` for a reason outside the change: leave it alone and record it in Result.
    - Exit 1: record `CI: unknown` and the `error` in Result, and go on.
-3. **Clean up.** Run `python3 <skill-dir>/../work/scripts/worktree.py remove --repo
+4. **Clean up.** Run `python3 <skill-dir>/../work/scripts/worktree.py remove --repo
    <workspace> --worktree <wt>`, with `--leftover <path>` for each setup leftover the Journal
    records. If it refuses, keep the worktree and say why in Result.
-4. **Close.** Write `result.md` per ARTEFACTS: the PR, CI, what wasn't verified (from the
+5. **Close.** Write `result.md` per ARTEFACTS: the PR, CI, what wasn't verified (from the
    Journal and raise-pr's mismatches), and the follow-ups (the Journal's and the approving
    round's open findings). Set `item.md`'s `summary`, post the Result to the source issue if
    there is one, and set `status: done`.
-5. **Report** to the user:
+6. **Report** to the user:
 
 ```
 PR: <url, or why there is none>
