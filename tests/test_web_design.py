@@ -574,3 +574,16 @@ def test_dialog_submit_variant_styles_only_when_asked():
 
     assert '<button type="submit">Save</button>' in plain
     assert '<button type="submit" class="danger">Remove</button>' in danger
+
+
+@pytest.mark.asyncio
+async def test_static_assets_must_be_revalidated():
+    """An upgrade's stylesheets reach browsers that cached the old ones (unversioned URLs)."""
+    first = await _get("/static/ui/ui.css")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://127.0.0.1:7600") as c:
+        again = await c.get("/static/ui/ui.css", headers={"If-None-Match": first.headers["etag"]})
+
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "no-cache"
+    assert again.status_code == 304
+    assert again.headers["cache-control"] == "no-cache"
