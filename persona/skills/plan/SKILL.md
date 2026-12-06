@@ -31,8 +31,9 @@ each. It never asks: a question that changes the outcome goes back to refine.
 
 # Workflow
 
-First read `<skill-dir>/../work/references/ARTEFACTS.md` with `read` (the skill tool can't
-load it). It defines the Plan format and Plan rules, the kinds of work and the shared rules.
+First read `<skill-dir>/../work/references/ARTEFACTS.md` with `read`, unless it is already in
+this session (the skill tool can't load it). It defines the Plan format and Plan rules, the
+kinds of work and the shared rules.
 
 ## 1. Load and reconcile
 
@@ -53,7 +54,7 @@ Judge the size from the requirements and the code they touch, and record it.
 
 | Size | Looks like | Process |
 |---|---|---|
-| small | one step in one area, low risk | one-step Plan; review uses the `general` lens only; `Run: combined` |
+| small | one step in one area, low risk | one-step Plan; review uses the `general` lens unless a `risk` trigger applies; `Run: combined` |
 | standard | a few steps, or a public interface | the full flow; `Run: combined`, or `staged` when the work is long or risky |
 | large | many steps, or several deliverables | `Run: staged`, or a decomposition |
 

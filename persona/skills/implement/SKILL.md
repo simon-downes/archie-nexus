@@ -31,8 +31,9 @@ where it stopped. After a review round it resolves every finding.
 
 # Workflow
 
-First read `<skill-dir>/../work/references/ARTEFACTS.md` with `read` (the skill tool can't
-load it). It defines the Journal and Review formats, the kinds of work and the shared rules.
+First read `<skill-dir>/../work/references/ARTEFACTS.md` with `read`, unless it is already in
+this session (the skill tool can't load it). It defines the Journal and Review formats, the
+kinds of work and the shared rules.
 
 Invoking implement authorises commits on the `work/<slug>` branch. Pushing and PRs belong to
 raise-pr. Any other external write must be what the Brief asks for (ops work), or it is a hard
@@ -64,7 +65,8 @@ stop.
    `.env`) from the user's checkout. Run the checks and note what already fails: from now on,
    "checks pass" means no new failures.
 5. Write the setup `decision` entry: branch, worktree, base, check commands, checks already
-   failing, and setup leftovers (`git status --short`).
+   failing, and setup leftovers: the untracked files or directories `git status --short` shows
+   after the baseline run. Add any the later checks create to a `done` entry.
 
 Other kinds need no worktree. Write a setup entry only if there is something to record.
 
@@ -104,11 +106,12 @@ entry and its fix. Then append a `review round` entry summarising the resolution
 
 ## 5. Hand on
 
+In build mode, run every check on the whole change first; there must be no new failures.
 When every step is done (build mode) or every finding is resolved (fix mode), set
-`status: review` and `status_reason` to what review should look at (`fix round 1: 3 fixed, 1
-declined`). If any resolution is `Blocked`, block the work instead. Then follow ARTEFACTS,
-Status: continue with the `review` skill, or stop and tell the user to say
-`run review on <slug>`.
+`status: review`, with `status_reason: ''` in build mode or the fix summary in fix mode
+(`fix round 1: 3 fixed, 1 declined`). If any resolution is `Blocked`, block the work instead.
+Then follow ARTEFACTS, Status: continue with the `review` skill, or stop and tell the user to
+say `run review on <slug>`.
 
 ---
 

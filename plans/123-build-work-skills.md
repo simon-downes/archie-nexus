@@ -265,9 +265,9 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
 - **Outcome:** `implement/SKILL.md` (123 lines): reconcile, worktree setup and baseline,
   build mode (detail the step, tests, Verify, commit, `done` entry; deviations without editing
   the Plan) and fix mode (Fixed / Declined / Answered / Blocked, CI failures). The path check
-  now covers it: 53 passed.
+  now covers it: 52 passed.
 
-### [ ] M4 — review and raise-pr
+### [x] M4 — review and raise-pr
 
 - **Approach:** write `review/SKILL.md`, `review/references/LENSES.md` (from `CODE-REVIEW.md`:
   lenses `general` and `risk`, scope, evidence bar, output, plus kind-specific checks),
@@ -285,7 +285,21 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   that changes the outcome.
   Afterwards `projects/dryrun/` and the toy repo are deleted and `brain_search dryrun` returns
   nothing.
-- **Outcome:**
+- **Outcome:** `review/SKILL.md` (117 lines), `review/references/LENSES.md`,
+  `raise-pr/SKILL.md` (109 lines), `raise-pr/references/PR-BODY.md`, `persona/agents/reviewer.md`
+  and its pin test; implement also runs every check on the whole change before handing on.
+  The dry run took `greet --shout` from request to `status: done` (Brief, one-step Plan, one
+  commit, round 1 approved inline, `no remote`, worktree removed, Result). It reported three
+  outcome-changing guesses, all fixed: small size suppressed the `risk` lens even for a CLI
+  flag (risk triggers now override size); no rule for a session without subagents (D6
+  deviation below); `--leftover __pycache__/` was refused because `remove` matched files only
+  (deviation below, new test). Also fixed: leftovers from the checks, `status_reason` in build
+  mode, how to append to Journal and Review, quoting YAML values in `item.md`, globbing under
+  the brain root, raise-pr skipping the PR body when there is no remote, and not re-reading
+  ARTEFACTS within one session. Rejected: "worktrees under `.git/` may break tooling" (build-it
+  used the same layout, and `workspaces.locate` handles it). `scripts/dev test
+  tests/test_skills.py tests/test_work_skills.py tests/test_work_scripts.py tests/test_agents.py`:
+  76 passed; ruff clean. Dry-run files deleted; `brain_search dryrun` returns `[]`.
 
 ### [ ] M5 — Retire the old skills
 
@@ -301,6 +315,13 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
 - **Outcome:**
 
 ## Deviations
+
+- M4: D6 gains a fallback for sessions that can't spawn subagents (Kiro workers): a review
+  session that didn't implement the work reviews each lens inline and marks it
+  `(inline)`; one that did implement it blocks. Found by the dry run.
+- M4: `worktree.py remove --leftover` also accepts a directory and deletes the untracked
+  files inside it, because `git status --short` (what implement records) shows new
+  directories, not their files. Found by the dry run.
 
 ## Risks
 

@@ -33,8 +33,9 @@ from what it writes.
 
 # Workflow
 
-First read `<skill-dir>/../work/references/ARTEFACTS.md` with `read` (the skill tool can't
-load it). It defines the layout, `item.md`, the Brief and the shared rules used below.
+First read `<skill-dir>/../work/references/ARTEFACTS.md` with `read`, unless it is already in
+this session (the skill tool can't load it). It defines the layout, `item.md`, the Brief and
+the shared rules used below.
 
 ## 1. Intake
 

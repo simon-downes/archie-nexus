@@ -119,6 +119,29 @@ def test_remove_deletes_named_leftovers_and_keeps_the_branch(repo: Path):
     assert git("branch", "--list", "work/demo", cwd=repo)
 
 
+def test_remove_accepts_a_leftover_directory(repo: Path):
+    """`git status --short` shows a new directory, not its files, so implement records that."""
+    wt = Path(start(repo)["worktree"])
+    cache = wt / "__pycache__"
+    cache.mkdir()
+    (cache / "a.pyc").write_bytes(b"\x00")
+    (cache / "b.pyc").write_bytes(b"\x00")
+
+    removed = script(
+        "worktree.py",
+        "remove",
+        "--repo",
+        str(repo),
+        "--worktree",
+        str(wt),
+        "--leftover",
+        "__pycache__/",
+    )
+
+    assert sorted(removed["deleted_leftovers"]) == ["__pycache__/a.pyc", "__pycache__/b.pyc"]
+    assert not wt.exists()
+
+
 def test_remove_keeps_a_worktree_with_other_untracked_files(repo: Path):
     wt = Path(start(repo)["worktree"])
     (wt / "stray.txt").write_text("x\n", encoding="utf-8")

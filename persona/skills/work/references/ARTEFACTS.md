@@ -24,8 +24,8 @@ projects/<project>/work/<slug>/
 - `<project>`: an existing `projects/<name>/` the work belongs to (`archie` for archie-nexus),
   else the repo name, else `general`.
 - `<slug>`: two to four lowercase hyphenated words, unique across projects. Find a piece of
-  work by globbing `projects/*/work/<slug>/item.md` in the brain. Its git branch is
-  `work/<slug>`.
+  work by globbing `projects/*/work/<slug>/item.md` with the brain root (`~/.nexus/brain`) as
+  the search path. Its git branch is `work/<slug>`.
 - Only `item.md` has frontmatter, so only it is indexed by `brain_search`. The other files are
   plain markdown with no frontmatter.
 
@@ -54,7 +54,8 @@ workspace: <repo path, such as /workspace/archie-nexus; omit for work outside a 
 
 - The body is the request. Never edit it.
 - Change only frontmatter lines, with `edit`, and re-read the file first: the brain rewrites the
-  frontmatter on every write (it sets `updated` and may re-quote values).
+  frontmatter on every write (it sets `updated` and may re-quote values). Quote a value that
+  contains `: ` or starts with a YAML special character, or the edit is rejected.
 - Only one piece of work per `source` may be active (not done or cancelled).
 
 ---
@@ -250,7 +251,9 @@ Result.
   sessions.
 - The first entry of a code piece of work is a `decision` that records the setup: branch,
   worktree, base, check commands, checks already failing, and setup leftovers (untracked files
-  that setup created or copied).
+  or directories that setup or the checks created or copied).
+- Append with `edit` on the last lines, or rewrite the whole file with `write`; never drop or
+  change an earlier entry. The same applies to `review.md`.
 - A `done` entry names the step, the Verify command and its result, and the commit.
 - A `deviation` records where reality disagreed with the Plan and what was done instead.
 - A `review round` entry summarises how implement resolved a round: `round 1: 3 fixed, 1

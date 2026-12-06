@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 SKILLS_DIR = Path(__file__).resolve().parents[1] / "persona" / "skills"
-WORK_SKILLS = ("refine", "plan", "implement")
+WORK_SKILLS = ("refine", "plan", "implement", "review", "raise-pr")
 ARTEFACTS = "../work/references/ARTEFACTS.md"
 # A path a skill names relative to its own directory, written either bare
 # (`references/X.md`) or after the `<skill-dir>/` placeholder.

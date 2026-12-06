@@ -18,8 +18,9 @@ failure the exit code is 1 and the JSON is {"error": "<message>"}.
       fields as start, with "recreated".
 
   remove --repo PATH --worktree PATH [--leftover REL_PATH ...]
-      Remove the worktree without --force. Untracked files named with --leftover are
-      deleted first; any other uncommitted file makes it refuse. The branch is kept.
+      Remove the worktree without --force. Untracked files named with --leftover, or
+      inside a directory named with it, are deleted first; any other uncommitted file
+      makes it refuse. The branch is kept.
 
 Standard library only.
 """
@@ -184,9 +185,13 @@ def cmd_remove(args: argparse.Namespace) -> dict:
     if worktree not in {p.resolve() for p in worktrees(root).values()}:
         raise ScriptError(f"not a registered worktree of {root}: {worktree}")
     status = git("status", "--porcelain", "--untracked-files=all", cwd=worktree).splitlines()
-    leftovers = {Path(p).as_posix() for p in args.leftover}
+    leftovers = [Path(p).as_posix().rstrip("/") for p in args.leftover]
     entries = [(line[:2], line[3:]) for line in status]
-    blocking = [f"{code} {rel}" for code, rel in entries if not (code == "??" and rel in leftovers)]
+
+    def is_leftover(rel: str) -> bool:
+        return any(rel == p or rel.startswith(p + "/") for p in leftovers)
+
+    blocking = [f"{code} {rel}" for code, rel in entries if not (code == "??" and is_leftover(rel))]
     if blocking:
         raise ScriptError("worktree has uncommitted files; kept it: " + "; ".join(blocking))
     deleted = []
