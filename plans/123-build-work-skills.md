@@ -31,16 +31,22 @@ Codebase facts:
   `worktree.py list`.
 - Brain writes (`shared/src/archie_shared/brain.py`): a file with valid frontmatter (`name`,
   `summary`, `tags`) is indexed and gets `updated` set; extra keys are kept. A file without
-  frontmatter is written as-is and not indexed.
-- The container exposes `ARCHIE_SESSION_ID`.
-- Other references to the retired names: `docs/config.md` and `docs/system-prompt.md` use
-  `build-it-reviewer` as an example; `CONTRIBUTING.md` names `tests/test_build_it_worktree.py`;
-  `orchestrator/src/archie_orchestrator/workspaces.py` docstrings use
-  `.git/build-it-worktrees/` as an example path. Tests that use `build-it` as a string fixture
-  (metrics, insights, compaction, TUI) are data, not references.
+  frontmatter is written as-is and not indexed. A deleted file drops out of the index on the
+  next refresh (`_needs_refresh`).
+- The container exposes `ARCHIE_SESSION_ID` (set in `orchestrator/.../lifecycle.py`).
+- Other references to the retired names: `persona/skills/council/SKILL.md` (workflow-review,
+  review-plan, workflow-plan), `persona/skills/create-skill/SKILL.md` (its example),
+  `docs/config.md` (`build-it-reviewer` as the pinned-tier example), `docs/system-prompt.md`
+  (the build-it reviewer body as the subagent example), `docs/architecture.md` and
+  `orchestrator/src/archie_orchestrator/workspaces.py` docstrings (`.git/build-it-worktrees/`
+  as an example path), `CONTRIBUTING.md` (`tests/test_build_it_worktree.py`). Tests that use
+  `build-it` or `workflow-review` as a string fixture (metrics, insights, compaction, TUI,
+  session location, tool rows and summaries) are data, not references.
 - Copies of `workflow-plan` and `workflow-implement` exist in `~/.agents/skills/`, outside the
   repo. Persona skills override them by name, so once the persona copies go, those copies
   become visible.
+- Three unfinished build-it branches exist in the user's checkout (`build-it/079-...`,
+  `087-...`, `122-...`).
 
 ## Baseline
 
@@ -57,26 +63,29 @@ Codebase facts:
 
 | #  | Decision | Chosen | Rejected | Why | Source |
 |----|----------|--------|----------|-----|--------|
-| D1 | Where artefacts live before work items | Brain dir `projects/<project>/work/<slug>/`: `item.md` (indexed entry; frontmatter holds title, status, status_reason, source, workspace; body is the request verbatim) plus plain `brief.md`, `plan.md`, `journal.md`, `review.md`, `result.md` | one brain file per piece of work; a plan file in the repo | maps one-to-one onto the `work_items` columns, keeps plans out of repos, and the brain is mounted in every session, so staged runs share it | user Q1 |
-| D2 | Skill names | plain `refine`, `plan`, `implement`, `review`, `raise-pr` | `work-` prefix | match the `work_items` status values and the item 2 stage prompt ("run plan on W-42") | user Q2 |
+| D1 | Where artefacts live before work items | Brain dir `projects/<project>/work/<slug>/`: `item.md` (indexed entry; frontmatter holds title, status, status_reason, source, workspace; body is the request verbatim) plus plain `brief.md`, `plan.md`, `journal.md`, `review.md`, `result.md`. Skills change only `item.md`'s frontmatter lines, with `edit`, never its body | one brain file per piece of work; a plan file in the repo; a separate `request.md` (the notes' first sketch) | maps one-to-one onto the `work_items` columns, keeps plans out of repos, and the brain is mounted in every session; folding the request into `item.md` keeps the status beside the ask in one indexed entry, and `edit` on a frontmatter line can't touch the body | user Q1 |
+| D2 | Skill names | plain `refine`, `plan`, `implement`, `review`, `raise-pr` | `work-` prefix | match the `work_items` status values and the item 2 stage prompt ("run plan on W-42"). The collision risk for `plan` and `review` is handled in the descriptions, which name the work-dir triggers and say NOT FOR general planning, roadmaps or quick reads | user Q2 |
 | D3 | Retire the old skills in this change | delete `build-it`, `workflow-plan`, `workflow-implement`, `workflow-review`, `review-plan` and the `build-it-reviewer` agent | keep them alongside until a later PR | two sets of skills triggering on "build it" or "review this" would misfire; the notes list them as retired by this item | self |
-| D4 | Home for the shared artefact reference and scripts | `persona/skills/work/` with no `SKILL.md`: `references/ARTEFACTS.md`, `scripts/worktree.py`, `scripts/pr.py`. Skills point to `<skill-dir>/../work/...` | a copy per skill; inside `refine/`; a brain entry | discovery skips a directory without `SKILL.md` (`_scan_directory`), and item 2's `work` skill (the front door) adds its `SKILL.md` there; copies drift; a brain entry isn't versioned with the skills | self |
+| D4 | Home for the shared artefact reference and scripts | `persona/skills/work/` with no `SKILL.md`: `references/ARTEFACTS.md`, `scripts/worktree.py`, `scripts/pr.py`. Skills point to `<skill-dir>/../work/...` | a copy per skill; inside `refine/`; a brain entry | discovery skips a directory without `SKILL.md` (`_scan_directory`), and item 2's `work` skill adds its `SKILL.md` there; copies drift; a brain entry isn't versioned with the skills | self |
 | D5 | Plan review | no separate plan-review subagent: plan ends with a self-check against the Plan rules, and review checks the Plan against the Brief | keep build-it's plan reviewer | the notes' stage table has none, and "small changes get the full process" is a listed problem; review already judges the plan because "the plan can be wrong" | self |
-| D6 | How review stays independent | review always spawns one fresh-context `reviewer` subagent (deep tier) per lens and writes the round from their findings | review in-session when the session is already fresh (staged) | one code path for combined and staged runs; the session writing the round never reviews its own work | self |
-| D7 | Round verdict | `changes requested` while any ❌, ⚠️ or ℹ️ finding is open; after two fix rounds, `approved` if only ⚠️/ℹ️ remain (they go to Result as follow-ups) and blocked if a ❌ remains; ❓ never decides the verdict | approve with open ℹ️ | keeps build-it's "fix every agreed ℹ️" habit while bounding the loop as the notes require | self |
-| D8 | Who writes Result | review on approval; raise-pr adds the PR link and CI result | raise-pr writes it | the notes' leaning; review has the fresh full picture and non-PR work has no raise-pr | self |
-| D9 | How the stage is recorded before item 2 | `status` and `status_reason` in `item.md` frontmatter, set by each skill at its end; review on approval runs raise-pr in the same session for PR work so no `raise-pr` status is needed | a separate status file; a `deliver` status | the status values stay exactly item 2's CHECK list | self |
-| D10 | Combined and staged runs before item 2 | Plan records `Run: combined` or `staged`. Combined continues to the next skill in the session; staged ends and tells the user the next prompt (`run implement on <slug>`). refine always continues into plan | no staged mode until item 2 | the skills must already behave as item 2 needs; the person stands in for the orchestrator rule | self |
-| D11 | Front door until item 2 | refine's description takes build-it's phrases ("build it", "work on X", "take this and run with it") and "resolve <slug>" for blocked work | a stub `work` skill now | the `work` skill belongs to item 2; users keep their habitual phrase | self |
+| D6 | How review stays independent | the review session always spawns one fresh-context `reviewer` subagent per lens (the `reviewer` agent, pinned deep; else `default` on the deep tier; `archie-worker-deep` on Kiro, as build-it does) and writes the round from their findings. Read-only applies to the subagents; the review session writes `review.md`, `item.md` and, on approval, delivers (D9) | review in-session when the session is already fresh (staged) | one code path for combined and staged runs; the session writing the round never reviews its own work | self |
+| D7 | Round verdict | A round is `changes requested` when it raises any ❌, ⚠️ or ℹ️, else `approved`. implement resolves every finding with `Fixed: <sha>`, `Declined: <evidence>` or `Blocked: <reason>`; Fixed and Declined close it, Blocked blocks the item. The next round checks the fix diff and earlier resolutions with the lenses that raised findings, and doesn't re-raise a Declined finding unless its evidence is wrong. The third round (after two fix rounds) approves if no ❌ remains, moving open ⚠️/ℹ️ to Result's follow-ups, and blocks if a ❌ remains. ❓ never decides the verdict | approve with open ℹ️ | keeps build-it's "fix every agreed ℹ️" habit while bounding the loop as the notes require | self |
+| D8 | Who writes Result | whoever sets `done` or `cancelled`: review on approval for work with no PR or tracker delivery, raise-pr after CI, the decompose delivery in review after the issues exist, refine when cancelling | review always writes it on approval | `work-items.md` sets `result` only on done or cancelled, and a CI failure after approval would otherwise leave a Result on unfinished work | self |
+| D9 | How the stage is recorded, and delivery | `status` and `status_reason` in `item.md`, set by each skill at its end. After an approved round the review session delivers: PR work runs raise-pr in the same session; decompose creates the approved issue set in the tracker, re-reading each; other kinds have nothing left to deliver | a `deliver` or `raise-pr` status | the status values stay exactly item 2's CHECK list; `work-items.md` requires decompose's review to check the set before anything is written | self |
+| D10 | Combined and staged runs before item 2 | Plan records `Run: combined` or `staged`. Combined continues to the next skill in the session; staged ends and tells the user the next prompt (`run implement on <slug>`). refine always continues into plan in its own session; that is a pre-item-2 shortcut, and item 2's gates and stage rule may end refine at its boundary instead | no staged mode until item 2 | the skills must already behave as item 2 needs; the person stands in for the orchestrator rule | self |
+| D11 | Front door, resolve and cancel until item 2 | refine's description takes build-it's phrases ("build it", "work on X", "take this and run with it"), "resolve <slug>" for blocked work and "cancel <slug>". refine also turns away trivial, fully specified requests (just do them, no artefacts) | a stub `work` skill now | the `work` skill belongs to item 2; users keep their habitual phrase; refine is the only interactive stage | self |
 | D12 | Ad-hoc reviews ("review this PR") | review covers them: with no work dir, the request or PR description stands in for the Brief, and the round goes to the user instead of `review.md` | drop ad-hoc review with workflow-review | workflow-review's PR mode is in use, and the lens procedure is the same | self |
 | D13 | Scripts without a plan file | branch `work/<slug>`, worktree `<git-common-dir>/work-worktrees/<slug>`; `start` records the base as git config `branch.<branch>.workbase = "<base-branch> <sha>"`, which `resume` and `pr.py` read; drop `list`, numbering and `--plans-dir`; `pr.py open` gains `--draft` | pass `--base` on every call; keep parsing a plan | the plan is no longer in the repo; git config survives worktree removal and needs no transcription by the model | self |
-| D14 | CI failure caused by the change | raise-pr records a Journal `problem` and sets status `implement` ("CI: <check> failed"), so the fix goes through review | raise-pr fixes it itself | keeps one artefact per skill and puts every fix through review | self |
+| D14 | CI failure caused by the change | raise-pr records a Journal `problem` and sets status `implement` ("CI: <check> failed"), so the fix goes through review; the next review approval runs raise-pr again, which updates the PR | raise-pr fixes it itself | keeps one artefact per skill and puts every fix through review | self |
 | D15 | How a repo declares PR obligations (EOS) | raise-pr fills the repo's PR template (`.github/pull_request_template.md` or `.github/PULL_REQUEST_TEMPLATE/`) and follows PR conventions in its CONTRIBUTING or AGENTS file, including draft PRs | a per-repo config file | uses what repos already have; no new format | self |
 | D16 | Evals | follow-up | in this change | no eval harness exists for persona skills; building one is its own item | self |
 | D17 | create-skill's "get approval, then write" | replaced by this build's plan and code review | stop for approval of each skill | the user invoked build-it, which decides outside the interview | self |
-| D18 | Session ID in Journal entries | `$ARCHIE_SESSION_ID` | ask the orchestrator | the container sets it (`agent/src/archie_agent/app.py`) | self |
+| D18 | Session ID in Journal entries | `$ARCHIE_SESSION_ID` | ask the orchestrator | the container sets it | self |
 | D19 | `~/.agents/skills` copies of workflow-plan and workflow-implement | leave them; report them to the user | delete them from the build | outside the repo and the branch, so deleting is a hard stop | self |
-| D20 | Brain project directory | an existing `projects/<name>/` for the work (e.g. `archie` for archie-nexus), else the repo name, else `general` | always the repo name | matches the brain's existing layout | self |
+| D20 | Brain project directory and slug lookup | an existing `projects/<name>/` for the work (e.g. `archie` for archie-nexus), else the repo name, else `general`. Slugs are unique across projects: refine checks `projects/*/work/<slug>/` before creating, and every skill finds work with that glob | always the repo name; slugs unique per project | matches the brain's layout; "run plan on <slug>" then needs no project | self |
+| D21 | Small work | Small: a short Brief, a one-step Plan, the `general` lens only, `Run: combined`; the D7 loop is unchanged | "one round" as in the notes | a Small change that a reviewer finds broken still needs its fix reviewed; one lens is what keeps Small cheap | self |
+| D22 | Re-running a stage after a crash or interruption | every skill starts by reconciling: plan rewrites `plan.md`; implement checks Journal `done` entries against `git log` and each step's Verify, and keeps uncommitted work after verifying it; review starts a new round only when the last round is complete; raise-pr re-runs `pr.py open`, which updates an existing PR | treat a crash as blocked | the item keeps its stage status, so re-running the stage is the natural resume, and build-it's resume rule already works this way | self |
+| D23 | Where roadmap and project planning go | nowhere in these skills: plan's NOT FOR names roadmaps (write a brain note) and refine routes large multi-deliverable requests to the decompose kind | keep a roadmap mode | the notes say roadmaps are brain notes and large projects are decomposed into tracker issues | self |
 
 ## Requirements
 
@@ -87,37 +96,38 @@ Codebase facts:
 - MUST define every artefact format, the brain layout, the `item.md` fields and the status
   transitions once, in `persona/skills/work/references/ARTEFACTS.md`, and have each skill point
   to it instead of restating formats.
-  - AC: a test checks each of the five `SKILL.md` files names `../work/references/ARTEFACTS.md`
-    and that every relative path the five skills name exists.
-- MUST give each skill the reads, writes and stage rules in `work-skills.md` ("Shape" and
-  "Stage rules"), D5 to D15, size scaling and the kinds of work.
-  - AC: the code review's `general` reviewer traces each rule to text in the skills.
+  - AC: `tests/test_work_skills.py` checks each of the five `SKILL.md` files names
+    `../work/references/ARTEFACTS.md` and that every relative path the five skills name
+    exists.
+- MUST put each rule in the Rule map (Design) in the skill or reference it names.
+  - AC: the code review's `general` reviewer checks every Rule map row against the named file
+    and reports each missing or contradicted row as a finding.
 - MUST rework the scripts per D13.
   - AC: `tests/test_work_scripts.py` covers `start` (branch, worktree, recorded base, slug
     collision), `resume` after the worktree was deleted, `remove` with a leftover, and
     `pr.py open` returning `no remote` and `no change` without GitHub.
-- MUST retire the skills and agent in D3 and add a `reviewer` agent pinned to `tier: deep`.
-  - AC: `rg -l 'build-it|workflow-(plan|implement|review)|review-plan'` over the repo, excluding
-    `plans/`, lists only test files that use the names as fixture data; `tests/test_agents.py`
-    asserts `reviewer` is pinned to deep.
-- MUST update `CONTRIBUTING.md`, `docs/config.md`, `docs/system-prompt.md` and the
-  `workspaces.py` docstrings for the new names.
-  - AC: covered by the `rg` check above.
-- SHOULD keep each `SKILL.md` body to about 150 lines (the notes' budget); may exceed it when
-  a cut would drop a stage rule.
+- MUST retire the skills and agent in D3, add a `reviewer` agent pinned to `tier: deep`, and
+  leave no references to the retired names outside `plans/` and fixture data.
+  - AC: `rg -l 'build-it|build_it|workflow-(plan|implement|review)|review-plan' -g '!plans/**'`
+    lists only the fixture tests named in Context and `tests/test_work_skills.py` (whose
+    search terms they are); `tests/test_agents.py` asserts `reviewer` is pinned to deep.
+- SHOULD keep each `SKILL.md` to about 150 lines (the notes' budget); may exceed it when a cut
+  would drop a Rule map row.
   - AC: `wc -l persona/skills/{refine,plan,implement,review,raise-pr}/SKILL.md`.
 
-Out of scope: the `work` skill, the `work_items` table and orchestrator rule (item 2), turning
-off the question tool for work-item sessions, tracker interfaces beyond calling existing
-plugins, evals, deleting `~/.agents/skills` copies, EOS rendering.
+Out of scope: the `work` skill, the `work_items` table and orchestrator rule (item 2),
+`gates` and the current `session_id` (item 2 columns with no file equivalent yet), turning off
+the question tool for work-item sessions, tracker interfaces beyond calling existing plugins,
+evals, deleting `~/.agents/skills` copies, EOS rendering.
 
 ## Design
 
 ### Overview
 
 Five skills and one support directory. The support directory owns the artefact formats and
-the git/GitHub scripts. Each skill: read `item.md` and the artefacts it needs, do its work,
-write its artefact, set `status`, then continue or stop by the Plan's `Run`.
+the git/GitHub scripts. Each skill: find the work dir, reconcile (D22), read the artefacts it
+needs, do its work, write its artefact, set `status`, then continue or stop by the Plan's
+`Run`.
 
 ### Code structure
 
@@ -125,7 +135,7 @@ write its artefact, set `status`, then continue or stop by the Plan's `Run`.
 persona/skills/
   work/                      # no SKILL.md until item 2
     README.md                # what this directory is, who uses it
-    references/ARTEFACTS.md  # layout, item.md, statuses, Brief, Plan, Journal, Review, Result, kinds
+    references/ARTEFACTS.md  # layout, item.md, statuses, Brief, Plan, Journal, Review, Result, kinds, shared rules
     scripts/worktree.py      # from build-it, reworked (D13)
     scripts/pr.py            # from build-it, reworked (D13)
   refine/SKILL.md
@@ -146,20 +156,59 @@ tests/test_work_skills.py         # new: references resolve, retired names gone
 (list, required, includes `work`), `updated` (set by the brain), `status` (required, one of
 `refine plan implement review blocked done cancelled`), `status_reason` (optional),
 `source` (optional, `jira:FOO-1`, `github:org/repo#1`, `brain:<path>`), `workspace`
-(optional, `/workspace/<repo>`). Body: `# Request` and the ask verbatim. Other files are plain
-markdown without frontmatter, so they aren't indexed. Lifecycle: created by refine, never
-deleted.
+(optional, `/workspace/<repo>`). Body: `# Request` and the ask verbatim, never edited (D1).
+Other files are plain markdown without frontmatter, so they aren't indexed. Decompose drafts
+its issue set in `issues.md` in the work dir: an output, like code in a worktree. Lifecycle:
+created by refine, never deleted.
 
 Status transitions: refine → plan → implement → review → (implement ⇄ review, at most two fix
 rounds) → done; any active status → blocked → the stage the resolving refine sets; any →
-cancelled. raise-pr runs inside the review stage after approval (D9) and on CI failure sets
-implement (D14).
+cancelled (refine). Delivery runs inside the review stage after approval (D9); raise-pr's CI
+failure sets implement (D14).
+
+### Rule map
+
+The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
+
+| Rule (source) | Where |
+|---|---|
+| Skills read artefacts and write one; no dependence on the conversation (Shape) | ART |
+| Formats: Brief, Plan, Journal, Review, Result, `item.md` (Artefacts) | ART |
+| Decide, don't ask, outside refine and the hard stops (Carried over) | ART shared rules |
+| Research only what changes a decision (Carried over) | ART shared rules |
+| Done means verified; report the rest as not verified (Carried over) | ART shared rules |
+| Hard stops: destructive or irreversible, three failed approaches, invalidating discovery (Carried over) | ART shared rules |
+| Blocked: set status and reason, Journal `problem`, tell the user, stop (work-items Blocked) | ART shared rules |
+| `TBD` plus an open question rather than an invented fact (EOS) | ART shared rules |
+| Re-read after every external write (EOS) | ART shared rules |
+| Kinds of work table (Kinds of work) | ART |
+| Ask only what changes the outcome, one decision per question, with a recommendation, never a lookup fact, at most 10 (refine) | refine |
+| Brief ready when nothing open would change the outcome; link a ticket, record only what refine added (refine, Artefacts) | refine |
+| Refuse to write a weak issue (EOS) | refine (intake) and ART kinds (decompose) |
+| Resolve and cancel modes; trivial requests turned away (D11) | refine |
+| Plan never asks; a question beyond the Brief blocks (plan) | plan |
+| Size scaling; Run combined or staged (Size scaling, D10, D21) | plan |
+| Outline every step, detail only the next, Verify per step, M1 tracer bullet, test seam (Artefacts, EOS, Carried over) | ART Plan rules |
+| Plan self-check (D5) | plan |
+| Done only when Verify passed, evidence in Journal; deviation logged; Plan not edited (implement) | implement |
+| Bug fix starts with a failing test (Carried over) | implement |
+| Finding triage Fix / Decline with evidence / Block; findings are claims (EOS, Carried over) | implement |
+| Worktree via `worktree.py`; baseline; commits on the work branch (Carried over) | implement |
+| Review against Brief requirements, Journal as claims, never edits, lenses by kind (review) | review, LENSES |
+| Verdict and fix-round limit (D7) | ART Review + review |
+| Delivery after approval (D9) | review |
+| Ad-hoc review (D12) | review |
+| PR template and draft convention; conventional title under 100 chars from the final diff; why/what/testing/risk/≤3 rulings; link the source issue, never a plan file; browser evidence with the secrets check (raise-pr, D15) | raise-pr, PR-BODY |
+| CI wait and failure handling (D14) | raise-pr |
+| Re-run reconciliation (D22) | each skill |
 
 ### Error handling
 
 - A stage that can't finish (a question beyond the Brief, fix rounds exhausted, three failed
   approaches, invalid work) sets `blocked` with `status_reason`, appends a Journal `problem`
-  when a Journal exists, tells the user to run "resolve <slug>", and stops.
+  when a Journal exists, tells the user to say "resolve <slug>", and stops.
+- A crashed or interrupted session leaves the item at its stage; re-running the stage
+  reconciles (D22).
 - Script failures print `{"error": ...}` and exit 1, as now; the skills act on `error` and
   don't redo the script's work by hand.
 
@@ -169,12 +218,11 @@ implement (D14).
 
 - **Approach:** write `work/README.md`, `work/references/ARTEFACTS.md`, `refine/SKILL.md`,
   `plan/SKILL.md`. ARTEFACTS takes the template style of build-it's `PLAN-FORMAT.md` (rules,
-  then a template per artefact) and the Plan rules (MUST/AC wording, vertical slices, tracer
-  bullet, test seam, exact Verify, rulings `what — why — cost if wrong`, outline all steps,
-  detail the next). refine takes build-it stage 1 steps 7 to 9 (decision map, interview,
-  self-grill), made generic, plus intake from a tracker issue and the resolve mode. plan
-  takes size scaling and ends with the self-check (D5). Follow create-skill's section order.
-  Add `tests/test_work_skills.py` with the reference check.
+  then a template per artefact), the Plan rules, the status transitions with D7's verdict, and
+  the shared rules from the Rule map. refine takes build-it stage 1 steps 7 to 9 (decision map,
+  interview, self-grill), made generic, plus tracker intake, resolve and cancel. plan takes
+  size scaling and ends with the self-check (D5). Follow create-skill's section order. Add
+  `tests/test_work_skills.py` with the reference check for the skills that exist.
 - **Test seam:** the files on disk, through `discover_skills` and path checks.
 - **Deliverable:** a session can turn a request into `item.md`, `brief.md` and `plan.md`.
 - **Verify:** `scripts/dev test tests/test_skills.py tests/test_work_skills.py` passes.
@@ -187,51 +235,78 @@ implement (D14).
   pattern; use a local bare repo as `origin` for the `no change` case.
 - **Test seam:** the scripts' CLI and JSON output.
 - **Deliverable:** `start`, `resume`, `remove`, `open`, `push`, `ci` work without a plan file.
-- **Verify:** `scripts/dev test tests/test_work_scripts.py` passes; `scripts/dev ruff check
-  persona/skills/work tests/test_work_scripts.py` and `ruff format --check` on the same paths
+- **Verify:** `scripts/dev test tests/test_work_scripts.py` passes; `scripts/dev ruff check`
+  and `scripts/dev ruff format --check` on `persona/skills/work tests/test_work_scripts.py`
   pass.
 - **Outcome:**
 
-### [ ] M3 — implement, review and raise-pr
+### [ ] M3 — implement
 
-- **Approach:** write the three skills, `review/references/LENSES.md` (from `CODE-REVIEW.md`:
-  lenses `general` and `risk`, scope, evidence bar, output; plus kind-specific checks) and
-  `raise-pr/references/PR-BODY.md` (from build-it's `PR-BODY.md`, without the plan link,
-  with the repo-template rule and rulings worth a second look). implement takes build-it
-  stage 3 and the worktree setup and baseline from stage 1; raise-pr takes stage 4 steps 6 to
-  10. Add `persona/agents/reviewer.md` from `build-it-reviewer.md`. Extend
-  `tests/test_work_skills.py` to all five skills.
-- **Test seam:** the files on disk, as M1; `tests/test_agents.py` for the agent.
-- **Deliverable:** the full flow, request to PR, is specified.
-- **Verify:** the M1 tests and `tests/test_agents.py` pass; a `standard` worker dry-runs the
-  five skills from the worktree files on a toy repo in `/tmp` with no remote and a brain dir
-  under `projects/dryrun/work/`, and reports each place it had to guess. Pass: no guess that
-  changes the outcome. The dry-run files are deleted afterwards.
+- **Approach:** write `implement/SKILL.md` from build-it stage 3, the worktree setup and
+  baseline from stage 1 step 4 to 5, and the resume rule; add the kinds guidance it needs by
+  pointing at ART. Extend `tests/test_work_skills.py`.
+- **Test seam:** the files on disk, as M1.
+- **Deliverable:** a session can take a Plan to Journal entries and committed work.
+- **Verify:** `scripts/dev test tests/test_skills.py tests/test_work_skills.py` passes.
 - **Outcome:**
 
-### [ ] M4 — Retire the old skills
+### [ ] M4 — review and raise-pr
 
-- **Approach:** `git rm` the five skill directories and `build-it-reviewer.md`; update
-  `tests/test_agents.py`, `CONTRIBUTING.md` (skill row), `docs/config.md`,
-  `docs/system-prompt.md` and the `workspaces.py` docstrings. Add the retired-names check to
-  `tests/test_work_skills.py` over `persona/`.
+- **Approach:** write `review/SKILL.md`, `review/references/LENSES.md` (from `CODE-REVIEW.md`:
+  lenses `general` and `risk`, scope, evidence bar, output, plus kind-specific checks),
+  `raise-pr/SKILL.md` and `raise-pr/references/PR-BODY.md` (from build-it's `PR-BODY.md`,
+  without the plan link, with the repo-template rule and rulings worth a second look). Add
+  `persona/agents/reviewer.md` from `build-it-reviewer.md` and its pin test in
+  `tests/test_agents.py`. Extend `tests/test_work_skills.py` to all five skills.
+- **Test seam:** the files on disk; `tests/test_agents.py` for the agent.
+- **Deliverable:** the full flow, request to PR, is specified.
+- **Verify:** `scripts/dev test tests/test_skills.py tests/test_work_skills.py tests/test_agents.py`
+  passes. A `standard` worker dry-runs all five skills from the worktree files on a toy repo in
+  `/tmp` with no remote, using the brain dir `projects/dryrun/work/`, with refine's answers
+  supplied, and reports every place it had to guess. Pass: no guess that changes the outcome.
+  Afterwards `projects/dryrun/` and the toy repo are deleted and `brain_search dryrun` returns
+  nothing.
+- **Outcome:**
+
+### [ ] M5 — Retire the old skills
+
+- **Approach:** `git rm` the five skill directories and `build-it-reviewer.md`; remove its pin
+  test; update `council/SKILL.md`, `create-skill/SKILL.md`, `CONTRIBUTING.md` (skill row),
+  `docs/config.md`, `docs/system-prompt.md`, `docs/architecture.md` and the `workspaces.py`
+  docstrings. Add the retired-names check over `persona/` and `docs/` to
+  `tests/test_work_skills.py`.
 - **Test seam:** `tests/test_work_skills.py`, `tests/test_agents.py`.
 - **Deliverable:** only the new skills remain; no stale references.
-- **Verify:** the skill row and `tests/test_agents.py` pass; the `rg` AC lists only fixture
-  tests.
+- **Verify:** the new skill row and `tests/test_agents.py` pass; the `rg` AC lists only the
+  fixture tests and `tests/test_work_skills.py`.
 - **Outcome:**
 
 ## Deviations
 
 ## Risks
 
-- Skills can't be tested by a unit test; M3's dry run is the evidence that they're
+- Skills can't be tested by a unit test; M4's dry run is the evidence that they're
   implementable, and it can't exercise refine's interview with a real user.
 - After merge, `~/.agents/skills/workflow-plan` and `workflow-implement` become visible (D19).
+- The three unfinished build-it branches lose their skill once sessions pick up the new
+  persona; they would need finishing by hand or on an older image.
 - This build runs on the build-it copy in `/opt/archie`, which the change deletes from the
   repo; the running session is unaffected.
 
 ## Review
+
+- Plan review: pass 1 raised 2 ❌, 13 ⚠️ and 9 ℹ️.
+  - Fixed: the `rg` AC now covers council, create-skill and `docs/architecture.md` (M5) and
+    `build_it`; carried-over and EOS rules are in the Rule map, which is now the AC; Result
+    timing (D8); cancel owner (D11); `item.md` body rule (D1); "open" finding (D7); Small (D21);
+    refine-into-plan as a pre-item-2 shortcut (D10); D2 collision note; D6 Kiro fallback;
+    trivial work (D11); decompose delivery (D9); roadmap planning (D23); cross-project slugs
+    (D20); Context completed; build-it branches risk; crash handling (D22); gates and
+    session_id out of scope; review read-only scope (D6); dry-run cleanup (M4); M3 split into
+    M3 and M4.
+  - Rejected: "M1 isn't a tracer bullet". The handoffs between stages (statuses, verdict,
+    Result, delivery) are all fixed in ARTEFACTS.md in M1, which is what a tracer bullet would
+    prove; thin drafts of later skills would only be rewritten.
 
 ## Outcome
 
