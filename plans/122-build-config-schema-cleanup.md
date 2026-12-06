@@ -1,6 +1,6 @@
 # 122 — Config: settle the schema before it moves into the database
 
-Status: planning
+Status: building
 Branch: build-it/122-config-schema-cleanup (base: main @ 1e604e0)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/122-config-schema-cleanup
 
@@ -71,13 +71,15 @@ Codebase facts:
 
 | #  | Decision | Chosen | Rejected | Why | Source |
 |----|----------|--------|----------|-----|--------|
-| D1 | TUI preselection | New read-only `GET /api/sessions/defaults` → `{"backend": "native"\|"kiro"}`; the New session dialog keeps the on-screen session's backend and uses the default only when nothing is on screen | always preselect the default; no TUI change | The TUI can't read config (remote profiles, #100) | user Q1 |
+| D1 | TUI preselection | New read-only `GET /api/sessions/defaults` → `{"backend": "native"\|"kiro"}`; the New session dialog keeps the on-screen session's backend and uses the default only when nothing is on screen, fetched on each New session action (no cache) | always preselect the default; no TUI change | The TUI can't read config (remote profiles, #100) | user Q1 |
 | D2 | Default backend key | `global.backend: Literal["native","kiro"] = "native"` | `orchestrator.default_backend`, a top-level key | Sits next to `global.model` (the native default model), as the issue suggests | self |
 | D3 | CLI flags | `archie start --native` sends `backend: native`; `--kiro` sends `kiro`; both together is a usage error; neither omits `backend` so the orchestrator default applies | resolving the default in the CLI | The orchestrator's config is authoritative (remote profiles, #100) | self |
 | D4 | Titler interface | `generate(session_id, title_input, backend)`; `enabled()` and the protocol method go; `titler=None` remains the only off switch (tests) | keep `enabled()` returning True | Nothing can turn titles off any more; a dead check misleads | self |
 | D5 | Removed-key table | One table in new `shared/src/archie_shared/removed_keys.py` drives both the load error (`schemas.py`) and the migrate rewrite | separate lists in loader and migrator | One list can't drift | self |
 | D6 | Moving `auth.client_id` | `archie config migrate` inserts `plugins.<id>.auth.client_id` into `oauth_clients` (no secret) when the provider uses the admin client and has no row; an existing row wins and is kept; done before the file is replaced, so a DB failure writes nothing. Lives in `credential_store.adopt_client_ids(db, ids)` | orchestrator-side import (config can't load with the key); the admin API (needs a running orchestrator and login); dropping with a note (loses the value) | `client_id` is plaintext, so no key is needed; the row-wins rule matches today's runtime precedence | self |
 | D7 | Other removed values | Dropped by migrate with one note each: other `auth` fields ("now manifest-only"), a non-admin-client `client_id` ("registers dynamically"), `title_model`/`compaction.model` (note says the tier now used, and that titles are on when it was null), `cli`/`web` | carrying values into tiers | Copying `title_model` into `native.light` would silently change subagent routing | self |
+| D9 | Legacy `credentials.yaml` import vs a migrated client row | `import_legacy` keeps replacing the `oauth_clients` row with the file's stored `client_id` and secret (now without a config override) | `ON CONFLICT DO NOTHING` for the import | The legacy file's secret belongs to its `client_id`; keeping a secretless migrated row would lose the secret | self |
+| D10 | Compaction startup check | Delete the dedicated compaction-model check in `agent/app.py`; the existing `unknown_native_tiers` check already exits on an unknown `native.light`, which is the issue's "check applied to the tier" | a second check on the same key | Two checks on one key duplicate the message | self |
 | D8 | Error wording | `<path>: removed keys: 'a' (replacement); 'b' (replacement). Run \`archie config migrate\` to convert this file.` listing every removed key present, after the existing `tools`/`auth` check | one key per error | The user fixes all at once | self |
 
 ## Requirements
@@ -103,7 +105,7 @@ Codebase facts:
 - MUST make `archie config migrate` remove those keys (after the 070 step), print a note per dropped value, move admin-client `auth.client_id`s into `oauth_clients` when no row exists, keep an existing row, and leave a file that loads; a second run is a no-op.
   - AC: CLI tests: file rewritten and loads; `oauth_clients` row inserted (no secret) or kept; notes printed; second run says already migrated; a 070-era `auth.providers.google.client_id` ends in `oauth_clients`.
 - MUST update `docs/config.md`, `docs/kiro.md`, `docs/plugins.md`, `docs/auth-credentials.md` (and other docs/README lines naming these keys) to the new shape.
-  - AC: `rg 'title_model|compaction.model|plugins\.<id>\.auth|overrides_path' docs README.md` only finds migration notes.
+  - AC: `rg 'title_model|compaction.model|\.auth\.|auth:|override fields|overrides_path' docs README.md` only finds migration notes and unrelated `archie auth` text; `docs/auth-credentials.md`'s "Supported override fields" section is gone.
 
 Out of scope: database storage, the import, any UI beyond the TUI preselection, changing
 `archie start`'s startup message.
@@ -128,7 +130,7 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
   `CliConfig`, `WebConfig`, `OrchestratorConfig.title_model`, `CompactionConfig.model`;
   add `GlobalConfig.backend`; bound `max_concurrent`. `shared/__init__.py` exports follow.
 - `orchestrator/credential_store.py`: new `adopt_client_ids(db, client_ids) -> dict[str, str]`
-  (provider → `stored` | `kept` | `same` | `dynamic`), migrating the schema first like
+  (provider → `stored` | `kept` | `same` | `dynamic` | `unknown`, the last for an id not in `PROVIDERS`), migrating the schema first like
   `CredentialStore._conn` (creating the db through `store.migrate` if absent), one
   `BEGIN IMMEDIATE` transaction, `INSERT … ON CONFLICT DO NOTHING`.
 - `api.py`: `sessions_defaults` route before `/sessions/{session_id}`; shared struct
@@ -138,7 +140,9 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
 ### Error handling
 
 - Migrate: YAML/structure errors as today; a DB error from `adopt_client_ids` is a
-  `ClickException` and nothing is written (the temp file is removed).
+  `ClickException` and nothing is written (the temp file is removed). If the backup or
+  replace fails after the DB write, rows exist but the file keeps its keys; a rerun
+  reports `same`/`kept`, so it is harmless.
 - Endpoint: a config error is a 500 `{"error": ...}` like `sessions_post`; the TUI falls
   back to `native` on `OrchestratorError`.
 
@@ -160,7 +164,7 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
 
 ### [ ] M2 — Compaction uses the native Light tier
 
-- **Approach:** Remove `CompactionConfig.model` (+ removed key, migrate note). Harness takes the compaction key from `self._subagents.native.light`; `agent/app.py` checks that key in the catalogue (message names `agent.subagents.native.light`). Update tests constructing `CompactionConfig(model=...)`; docs.
+- **Approach:** Remove `CompactionConfig.model` (+ removed key, migrate note). Harness takes the compaction key from `self._subagents.native.light`; `agent/app.py` drops its compaction check (D10). Update tests constructing `CompactionConfig(model=...)`; docs.
 - **Test seam:** `AgentHarness` with mocked compaction client; agent startup via `tests/test_ws_integration.py`.
 - **Deliverable:** compaction requests are made with the native light model.
 - **Verify:** native-loop row from CONTRIBUTING plus `tests/test_ws_integration.py tests/test_nexus_config.py tests/test_config_migrate.py` pass.
@@ -172,12 +176,12 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
 - **Test seam:** `AuthManager` methods, `runtime_environment`, `import_legacy`, `adopt_client_ids`, the migrate command.
 - **Edge cases:** row exists with another id → kept, note; `client_id` for notion (dynamic) → dropped, note; 070-era `auth.providers.slack.client_id` → `oauth_clients`; no `archie.db` → created by migrations then row inserted.
 - **Deliverable:** auth is manifest-only and migrate moves client IDs into `oauth_clients`.
-- **Verify:** the OAuth/credentials row from CONTRIBUTING plus `tests/test_config_migrate.py tests/test_nexus_config.py tests/test_plugin_*.py` pass; `rg 'PluginAuthConfig|provider_override|effective_provider' --glob '!plans/**'` is empty.
+- **Verify:** the OAuth/credentials row from CONTRIBUTING plus `tests/test_config_migrate.py tests/test_nexus_config.py tests/test_plugin_*.py` pass, then the full suite (M3 changes `shared/credentials/`; `tests/test_orchestrator_routes.py` uses the overrides); `rg 'PluginAuthConfig|provider_override|effective_provider' --glob '!plans/**'` is empty.
 - **Outcome:**
 
 ### [ ] M4 — Small schema settles
 
-- **Approach:** `max_concurrent: Annotated[int, msgspec.Meta(ge=1, le=10)] = 5`; remove `CliConfig`/`WebConfig` and the `cli`/`web` fields (+ removed keys, migrate drops them); remove `overrides_path` and the `models.yaml` tests (`tests/test_models_catalog.py`, `tests/test_config_loader.py` if they use it). Docs/README.
+- **Approach:** `max_concurrent: Annotated[int, msgspec.Meta(ge=1, le=10)] = 5`; remove `CliConfig`/`WebConfig` and the `cli`/`web` fields (+ removed keys, migrate drops them); remove `overrides_path` and `test_load_models_returns_built_in_catalog_and_ignores_models_yaml` (`tests/test_models_catalog.py`); the `models.yaml` tests in `tests/test_config_loader.py` test generic `load_config` and stay. `AgentHarness`'s own `max_concurrent <= 0` check stays (directly built structs). Docs/README.
 - **Test seam:** `load_nexus_config`, `load_models`.
 - **Deliverable:** bounds enforced, dead sections and parameter gone.
 - **Verify:** `scripts/dev test tests/test_subagents_config.py tests/test_models_catalog.py tests/test_config_loader.py tests/test_nexus_config.py tests/test_config_migrate.py` passes.
@@ -196,11 +200,13 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
 ## Risks
 
 - A user with `title_model: null` gets titles (and their small cost) after migrating; the migrate note says so.
+- Users on defaults move from title model `bedrock-openai-gpt-5-6-luna` (old `title_model` default) to `native.light`'s `bedrock-openai-gpt-6-luna`, with no note (no key to drop).
+- Titles now follow `native.light`; `titles._complete` supports only Bedrock, Bedrock-OpenAI and OpenAI, so a `native.light` on another provider logs a title error per attempt. #100's validators may reject it.
 - `archie config migrate` writes to `archie.db` while the orchestrator may be running; one short `BEGIN IMMEDIATE` insert, same as other writers.
 
 ## Review
 
-- Plan review:
+- Plan review: 1 pass, no ❌. Fixed: M4 names the one test to delete (loader tests stay); M3 Verify adds the full suite; docs AC widened; legacy import precedence recorded (D9, accept overwrite); title-model default change and provider support added to Risks; D1 says per-action fetch; compaction check de-duplicated (D10); harness `max_concurrent` check stays; `unknown` outcome added; post-DB-write failure noted under Error handling.
 - Code review:
 - Merge risk:
 
