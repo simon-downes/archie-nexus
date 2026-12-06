@@ -87,9 +87,8 @@ class SubagentsConfig(msgspec.Struct, forbid_unknown_fields=True):
 
 
 class CompactionConfig(msgspec.Struct, forbid_unknown_fields=True):
-    """Settings controlling transcript compaction."""
+    """Settings controlling transcript compaction (its model is ``subagents.native.light``)."""
 
-    model: str = "bedrock-openai-gpt-6-luna"
     percent: Annotated[int, msgspec.Meta(ge=50, le=95)] = 80
     tokens: Annotated[int, msgspec.Meta(ge=64_000)] | None = None
     cold_cost_threshold: Annotated[float, msgspec.Meta(ge=0)] = 0.5

@@ -306,7 +306,7 @@ clients still decode and render historical `context_compacted` records. The comp
 status, error or summary, token estimates, display cost, duration, and `skills_loaded` (the skills
 loaded when compaction started). Compaction failures are reported through the failed completion,
 not a separate `error_notice`. Compaction
-requests use `purpose=compaction`, are priced at the configured compaction model, and contribute to
+requests use `purpose=compaction`, run on and are priced at the native light tier's model (`agent.subagents.native.light`), and contribute to
 session totals without changing the active conversation context display.
 
 `GET /events` returns ordered persisted NDJSON. Its optional `after` parameter is the client's last

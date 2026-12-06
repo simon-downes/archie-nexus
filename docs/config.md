@@ -26,8 +26,7 @@ agent:
       standard: claude-sonnet-5.5
       deep: claude-opus-5.5
   turn_cost_limit: 50.0
-  compaction:
-    model: bedrock-openai-gpt-6-luna
+  compaction:                     # runs on agent.subagents.native.light
     percent: 80
     cold_cost_threshold: 0.5
 orchestrator:
@@ -158,8 +157,9 @@ override all three `native` tiers. On Kiro, an account that doesn't offer one of
 
 On the native backend each `task` item takes a required `tier`; a missing or unknown tier
 runs on `standard` and the task's result starts with a warning. `native` values are
-catalogue keys, and a key that isn't in the catalogue stops a native session at startup,
-as an unknown `agent.compaction.model` does.
+catalogue keys, and a key that isn't in the catalogue stops a native session at startup.
+The `light` tier also compacts native sessions' transcripts and titles native sessions, and
+`agent.subagents.kiro.light` titles Kiro sessions.
 
 An agent definition under `persona/agents/` can pin its tier with `tier: deep` in its
 frontmatter (`build-it-reviewer` does), and then ignores the caller's tier. A `model:`

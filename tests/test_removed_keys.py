@@ -81,3 +81,38 @@ def test_migrate_drops_title_model_with_a_note(tmp_path, value, note):
     assert load_nexus_config(path).orchestrator.user_session_days == 7
     again = _migrate(path)
     assert f"{path} is already migrated." in again.output
+
+
+# --- agent.compaction.model ---------------------------------------------------------
+
+
+def test_compaction_model_fails_to_load(tmp_path):
+    path = _write(tmp_path, "agent:\n  compaction:\n    model: m\n    percent: 70\n")
+    with pytest.raises(
+        ConfigError,
+        match=r"'agent\.compaction\.model' \(compaction uses agent\.subagents\.native\.light\)",
+    ):
+        load_nexus_config(path)
+
+
+def test_migrate_drops_compaction_model_and_keeps_its_section(tmp_path):
+    path = _write(tmp_path, "agent:\n  compaction:\n    model: m\n    percent: 70\n")
+
+    result = _migrate(path)
+
+    assert result.exit_code == 0, result.output
+    assert "removed agent.compaction.model (m): compaction uses agent.subagents.native.light" in (
+        result.output
+    )
+    assert load_nexus_config(path).agent.compaction.percent == 70
+
+
+def test_several_removed_keys_are_listed_in_one_error(tmp_path):
+    path = _write(
+        tmp_path, "agent:\n  compaction:\n    model: m\norchestrator:\n  title_model: t\n"
+    )
+    with pytest.raises(ConfigError) as exc:
+        load_nexus_config(path)
+    message = str(exc.value)
+    assert message.startswith(f"{path}: removed keys: 'agent.compaction.model' (")
+    assert "; 'orchestrator.title_model' (" in message

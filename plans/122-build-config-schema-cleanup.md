@@ -162,13 +162,13 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
 - **Verify:** `scripts/dev test tests/test_session_titles.py tests/test_kiro_titles.py tests/test_session_title_tracking.py tests/test_config_migrate.py tests/test_nexus_config.py tests/test_plugin_enabled.py` passes.
 - **Outcome:** `removed_keys.py` (table, `find_removed`, `strip_removed`) feeds the loader's `raw_check` and `archie config migrate`; `Titler.generate(..., backend)` with no `enabled()`; the tracker passes `record.backend`. New `tests/test_removed_keys.py`, a native-light title test and a tracker backend test. Verify set plus metrics/tracker/feed/app tests: 362 passed; ruff clean.
 
-### [ ] M2 — Compaction uses the native Light tier
+### [x] M2 — Compaction uses the native Light tier
 
 - **Approach:** Remove `CompactionConfig.model` (+ removed key, migrate note). Harness takes the compaction key from `self._subagents.native.light`; `agent/app.py` drops its compaction check (D10). Update tests constructing `CompactionConfig(model=...)`; docs.
 - **Test seam:** `AgentHarness` with mocked compaction client; agent startup via `tests/test_ws_integration.py`.
 - **Deliverable:** compaction requests are made with the native light model.
 - **Verify:** native-loop row from CONTRIBUTING plus `tests/test_ws_integration.py tests/test_nexus_config.py tests/test_config_migrate.py` pass.
-- **Outcome:**
+- **Outcome:** `CompactionConfig.model` gone (removed key + migrate note); the harness compacts on `subagents.native.light`; `agent/app.py`'s compaction check dropped (D10), the tier check covers it (`test_startup_rejects_unknown_compaction_model` now sets `native.light`). Native-loop row + ws_integration, nexus_config, config_migrate, removed_keys, tui_canonical: 372 passed; ruff clean.
 
 ### [ ] M3 — Plugin auth overrides removed
 

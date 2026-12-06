@@ -44,6 +44,11 @@ class RemovedKey:
 
 REMOVED_KEYS: tuple[RemovedKey, ...] = (
     RemovedKey(
+        ("agent", "compaction", "model"),
+        "compaction uses agent.subagents.native.light",
+        lambda key, value: f"removed {key} ({value}): compaction uses agent.subagents.native.light",
+    ),
+    RemovedKey(
         ("orchestrator", "title_model"),
         f"titles use the session backend's light tier, {_LIGHT_TIERS}",
         _title_note,

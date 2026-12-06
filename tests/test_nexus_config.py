@@ -39,10 +39,9 @@ def test_load_nexus_config_empty_file(monkeypatch, tmp_path):
 def test_compaction_defaults_and_custom_values(tmp_path):
     cfg = tmp_path / "config.yaml"
     cfg.write_text(
-        "agent:\n  compaction:\n    model: compact\n    percent: 90\n    tokens: 70000\n    cold_cost_threshold: 1.25\n"
+        "agent:\n  compaction:\n    percent: 90\n    tokens: 70000\n    cold_cost_threshold: 1.25\n"
     )
     config = load_nexus_config(path=cfg)
-    assert config.agent.compaction.model == "compact"
     assert config.agent.compaction.percent == 90
     assert config.agent.compaction.tokens == 70000
     assert config.agent.compaction.cold_cost_threshold == 1.25

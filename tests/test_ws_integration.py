@@ -471,12 +471,12 @@ def test_compact_command_rejected_while_turn_active(mock_env):
 
 
 def test_startup_rejects_unknown_compaction_model(tmp_path):
-    """An unknown agent.compaction.model aborts startup instead of falling back."""
+    """An unknown native light tier (the compaction model, plan 122) aborts startup."""
     home_dir = tmp_path / "nexus_home"
     home_dir.mkdir()
     (home_dir / "config.yaml").write_text(
         'global:\n  model: "bedrock-claude-sonnet-4-6"\n'
-        'agent:\n  compaction:\n    model: "no-such-model"\n'
+        'agent:\n  subagents:\n    native:\n      light: "no-such-model"\n'
     )
     env = {"ARCHIE_HOME_DIR": str(home_dir), "ARCHIE_SESSION_ID": "test-session"}
     with patch.dict(os.environ, env):

@@ -132,9 +132,10 @@ class AgentHarness:
         self._last_request_finished: float | None = None
         self._cache_cold = False
         self._compaction_config = compaction or CompactionConfig()
-        self._compaction_model_key = self._compaction_config.model
-        # Startup validates the key (app.lifespan); never substitute the session
-        # model, which would mislabel compaction requests and their cost.
+        # Compaction runs on the native light tier (plan 122). Startup validates the key
+        # (app.lifespan); never substitute the session model, which would mislabel
+        # compaction requests and their cost.
+        self._compaction_model_key = self._subagents.native.light
         compaction_catalog = model_catalog if model_catalog is not None else DEFAULT_MODELS
         if self._compaction_model_key not in compaction_catalog:
             raise ValueError(f"Unknown compaction model: {self._compaction_model_key}")

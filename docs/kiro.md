@@ -27,7 +27,7 @@ unchanged. The backend is chosen per session.
 2. In the background, the orchestrator adds `-e ARCHIE_BACKEND=kiro` to `docker run` and waits up to 45 s for
    the agent's `/status`. Native sessions wait 30 s.
 3. The agent's lifespan loads the config and runs plugin startup hooks. It skips the native
-   model, compaction-model and LLM-client setup, so a bad `global.model` doesn't block a
+   model, subagent-tier and LLM-client setup, so a bad `global.model` doesn't block a
    Kiro session. It then starts `KiroHarness` (`agent/src/archie_agent/kiro/harness.py`).
 4. The harness completes these steps within a 30 s deadline:
    1. It sets `telemetry.enabled: false` in `~/.kiro/settings/cli.json`.
