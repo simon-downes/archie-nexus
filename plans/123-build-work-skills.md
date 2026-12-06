@@ -254,7 +254,7 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   with the skill tests; ruff check and format clean. CONTRIBUTING's skill row now names the
   new test files. Committed before M1, because M1's path check needs the moved script.
 
-### [ ] M3 — implement
+### [x] M3 — implement
 
 - **Approach:** write `implement/SKILL.md` from build-it stage 3, the worktree setup and
   baseline from stage 1 step 4 to 5, and the resume rule; add the kinds guidance it needs by
@@ -262,7 +262,10 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
 - **Test seam:** the files on disk, as M1.
 - **Deliverable:** a session can take a Plan to Journal entries and committed work.
 - **Verify:** `scripts/dev test tests/test_skills.py tests/test_work_skills.py` passes.
-- **Outcome:**
+- **Outcome:** `implement/SKILL.md` (123 lines): reconcile, worktree setup and baseline,
+  build mode (detail the step, tests, Verify, commit, `done` entry; deviations without editing
+  the Plan) and fix mode (Fixed / Declined / Answered / Blocked, CI failures). The path check
+  now covers it: 53 passed.
 
 ### [ ] M4 — review and raise-pr
 
