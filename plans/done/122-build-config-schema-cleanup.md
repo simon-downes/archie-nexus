@@ -231,6 +231,6 @@ Evidence: full suite 6940 passed after the review fixes; `scripts/dev ruff check
 Bedrock title call, and running migrate against the user's real `~/.nexus/config.yaml`
 (left for the user; it would rewrite their file).
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/104
 
 ## Follow-ups
