@@ -124,8 +124,9 @@ def test_several_removed_keys_are_listed_in_one_error(tmp_path):
 # --- plugins.<id>.auth --------------------------------------------------------------
 
 
-def _clients() -> dict[str, tuple[str, str | None]]:
-    db = db_path(home_dir())
+def _clients(home: Path) -> dict[str, tuple[str, str | None]]:
+    """The ``oauth_clients`` rows of the ``archie.db`` in ``home``."""
+    db = db_path(home)
     if not db.exists():
         return {}
     with sqlite3.connect(db) as conn:
@@ -153,12 +154,14 @@ def test_migrate_moves_client_ids_into_oauth_clients(tmp_path):
     result = _migrate(path)
 
     assert result.exit_code == 0, result.output
-    assert _clients() == {"google": ("g-client", None), "slack": ("s-client", None)}
+    assert _clients(tmp_path) == {"google": ("g-client", None), "slack": ("s-client", None)}
+    assert not db_path(home_dir()).exists()  # the db next to the file, not ARCHIE_HOME_DIR's
     assert "removed plugins.google.auth (scopes): credential settings come from" in result.output
-    assert "moved plugins.google.auth.client_id into archie.db as the google OAuth client" in (
+    db = db_path(tmp_path)
+    assert f"moved plugins.google.auth.client_id into {db} as the google OAuth client" in (
         result.output
     )
-    assert "moved plugins.slack.auth.client_id into archie.db" in result.output
+    assert f"moved plugins.slack.auth.client_id into {db}" in result.output
     assert yaml.safe_load(path.read_text()) == {
         "plugins": {"google": {"enabled": True}, "slack": {}}
     }
@@ -170,8 +173,8 @@ def test_migrate_moves_client_ids_into_oauth_clients(tmp_path):
 def test_migrate_keeps_an_existing_oauth_client(tmp_path):
     from tests.credential_fakes import credential_store
 
-    credential_store().put_oauth_client("google", "admin-client", "admin-secret")
-    credential_store().put_oauth_client("slack", "s-client", None)
+    credential_store(tmp_path).put_oauth_client("google", "admin-client", "admin-secret")
+    credential_store(tmp_path).put_oauth_client("slack", "s-client", None)
     path = _write(
         tmp_path,
         "plugins:\n  google:\n    auth: {client_id: g-client}\n"
@@ -181,16 +184,19 @@ def test_migrate_keeps_an_existing_oauth_client(tmp_path):
     result = _migrate(path)
 
     assert result.exit_code == 0, result.output
-    clients = _clients()
+    clients = _clients(tmp_path)
     assert clients["google"][0] == "admin-client" and clients["google"][1] is not None
-    assert "kept the google OAuth client in archie.db, whose client ID differs" in result.output
-    assert "the slack OAuth client in archie.db already has it" in result.output
+    assert (
+        f"kept the google OAuth client in {db_path(tmp_path)}, whose client ID differs"
+        in result.output
+    )
+    assert f"the slack OAuth client in {db_path(tmp_path)} already has it" in result.output
 
 
 def test_adopt_client_ids_skips_dynamic_and_unknown_providers():
     db = db_path(home_dir())
-    outcomes = adopt_client_ids(db, {"notion": "n", "nosuch": "x"})
-    assert outcomes == {"notion": "dynamic", "nosuch": "unknown"}
+    outcomes = adopt_client_ids(db, {"notion": "n", "datadog": "d", "nosuch": "x"})
+    assert outcomes == {"notion": "dynamic", "datadog": "static", "nosuch": "unknown"}
     assert not db.exists()  # nothing to store, so the database isn't created
 
 
@@ -201,7 +207,7 @@ def test_migrate_drops_a_dynamic_providers_client_id_with_a_note(tmp_path):
     assert "removed plugins.notion.auth.client_id: notion registers its OAuth client itself" in (
         result.output
     )
-    assert _clients() == {}
+    assert _clients(tmp_path) == {}
 
 
 def test_migrate_moves_a_070_era_auth_provider_client_id(tmp_path):
@@ -209,7 +215,7 @@ def test_migrate_moves_a_070_era_auth_provider_client_id(tmp_path):
     path = _write(tmp_path, "auth:\n  providers:\n    slack: {client_id: '111.222'}\n")
     result = _migrate(path)
     assert result.exit_code == 0, result.output
-    assert _clients() == {"slack": ("111.222", None)}
+    assert _clients(tmp_path) == {"slack": ("111.222", None)}
     assert yaml.safe_load(path.read_text()) == {"plugins": {"slack": {}}}
 
 

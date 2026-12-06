@@ -60,7 +60,7 @@ from archie_shared.events import (
 )
 from archie_shared.kiro import KIRO_MODEL_PREFIX
 from archie_shared.schemas import NexusConfig
-from archie_shared.session import SessionDescriptor, container_name, split_id
+from archie_shared.session import SessionBackend, SessionDescriptor, container_name, split_id
 from archie_shared.workspaces import SessionLocation
 from websockets.exceptions import WebSocketException
 
@@ -123,7 +123,9 @@ def title_due(turn: int) -> bool:
 class SessionTitler(Protocol):
     """What the tracker needs from :class:`archie_orchestrator.titles.Titler`."""
 
-    def generate(self, session_id: str, title_input: TitleInput, backend: str) -> TitleResult: ...
+    def generate(
+        self, session_id: str, title_input: TitleInput, backend: SessionBackend
+    ) -> TitleResult: ...
 
 
 def locate_session(

@@ -199,7 +199,9 @@ def test_cli_migrates_and_backs_up(tmp_path):
     expected = strip_removed(migrate_config(yaml.safe_load(REALISTIC)).data).data
     assert yaml.safe_load(path.read_text()) == expected
     load_nexus_config(path)
-    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["config.yaml", backups[0].name])
+    # The client IDs went to the archie.db next to the file (plan 122); no temp file is left.
+    left = sorted(p.name for p in tmp_path.iterdir() if not p.name.startswith("archie.db"))
+    assert left == sorted(["config.yaml", backups[0].name])
 
     migrated = path.read_bytes()
     again = _run(path)

@@ -48,6 +48,7 @@ from archie_shared.models import (
     provider_name,
 )
 from archie_shared.schemas import NexusConfig
+from archie_shared.session import SessionBackend
 
 from archie_orchestrator import kiro_titles
 from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
@@ -477,7 +478,9 @@ class Titler:
             credentials if credentials is not None else CredentialStore(db_path(home_dir()))
         )
 
-    def generate(self, session_id: str, title_input: TitleInput, backend: str) -> TitleResult:
+    def generate(
+        self, session_id: str, title_input: TitleInput, backend: SessionBackend
+    ) -> TitleResult:
         """Ask the title model for a title and log the call; never raises.
 
         ``backend`` is the session's: ``kiro`` titles with Kiro on

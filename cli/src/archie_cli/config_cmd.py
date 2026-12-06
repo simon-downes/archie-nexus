@@ -37,16 +37,19 @@ def _backup_path(path: Path) -> Path:
 
 
 _ADOPTION_NOTES = {
-    "stored": "moved {key} into archie.db as the {pid} OAuth client",
-    "same": "removed {key}: the {pid} OAuth client in archie.db already has it",
-    "kept": "removed {key}: kept the {pid} OAuth client in archie.db, whose client ID differs",
+    "stored": "moved {key} into {db} as the {pid} OAuth client",
+    "same": "removed {key}: the {pid} OAuth client in {db} already has it",
+    "kept": "removed {key}: kept the {pid} OAuth client in {db}, whose client ID differs",
     "dynamic": "removed {key}: {pid} registers its OAuth client itself",
+    "static": "removed {key}: {pid} doesn't use OAuth",
     "unknown": "removed {key}: there is no {pid} provider",
 }
 
 
-def _adopt_client_ids(client_ids: dict[str, str]) -> list[str]:
+def _adopt_client_ids(home: Path, client_ids: dict[str, str]) -> list[str]:
     """Store dropped ``plugins.<id>.auth.client_id`` values in ``oauth_clients`` (plan 122).
+
+    The database is the ``archie.db`` next to the config file, as in an Archie home.
 
     Returns:
         One note per client ID.
@@ -59,7 +62,7 @@ def _adopt_client_ids(client_ids: dict[str, str]) -> list[str]:
     from archie_orchestrator.credential_store import adopt_client_ids
     from archie_orchestrator.store import db_path
 
-    db = db_path(home_dir())
+    db = db_path(home)
     try:
         outcomes = adopt_client_ids(db, client_ids)
     except (sqlite3.Error, OSError, RuntimeError) as e:
@@ -67,7 +70,7 @@ def _adopt_client_ids(client_ids: dict[str, str]) -> list[str]:
             f"Cannot store the OAuth client IDs in {db}, nothing written: {e}"
         ) from None
     return [
-        _ADOPTION_NOTES[outcome].format(key=f"plugins.{pid}.auth.client_id", pid=pid)
+        _ADOPTION_NOTES[outcome].format(key=f"plugins.{pid}.auth.client_id", pid=pid, db=db)
         for pid, outcome in outcomes.items()
     ]
 
@@ -127,7 +130,7 @@ def migrate(path_opt: Path | None):
             raise click.ClickException(
                 f"Migrated config for {path} is invalid, nothing written: {detail}"
             ) from None
-        adopted = _adopt_client_ids(stripped.client_ids)
+        adopted = _adopt_client_ids(path.parent, stripped.client_ids)
         os.chmod(tmp, mode)
         backup = _backup_path(path)
         shutil.copy2(path, backup)

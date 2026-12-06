@@ -522,7 +522,7 @@ def _write_client(
     conn.execute(_CLIENT_UPSERT_SQL, (provider, client_id, secret, datetime.now(UTC).isoformat()))
 
 
-ClientAdoption = Literal["stored", "kept", "same", "dynamic", "unknown"]
+ClientAdoption = Literal["stored", "kept", "same", "dynamic", "static", "unknown"]
 """What :func:`adopt_client_ids` did with one client ID."""
 
 
@@ -541,8 +541,9 @@ def adopt_client_ids(db: Path, client_ids: dict[str, str]) -> dict[str, ClientAd
 
     Returns:
         For each provider: ``stored`` (a row was written), ``kept`` (a row with another
-        client ID exists), ``same`` (the row already has it), ``dynamic`` (the provider
-        registers its client itself) or ``unknown`` (no such provider).
+        client ID exists), ``same`` (the row already has it), ``dynamic`` (an OAuth
+        provider that registers its client itself), ``static`` (not an OAuth provider) or
+        ``unknown`` (no such provider).
 
     Raises:
         sqlite3.Error: The database can't be read or written; nothing was stored.
@@ -553,6 +554,8 @@ def adopt_client_ids(db: Path, client_ids: dict[str, str]) -> dict[str, ClientAd
     for provider, client_id in client_ids.items():
         if provider not in PROVIDERS:
             outcomes[provider] = "unknown"
+        elif not isinstance(PROVIDERS[provider], OAuthProvider):
+            outcomes[provider] = "static"
         elif not uses_admin_client(PROVIDERS[provider]):
             outcomes[provider] = "dynamic"
         else:
@@ -618,7 +621,8 @@ def import_legacy(conn: sqlite3.Connection, box: SecretBox) -> int:
     ``has_refresh``), becomes the ``credentials`` row for that provider with its fields as
     they are, so nothing is lost when the file is deleted. OAuth providers with
     an admin-managed client (google, slack: :func:`uses_admin_client`) are split: the
-    ``oauth_clients`` row gets the stored client_id and ``client_secret``, and the provider's row keeps
+    ``oauth_clients`` row gets the stored client_id and ``client_secret``, and the provider's
+    row keeps
     only :data:`TOKEN_FIELDS`; with no client_id at all no client row is written.
     Existing rows for those providers are replaced. The caller deletes the file after its
     transaction commits (:func:`remove_legacy_file`).

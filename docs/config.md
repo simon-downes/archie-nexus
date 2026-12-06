@@ -263,8 +263,8 @@ It then removes the keys that are no longer config, printing a note for each:
 - `agent.compaction.model`: compaction uses `agent.subagents.native.light`.
 - `cli` and `web`: removed; they had no settings.
 - `plugins.<id>.auth`: credential settings come from the plugin's manifest. A Google or
-  Slack `client_id` is stored in `archie.db` as that provider's OAuth client (with no
-  secret) unless one is already there, in which case the stored client is kept. The
+  Slack `client_id` is stored in the `archie.db` next to the config file as that
+  provider's OAuth client (with no secret) unless one is already there, in which case the stored client is kept. The
   database write happens before the file is replaced; if it fails, nothing is written.
 
 The result is validated before anything is written. The original is copied to

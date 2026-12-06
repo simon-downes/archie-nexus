@@ -197,17 +197,26 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
 
 ## Deviations
 
+- Review: `archie config migrate` stores client IDs in the `archie.db` next to the migrated file, not always `ARCHIE_HOME_DIR`'s (D6 said `credential_store.adopt_client_ids(db, ids)` without naming the db); for the default path the two are the same.
+
 ## Risks
 
 - A user with `title_model: null` gets titles (and their small cost) after migrating; the migrate note says so.
 - Users on defaults move from title model `bedrock-openai-gpt-5-6-luna` (old `title_model` default) to `native.light`'s `bedrock-openai-gpt-6-luna`, with no note (no key to drop).
 - Titles now follow `native.light`; `titles._complete` supports only Bedrock, Bedrock-OpenAI and OpenAI, so a `native.light` on another provider logs a title error per attempt. #100's validators may reject it.
+- Every Kiro session is now titled with Kiro (it was opt-in with `title_model: kiro`): one short `docker run` per title attempt, at most two at once (`_title_slots`), and a few hundredths of a credit each on the stored `kiro` key. This is the issue's decision (titles always on, on the backend's light tier).
 - `archie config migrate` writes to `archie.db` while the orchestrator may be running; one short `BEGIN IMMEDIATE` insert, same as other writers.
 
 ## Review
 
 - Plan review: 1 pass, no ❌. Fixed: M4 names the one test to delete (loader tests stay); M3 Verify adds the full suite; docs AC widened; legacy import precedence recorded (D9, accept overwrite); title-model default change and provider support added to Risks; D1 says per-action fetch; compaction check de-duplicated (D10); harness `max_concurrent` check stays; `unknown` outcome added; post-DB-write failure noted under Error handling.
-- Code review:
+- Code review: `general` and `risk` (the diff changes config keys, CLI flags, an API route and has the CLI write `archie.db`), one round, no ❌.
+  - Fixed (risk ⚠️): migrate wrote client IDs to `ARCHIE_HOME_DIR`'s `archie.db` even with `--path` elsewhere; it now uses the `archie.db` next to the config file and names that path in each note (test: the home db stays absent). Deviation logged.
+  - Fixed (general ℹ️): a static provider's `client_id` got the "registers its OAuth client itself" note; new `static` outcome ("doesn't use OAuth").
+  - Fixed (general ℹ️): `Titler.generate`/`SessionTitler` take `SessionBackend`, not `str`; rewrapped three docstring lines over 100 columns.
+  - Recorded (risk ℹ️): always-on Kiro titles cost container time and credits; added to Risks.
+  - Answered (❓ non-admin client IDs): the only `server_url` provider is notion, whose discovery yields a registration endpoint, so dropping its config `client_id` leaves login working.
+  - Answered (❓ `--path`): resolved by the fix above; `docs/config.md` says the db is the one next to the file.
 - Merge risk:
 
 ## Outcome

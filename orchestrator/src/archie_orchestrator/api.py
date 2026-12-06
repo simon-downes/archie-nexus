@@ -214,7 +214,8 @@ async def sessions_post(request: Request) -> Response:
     """Start a new agent session.
 
     Request body: ``{"workspace": "<name>", "backend": "native" | "kiro", "name": "<name>"}``
-    (``backend`` and ``name`` optional; without ``backend``, ``global.backend``). The container starts in the background; poll
+    (``backend`` and ``name`` optional; without ``backend``, the session gets
+    ``global.backend``). The container starts in the background; poll
     ``GET /api/sessions/{id}`` until the status leaves ``starting``.
 
     Returns:
