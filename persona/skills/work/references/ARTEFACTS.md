@@ -97,6 +97,8 @@ Every work skill follows these.
 
 - **Artefacts are the only input.** Don't rely on the conversation: whatever a later stage
   needs goes into an artefact.
+- **Never review your own work.** A Plan or a change is always reviewed by a fresh-context
+  subagent (plan, review), never by the session that wrote it.
 - **Decide; don't ask.** Only refine asks the user. In every other stage, each uncertainty is a
   decision: take the conventional, reversible option that follows the existing patterns, and
   record it (a Plan ruling or a Journal `decision`).
@@ -216,9 +218,14 @@ Run: combined | staged
 ## Risks
 
 - <assumptions still to confirm, suspected work>
+
+## Plan review
+
+- Pass 1: <n ❌, n ⚠️, n ℹ️>. Fixed: <what>. Rejected: <finding> — <reason>.
+- Pass 2: <...>, only when pass 1 fixed a ❌.
 ```
 
-Plan rules:
+Plan rules (plan's reviewer checks the Plan against these):
 
 - Every requirement is covered by a step, and every step covers a requirement.
 - Each step is a vertical slice: one observable deliverable through every layer it touches. A

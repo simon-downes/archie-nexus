@@ -335,6 +335,14 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   `--base`, the recorded `workbase`, or the remote default), refuses to push main, master or
   the base, and `ci` now waits up to `--settle` seconds (default 90) for checks to register,
   because in this build it reported `none` right after a push.
+- After PR review (user): D5 reversed. "Reviews should never self-check and a review of the
+  plan is critical." plan now writes a draft and has every Plan, whatever its size, reviewed
+  by a fresh-context `reviewer` subagent against `plan/references/PLAN-REVIEW.md` (adapted
+  from build-it's PLAN-REVIEW.md and review-plan's criteria to the Brief/Plan format). It fixes
+  or rejects each finding, blocks for refine when a finding needs an outcome decision, runs a
+  second pass only after fixing a ❌, and records the passes in `plan.md`. A session that
+  can't spawn subagents blocks rather than reviewing itself. ARTEFACTS gains the shared rule
+  "never review your own work".
 
 - M4: D6 gains a fallback for sessions that can't spawn subagents (Kiro workers): a review
   session that didn't implement the work reviews each lens inline and marks it

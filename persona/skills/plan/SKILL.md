@@ -1,11 +1,12 @@
 ---
 name: plan
 description: >
-  Turn a piece of work's Brief into a Plan (size, rulings and steps that each have an exact
-  Verify) without asking the user anything: the second work-skill stage, after refine. Use
-  when refine hands over, or when asked to "run plan on <slug>" or "re-plan <slug>". Not for
-  work with no Brief (use refine), roadmaps or project planning (write a brain note), or
-  reviewing a plan or code (use review).
+  Turn a piece of work's Brief into a reviewed Plan (size, rulings and steps that each have an
+  exact Verify) without asking the user anything: the second work-skill stage, after refine.
+  A fresh-context subagent reviews every Plan before implement starts. Use when refine hands
+  over, or when asked to "run plan on <slug>" or "re-plan <slug>". Not for work with no Brief
+  (use refine), roadmaps or project planning (write a brain note), or reviewing code (use
+  review).
 ---
 
 # Purpose
@@ -13,7 +14,9 @@ description: >
 plan reads the Brief and the code, and writes a Plan an implementor can follow without
 choosing between materially different approaches. It sizes the work, which decides how much
 process the rest gets, and whether the remaining stages run in one session or one session
-each. It never asks: a question that changes the outcome goes back to refine.
+each. A reviewer subagent with a clean context checks every Plan against the Brief and the
+code before implement starts, so nothing is built from a plan that doesn't hold up. plan
+never asks: a question that changes the outcome goes back to refine.
 
 # When to Use
 
@@ -33,7 +36,7 @@ each. It never asks: a question that changes the outcome goes back to refine.
 
 First read `<skill-dir>/../work/references/ARTEFACTS.md` with `read`, unless it is already in
 this session (the skill tool can't load it). It defines the Plan format and Plan rules, the
-kinds of work and the shared rules.
+kinds of work and the shared rules. The plan reviewer follows `references/PLAN-REVIEW.md`.
 
 ## 1. Load and reconcile
 
@@ -42,7 +45,7 @@ kinds of work and the shared rules.
 2. If `plan.md` exists and `status_reason` starts `resolved:`, this is a re-plan: read it, the
    Journal and the latest review round to learn why, and write the new Plan in full, starting
    with `Re-planned <date>: <why>`. If it exists otherwise, an earlier plan run stopped before
-   handing on: check it against step 5 and continue from there.
+   handing on: continue at step 5 with the passes its `## Plan review` section records.
 
 ## 2. Learn, read-only
 
@@ -76,21 +79,40 @@ issues?`) so refine can agree the change of outcome with the user.
      action the Brief doesn't authorise): block the work with the question as
      `status_reason`. refine resolves it.
    - It is an implementation choice: make a ruling.
+5. Write the draft to `plan.md`. `status` stays `plan` until the review is done.
 
-## 5. Self-check
+## 5. Review the Plan
 
-There is no separate plan review, so check before writing. Fix every miss:
+Every Plan is reviewed, whatever its size, and never by this session: it wrote the Plan, so it
+can't judge it with a clean context.
 
-- every requirement is covered by a step, and every step covers one;
-- every Verify is an exact command or observation with its passing result;
-- M1 names its files, the pattern to follow and its test seam;
-- every named file, module and dependency exists or is marked new;
-- every ruling has a reason tied to this work, not one that fits any project;
-- no `TBD` remains that would change the outcome.
+1. **Spawn one reviewer** with a fresh context: the `reviewer` agent, or the `default` agent on
+   the deep tier if the task tool doesn't list it (`archie-worker-deep` on Kiro). Prompt:
 
-## 6. Write and hand on
+   ```
+   You are an independent plan reviewer. Read <absolute path to references/PLAN-REVIEW.md>
+   and follow it. Pass: <1 | 2>. ARTEFACTS: <absolute path to ARTEFACTS.md>.
+   Brief: <absolute path to brief.md>. Plan: <absolute path to plan.md>.
+   Repo: <workspace, read-only, or "none">.
+   Report findings only: don't edit, stage, commit, push or send messages. Return only the
+   reference's output format.
+   ```
 
-Write `plan.md`, set `status: implement` and `status_reason: ''` in `item.md`, then follow
+   If this session can't spawn subagents, block the work (`status_reason: plan review needs a
+   subagent`). Don't review the Plan yourself.
+2. **Resolve every finding.** Treat each as a claim: read the Plan, Brief or code it cites.
+   - Agree: fix the Plan, whatever the severity.
+   - Disagree, because the reviewer is wrong or missed context: reject it with the reason.
+   - It needs a decision that changes the outcome, or exposes a gap in the Brief: block the
+     work for refine with the finding as `status_reason`. Don't guess.
+3. **Record** the pass in a `## Plan review` section at the end of `plan.md`: the counts by
+   severity, what was fixed, and each rejection with its reason.
+4. **Second pass** only if you fixed a ❌, with `Pass: 2`. Stop after two passes, and move
+   anything still open into the Plan's Risks.
+
+## 6. Hand on
+
+Set `status: implement` and `status_reason: ''` in `item.md`, then follow
 ARTEFACTS, Status: with `Run: combined`, continue with the `implement` skill in this session;
 with `staged`, stop and tell the user to say `run implement on <slug>`.
 
@@ -103,5 +125,7 @@ The `ls-json` Brief has three requirements. plan reads `cli/ls.py`, `cli/output.
 Ruling D1: reuse `output.emit_json` — `ps` already uses it, so the schemas can't drift — a
 second JSON path to maintain if wrong. M1 covers R1 to R3: `--json` in `cli/ls.py`, tests in
 `tests/test_cli_ls.py` through the CLI runner, Verify `scripts/dev test tests/test_cli_ls.py`
-passes. The self-check finds R3's error path had no test and adds one to M1. plan writes
-`Run: combined`, sets `status: implement` and continues.
+passes. The reviewer finds that R3's error path has no Verify (❌) and that `output.emit_json`
+lives in `cli/output.py`, not `cli/format.py` as M1 says (⚠️). plan fixes both, records them,
+and runs a second pass for the ❌, which finds nothing. It writes `Run: combined`, sets
+`status: implement` and continues.

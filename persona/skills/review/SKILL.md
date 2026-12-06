@@ -5,7 +5,7 @@ description: >
   round; on approval, deliver the work. The fourth work-skill stage, after implement. Use
   when implement hands over, when asked to "run review on <slug>", or for an ad-hoc "review
   this PR", "review this branch", "is this ready to merge". Not for fixing findings (use
-  implement), checking a plan before any work exists (plan checks itself), or a quick read of
+  implement), checking a plan before any work exists (plan has it reviewed), or a quick read of
   one function (just read it).
 ---
 
@@ -25,7 +25,7 @@ Result. Other work is already delivered by implement.
 # When Not to Use
 
 - Findings need fixing: implement.
-- A plan to check before work starts: plan's self-check covers it.
+- A plan to check before work starts: plan has every Plan reviewed by a subagent.
 
 ---
 

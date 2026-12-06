@@ -59,6 +59,14 @@ def test_raise_pr_stands_alone():
         assert artefact_write not in text
 
 
+def test_plan_is_reviewed_by_a_subagent_not_by_itself():
+    """A plan review is critical, and only a clean context can do it (plan 123)."""
+    text = (SKILLS_DIR / "plan" / "SKILL.md").read_text(encoding="utf-8")
+    assert "references/PLAN-REVIEW.md" in _named_paths("plan")
+    assert "Spawn one reviewer" in text
+    assert "self-check" not in text.lower()
+
+
 def test_retired_skills_are_gone_and_unreferenced():
     """Plan 123 retired these in favour of the work skills; a stale mention misroutes."""
     repo = SKILLS_DIR.parents[1]
