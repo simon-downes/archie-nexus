@@ -20,7 +20,7 @@ from archie_shared.schemas import expand_workspace_root
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
@@ -208,6 +208,21 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     )
 
 
+class RevalidatedStaticFiles(StaticFiles):
+    """Static files the browser must revalidate before each use.
+
+    The asset URLs carry no version, so a browser that reused a stylesheet from its
+    heuristic cache after an upgrade would apply the old rules to new markup.
+    ``no-cache`` keeps the copy but checks its ``ETag`` first: an unchanged file costs a
+    304 with no body.
+    """
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 # ---------------------------------------------------------------------------
 # App
 # ---------------------------------------------------------------------------
@@ -218,7 +233,7 @@ app = Starlette(
         *pages.routes,
         Route("/health", health),
         Mount(API_PREFIX, routes=api.routes),
-        Mount("/static", app=StaticFiles(directory=str(_STATIC_DIR)), name="static"),
+        Mount("/static", app=RevalidatedStaticFiles(directory=str(_STATIC_DIR)), name="static"),
     ],
     middleware=[Middleware(access.AccessMiddleware)],
     exception_handlers={Exception: unhandled_exception_handler},

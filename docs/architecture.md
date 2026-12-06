@@ -216,7 +216,7 @@ Other root routes:
 | Method | Route | Role |
 | --- | --- | --- |
 | `GET` | `/health` | orchestrator liveness (`{"status":"ok"}`); public |
-| `GET` | `/static/*` | static assets for the web pages (vendored nimble.css, htmx and Chart.js under `/static/vendor/`); public |
+| `GET` | `/static/*` | static assets for the web pages (vendored nimble.css, htmx and Chart.js under `/static/vendor/`), sent with `Cache-Control: no-cache` so browsers revalidate them (ETag) after an upgrade; public |
 
 The agent service itself listens on port 8080 and provides `/status`, `/events`, and `/stream`; its local API for subprocesses is on a Unix socket instead. The orchestrator’s session routes are the normal client-facing interface; it does not proxy the agent's `/status`, since the session record carries the status, model and pending question. Ended-session history from `/api/sessions/{id}/events` has the agent's format: the same NDJSON lines and the same 409 `{"error": "cursor_not_found", "cursor": ...}` for an unknown cursor.
 
