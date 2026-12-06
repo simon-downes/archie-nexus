@@ -1,13 +1,15 @@
 {% extends "ui/base.html" %}
 {% import "ui/components.html" as ui %}
 {% block title %}Design system{% endblock %}
-{% block styles %}<link rel="stylesheet" href="/static/ui/design.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/viewer/pygments.css">
+    <link rel="stylesheet" href="/static/ui/design.css">{% endblock %}
 {%- set foundations = [("f-type", "Type"), ("f-colour", "Colour"), ("f-spacing", "Spacing")] %}
 {%- set components = [
     ("c-button", "Button"), ("c-page-header", "Page header"), ("c-subnav", "Sub-nav"),
     ("c-crumbs", "Breadcrumbs"), ("c-table", "Table"), ("c-badge", "Badge"), ("c-tag", "Tag"),
     ("c-notice", "Notice"), ("c-empty", "Empty state"), ("c-stat", "Stat"),
     ("c-field", "Field"), ("c-filter-bar", "Filter bar"), ("c-dialog", "Dialog"),
+    ("c-prose", "Prose"),
 ] %}
 {%- set schemes = [("light", "Light"), ("dark", "Dark"), (none, "System")] %}
 {% block content %}
@@ -243,6 +245,14 @@
         {%- call ui.dialog("demo-about", "About GitHub") %}
             <p>The GitHub plugin gives sessions the <code>gh</code> command and authenticated git over HTTPS.</p>
         {%- endcall %}
+    </section>
+
+    <section id="c-prose">
+        <h2>Prose</h2>
+        <p>Rendered Markdown, such as brain entries and session messages: reading type, with code, tables and quotes. A class, not a macro, because it styles HTML the Markdown renderer produces.</p>
+        <div class="design-frame">
+            <article class="prose">{{ markdown(prose_sample) }}</article>
+        </div>
     </section>
 </div>
 {% endblock %}

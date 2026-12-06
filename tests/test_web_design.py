@@ -206,6 +206,14 @@ def test_ui_css_declares_layer_order_first_and_layers_every_rule():
     )
 
 
+def test_ui_css_puts_prose_in_the_components_layer():
+    css = re.sub(r"/\*.*?\*/", "", UI_CSS.read_text(), flags=re.S)
+    components = css[css.index("@layer archie.components {") :]
+
+    assert re.search(r"^\s*\.prose \{", components, re.M)
+    assert not re.search(r"^\s*\.prose \{", css[: css.index("@layer archie.components {")], re.M)
+
+
 def test_ui_css_sets_nothing_in_capitals():
     assert "uppercase" not in UI_CSS.read_text()
 
@@ -236,7 +244,7 @@ def test_dash_filter_marks_only_unknown_values(value, shown):
 # --- display components -------------------------------------------------
 
 COMPONENTS = ["button", "page-header", "subnav", "crumbs", "table", "badge", "tag"]
-COMPONENTS += ["notice", "empty", "stat", "field", "filter-bar", "dialog"]
+COMPONENTS += ["notice", "empty", "stat", "field", "filter-bar", "dialog", "prose"]
 
 
 def _ui(call: str, **context) -> str:

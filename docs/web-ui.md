@@ -38,7 +38,7 @@ Every rule goes in one of these layers. A page stylesheet wraps its rules in `@l
 | `--ui-text-sm` | 0.875rem | tables, navigation, labels, hints, metadata |
 | `--ui-text-xs` | 0.75rem | badges and tags only |
 
-- **Weights:** 400, and `--ui-weight-strong` (600) for headings, labels and emphasis.
+- **Weights:** 400; `--ui-weight-medium` (500) to set a name apart from its neighbours without bolding it, such as folders in the brain tree; and `--ui-weight-strong` (600) for headings, labels and emphasis.
 
 ## Casing and wording
 
@@ -87,6 +87,8 @@ Each macro in `templates/ui/components.html` has a section on `/design` (`#c-<na
 | `field(name, label, type, …)` | a labelled control with hint and error (`aria-describedby`, `aria-invalid`) |
 | `filter_bar(action, reset_href, label)` + call block | a GET form of compact fields, with Apply and Reset |
 | `dialog(id, title, description, action, method, submit_label, danger_action, danger_label)` + call block | a modal form or message |
+
+Classes without a macro style HTML that something else produces: `.prose` styles rendered Markdown, such as brain entries. Code colours inside `.prose` come from the generated `pygments.css`.
 
 Field types are `text`, `email`, `password`, `number`, `date`, `search`, `textarea`, `select`, `toggle` (a `role="switch"` checkbox) and `secret`. `attrs` adds attributes but can't override the id, name or ARIA wiring. Select values compare as strings. A secret field is write-only. It shows whether a value is set and renders an empty password input with `autocomplete="new-password"`, so browsers don't fill in a saved login password. It never renders a value, even one passed through `attrs`. When a value is set, it says that leaving the input empty keeps the current value, so a handler must treat an empty secret as "no change".
 

@@ -32,6 +32,7 @@
         --ui-text-xl: 1.5rem;
         --ui-leading-tight: 1.25;
         --ui-leading: 1.5;
+        --ui-weight-medium: 500;
         --ui-weight-strong: 600;
 
         /* Space: a 4px-based scale. */
@@ -554,6 +555,106 @@
 
     .facts dd {
         margin: 0;
+    }
+
+    /* Prose: rendered Markdown, such as brain entries. Code colours,
+       background and line height come from the generated pygments.css. */
+    .prose {
+        max-inline-size: 52rem;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: none;
+        box-shadow: none;
+        font-size: var(--ui-text-md);
+        line-height: 1.6;
+        overflow-wrap: anywhere;
+    }
+
+    .prose > :first-child {
+        margin-block-start: 0;
+    }
+
+    .prose > :last-child {
+        margin-block-end: 0;
+    }
+
+    .prose :where(h1, h2, h3, h4, h5, h6) {
+        margin-block: var(--ui-space-5) var(--ui-space-2);
+    }
+
+    .prose h1 {
+        font-size: var(--ui-text-xl);
+    }
+
+    .prose h2 {
+        font-size: var(--ui-text-lg);
+    }
+
+    .prose :where(p, ul, ol, blockquote, pre, table) {
+        margin-block: 0 var(--ui-space-4);
+    }
+
+    .prose :where(ul, ol) {
+        padding-inline-start: var(--ui-space-5);
+    }
+
+    .prose li + li {
+        margin-block-start: var(--ui-space-1);
+    }
+
+    .prose pre {
+        padding: var(--ui-space-3) var(--ui-space-4);
+        border-radius: var(--ui-radius);
+        font-size: var(--ui-text-sm);
+        overflow-x: auto;
+        overflow-wrap: normal;
+    }
+
+    .prose blockquote {
+        margin-inline: 0;
+        padding-inline-start: var(--ui-space-4);
+        border-inline-start: 3px solid var(--ui-border);
+        color: var(--ui-muted);
+    }
+
+    .prose img {
+        max-inline-size: 100%;
+        block-size: auto;
+    }
+
+    .prose table {
+        display: block;
+        max-inline-size: 100%;
+        overflow-x: auto;
+        border-collapse: collapse;
+        font-size: var(--ui-text-sm);
+        line-height: var(--ui-leading);
+    }
+
+    .prose :where(th, td) {
+        padding: var(--ui-space-2) var(--ui-space-3);
+        border: 0;
+        border-block-end: 1px solid var(--ui-border);
+        text-align: start;
+        vertical-align: baseline;
+        overflow-wrap: normal;
+    }
+
+    .prose th {
+        font-weight: var(--ui-weight-strong);
+    }
+
+    .prose .align-left {
+        text-align: start;
+    }
+
+    .prose .align-center {
+        text-align: center;
+    }
+
+    .prose .align-right {
+        text-align: end;
     }
 
     /* Stats: headline figures in a grid. */
