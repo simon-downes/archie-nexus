@@ -1,7 +1,8 @@
 # Work artefacts
 
-The layout, formats and shared rules for the work skills: refine, plan, implement, review and
-raise-pr. Each skill reads the artefacts it needs and writes one. This file is the only
+The layout, formats and shared rules for the work skills: refine, plan, implement and review.
+Each skill reads the artefacts it needs and writes one. Code is delivered through the generic
+`raise-pr` skill, which only reads the artefacts. This file is the only
 definition of the formats; the skills point here instead of restating them.
 
 ---
@@ -66,10 +67,10 @@ workspace: <repo path, such as /workspace/archie-nexus; omit for work outside a 
 |---|---|---|
 | `refine` | refine | refine, on creating the item |
 | `plan` | plan | refine; a resolving refine |
-| `implement` | implement | plan; review (changes requested); raise-pr (CI failed); a resolving refine |
+| `implement` | implement | plan; review (changes requested, or CI failed); a resolving refine |
 | `review` | review | implement |
 | `blocked` | refine, in resolve mode | any stage that can't finish |
-| `done` | nothing | review (no delivery left), the decompose delivery, raise-pr |
+| `done` | nothing | review, after delivery |
 | `cancelled` | nothing | refine, in cancel mode |
 
 ```text
@@ -128,7 +129,7 @@ There is no kind field. The Brief's outcome implies the kind, and the Plan state
 
 | Kind | implement uses | Verify means | Delivered by |
 |---|---|---|---|
-| code or infra | a worktree; the `python` and `terraform` skills | tests, lint, `tofu plan` output | raise-pr: a PR |
+| code or infra | a worktree; the `python` and `terraform` skills | tests, lint, `tofu plan` output | review, after approval: a PR through `raise-pr`, then CI |
 | research | the `research` skill | the question is answered and every claim is cited | implement: a document in the brain or Notion |
 | ops (mail, Slack, todos) | plugin tools | each write matches its source | implement: the external writes |
 | decompose | a tracker plugin, read-only | every requirement maps to an issue, no two issues overlap, each is deliverable alone | review, after approval: the issues in `issues.md` created in the tracker |
@@ -236,8 +237,8 @@ Plan rules:
 
 ## Journal
 
-Append-only. implement writes most entries; refine's resolve mode, raise-pr and a stage that
-blocks add their own. Short, dated entries that record what happened, including approaches
+Append-only. implement writes most entries; refine's resolve mode, review's delivery and a
+stage that blocks add their own. Short, dated entries that record what happened, including approaches
 that failed and why. It is the handoff to a later fix session and the source for Result.
 
 ```markdown
@@ -299,7 +300,7 @@ Risk: <low | medium | high | severe>: <the worst failure the change can still ca
   otherwise. ❓ alone never requests changes.
 - Fix rounds: at most two, counting a fix for a CI failure. Count them as the Journal's
   `review round` entries after the latest `decision` entry that starts `resolved:`, so
-  resolving blocked work gives it a fresh budget. review and raise-pr both use this count. The
+  resolving blocked work gives it a fresh budget. review uses this count for review and CI. The
   round after the second fix round is `approved` if no ❌ remains, and `blocked` if one does.
 - An approving round's open findings, including unanswered ❓, go to Result's follow-ups.
 - A later round reads earlier rounds and doesn't raise a Declined finding, or one a `resolved:`

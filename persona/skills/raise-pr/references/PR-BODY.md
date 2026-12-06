@@ -34,11 +34,10 @@ Write for a reviewer who didn't do the work and won't read the artefacts. Delete
 marked optional that has nothing useful to say.
 
 ```markdown
-<Why: one short paragraph on the problem or need, from the Brief's Problem and outcome, in the
-user's terms.>
+<Why: one short paragraph on the problem or need, in the user's terms.>
 
-<What: one short paragraph on what changed and the choices that matter, from the Journal.
-Group by idea, not by file or commit.>
+<What: one short paragraph on what changed and the choices that matter. Group by idea, not
+by file or commit.>
 
 <Closes #<n>, or a link to the source issue. Optional.>
 
@@ -49,20 +48,25 @@ anything not verified.>
 
 ## Risk
 
-<Level>: <reason>, from the approving review round.
-<pr.py's unreviewed-commits warning, when it reported one.>
+<Level>: <the worst failure the change can still cause, and what limits it>. Use the approving
+review round's rating when there is one.
+<pr.py's warning about commits from before this change, when it reported one.>
 
 ## Worth a second look
 
-<Optional. At most three Plan rulings or Journal decisions with the most impact, one line
-each.>
+<Optional. At most three choices with the most impact that a reviewer might make
+differently, one line each.>
 
 ## Evidence
 
 <Optional. Only if collected: what each artifact proves, the URL path and viewport.>
 ```
 
-- Never link a plan file or a brain path: the artefacts are private to the brain.
+- Risk levels: **low** (narrow, no credible failure path that matters, easy to notice and
+  revert), **medium** (a reachable failure with limited impact; the default for ordinary code),
+  **high** (a credible failure on a critical path, with sensitive data, or affecting many
+  users), **severe** (a reachable path to an outage, data loss or a security exposure).
+- Never link a plan file or a brain path: they are private to the session or the brain.
 - Use `Closes #<n>` only when merging fully resolves the issue.
 - Bad: "Added a new validation function and updated the controller to call it. Also added some
   tests." (Describes the diff, not the reason.)
@@ -80,7 +84,7 @@ run from the worktree without real credentials or external services. If the resu
 but the app can't run that way, skip it and give the reason in Testing in one line.
 
 1. **Define the flow** before you open a browser: the start URL, the actions and the expected
-   result, taken from the Brief's requirements and checks. Don't wander into unrelated pages.
+   result, taken from what the change is meant to do. Don't wander into unrelated pages.
 2. **Start the app** with the project's documented dev command, in the background, from the
    worktree. Stop it when you are done.
 3. **Capture** the smallest set that proves the change with a headless browser: a screenshot of
@@ -95,5 +99,5 @@ but the app can't run that way, skip it and give the reason in Testing in one li
 6. **Attach** each artifact with `pr.py open --attach '<path>#<alt text>'`, and say in Evidence
    what each one proves.
 
-Never present a failed attempt as proof. If the flow doesn't behave as the Brief says, that is
-a bug: hand the work back to implement as raise-pr's CI-failure step describes.
+Never present a failed attempt as proof. If the flow doesn't behave as intended, that is a
+bug: stop and report it instead of opening the PR.

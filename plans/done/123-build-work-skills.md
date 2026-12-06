@@ -1,6 +1,6 @@
 # 123 — Workflow skills: refine, plan, implement, review, raise-pr
 
-Status: done
+Status: reviewing
 Branch: build-it/123-work-skills (base: main @ 1e604e0)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/123-work-skills
 
@@ -323,6 +323,19 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
 
 ## Deviations
 
+- After PR review (user): build-it stays, with everything it needs (`build-it/` and its
+  scripts, `build-it-reviewer`, `tests/test_build_it_worktree.py`), unchanged until work items
+  run. D3 now retires only `workflow-plan`, `workflow-implement`, `workflow-review` and
+  `review-plan`. refine drops build-it's trigger phrases ("build it", "build this end to end")
+  and points to build-it instead (D11).
+- After PR review (user): raise-pr is a generic skill for any change in any session. It creates
+  a branch and commits when needed, writes the PR and reports; it doesn't wait for CI, clean up
+  worktrees, write Result or set status. Those move into review's "Delivering code" step (D8,
+  D9, D14). `pr.py` moved to `raise-pr/scripts/`, works on any non-base branch (base from
+  `--base`, the recorded `workbase`, or the remote default), refuses to push main, master or
+  the base, and `ci` now waits up to `--settle` seconds (default 90) for checks to register,
+  because in this build it reported `none` right after a push.
+
 - M4: D6 gains a fallback for sessions that can't spawn subagents (Kiro workers): a review
   session that didn't implement the work reviews each lens inline and marks it
   `(inline)`; one that did implement it blocks. Found by the dry run.
@@ -393,6 +406,7 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
     stale "written by implement"; a long line), 1 ❓ (old `done` entries after a re-plan). All
     fixed: round times, `resolved:` entries read first, last-resolution rule, one count
     definition, re-plan date filter.
+  - Round 3 (after the user's feedback): see below.
   - Spec check: every MUST traces to the Rule map, the tests in `tests/test_work_skills.py`
     and `tests/test_work_scripts.py`, or `tests/test_agents.py`; nothing in the diff traces to
     no requirement except the dry-run fixes, logged as deviations.
@@ -414,6 +428,10 @@ real PR and CI wait through raise-pr, and the round-2 resolve paths in a run.
 PR: https://github.com/simon-downes/archie-nexus/pull/103
 
 ## Follow-ups
+
+- build-it's When Not to Use still points to `workflow-plan` and `workflow-implement`, which
+  this change removes (the `~/.agents/skills` copies will answer for them). Update the pointers
+  when build-it is next touched, or retire it with item 2.
 
 - Per-skill evals with partial and edge inputs (D16).
 - Delete `~/.agents/skills/workflow-plan` and `workflow-implement`, which become visible once

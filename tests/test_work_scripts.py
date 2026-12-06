@@ -1,7 +1,8 @@
-"""Tests for the work skills' worktree.py and pr.py, run as subprocesses against temp repos.
+"""Tests for the work skills' worktree.py and raise-pr's pr.py, run as subprocesses.
 
-pr.py is exercised only up to the point where it would call GitHub: the outcomes it
-returns before then ("no remote", "no change") and its errors.
+pr.py is exercised only up to the point where it would call GitHub (the outcomes it
+returns before then, "no remote" and "no change", and its errors), and for ``ci`` against
+a fake ``gh`` on PATH.
 """
 
 import json
@@ -13,7 +14,8 @@ from pathlib import Path
 
 import pytest
 
-SCRIPTS = Path(__file__).parents[1] / "persona/skills/work/scripts"
+SKILLS = Path(__file__).parents[1] / "persona/skills"
+SCRIPTS = {"worktree.py": SKILLS / "work/scripts", "pr.py": SKILLS / "raise-pr/scripts"}
 GIT_ENV = {
     "GIT_AUTHOR_NAME": "Test",
     "GIT_AUTHOR_EMAIL": "test@example.com",
@@ -34,12 +36,12 @@ def git(*args: str, cwd: Path) -> str:
     return proc.stdout.strip()
 
 
-def script(name: str, *args: str, ok: bool = True) -> dict:
+def script(name: str, *args: str, ok: bool = True, env: dict | None = None) -> dict:
     proc = subprocess.run(
-        [sys.executable, str(SCRIPTS / name), *args],
+        [sys.executable, str(SCRIPTS[name] / name), *args],
         capture_output=True,
         text=True,
-        env={**os.environ, **GIT_ENV},
+        env={**os.environ, **GIT_ENV, **(env or {})},
     )
     assert (proc.returncode == 0) is ok, proc.stdout + proc.stderr
     return json.loads(proc.stdout)
@@ -184,7 +186,7 @@ def test_remove_keeps_a_worktree_with_other_untracked_files(repo: Path):
     assert wt.exists()
 
 
-def open_pr(wt: Path, tmp_path: Path, ok: bool = True) -> dict:
+def open_pr(wt: Path, tmp_path: Path, *extra: str, ok: bool = True) -> dict:
     body = tmp_path / "body.md"
     body.write_text("Why and what.\n", encoding="utf-8")
     return script(
@@ -196,40 +198,109 @@ def open_pr(wt: Path, tmp_path: Path, ok: bool = True) -> dict:
         "feat: demo",
         "--body-file",
         str(body),
+        *extra,
         ok=ok,
     )
 
 
-def test_pr_open_without_a_remote_reports_no_remote(repo: Path, tmp_path: Path):
+def add_origin(repo: Path, tmp_path: Path) -> Path:
+    bare = tmp_path / "origin.git"
+    git("init", "-q", "--bare", str(bare), cwd=tmp_path)
+    git("remote", "add", "origin", str(bare), cwd=repo)
+    git("push", "-q", "origin", "main", cwd=repo)
+    return bare
+
+
+def test_pr_open_without_a_remote_reports_no_remote_on_any_branch(repo: Path, tmp_path: Path):
+    git("switch", "-q", "-c", "fix/typo", cwd=repo)
+
+    opened = open_pr(repo, tmp_path)
+
+    assert opened["outcome"] == "no remote"
+    assert opened["branch"] == "fix/typo"
+
+
+def test_pr_open_uses_the_base_a_work_worktree_recorded(repo: Path, tmp_path: Path):
+    add_origin(repo, tmp_path)
     started = start(repo)
 
     opened = open_pr(Path(started["worktree"]), tmp_path)
 
-    assert opened["outcome"] == "no remote"
+    assert opened["outcome"] == "no change"
     assert (opened["base_branch"], opened["base_sha"]) == ("main", started["base_sha"])
 
 
-def test_pr_open_with_no_commits_reports_no_change(repo: Path, tmp_path: Path):
-    bare = tmp_path / "origin.git"
-    git("init", "-q", "--bare", str(bare), cwd=tmp_path)
-    git("remote", "add", "origin", str(bare), cwd=repo)
-    wt = Path(start(repo)["worktree"])
+def test_pr_open_finds_the_base_sha_from_the_remote_with_base(repo: Path, tmp_path: Path):
+    add_origin(repo, tmp_path)
+    main_sha = git("rev-parse", "HEAD", cwd=repo)
+    git("switch", "-q", "-c", "fix/typo", cwd=repo)
 
-    opened = open_pr(wt, tmp_path)
+    opened = open_pr(repo, tmp_path, "--base", "main")
 
     assert opened["outcome"] == "no change"
-    assert opened["remote"] == "origin"
+    assert (opened["base_branch"], opened["base_sha"]) == ("main", main_sha)
 
 
-def test_pr_open_refuses_a_branch_that_is_not_work(repo: Path, tmp_path: Path):
+def test_pr_open_refuses_a_base_that_is_not_on_the_remote(repo: Path, tmp_path: Path):
+    add_origin(repo, tmp_path)
+    git("switch", "-q", "-c", "fix/typo", cwd=repo)
+
+    failed = open_pr(repo, tmp_path, "--base", "develop", ok=False)
+
+    assert "develop is not on origin" in failed["error"]
+
+
+def test_pr_open_refuses_to_propose_a_base_branch(repo: Path, tmp_path: Path):
     failed = open_pr(repo, tmp_path, ok=False)
 
-    assert "not on a work branch" in failed["error"]
+    assert "main is a base branch" in failed["error"]
 
 
-def test_pr_open_needs_a_recorded_base(repo: Path, tmp_path: Path):
-    git("switch", "-q", "-c", "work/manual", cwd=repo)
+def test_pr_open_refuses_a_detached_head(repo: Path, tmp_path: Path):
+    git("switch", "-q", "--detach", cwd=repo)
 
     failed = open_pr(repo, tmp_path, ok=False)
 
-    assert "no recorded base" in failed["error"]
+    assert "detached" in failed["error"]
+
+
+def test_pr_push_refuses_main(repo: Path, tmp_path: Path):
+    add_origin(repo, tmp_path)
+
+    failed = script("pr.py", "push", "--worktree", str(repo), ok=False)
+
+    assert "main is a base branch" in failed["error"]
+
+
+FAKE_GH = """#!/bin/sh
+# Reports no checks on the first plain `gh pr checks`, then passing checks.
+calls="$FAKE_GH_DIR/calls"
+echo "$*" >> "$calls"
+case "$*" in
+  *--json*) echo '[{"name": "Tests", "state": "SUCCESS", "bucket": "pass", "link": ""}]' ;;
+  *--watch*) echo "Tests pass" ;;
+  *)
+    if [ "$(grep -c . "$calls")" -le 1 ]; then
+      echo "no checks reported on the 'fix/typo' branch" >&2
+      exit 1
+    fi
+    echo "Tests pending" ;;
+esac
+"""
+
+
+def test_pr_ci_waits_for_checks_to_register(repo: Path, tmp_path: Path):
+    """Right after a push GitHub reports no checks; that must not read as "none"."""
+    git("remote", "add", "origin", "https://github.com/o/r.git", cwd=repo)
+    git("switch", "-q", "-c", "fix/typo", cwd=repo)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gh").write_text(FAKE_GH, encoding="utf-8")
+    (bin_dir / "gh").chmod(0o755)
+    env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_GH_DIR": str(tmp_path)}
+    url = "https://github.com/o/r/pull/1"
+
+    waited = script("pr.py", "ci", "--worktree", str(repo), "--url", url, "--settle", "5", env=env)
+
+    assert waited == {"url": url, "result": "passed", "checks": 1}
+    assert (tmp_path / "calls").read_text(encoding="utf-8").count("pr checks") == 4

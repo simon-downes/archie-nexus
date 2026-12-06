@@ -36,8 +36,8 @@ this session (the skill tool can't load it). It defines the Journal and Review f
 kinds of work and the shared rules.
 
 Invoking implement authorises commits on the `work/<slug>` branch. Pushing and PRs belong to
-raise-pr. Any other external write must be what the Brief asks for (ops work), or it is a hard
-stop.
+review's delivery. Any other external write must be what the Brief asks for (ops work), or it
+is a hard stop.
 
 ## 1. Load and reconcile
 
@@ -112,7 +112,7 @@ For a CI failure, reproduce it locally where you can, fix it, and record the cau
 fix in a `problem` entry.
 
 Every fix round, CI fixes included, ends with one `review round` entry summarising the
-resolutions: review and raise-pr count these entries to enforce the two-round limit.
+resolutions: review counts these entries to enforce the two-round limit.
 
 ## 5. Hand on
 

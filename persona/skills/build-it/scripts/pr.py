@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
-"""Push a work branch and open or update its pull request, or wait for CI.
+"""Push a build-it branch and open or update its pull request, or wait for CI.
 
 Every subcommand prints one JSON object on stdout. Exit code 0 means success; on
 failure the exit code is 1 and the JSON is {"error": "<message>", ...} with whatever
 was already done (for example "pushed": true).
 
-  open --worktree PATH --title TITLE --body-file FILE [--draft] [--attach FILE[#alt] ...]
-      Run from a work worktree (branch work/<slug>). Picks the remote (the base
-      branch's upstream remote, then origin, then the only remote), pushes the current
-      branch (never force), and opens a PR against the base branch that worktree.py
-      start recorded in git config (branch.work/<slug>.workbase), or the remote's
-      default branch when the base is detached or not on the remote. --draft opens it
-      as a draft. If the branch already has an open PR, updates its title and body.
-      Prints the URL and a check of what GitHub recorded. Outcomes: "created",
-      "updated", "no remote", "no change".
+  open --worktree PATH --title TITLE --body-file FILE [--attach FILE[#alt] ...]
+      Run from a build-it worktree. Picks the remote (the base branch's upstream
+      remote, then origin, then the only remote), pushes the current build-it branch
+      (never force), and opens a PR against the base branch recorded in the plan
+      header, or the remote's default branch when the base is detached or not on the
+      remote. If the branch already has an open PR, updates its title and body. Prints
+      the URL and a check of what GitHub recorded. Outcomes: "created", "updated",
+      "no remote", "no change".
 
   push --worktree PATH
-      Push the current work branch again (for commits made after "open").
+      Push the current build-it branch again (for commits made after "open").
 
   ci --worktree PATH --url URL [--timeout SECONDS]
       Wait for the PR's checks (default 1200 seconds). Prints "result": one of
@@ -36,8 +35,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-BRANCH_PREFIX = "work/"
-BASE_KEY = "workbase"
+BRANCH_PREFIX = "build-it/"
+BASE_RE = re.compile(r"^Branch:\s*(\S+)\s*\(base:\s*(.+?)\s*@\s*([0-9a-f]+)\)", re.M)
 REMOTE_URL_RE = re.compile(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$")
 
 
@@ -65,17 +64,23 @@ def git(*args: str, cwd: Path, check: bool = True) -> str:
 def current_branch(wt: Path) -> str:
     branch = git("symbolic-ref", "--short", "-q", "HEAD", cwd=wt, check=False)
     if not branch.startswith(BRANCH_PREFIX):
-        raise ScriptError(f"not on a work branch in {wt}: {branch or '(detached)'}")
+        raise ScriptError(f"not on a build-it branch in {wt}: {branch or '(detached)'}")
     return branch
 
 
-def recorded_base(wt: Path, branch: str) -> tuple[str, str]:
-    """Return the (base branch, base sha) that worktree.py start recorded."""
-    value = git("config", "--get", f"branch.{branch}.{BASE_KEY}", cwd=wt, check=False)
-    base_branch, _, base_sha = value.rpartition(" ")
-    if not base_branch or not base_sha:
-        raise ScriptError(f"no recorded base for {branch} (git config branch.{branch}.{BASE_KEY})")
-    return base_branch, base_sha
+def plan_base(wt: Path, branch: str) -> tuple[str, str]:
+    number, _, slug = branch[len(BRANCH_PREFIX) :].partition("-")
+    wanted = f"{number}-build-{slug}.md"
+    files = git("ls-files", cwd=wt).splitlines()
+    plans = [f for f in files if f == wanted or f.endswith("/" + wanted)]
+    if not plans:
+        raise ScriptError(f"plan {wanted} is not committed on {branch}")
+    match = BASE_RE.search((wt / plans[0]).read_text(encoding="utf-8"))
+    if not match:
+        raise ScriptError(
+            f"plan header has no 'Branch: ... (base: <branch> @ <sha>)' line: {plans[0]}"
+        )
+    return match.group(2), git("rev-parse", match.group(3), cwd=wt)
 
 
 def pick_remote(wt: Path, base_branch: str) -> str | None:
@@ -112,11 +117,13 @@ def push(wt: Path, remote: str, branch: str) -> None:
 
 def resolve(wt: Path) -> dict:
     branch = current_branch(wt)
-    base_branch, base_sha = recorded_base(wt, branch)
+    base_branch, base_sha = plan_base(wt, branch)
+    number, _, slug = branch[len(BRANCH_PREFIX) :].partition("-")
     return {
         "branch": branch,
         "base_branch": base_branch,
         "base_sha": base_sha,
+        "plan_name": f"{number}-build-{slug}.md",
         "remote": pick_remote(wt, base_branch),
     }
 
@@ -137,7 +144,7 @@ def cmd_open(args: argparse.Namespace) -> dict:
     if info["remote"] is None:
         return {**info, "outcome": "no remote"}
     changed = git("diff", "--name-only", f"{info['base_sha']}...HEAD", cwd=wt).splitlines()
-    if not changed:
+    if all(Path(f).name == info["plan_name"] for f in changed):
         return {**info, "outcome": "no change"}
 
     remote = info["remote"]
@@ -170,7 +177,7 @@ def cmd_open(args: argparse.Namespace) -> dict:
         ):
             warnings.append(
                 f"base sha is not on {remote}/{default}: the PR includes commits "
-                "that review did not see"
+                "that build-it did not review"
             )
     info["pr_base"] = base
 
@@ -249,8 +256,6 @@ def cmd_open(args: argparse.Namespace) -> dict:
                 "--body-file",
                 str(body),
             ]
-            if args.draft:
-                cmd.append("--draft")
             for item in args.attach:
                 cmd += ["--attach", item]
             url = run(cmd, wt).stdout.strip().splitlines()[-1]
@@ -341,7 +346,6 @@ def main() -> int:
     opener.add_argument("--worktree", required=True)
     opener.add_argument("--title", required=True)
     opener.add_argument("--body-file", required=True)
-    opener.add_argument("--draft", action="store_true")
     opener.add_argument("--attach", action="append", default=[])
     pusher = sub.add_parser("push")
     pusher.add_argument("--worktree", required=True)

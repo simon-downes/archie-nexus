@@ -1,110 +1,105 @@
 ---
 name: raise-pr
 description: >
-  Open or update the pull request for a piece of work after an approved review, wait for CI,
-  and close the work with its Result: the last work-skill stage for code and infra. Use when
-  review approves code work, or when asked to "run raise-pr on <slug>" or "raise the PR for
-  <slug>". Not for PRs outside the work skills (use `gh pr create`), work without an approved
-  review round (use review), or deliveries that aren't PRs (review delivers those).
+  Raise a pull request for a change in any repo: put it on a branch if needed, push it, and
+  open or update the PR with a title and body a reviewer can act on after one read. Works in
+  any session, on any change, including approved work from the review skill. Use when asked
+  to "raise a PR", "open a PR", "make this a PR", "put this up for review" or "update the
+  PR". Not for reviewing a PR (use review), merging, or a build-it run (build-it opens its
+  own PR).
 ---
 
 # Purpose
 
-raise-pr turns approved work into a PR a reviewer can act on after one read: a
-conventional-commit title, the why and the what, the testing CI won't show, the risk, and at
-most three rulings worth a second look. It follows the repo's own PR conventions, waits for
-CI, cleans up the worktree and writes the Result.
+raise-pr does one job: it turns a change into a PR. It writes a conventional-commit title of
+the outcome, and a body with the why, the what, the testing CI won't show, the risk, and at most
+three choices worth a second look. It follows the repo's own PR conventions. It doesn't wait
+for CI, clean up worktrees or record anything about the work; whoever invoked it does that.
 
 # When to Use
 
-- review approved code or infra work and hands over.
-- A re-run after a CI fix round, to update the PR.
+- The user wants a PR for changes in this session, a branch, or a worktree.
+- An existing PR needs its branch pushed again or its title and body rewritten.
+- review has approved code work and hands it over.
 
 # When Not to Use
 
-- A PR for a branch that isn't `work/<slug>`: use `gh pr create`.
-- No approved round yet: review.
-- Research, ops or decompose work: review delivers it.
+- Reviewing a PR: use review.
+- Merging a PR, or a build-it run (build-it has its own PR step).
 
 ---
 
 # Workflow
 
-First read `<skill-dir>/../work/references/ARTEFACTS.md` with `read`, unless it is already in
-this session (the skill tool can't load it), then `references/PR-BODY.md`. Invoking raise-pr
-authorises pushing the `work/<slug>` branch and opening or updating its PR. Nothing else
-external except the Result comment on the source issue.
+Read `references/PR-BODY.md` before writing the title and body. Invoking raise-pr authorises
+creating a branch for the change, committing the change to it, pushing that branch and opening
+or updating its PR. Never push to the base branch, and never force-push.
 
-## 1. Load
+## 1. Find the change
 
-1. Find the work (`projects/*/work/<slug>/`) and read `item.md`, `brief.md`, `plan.md`,
-   `journal.md` and `review.md`. The latest round must be `approved`; otherwise stop and say
-   so.
-2. Run `python3 <skill-dir>/../work/scripts/worktree.py resume --repo <workspace> --branch
-   work/<slug>`, and work only in the returned worktree.
+Work in the checkout or worktree that holds the change: the one the user or the invoking skill
+names, else the current repo. Run `git status --short`, `git branch --show-current` and
+`git log --oneline <base>..HEAD` to see what is uncommitted, which branch it is on, and what
+is committed. The base is the branch the PR targets: the one the user names, else the repo's
+default branch.
 
-If `git remote` in the worktree prints nothing, there can be no PR: skip to step 5 and record
-`no remote` in Result.
+## 2. Put it on a branch
 
-## 2. Evidence
+1. If HEAD is detached or on the base branch, create a branch from HEAD named
+   `<type>/<two-to-four-word-slug>`, using the commit types (`fix/ls-json-errors`).
+2. Commit uncommitted changes that belong to the change, staging only those paths, with a
+   conventional-commit subject. If some changed files look unrelated, or you can't tell, ask the
+   user which to include; in a session with no user, leave them out and say so in the report.
+   Never commit secrets (`.env`, credentials, tokens) or generated files.
+3. If a hook fails, fix the cause; never use `--no-verify`.
+
+## 3. Know what is verified
+
+If you haven't seen the project's checks pass on this HEAD, in this session or in a record the
+invoking skill names, run them (the commands in its CONTRIBUTING, README or AGENTS). If they
+fail, stop and tell the user, unless they asked for the PR anyway; then say so in Testing.
+
+## 4. Gather the content
+
+Read the final diff (`git diff <base>...HEAD`) and the commit log. Take the why from the
+request or conversation, and the what from the diff. When the branch is `work/<slug>` from the
+work skills, read `projects/*/work/<slug>/` in the brain instead: the why from `brief.md`, the
+what and testing from `journal.md`, the risk from the approving round in `review.md`, and the
+choices worth a second look from `plan.md`'s rulings and the Journal's `decision` entries. Only
+read them.
+
+## 5. Evidence
 
 If the change has a result a user sees in a browser, collect evidence as PR-BODY's Browser
 evidence section says.
 
-## 3. Open the PR
+## 6. Open the PR
 
-1. Write the title and body per PR-BODY. Take the why from the Brief, the what from the
-   Journal, the risk from the approving round, and the rulings from the Plan and the Journal's
-   `decision` entries. Save the body to a file outside the worktree.
-2. Run `python3 <skill-dir>/../work/scripts/pr.py open --worktree <wt> --title "<title>"
-   --body-file <file> [--draft] [--attach '<path>#<alt>' ...]`. An existing PR is updated.
-   - On exit 1, record the `error` and block the work; don't retry another way.
-   - If `warnings` says the PR includes unreviewed commits, add it to the body's Risk section
-     and run `open` again.
-   - Record `mismatches` for Result's Not verified.
-   - `no remote` or `no change`: there is no PR. Say so in Result and skip CI.
-3. Append a Journal `done` entry with the PR URL or the outcome.
+1. Write the title and body per PR-BODY, and save the body to a file outside the repo.
+2. Run `python3 <skill-dir>/scripts/pr.py open --worktree <path> --title "<title>" --body-file
+   <file> [--base <branch>] [--draft] [--attach '<path>#<alt>' ...]`. Pass `--base` when the
+   base isn't the repo's default branch. A branch created by the work skills' worktree script
+   has its base recorded, so it needs none. An existing PR is updated.
+   - On exit 1, report the `error` and stop; don't redo the script's work another way.
+   - If `warnings` says the PR includes commits from before this change, add that to the body's
+     Risk section and run `open` again.
+   - `no remote` or `no change`: there is no PR. Say why.
+3. Delete the body file and any evidence directory.
 
-## 4. Wait for CI
+## 7. Report
 
-Run `pr.py ci --worktree <wt> --url <url>` with a shell timeout over 20 minutes.
-
-- `passed`, `none` or `timeout`: continue, recording `passed`, `none` or `still running`.
-- `failed` because of this change: append a Journal `problem` naming the check and its cause.
-  If fewer than two fix rounds are spent (counted as ARTEFACTS, Review says), set
-  `status: implement` with `status_reason: CI: <check> failed`; otherwise block the work. Then
-  follow ARTEFACTS, Status: continue with `implement`, or stop and tell the user. Don't write
-  Result yet.
-- `failed` for a reason outside the change: leave it alone and record it in Result.
-- Exit 1: record `CI: unknown` and the `error` in Result, and continue.
-
-## 5. Close the work
-
-1. **Clean up.** Run `worktree.py remove --repo <workspace> --worktree <wt>`, with
-   `--leftover <path>` for each setup leftover the Journal records. If it refuses, keep the
-   worktree and say why in Result.
-2. **Result.** Write `result.md` per ARTEFACTS: the PR, CI, what wasn't verified (from the
-   Journal and the mismatches), and the follow-ups (the Journal's and the open findings from
-   the approving round). Set `item.md`'s `summary`, post the Result to the source issue if
-   there is one, and set `status: done`.
-3. **Report** to the user:
-
-```
-PR: <url, or why there is none>
-CI: <passed | none | still running | the failing check and its cause>
-Risk: <level>: <reason>
-<2-4 sentences: what was built and how it behaves.>
-Not verified: <what and why, or "nothing">
-Worth a second look: <the 1-3 rulings from the PR body>
-```
+Give the PR URL (or why there is none), the branch and base, any `mismatches`, and anything
+not verified. To wait for CI when asked, run `python3 <skill-dir>/scripts/pr.py ci --worktree
+<path> --url <url>` with a shell timeout over 20 minutes; it returns `passed`, `none`,
+`timeout` or `failed` with the failing checks. Push later commits with `pr.py push`.
 
 ---
 
 # Example
 
-Round 2 of `ls-json` approved with `Risk: low`. raise-pr resumes the worktree; there is no
-browser result. The repo has no PR template and CONTRIBUTING says nothing about drafts. It
-writes `feat(cli): add --json to archie ls`, a why from the Brief, a what from the Journal, and
-one ruling worth a second look (reusing `output.emit_json`). `pr.py open` creates the PR and
-`pr.py ci` returns `passed`. raise-pr removes the worktree, writes `result.md`, sets `status:
-done`, and reports the PR link.
+In an ordinary session the user fixed an error message in `cli/ls.py` on `main` and says "raise
+a PR". raise-pr creates `fix/ls-error-message`, commits the one changed file, and leaves an
+unrelated untracked `notes.txt` out after asking. The tests for `cli/` passed earlier in the
+session. It writes `fix(cli): name the missing path in archie ls errors`, with a why from the
+conversation and `Risk: low: one message string`. `pr.py open` creates the PR, and raise-pr
+reports the URL.

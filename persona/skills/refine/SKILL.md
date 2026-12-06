@@ -2,12 +2,12 @@
 name: refine
 description: >
   Turn a request into an agreed Brief with the user: the interactive first stage of the work
-  skills (refine, plan, implement, review, raise-pr), which then carry the work to completion.
-  Use when the user hands over work to finish, not just discuss: "build it", "build this end
-  to end", "take this and run with it", "work on FOO-123", "work on the next issue in this
-  epic", "refine this", or to "resolve <slug>" blocked work or "cancel <slug>". Not for
-  trivial, fully specified changes (just make them), questions with a quick answer, or work
-  that already has a Brief (use plan).
+  skills (refine, plan, implement, review), which then carry the work to completion through
+  brain artefacts. Use when asked to "refine this", "write a brief for", "work on FOO-123",
+  "work on the next issue in this epic", "run refine on", or to "resolve <slug>" blocked work
+  or "cancel <slug>". Not for "build it" or "build this end to end" (use build-it), trivial,
+  fully specified changes (just make them), questions with a quick answer, or work that
+  already has a Brief (use plan).
 ---
 
 # Purpose
@@ -25,6 +25,8 @@ from what it writes.
 
 # When Not to Use
 
+- "Build it" and other requests to take an idea to a PR in one session: use build-it, the
+  primary workflow until work items exist.
 - A trivial, fully specified change: one obvious edit with nothing to decide. Just make it.
 - A question that needs an answer, not work: answer it, or use `research`.
 - A roadmap or a set of ideas to keep: write a brain note.

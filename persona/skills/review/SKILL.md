@@ -14,8 +14,8 @@ description: >
 review judges the work against the Brief, not only the Plan, because the plan can be wrong. It
 never reviews its own work: fresh-context reviewers, one per lens, do the reviewing, and this
 session writes their findings up as one round with a verdict. Approved work is then delivered:
-a PR through raise-pr, or the issues of a decomposition. Other work is already delivered by
-implement.
+a PR through raise-pr with its CI wait, or the issues of a decomposition, and review writes the
+Result. Other work is already delivered by implement.
 
 # When to Use
 
@@ -99,11 +99,44 @@ work isn't independent.
 - **Blocked** (a ❌ remains after two fix rounds): block the work with the open findings as
   the reason.
 - **Approved:** deliver now, in this session, whatever the Plan's `Run`:
-  - code or infra: run the `raise-pr` skill, which writes Result and sets `done`;
+  - code or infra: follow Delivering code below;
   - decompose: create each issue in `issues.md` in the tracker with its links, re-read each,
     then write Result with the issue links and set `done`;
   - research and ops: write Result (what was delivered, with links, and the approving
     round's open findings as follow-ups) and set `done`.
+
+## Delivering code
+
+1. Run the `raise-pr` skill on the worktree. Its record of the checks is the Journal's last
+   `done` entry. Append a Journal `done` entry with the PR URL, or with the outcome if there is
+   no PR (`no remote`, `no change`, or the error, which blocks the work).
+2. **Wait for CI.** Run `python3 <skill-dir>/../raise-pr/scripts/pr.py ci --worktree <wt>
+   --url <url>` with a shell timeout over 20 minutes.
+   - `passed`, `none` or `timeout`: record `passed`, `none` or `still running`, and go on.
+   - `failed` because of this change: append a Journal `problem` naming the check and its
+     cause. If fewer than two fix rounds are spent (ARTEFACTS, Review), set `status: implement`
+     with `status_reason: CI: <check> failed`; otherwise block the work. Then follow ARTEFACTS,
+     Status, and don't write Result. The next approval runs raise-pr again, which updates the
+     PR.
+   - `failed` for a reason outside the change: leave it alone and record it in Result.
+   - Exit 1: record `CI: unknown` and the `error` in Result, and go on.
+3. **Clean up.** Run `python3 <skill-dir>/../work/scripts/worktree.py remove --repo
+   <workspace> --worktree <wt>`, with `--leftover <path>` for each setup leftover the Journal
+   records. If it refuses, keep the worktree and say why in Result.
+4. **Close.** Write `result.md` per ARTEFACTS: the PR, CI, what wasn't verified (from the
+   Journal and raise-pr's mismatches), and the follow-ups (the Journal's and the approving
+   round's open findings). Set `item.md`'s `summary`, post the Result to the source issue if
+   there is one, and set `status: done`.
+5. **Report** to the user:
+
+```
+PR: <url, or why there is none>
+CI: <passed | none | still running | unknown | the failing check and its cause>
+Risk: <level>: <reason>
+<2-4 sentences: what was built and how it behaves.>
+Not verified: <what and why, or "nothing">
+Worth a second look: <the 1-3 choices from the PR body>
+```
 
 ---
 
