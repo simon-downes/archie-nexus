@@ -65,7 +65,7 @@ Otherwise, run the row for each area you touched:
 
 | You changed | Run |
 |---|---|
-| A persona skill (`persona/skills/`) | `scripts/dev test tests/test_skills.py tests/test_plugin_layout.py tests/test_build_it_worktree.py` |
+| A persona skill (`persona/skills/`) | `scripts/dev test tests/test_skills.py tests/test_plugin_layout.py tests/test_work_skills.py tests/test_work_scripts.py` |
 | Persona prompts or agents (`persona/prompts/`, `persona/agents/`) | `scripts/dev test tests/test_prompt.py tests/test_prompt_structured.py tests/test_prompt_subagent.py tests/test_agents.py tests/test_environment.py tests/test_kiro_agent_files.py` |
 | A plugin (`plugins/<id>/`) | `scripts/dev test plugins/<id>/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py` (see the note below) |
 | The plugin SDK, loader, runner or tool policy (`agent/src/archie_agent/exec/plugin*.py`, `exec/runner.py`, `tool_policy_live.py`) | `scripts/dev test tests/test_plugin_*.py tests/test_runner.py tests/test_native.py tests/test_tool_policy_live.py tests/test_tool_policy_live_exec.py tests/test_nexus_config.py` |

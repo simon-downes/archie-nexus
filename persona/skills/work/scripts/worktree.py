@@ -1,25 +1,21 @@
 #!/usr/bin/env python3
-"""Create, find, resume, and remove build-it worktrees.
+"""Create, resume, and remove the worktree for a piece of work.
 
 Every subcommand prints one JSON object on stdout. Exit code 0 means success; on
 failure the exit code is 1 and the JSON is {"error": "<message>"}.
 
-  start  --repo PATH --slug SLUG [--plans-dir DIR]
-      Create branch build-it/<NNN>-<slug> from the repo's HEAD and check it out in a new
-      worktree at <git-common-dir>/build-it-worktrees/<NNN>-<slug>. The user's checkout
-      and its uncommitted changes are not touched; they are listed in "uncommitted".
-      If PATH is not in a git repo, runs `git init` there. If the repo has no commits,
-      commits every file not ignored as "chore: initial commit" and lists them in
-      "initial_commit", so the worktree starts with the existing files.
+  start  --repo PATH --slug SLUG
+      Create branch work/<slug> from the repo's HEAD and check it out in a new worktree
+      at <git-common-dir>/work-worktrees/<slug>. Records the base branch and commit in
+      git config (branch.work/<slug>.workbase), where resume and pr.py read them. The
+      user's checkout and its uncommitted changes are not touched; they are listed in
+      "uncommitted". If PATH is not in a git repo, runs `git init` there. If the repo has
+      no commits, commits every file not ignored as "chore: initial commit" and lists
+      them in "initial_commit", so the worktree starts with the existing files.
 
-  list   --repo PATH
-      List build-it branches and the state of the plan on each. A build is "unfinished"
-      until its plan is done with a PR outcome (a URL, "no remote", "no change" or an
-      error). CI results live on the PR, not in the plan.
-
-  resume --repo PATH --branch build-it/<NNN>-<slug>
-      Make sure the branch has a worktree (recreating a deleted one) and print the
-      same fields as start, read from the plan header.
+  resume --repo PATH --branch work/<slug>
+      Make sure the branch has a worktree (recreating a deleted one) and print the same
+      fields as start, with "recreated".
 
   remove --repo PATH --worktree PATH [--leftover REL_PATH ...]
       Remove the worktree without --force. Untracked files named with --leftover are
@@ -38,15 +34,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-BRANCH_PREFIX = "build-it/"
+BRANCH_PREFIX = "work/"
+WORKTREES_DIR = "work-worktrees"
+BASE_KEY = "workbase"
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-NUMBER_RE = re.compile(r"^(\d{3})-")
-PLAN_RE = re.compile(r"(?:^|/)(\d{3})-build-[a-z0-9-]+\.md$")
-HEADER_RE = {
-    "status": re.compile(r"^Status:\s*(\S+)", re.M),
-    "branch_line": re.compile(r"^Branch:\s*(\S+)\s*\(base:\s*(.+?)\s*@\s*([0-9a-f]+)\)", re.M),
-    "pr": re.compile(r"^PR:\s*(.+)$", re.M),
-}
 
 
 class ScriptError(Exception):
@@ -107,31 +98,8 @@ def common_dir(root: Path) -> Path:
     return Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root))
 
 
-def build_branches(root: Path) -> list[str]:
-    out = git("for-each-ref", "--format=%(refname:short)", f"refs/heads/{BRANCH_PREFIX}", cwd=root)
-    return [line for line in out.splitlines() if line]
-
-
-def plan_on_branch(root: Path, branch: str) -> str | None:
-    files = git("ls-tree", "-r", "--name-only", branch, cwd=root).splitlines()
-    suffix = branch[len(BRANCH_PREFIX) :]
-    number, _, slug = suffix.partition("-")
-    wanted = f"{number}-build-{slug}.md"
-    matches = [f for f in files if f == wanted or f.endswith("/" + wanted)]
-    return matches[0] if matches else None
-
-
-def read_header(text: str) -> dict:
-    header: dict = {}
-    for key, pattern in HEADER_RE.items():
-        match = pattern.search(text)
-        if key == "branch_line":
-            if match:
-                header["base_branch"] = match.group(2)
-                header["base_sha"] = match.group(3)
-        else:
-            header[key] = match.group(1).strip() if match else None
-    return header
+def branch_exists(root: Path, branch: str) -> bool:
+    return bool(git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", cwd=root, check=False))
 
 
 def worktrees(root: Path) -> dict[str, Path]:
@@ -147,45 +115,36 @@ def worktrees(root: Path) -> dict[str, Path]:
     return result
 
 
-def pick_plans_dir(root: Path, explicit: str | None) -> str:
-    if explicit:
-        rel = Path(explicit)
-        if rel.is_absolute() or ".." in rel.parts:
-            raise ScriptError(f"--plans-dir must be relative to the repo root: {explicit}")
-        return rel.as_posix()
-    for candidate in ("docs/plans", "plans"):
-        if (root / candidate).is_dir():
-            return candidate
-    return "plans"
+def read_base(root: Path, branch: str) -> tuple[str, str]:
+    """Return the (base branch, base sha) that start recorded for a work branch."""
+    value = git("config", "--get", f"branch.{branch}.{BASE_KEY}", cwd=root, check=False)
+    base_branch, _, base_sha = value.rpartition(" ")
+    if not base_branch or not base_sha:
+        raise ScriptError(f"no recorded base for {branch} (git config branch.{branch}.{BASE_KEY})")
+    return base_branch, base_sha
 
 
-def next_number(root: Path, plans_dir: str) -> str:
-    seen = [0]
-    for directory in (root / plans_dir, root / plans_dir / "done"):
-        if directory.is_dir():
-            for entry in directory.iterdir():
-                match = NUMBER_RE.match(entry.name)
-                if match:
-                    seen.append(int(match.group(1)))
-    for branch in build_branches(root):
-        match = NUMBER_RE.match(branch[len(BRANCH_PREFIX) :])
-        if match:
-            seen.append(int(match.group(1)))
-    number = max(seen) + 1
-    if number > 999:
-        raise ScriptError("plan numbers are exhausted (999)")
-    return f"{number:03d}"
+def describe(root: Path, branch: str, worktree: Path) -> dict:
+    base_branch, base_sha = read_base(root, branch)
+    return {
+        "repo": str(root),
+        "slug": branch[len(BRANCH_PREFIX) :],
+        "branch": branch,
+        "worktree": str(worktree),
+        "base_branch": base_branch,
+        "base_sha": base_sha,
+        "base_short_sha": base_sha[:7],
+    }
 
 
 def cmd_start(args: argparse.Namespace) -> dict:
     if not SLUG_RE.match(args.slug) or len(args.slug) > 40:
         raise ScriptError("slug must be lowercase words joined by hyphens, at most 40 characters")
     root, initial_commit = ensure_repo(Path(args.repo).resolve())
-    plans_dir = pick_plans_dir(root, args.plans_dir)
-    number = next_number(root, plans_dir)
-    name = f"{number}-{args.slug}"
-    branch = BRANCH_PREFIX + name
-    worktree = common_dir(root) / "build-it-worktrees" / name
+    branch = BRANCH_PREFIX + args.slug
+    if branch_exists(root, branch):
+        raise ScriptError(f"branch already exists: {branch}; use resume")
+    worktree = common_dir(root) / WORKTREES_DIR / args.slug
     if worktree.exists():
         raise ScriptError(f"worktree path already exists: {worktree}")
     base_branch = (
@@ -194,69 +153,29 @@ def cmd_start(args: argparse.Namespace) -> dict:
     base_sha = git("rev-parse", "HEAD", cwd=root)
     uncommitted = git("status", "--porcelain", cwd=root).splitlines()
     git("worktree", "add", "-b", branch, str(worktree), base_sha, cwd=root)
+    git("config", f"branch.{branch}.{BASE_KEY}", f"{base_branch} {base_sha}", cwd=root)
     return {
-        "repo": str(root),
-        "number": number,
-        "slug": args.slug,
-        "branch": branch,
-        "worktree": str(worktree),
-        "base_branch": base_branch,
-        "base_sha": base_sha,
-        "base_short_sha": base_sha[:7],
-        "plans_dir": plans_dir,
-        "plan_path": f"{plans_dir}/{number}-build-{args.slug}.md",
+        **describe(root, branch, worktree),
         "uncommitted": uncommitted,
         "initial_commit": initial_commit,
     }
 
 
-def cmd_list(args: argparse.Namespace) -> dict:
-    root = repo_root(Path(args.repo).resolve())
-    registered = worktrees(root)
-    builds = []
-    for branch in build_branches(root):
-        plan = plan_on_branch(root, branch)
-        entry: dict = {"branch": branch, "plan_path": plan}
-        if plan:
-            entry.update(read_header(git("show", f"{branch}:{plan}", cwd=root)))
-            pr = entry.get("pr")
-            entry["unfinished"] = entry.get("status") != "done" or pr in (None, "pending")
-        else:
-            entry["unfinished"] = True
-        path = registered.get(branch)
-        entry["worktree"] = str(path) if path and path.exists() else None
-        builds.append(entry)
-    return {"repo": str(root), "builds": builds}
-
-
 def cmd_resume(args: argparse.Namespace) -> dict:
     root = repo_root(Path(args.repo).resolve())
     branch = args.branch
-    if not branch.startswith(BRANCH_PREFIX) or branch not in build_branches(root):
-        raise ScriptError(f"no such build-it branch: {branch}")
+    if not branch.startswith(BRANCH_PREFIX) or not branch_exists(root, branch):
+        raise ScriptError(f"no such work branch: {branch}")
     path = worktrees(root).get(branch)
     recreated = False
     if path is None or not path.exists():
         git("worktree", "prune", cwd=root)
-        path = common_dir(root) / "build-it-worktrees" / branch[len(BRANCH_PREFIX) :]
+        path = common_dir(root) / WORKTREES_DIR / branch[len(BRANCH_PREFIX) :]
         if path.exists():
             raise ScriptError(f"worktree path exists but is not registered: {path}")
         git("worktree", "add", str(path), branch, cwd=root)
         recreated = True
-    plan = plan_on_branch(root, branch)
-    header = read_header((path / plan).read_text(encoding="utf-8")) if plan else {}
-    suffix = branch[len(BRANCH_PREFIX) :]
-    number, _, slug = suffix.partition("-")
-    return {
-        "repo": str(root),
-        "number": number,
-        "slug": slug,
-        "branch": branch,
-        "worktree": str(path),
-        "recreated": recreated,
-        "plan_path": plan,
-        **header,
-    }
+    return {**describe(root, branch, path), "recreated": recreated}
 
 
 def cmd_remove(args: argparse.Namespace) -> dict:
@@ -286,9 +205,6 @@ def main() -> int:
     start = sub.add_parser("start")
     start.add_argument("--repo", required=True)
     start.add_argument("--slug", required=True)
-    start.add_argument("--plans-dir")
-    listing = sub.add_parser("list")
-    listing.add_argument("--repo", required=True)
     resume = sub.add_parser("resume")
     resume.add_argument("--repo", required=True)
     resume.add_argument("--branch", required=True)
@@ -297,7 +213,7 @@ def main() -> int:
     remove.add_argument("--worktree", required=True)
     remove.add_argument("--leftover", action="append", default=[])
     args = parser.parse_args()
-    handlers = {"start": cmd_start, "list": cmd_list, "resume": cmd_resume, "remove": cmd_remove}
+    handlers = {"start": cmd_start, "resume": cmd_resume, "remove": cmd_remove}
     try:
         result = handlers[args.command](args)
     except ScriptError as error:

@@ -229,7 +229,7 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
 - **Verify:** `scripts/dev test tests/test_skills.py tests/test_work_skills.py` passes.
 - **Outcome:**
 
-### [ ] M2 — Scripts reworked for work branches
+### [x] M2 — Scripts reworked for work branches
 
 - **Approach:** `git mv` build-it's scripts into `work/scripts/`, then apply D13. Replace
   `tests/test_build_it_worktree.py` with `tests/test_work_scripts.py`, following its subprocess
@@ -241,7 +241,13 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
 - **Verify:** `scripts/dev test tests/test_work_scripts.py` passes; `scripts/dev ruff check`
   and `scripts/dev ruff format --check` on `persona/skills/work tests/test_work_scripts.py`
   pass.
-- **Outcome:**
+- **Outcome:** `worktree.py` (start, resume, remove) and `pr.py` (open with `--draft`,
+  push, ci) moved to `persona/skills/work/scripts/` and read the base from git config
+  `branch.work/<slug>.workbase`. `tests/test_work_scripts.py` has 10 tests (start, slug
+  collision, resume after deletion, non-work branch, remove with and without leftovers, pr.py
+  `no remote`, `no change` against a bare origin, non-work branch, missing base): 60 passed
+  with the skill tests; ruff check and format clean. CONTRIBUTING's skill row now names the
+  new test files. Committed before M1, because M1's path check needs the moved script.
 
 ### [ ] M3 — implement
 
