@@ -32,6 +32,17 @@ type SessionRecordStatus = Literal[
 
 type SessionBackend = Literal["native", "kiro"]
 
+
+class SessionDefaults(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    """What a session started without options gets (``GET /api/sessions/defaults``).
+
+    Attributes:
+        backend: ``global.backend``.
+    """
+
+    backend: SessionBackend
+
+
 type NameSource = Literal["id", "llm", "user"]
 """Where a session's ``name`` came from: its ID, the title model, or the user."""
 

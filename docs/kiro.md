@@ -2,8 +2,10 @@
 
 `archie start --kiro` runs a session on [Kiro CLI](https://kiro.dev/docs/cli/acp/) instead of
 Archie's own agent loop. Kiro chooses and calls the model. Archie keeps the prompt, the tools,
-the session log, the TUI and accounting. Without `--kiro`, sessions run the native loop
-unchanged. The backend is chosen per session.
+the session log, the TUI and accounting. The backend is chosen per session: `--kiro` or
+`--native` picks it, and without either the orchestrator's `global.backend` applies
+(default `native`; see [Configuration](config.md)). A Kiro session starts on
+`kiro.default_model`.
 
 ## Requirements
 

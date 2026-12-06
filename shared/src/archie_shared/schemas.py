@@ -8,7 +8,7 @@ Config file location: <ARCHIE_HOME_DIR>/config.yaml
 
 import ipaddress
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import msgspec
 
@@ -27,7 +27,9 @@ class GlobalConfig(msgspec.Struct, forbid_unknown_fields=True):
     """Global settings shared across all modes.
 
     Attributes:
-        model: Active model key from the catalog.
+        backend: The backend of a session started without one: ``native`` (Archie's own
+            loop, on ``model``) or ``kiro`` (on ``kiro.default_model``).
+        model: The native backend's default model, a key from the catalog.
         workspace_root: Base directory containing workspace projects.
         region: Session default AWS region (fallback for geo-inference models).
         scratch_workspace: Workspace whose sessions each get a fresh directory,
@@ -35,6 +37,7 @@ class GlobalConfig(msgspec.Struct, forbid_unknown_fields=True):
             Has no effect until that workspace directory exists.
     """
 
+    backend: Literal["native", "kiro"] = "native"
     model: str = "bedrock-openai-gpt-5-6-luna"
     workspace_root: str = "~/dev"
     region: str = "eu-west-1"

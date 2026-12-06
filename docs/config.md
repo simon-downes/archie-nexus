@@ -8,7 +8,8 @@ Nexus reads configuration from `~/.nexus/config.yaml`. Set `ARCHIE_HOME_DIR` to 
 
 ```yaml
 global:
-  model: bedrock-openai-gpt-5-6-luna
+  backend: native                 # or kiro: the backend of a session started without one
+  model: bedrock-openai-gpt-5-6-luna  # the native backend's default model
   region: eu-west-1
   workspace_root: ~/dev
   scratch_workspace: chat
@@ -70,6 +71,12 @@ restarting it:
   container, so it needs the image (`archie build`) and a Kiro key
   (`archie auth login kiro`, or `KIRO_API_KEY` in the orchestrator's environment). See
   [kiro.md](kiro.md#session-titles).
+
+- `global.backend` (`native` or `kiro`, default `native`) is the backend of a session
+  started without one: `archie start` with neither `--native` nor `--kiro`, a
+  `POST /api/sessions` without `backend`, and the TUI's New session dialog when no session
+  is on screen (it reads `GET /api/sessions/defaults`). A native session starts on
+  `global.model`, a Kiro session on `kiro.default_model`. Each start reads it.
 
 The file is parsed again only when its modification time, size or inode changes.
 
@@ -245,7 +252,7 @@ archie config migrate --path ./config.yaml
 It moves `tools.<id>` to `plugins.<id>.policy`, `auth.providers.github.work_orgs` to
 `plugins.github.settings.work_orgs`, `auth.providers.datadog.site` to
 `plugins.datadog.settings.site`, and every other `auth.providers.<id>.<field>` to
-`plugins.<id>.auth.<field>`. `linear` entries are dropped with a note. An existing
+`plugins.<id>.auth.<field>`, which the next step removes. `linear` entries are dropped with a note. An existing
 `plugins` section is merged; the command exits 1 naming the key if a value conflicts, or if
 a key has no new location (for example `auth.providers.bedrock`).
 
@@ -271,7 +278,8 @@ all sessions and the orchestrator **before** merging or pulling. Then run
 
 ## Kiro backend
 
-The `kiro` section configures sessions started with `archie start --kiro` (see
+The `kiro` section configures Kiro sessions: those started with `archie start --kiro`, or
+without a backend when `global.backend` is `kiro` (see
 [kiro.md](kiro.md)). These are the defaults:
 
 ```yaml

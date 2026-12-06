@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import msgspec
+import pytest
 from archie_cli.cli import _startup_status, main
 from archie_shared.session import SessionDescriptor, split_id
 from click.testing import CliRunner
@@ -383,6 +384,33 @@ def test_start_launches_tui_when_not_detached(monkeypatch, tmp_path):
         "focus": "myproject-01abc12345",
     }
     mock_tui.return_value.run.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("flags", "body"),
+    [
+        ([], {"workspace": "my-app"}),
+        (["--native"], {"workspace": "my-app", "backend": "native"}),
+        (["--kiro"], {"workspace": "my-app", "backend": "kiro"}),
+    ],
+)
+def test_start_backend_flags(monkeypatch, tmp_path, flags, body):
+    """122: no flag leaves the backend to the orchestrator's global.backend."""
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    result, mock_httpx, _ = _start(
+        ["--detach", *flags, "my-app"],
+        polls=[_session_response(status="idle", status_code=200)],
+    )
+    assert result.exit_code == 0, result.output
+    assert mock_httpx.post.call_args.kwargs["json"] == body
+
+
+def test_start_kiro_and_native_together_is_a_usage_error(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    result, mock_httpx, _ = _start(["--detach", "--kiro", "--native", "my-app"])
+    assert result.exit_code == 2
+    assert "--kiro and --native can't be used together" in result.output
+    mock_httpx.post.assert_not_called()
 
 
 def test_start_kiro_posts_backend(monkeypatch, tmp_path):

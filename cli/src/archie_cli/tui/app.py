@@ -779,10 +779,18 @@ class ArchieApp(App):
             return
         record = self.on_screen
         workspace = record.workspace if record is not None else names[0]
-        backend = record.backend if record is not None else "native"
+        backend = record.backend if record is not None else await self._default_backend()
         request = await self.push_screen_wait(NewSessionDialog(names, workspace, backend))
         if request is not None:
             await self.create_session(request.workspace, request.backend)
+
+    async def _default_backend(self) -> SessionBackend:
+        """The orchestrator's ``global.backend`` (122), else ``native`` when it can't say."""
+        try:
+            return (await self._client.defaults()).backend
+        except OrchestratorError as exc:
+            log.debug("No session defaults: %s", exc)
+            return "native"
 
     async def create_session(self, workspace: str, backend: SessionBackend) -> None:
         """Start a session and show it (its pane says "Starting…" until it has started).

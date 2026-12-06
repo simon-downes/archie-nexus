@@ -354,7 +354,7 @@ Owner detection uses argument patterns rather than gh's flag definitions. A `gh 
 
 `work_orgs` is accepted only under `plugins.github.settings`.
 
-Upgrading from the single `github.token` field: the old entry fails validation and `archie auth status` reports it as needing reauthentication. Rerun `archie auth login github`. Also remove any `plugins.github.auth.env` override from `config.yaml`; mapping the removed `token` field stops containers from starting.
+Upgrading from the single `github.token` field: the old entry fails validation and `archie auth status` reports it as needing reauthentication. Rerun `archie auth login github`. An old `plugins.github.auth.env` override no longer loads; `archie config migrate` removes it.
 
 ### AWS credential refresh
 

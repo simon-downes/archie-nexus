@@ -1,6 +1,6 @@
 # 122 — Config: settle the schema before it moves into the database
 
-Status: building
+Status: reviewing
 Branch: build-it/122-config-schema-cleanup (base: main @ 1e604e0)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/122-config-schema-cleanup
 
@@ -187,13 +187,13 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
 - **Verify:** `scripts/dev test tests/test_subagents_config.py tests/test_models_catalog.py tests/test_config_loader.py tests/test_nexus_config.py tests/test_config_migrate.py` passes.
 - **Outcome:** `max_concurrent` is `Meta(ge=1, le=10)` (0/11 rejected, 1/10 load); `CliConfig`/`WebConfig` and the sections gone, `cli`/`web` are removed keys; `load_models()` takes no arguments and its `models.yaml` test became a plain catalogue test. Verify set plus task_tool/harness: passed; ruff clean.
 
-### [ ] M5 — Default backend
+### [x] M5 — Default backend
 
 - **Approach:** `GlobalConfig.backend`; `sessions_post` resolves a missing `backend` from config after loading it; `sessions_defaults` endpoint; `archie start --native` (mutually exclusive with `--kiro`); TUI client `defaults()` and `action` fallback in `tui/app.py`. Docs `config.md`, `kiro.md`, `architecture.md` (new route).
 - **Test seam:** Starlette TestClient on `/api/sessions` and `/api/sessions/defaults`; `archie start` via Click runner with a patched `httpx.post`; the TUI app with a fake client.
 - **Deliverable:** sessions without an explicit backend use `global.backend` everywhere.
 - **Verify:** `scripts/dev test tests/test_sessions_api.py tests/test_cli_start_stop.py tests/test_tui_*.py tests/test_nexus_config.py` passes, then the full suite and ruff.
-- **Outcome:**
+- **Outcome:** `global.backend` (`Literal`); `sessions_post` resolves a missing backend after loading config; `GET /api/sessions/defaults` (shared `SessionDefaults`); `archie start --native`, both flags a usage error; TUI `OrchestratorClient.defaults()` and `_default_backend()` fallback (native on `OrchestratorError`). Tests: API default/explicit/defaults/500, CLI flag bodies and usage error, TUI preselection and HTTP client. Full suite: 6940 passed; ruff check and format clean; docs `rg` only finds migration notes.
 
 ## Deviations
 
