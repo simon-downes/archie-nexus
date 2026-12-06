@@ -44,6 +44,14 @@ unsaved changes the same way. Nothing real is configured here: a working example
 - Setup: `scripts/dev sync`
 - Setup leftovers: none (`.venv-archie` is gitignored)
 - Failing before this work: none (`scripts/dev test`: 6940 passed; ruff clean)
+- Browser checks: `agent-browser` against `/tmp/preview-124/serve.py` (outside the repo;
+  patches `access.resolve_user` to an admin and `host_allowed`, loads a test credentials
+  key, sets `app.state.config`, runs uvicorn with `lifespan="off"`), started from the
+  worktree with `nohup scripts/dev run python /tmp/preview-124/serve.py &`, port 8765;
+  stopped with `pkill -f '[p]review-124/serve.py'`. `PREVIEW_FAIL=1` makes every POST
+  answer 500. No htmx: `agent-browser network route '**/htmx.min.js' --abort`. Network
+  failure: `network route '**/design' --abort` after the page has loaded. Confirmed: `GET
+  /design` returns 200 through it.
 - Not included: `mock-shots/`, `plans/060-spec-container-aws-profiles.md`,
   `plans/070-build-nexus-plugins.md` (untracked in the main checkout, unrelated)
 
@@ -53,12 +61,12 @@ unsaved changes the same way. Nothing real is configured here: a working example
 |----|----------|--------|----------|-----|--------|
 | D1 | How pages get the htmx form wiring | Two more macros: `swap_region(id)` (the element htmx swaps) and `edit_form(action, …)` (form + error summary + fields + save bar) | Only `save_bar` and `error_summary`, attributes hand-written per page | Six attributes per form would drift between #102 and #83; the plugin page needs a swap unit wider than the form, so the two are separate | user Q1 |
 | D2 | Where the example form posts | `POST /design` (its own URL); `POST /design/example/reset` for the confirmation | A separate `/design/form` page | The issue puts the example on `/design`, and the rule is "a form POSTs to its own URL"; a destructive action gets its own sub-URL, as the mock's `/disable` does | self |
-| D3 | Example state | In-memory module state in `design_web.py`, reset on restart; the secret is kept only as its mask | Stateless (a no-htmx save would show the defaults again); storing in the database | The example must show saved values after a 303 without touching real config | self |
+| D3 | Example state | In-memory module state in `design_web.py`, reset on restart and by `design_web.reset_example()` (used by the reset route and an autouse test fixture); the secret is kept only as its mask | Stateless (a no-htmx save would show the defaults again); storing in the database | The example must show saved values after a 303 without touching real config | self |
 | D4 | Who may post the example | Any logged-in user, like `GET /design` | Admin only | It holds sample data only; nothing real changes | self |
-| D5 | "✓ Saved" without htmx | The 303 goes to `<url>?saved=1`; the GET renders the saved state when `saved=1` | A flash cookie | No new state mechanism; the mock does the same; a reload showing "Saved" again is harmless | self |
+| D5 | "✓ Saved" without htmx | The 303 goes to the handler's `redirect` URL with `saved=1` added to its query (other params kept, fragment kept); the GET renders the saved state when `saved=1`. The example redirects to `/design#c-form` (dropping `?scheme`) | A flash cookie | No new state mechanism; the mock does the same; a reload showing "Saved" again is harmless | self |
 | D6 | Dirty state after a 422 | The re-rendered form starts dirty ("Unsaved changes", leave prompt armed) | Start clean, as the mock does | Nothing was saved, so leaving would lose the user's input | self |
 | D7 | Shape of errors in templates | One shape everywhere: `errors`, a list of `(path, message)` pairs, passed to `edit_form`, `error_summary` and each `field`; a field picks the messages whose path equals its `name` | A path → messages mapping built in Python | It is the contract's own shape (brain doc), so pages pass #100's result straight through | self |
-| D8 | Summary link text | `labels`, a path → label mapping from the page; an error whose path has no label shows unlinked | Labels inside the error pairs | The contract is `(path, message)`; labels are the page's knowledge | self |
+| D8 | Summary link text | `labels`, a path → label mapping from the page; an error whose path has no label shows unlinked. Links target `#field-<path>`, so fields in a save form keep the default id (documented) | Labels inside the error pairs; an id mapping | The contract is `(path, message)`; labels are the page's knowledge; one id rule is simpler than a second mapping | self |
 | D9 | Typed secrets on a 422 | A secret field renders `hx-preserve` only when `errors` is non-empty, so htmx keeps the typed input; a success swaps in an empty input with the new mask | Echoing the secret back; JS that copies values | The issue names `hx-preserve`; the server never renders a secret value | self |
 | D10 | Masked-secret placeholder | `field(..., mask="<stored hint>")` renders the hint verbatim as the placeholder and implies `is_set` (Set badge, "Leave it empty…" hint) | Formatting the hint in the macro; dropping the Set badge | #83 owns the stored hint format; the badge keeps the state readable where placeholders aren't announced | self |
 | D11 | Constraint helper shape | `forms.constraint_attrs(struct_type, path) -> dict[str, str]` (min/max/step for numbers, minlength/maxlength for strings), passed as `attrs`; also a Jinja global. `field` also gains `min`/`max`/`step` params for limits that don't come from a struct | Only named params | Manifest settings fields (#83) carry plain min/max values, not structs; struct-backed fields get every constraint from one call | self |
@@ -66,7 +74,10 @@ unsaved changes the same way. Nothing real is configured here: a working example
 | D13 | Failed htmx saves (other 4xx/5xx, network) | `ui.js` writes "Not saved …" into the save bar's status | Silent failure (htmx default) | "Results show inline and never block" (brain doc) | self |
 | D14 | Focus after a 422 | `ui.js` focuses the error summary (`tabindex="-1"`) on load and after an htmx swap | Leave focus | After an htmx swap the user is at the save bar, below the summary | self |
 | D15 | Telling a plain submit from an htmx one in the leave guard | A save-form `submit` event that isn't `defaultPrevented` (htmx prevents its own) is a real navigation and skips the prompt; reset on `pageshow` | A flag cleared on `htmx:afterRequest` (mock) | Works whether or not htmx loaded, with no reliance on htmx event ordering | self |
-| D16 | Example validation | A msgspec struct in `design_web.py` (`msgspec.convert`, path from the `ValidationError`) plus server-only rules (workspace must be a known one; token must start with `demo_`), so a 422 is reachable past browser constraints | Hand-written checks only | Shows the browser and the server enforcing the same struct limits | self |
+| D16 | Example validation | A msgspec struct in `design_web.py` (`msgspec.convert`, path from the `ValidationError`) plus server-only rules (workspace must be a known one; token must start with `demo_`). The server-only rules always run, so a 422 can list a struct error and rule errors together; msgspec reports one struct error at a time | Hand-written checks only | Shows the browser and the server enforcing the same struct limits, and a multi-error summary | self |
+| D17 | Turning form fields into a document (dotted names → nested dict, toggle "on" → bool, empty → missing) | Example-only, private in `design_web.py` | A shared parser in `forms.py` now | Coercion depends on each field's type and on #100's validator; #102 adds the shared parser against the real schema (Follow-up) | self |
+| D18 | Which plain submits skip the leave prompt | A save form's own submit, and a submit from a form inside a `<dialog>` (a confirmed action), when not `defaultPrevented` and not `method=dialog` | Every plain submit (the top-bar Log out would then drop edits silently) | A confirmation is an explicit choice to act; other forms may still lose edits | self |
+| D19 | Failure message when the response redirects (`HX-Redirect`, e.g. the login expired) | No message; htmx follows the redirect | "Not saved (error 401)" flashes before navigating | The redirect is the response's meaning | self |
 
 ## Requirements
 
@@ -78,7 +89,7 @@ Form pattern and server side
   - AC: `POST /design` tests: invalid plain → 422 with summary and field errors; valid plain → 303 `Location: /design?saved=1#c-form`; valid htmx → 200 with "Saved" in the save bar; invalid htmx → 422.
 - MUST: the example saves nothing on any error (all-or-nothing) and shows the saved values on the next GET.
   - AC: an invalid POST leaves the state unchanged; a valid POST then `GET /design` renders the saved values.
-- MUST: `forms.constraint_attrs` turns `Meta(ge, le, gt, lt)` on int fields into `min`/`max` (gt/lt as ±1) and `step="1"`, `ge`/`le` on float fields into `min`/`max` and `step="any"` (or `multiple_of`), `min_length`/`max_length` into `minlength`/`maxlength`, unwraps `X | None`, follows dotted paths through nested structs, and raises `KeyError` for an unknown path.
+- MUST: `forms.constraint_attrs` turns `Meta(ge, le, gt, lt)` on int fields into `min`/`max` (gt/lt as ±1) and `step` (`multiple_of`, else `"1"`), `ge`/`le` on float fields (float `gt`/`lt` stay server-only) into `min`/`max` and `step="any"` (or `multiple_of`), `min_length`/`max_length` into `minlength`/`maxlength`, unwraps `X | None`, follows dotted paths through nested structs, and raises `KeyError` for an unknown path.
   - AC: unit tests on test structs and on `archie_shared.schemas` (`agent.compaction.percent` → min 50, max 95).
 
 Macros
@@ -91,7 +102,9 @@ Macros
   - AC: render tests.
 - MUST: `error_summary(errors, labels)` renders nothing without errors; otherwise an `err` notice with `role="alert"`, `tabindex="-1"`, `data-error-summary`, "Nothing was saved…", and one item per error, linked to `#field-<path>` with the label when the path has one.
   - AC: render tests, including an unlabelled path.
-- MUST: `field` shows every message in `errors` whose path equals its `name` (plus `error`), wired with `aria-describedby` and `aria-invalid`; gains `min`/`max`/`step`; gains `mask` for secrets (placeholder, implies set); a secret gets `hx-preserve` only when `errors` is non-empty; a secret still never renders a value.
+- MUST (M1): `field` shows every message in `errors` whose path equals its `name` (plus `error`), wired with `aria-describedby` and `aria-invalid`.
+  - AC: render tests (one message, two messages, other paths ignored).
+- MUST (M3): `field` gains `min`/`max`/`step`; gains `mask` for secrets (placeholder, implies set); a secret gets `hx-preserve` only when `errors` is non-empty; a secret still never renders a value.
   - AC: render tests for each.
 - MUST: `dialog` gains `submit_attrs`, applied to the Save/submit button only.
   - AC: render test.
@@ -100,10 +113,10 @@ Macros
 
 Behaviour (`static/ui/ui.js`)
 
-- MUST: editing a save form marks it dirty and shows "Unsaved changes"; leaving the page with a dirty save form triggers the browser's `beforeunload` prompt, except for the form's own plain submit.
-  - AC: browser check on `/design` (agent-browser); `node --check` passes.
-- MUST: a failed htmx save (non-422 error or network failure) shows "Not saved …" in that form's save status.
-  - AC: browser check, or code review where the browser can't force the failure.
+- MUST: editing a save form marks it dirty and shows "Unsaved changes"; leaving the page with a dirty save form triggers the browser's `beforeunload` prompt, except for the form's own plain submit and a confirmed dialog submit (D18).
+  - AC: M2 Verify steps 1, 2 and 4, M4's no-htmx reset check; `node --check` passes.
+- MUST: a failed htmx save (non-422 error or network failure) shows "Not saved …" in that form's save status, except when the response carries `HX-Redirect`.
+  - AC: browser: with `PREVIEW_FAIL=1` the status reads "Not saved (error 500)…"; with `network route '**/design' --abort` it reads "Not saved: Archie didn't respond…".
 - MUST: the error summary takes focus after a 422 swap and on a 422 page load.
   - AC: browser check.
 - MUST: no inline script or `style=` attribute is added; the example works under `VIEWER_CSP`.
@@ -114,7 +127,7 @@ Example and docs
 - MUST: `/design` has a `#c-form` section whose example shows dirty state, the leave prompt, a 422 with summary and field errors, a preserved typed secret, "✓ Saved", and a centred confirmation dialog ("Reset example…"), with and without htmx.
   - AC: HTTP tests for both paths; browser walkthrough with htmx.
 - MUST: `docs/web-ui.md` describes the form pattern, the save bar and errors, the new macros and parameters, and `ui.js`'s new behaviour.
-  - AC: read-through against the code at review.
+  - AC: `docs/web-ui.md` has a "Forms and saving" section, and every new macro and parameter name appears in it or the macro table (`rg` for each name); the reviewer reads it against the code.
 
 Out of scope: the Settings and plugin pages; moving the login pages onto these conventions;
 validation on focus loss; the real stored-hint format and `(path, message)` producer (#100,
@@ -133,9 +146,25 @@ every `form[data-save-form]`.
 
 ### Code structure
 
+Macro signatures (new or changed):
+
+- `swap_region(id)` + call block.
+- `edit_form(action, errors=[], labels={}, saved=false, back=none, submit_label="Save changes")`
+  + call block (the fields). `back` is a `(label, href)` pair. It renders
+  `error_summary(errors, labels)`, the call block, then
+  `save_bar(saved=saved and not errors, dirty=errors|length > 0, back=back, submit_label=submit_label)`.
+  It must sit inside a `swap_region`.
+- `save_bar(saved=false, dirty=false, back=none, submit_label="Save changes")`.
+- `error_summary(errors, labels={})`.
+- `field(..., errors=[], mask=none, min=none, max=none, step=none)`, existing params kept.
+- `dialog(..., submit_attrs={})`, existing params kept.
+
+Files:
+
 - `orchestrator/src/archie_orchestrator/forms.py` (new): `is_htmx`, `save_response`,
   `constraint_attrs`; registers `constraint_attrs` as a Jinja global on `web.templates`
-  (as `brain_web` registers `brain_href`).
+  (as `brain_web` registers `brain_href`). The inline `HX-Request` checks in `web.py` and
+  `brain_web.py` stay as they are.
 - `templates/ui/components.html`: `field` changes; `dialog` `submit_attrs`; new
   `swap_region`, `edit_form`, `save_bar`, `error_summary`.
 - `templates/ui/base.html`: `responseHandling` in the htmx config meta.
@@ -144,8 +173,9 @@ every `form[data-save-form]`.
   `"error"` err tone), `.error-summary` list, the dialog centring rule.
 - `static/ui/ui.js`: save-form behaviour beside the dialog opener.
 - `design_web.py`: `DemoSettings` struct, in-memory state, `design_page` (reads
-  `saved`), `design_save` (`POST /design`), `design_reset` (`POST /design/example/reset`).
-  `pages.py` routes both.
+  `saved`), `design_save` (`POST /design`), `design_reset` (`POST /design/example/reset`),
+  `reset_example()`. `pages.py` routes both POSTs and its module docstring's route list
+  gains them.
 - `templates/ui/design.html`: `#c-form` section and contents link.
 - Tests: `tests/test_web_design.py` (macro render tests, `COMPONENTS` gains `c-form`);
   `tests/test_web_forms.py` (new: `constraint_attrs`, `POST /design` flows).
@@ -180,7 +210,9 @@ every `form[data-save-form]`.
   (`field-name`, `field-token`, …): use distinct names (`display_name`, `workspace`,
   `notify`, later `limits.*`, `api_token`).
 - **Test seam:** macro rendering through `templates.env` (`_ui` in `test_web_design.py`);
-  HTTP through `AsyncClient(ASGITransport(app))`.
+  HTTP through `AsyncClient(ASGITransport(app))`. The suite's `_login_bypass` authenticates
+  as a bearer, so test POSTs need no `Origin`. An autouse fixture in `test_web_forms.py`
+  calls `design_web.reset_example()`.
 - **Edge cases:** unknown workspace → 422, state unchanged; empty display name → 422; toggle
   absent → `notify` false.
 - **Deliverable:** the example saves, shows "✓ Saved", and shows a 422 summary and field
@@ -190,14 +222,21 @@ every `form[data-save-form]`.
 
 ### [ ] M2 — Dirty tracking, leave prompt, focus and failure messages in ui.js
 
-- **Approach:** extend `static/ui/ui.js` per D13–D15 (event delegation on `document`, as the
-  dialog opener does). No inline script.
-- **Test seam:** the browser (agent-browser on a local `archie serve` or the test app);
-  `node --check`.
+- **Approach:** extend `static/ui/ui.js` per D13–D15, D18 and D19 (event delegation on
+  `document`, as the dialog opener does). No inline script.
+- **Test seam:** the browser (agent-browser against the Baseline harness); `node --check`.
 - **Deliverable:** editing the example shows "Unsaved changes"; leaving asks; a 422 focuses
-  the summary.
-- **Verify:** `node --check orchestrator/src/archie_orchestrator/static/ui/ui.js` exits 0;
-  browser walkthrough observes each behaviour.
+  the summary; failures show in the save bar.
+- **Verify:** `node --check orchestrator/src/archie_orchestrator/static/ui/ui.js` exits 0.
+  Browser (`--no-auto-dialog` where a prompt must be seen), each observed:
+  1. typing in Display name → the status reads "Unsaved changes";
+  2. `agent-browser open /design` again while dirty → a `beforeunload` dialog appears;
+  3. Save with an unknown workspace → 422 swap, `document.activeElement` is
+     `[data-error-summary]`, status still "Unsaved changes";
+  4. Save valid values → status "✓ Saved", no leave prompt on navigating away;
+  5. `PREVIEW_FAIL=1` → "Not saved (error 500)…"; `network route '**/design' --abort` →
+     "Not saved: Archie didn't respond…";
+  6. `agent-browser console` shows no CSP violations.
 - **Outcome:**
 
 ### [ ] M3 — Secrets and constraint attributes
@@ -219,13 +258,17 @@ every `form[data-save-form]`.
 
 - **Approach:** cherry-pick `a83bae6`; `dialog` gains `submit_attrs`; the example region
   gains "Reset example…" (`danger outline`) opening a `ui.dialog` with
-  `submit_variant="danger"` and `submit_attrs={"hx-post": "/design/example/reset"}`, routed
-  to `design_reset` (htmx → 200 page; plain → 303 `/design#c-form`); update
-  `docs/web-ui.md`.
+  `action="/design/example/reset"` (the no-htmx path), `submit_variant="danger"` and
+  `submit_attrs={"hx-post": "/design/example/reset"}`. The dialog sits inside the
+  `swap_region` and outside `edit_form` (forms can't nest), so it inherits the region's
+  target and select. `design_reset` calls `reset_example()` (htmx → 200 page; plain → 303
+  `/design#c-form`). Update `docs/web-ui.md`.
 - **Test seam:** macros through `templates.env`; HTTP.
 - **Deliverable:** the confirmation dialog opens centred and resets the example either way.
 - **Verify:** `scripts/dev test tests/test_web_design.py tests/test_web_forms.py` passes;
-  browser: the dialog is centred and the reset swaps the region.
+  browser: the open dialog's bounding box is vertically centred in the viewport (top and
+  bottom gaps within a few px), and confirming swaps the region back to the defaults; with
+  htmx blocked, confirming while dirty navigates without a leave prompt.
 - **Outcome:**
 
 ## Deviations
@@ -242,8 +285,23 @@ every `form[data-save-form]`.
 
 ## Review
 
+- Plan review: 1 pass. Fixed the ❌ (browser harness unnamed: added the Baseline harness
+  `/tmp/preview-124/serve.py`, confirmed serving `/design`, and M2's numbered
+  observations). Fixed every ⚠️: failure and docs ACs made checkable; macro signatures
+  listed under Code structure; D17 (form parsing stays example-only); D16 states that the
+  server-only rules always run; D18 (confirmed dialog submits skip the leave prompt).
+  Fixed every ℹ️: D3 `reset_example()` and fixture; D5 redirect query rule; D8 default-id
+  rule; int `multiple_of` → `step`; test POSTs need no Origin; `pages.py` docstring;
+  existing `HX-Request` checks stay; M4 dialog `action` and placement; D19 (`HX-Redirect`
+  shows no failure message); the `field` MUST split by milestone. No second pass: no ❌
+  remained after the fix, and the one ❌ was a missing harness, not a design flaw.
+
 ## Outcome
 
 PR: pending
 
 ## Follow-ups
+
+- #102: a shared form-to-document parser (dotted names, toggles, empty values) against the
+  real schema (D17).
+- A conflict-specific message for a stale `revision` (#100/#102).
