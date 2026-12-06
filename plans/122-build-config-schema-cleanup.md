@@ -170,14 +170,14 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
 - **Verify:** native-loop row from CONTRIBUTING plus `tests/test_ws_integration.py tests/test_nexus_config.py tests/test_config_migrate.py` pass.
 - **Outcome:** `CompactionConfig.model` gone (removed key + migrate note); the harness compacts on `subagents.native.light`; `agent/app.py`'s compaction check dropped (D10), the tier check covers it (`test_startup_rejects_unknown_compaction_model` now sets `native.light`). Native-loop row + ws_integration, nexus_config, config_migrate, removed_keys, tui_canonical: 372 passed; ruff clean.
 
-### [ ] M3 — Plugin auth overrides removed
+### [x] M3 — Plugin auth overrides removed
 
 - **Approach:** Delete `PluginAuthConfig`, the `auth` field, `_OAUTH_ONLY_AUTH_FIELDS` and its validation; delete `provider_override` and `effective_provider` (callers use `PROVIDERS[name]`); simplify `auth.py` paths (`_admin_client`: row or error; refresh/dynamic: credential row values; `providers()`: row/persisted only), `credential_store` legacy import (stored `client_id` only), `runtime.py`, `cli/auth.py`. Add `plugins.*.auth` to the removed table; `strip_removed` collects string `client_id`s; add `credential_store.adopt_client_ids`; the CLI calls it after validating the temp file and before replacing, printing a note per outcome. Docs: `plugins.md`, `auth-credentials.md`.
 - **Test seam:** `AuthManager` methods, `runtime_environment`, `import_legacy`, `adopt_client_ids`, the migrate command.
 - **Edge cases:** row exists with another id → kept, note; `client_id` for notion (dynamic) → dropped, note; 070-era `auth.providers.slack.client_id` → `oauth_clients`; no `archie.db` → created by migrations then row inserted.
 - **Deliverable:** auth is manifest-only and migrate moves client IDs into `oauth_clients`.
 - **Verify:** the OAuth/credentials row from CONTRIBUTING plus `tests/test_config_migrate.py tests/test_nexus_config.py tests/test_plugin_*.py` pass, then the full suite (M3 changes `shared/credentials/`; `tests/test_orchestrator_routes.py` uses the overrides); `rg 'PluginAuthConfig|provider_override|effective_provider' --glob '!plans/**'` is empty.
-- **Outcome:**
+- **Outcome:** `PluginAuthConfig`, `provider_override`, `effective_provider` and the auth validation are gone; `auth.py`, `runtime.py`, `cli/auth.py` and the legacy import use manifest providers, admin clients only from `oauth_clients`. `import_legacy`/`create_key` lost their `config` parameter (`admin_web.py`, `login_web.py`). `plugins.*.auth` is a removed key; `strip_removed` collects `client_id`s and the CLI stores them via new `credential_store.adopt_client_ids` before replacing the file. Tests rewritten to seed `oauth_clients` (worker) and new migrate tests (stored/kept/same/dynamic/070-era/DB failure). Full suite: 6924 passed; ruff clean; `rg` for the removed names is empty.
 
 ### [ ] M4 — Small schema settles
 

@@ -434,12 +434,12 @@ mystery:
 """
 
 
-def _import(tmp_path, text: str, config=None) -> int:
+def _import(tmp_path, text: str) -> int:
     (tmp_path / "credentials.yaml").write_text(text)
     (tmp_path / "credentials.yaml").chmod(0o600)
     migrate(db_path(tmp_path))
     with closing(sqlite3.connect(db_path(tmp_path))) as conn, conn:
-        return import_legacy(conn, SecretBox(KEY), config)
+        return import_legacy(conn, SecretBox(KEY))
 
 
 def _clients(tmp_path) -> list[tuple]:
@@ -482,21 +482,15 @@ def test_import_maps_every_provider_to_its_row(tmp_path, monkeypatch):
     assert all("legacy" not in row["secret"] for row in rows.values())
 
 
-def test_import_takes_the_config_client_id_over_the_stored_one(tmp_path, monkeypatch):
-    from archie_shared.plugins.config import PluginAuthConfig, PluginConfig
-    from archie_shared.schemas import NexusConfig
-
+def test_import_splits_slack_with_the_stored_client_id(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
-    config = NexusConfig(
-        plugins={"slack": PluginConfig(auth=PluginAuthConfig(client_id="config-client"))}
-    )
     text = (
         "slack:\n  access_token: s-access\n  client_id: stored-client\n  client_secret: s-secret\n"
     )
-    assert _import(tmp_path, text, config=config) == 1
+    assert _import(tmp_path, text) == 1
 
     client = _store(tmp_path).oauth_client("slack")
-    assert (client.client_id, client.client_secret) == ("config-client", "s-secret")
+    assert (client.client_id, client.client_secret) == ("stored-client", "s-secret")
     assert _store(tmp_path).get("slack") == {"access_token": "s-access"}
 
 

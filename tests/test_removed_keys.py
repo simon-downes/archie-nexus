@@ -4,12 +4,15 @@ The load error names each removed key and its replacement; ``archie config migra
 them with a note and leaves a file that loads.
 """
 
+import sqlite3
 from pathlib import Path
 
 import pytest
 import yaml
 from archie_cli.cli import main
-from archie_shared.config import ConfigError
+from archie_orchestrator.credential_store import adopt_client_ids
+from archie_orchestrator.store import db_path
+from archie_shared.config import ConfigError, home_dir
 from archie_shared.removed_keys import find_removed, strip_removed
 from archie_shared.schemas import load_nexus_config
 from click.testing import CliRunner
@@ -116,3 +119,114 @@ def test_several_removed_keys_are_listed_in_one_error(tmp_path):
     message = str(exc.value)
     assert message.startswith(f"{path}: removed keys: 'agent.compaction.model' (")
     assert "; 'orchestrator.title_model' (" in message
+
+
+# --- plugins.<id>.auth --------------------------------------------------------------
+
+
+def _clients() -> dict[str, tuple[str, str | None]]:
+    db = db_path(home_dir())
+    if not db.exists():
+        return {}
+    with sqlite3.connect(db) as conn:
+        rows = conn.execute("SELECT provider, client_id, secret FROM oauth_clients").fetchall()
+    return {provider: (client_id, secret) for provider, client_id, secret in rows}
+
+
+def test_plugin_auth_fails_to_load(tmp_path):
+    path = _write(tmp_path, "plugins:\n  google:\n    auth: {client_id: c}\n")
+    with pytest.raises(ConfigError) as exc:
+        load_nexus_config(path)
+    assert "'plugins.google.auth' (credential settings come from the plugin's manifest" in str(
+        exc.value
+    )
+
+
+def test_migrate_moves_client_ids_into_oauth_clients(tmp_path):
+    path = _write(
+        tmp_path,
+        "plugins:\n"
+        "  google:\n    auth: {client_id: g-client, scopes: [s]}\n    enabled: true\n"
+        "  slack:\n    auth: {client_id: s-client}\n",
+    )
+
+    result = _migrate(path)
+
+    assert result.exit_code == 0, result.output
+    assert _clients() == {"google": ("g-client", None), "slack": ("s-client", None)}
+    assert "removed plugins.google.auth (scopes): credential settings come from" in result.output
+    assert "moved plugins.google.auth.client_id into archie.db as the google OAuth client" in (
+        result.output
+    )
+    assert "moved plugins.slack.auth.client_id into archie.db" in result.output
+    assert yaml.safe_load(path.read_text()) == {
+        "plugins": {"google": {"enabled": True}, "slack": {}}
+    }
+    load_nexus_config(path)
+    again = _migrate(path)
+    assert f"{path} is already migrated." in again.output
+
+
+def test_migrate_keeps_an_existing_oauth_client(tmp_path):
+    from tests.credential_fakes import credential_store
+
+    credential_store().put_oauth_client("google", "admin-client", "admin-secret")
+    credential_store().put_oauth_client("slack", "s-client", None)
+    path = _write(
+        tmp_path,
+        "plugins:\n  google:\n    auth: {client_id: g-client}\n"
+        "  slack:\n    auth: {client_id: s-client}\n",
+    )
+
+    result = _migrate(path)
+
+    assert result.exit_code == 0, result.output
+    clients = _clients()
+    assert clients["google"][0] == "admin-client" and clients["google"][1] is not None
+    assert "kept the google OAuth client in archie.db, whose client ID differs" in result.output
+    assert "the slack OAuth client in archie.db already has it" in result.output
+
+
+def test_adopt_client_ids_skips_dynamic_and_unknown_providers():
+    db = db_path(home_dir())
+    outcomes = adopt_client_ids(db, {"notion": "n", "nosuch": "x"})
+    assert outcomes == {"notion": "dynamic", "nosuch": "unknown"}
+    assert not db.exists()  # nothing to store, so the database isn't created
+
+
+def test_migrate_drops_a_dynamic_providers_client_id_with_a_note(tmp_path):
+    path = _write(tmp_path, "plugins:\n  notion:\n    auth: {client_id: n}\n")
+    result = _migrate(path)
+    assert result.exit_code == 0, result.output
+    assert "removed plugins.notion.auth.client_id: notion registers its OAuth client itself" in (
+        result.output
+    )
+    assert _clients() == {}
+
+
+def test_migrate_moves_a_070_era_auth_provider_client_id(tmp_path):
+    """The 070 step writes plugins.<id>.auth; the 122 step then moves its client_id."""
+    path = _write(tmp_path, "auth:\n  providers:\n    slack: {client_id: '111.222'}\n")
+    result = _migrate(path)
+    assert result.exit_code == 0, result.output
+    assert _clients() == {"slack": ("111.222", None)}
+    assert yaml.safe_load(path.read_text()) == {"plugins": {"slack": {}}}
+
+
+def test_a_database_failure_writes_nothing(tmp_path, monkeypatch):
+    import archie_orchestrator.credential_store as credential_store_module
+
+    def broken(db, client_ids):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(credential_store_module, "adopt_client_ids", broken)
+    path = _write(tmp_path, "plugins:\n  slack:\n    auth: {client_id: s}\n")
+    original = path.read_bytes()
+
+    result = _migrate(path)
+
+    assert result.exit_code == 1
+    assert "Cannot store the OAuth client IDs in" in result.output
+    assert "database is locked" in result.output
+    assert path.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [path]

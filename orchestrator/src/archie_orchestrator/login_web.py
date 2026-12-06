@@ -359,11 +359,10 @@ def _importer(key: bytes):
     """``create_first_admin``'s ``on_create``: import ``credentials.yaml`` into the
     ``credentials`` rows."""
     box = crypto.SecretBox(key)
-    config = config_source.latest()
 
     def on_create(conn: sqlite3.Connection, user_id: str) -> None:
         del user_id  # the imported credentials belong to no user, not even the new admin
-        import_legacy(conn, box, config)
+        import_legacy(conn, box)
 
     return on_create
 

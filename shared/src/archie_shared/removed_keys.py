@@ -19,6 +19,15 @@ WILDCARD = "*"
 _LIGHT_TIERS = "agent.subagents.native.light or agent.subagents.kiro.light"
 
 
+def _auth_note(key: str, value: Any) -> str | None:
+    """The note for a plugin's ``auth`` block; its ``client_id`` gets its own, from the CLI."""
+    fields = [str(name) for name in value if name != "client_id"] if isinstance(value, dict) else []
+    if isinstance(value, dict) and not fields and "client_id" in value:
+        return None
+    listed = f" ({', '.join(fields)})" if fields else ""
+    return f"removed {key}{listed}: credential settings come from the plugin's manifest"
+
+
 def _title_note(key: str, value: Any) -> str:
     if value is None:
         return (
@@ -34,12 +43,17 @@ class RemovedKey:
     Attributes:
         path: The key's path; a :data:`WILDCARD` segment matches any key.
         replacement: What replaced it, for the load error.
-        note: Returns the migrate note for a concrete dotted key and its value.
+        note: Returns the migrate note for a concrete dotted key and its value, or None
+            when the caller reports it.
     """
 
     path: tuple[str, ...]
     replacement: str
-    note: Callable[[str, Any], str]
+    note: Callable[[str, Any], str | None]
+
+
+PLUGIN_AUTH = ("plugins", WILDCARD, "auth")
+"""``plugins.<id>.auth``: manifest-only now; its ``client_id`` moves to ``oauth_clients``."""
 
 
 REMOVED_KEYS: tuple[RemovedKey, ...] = (
@@ -53,6 +67,12 @@ REMOVED_KEYS: tuple[RemovedKey, ...] = (
         f"titles use the session backend's light tier, {_LIGHT_TIERS}",
         _title_note,
     ),
+    RemovedKey(
+        PLUGIN_AUTH,
+        "credential settings come from the plugin's manifest; an OAuth client ID is set on "
+        "the /auth page",
+        _auth_note,
+    ),
 )
 
 
@@ -64,11 +84,14 @@ class StripResult:
         data: The mapping without removed keys.
         changed: Whether any key was removed.
         notes: One line per removed key, for the user.
+        client_ids: Each non-empty ``plugins.<id>.auth.client_id`` string, by plugin id,
+            for the caller to store in ``oauth_clients``.
     """
 
     data: dict
     changed: bool
     notes: list[str] = field(default_factory=list)
+    client_ids: dict[str, str] = field(default_factory=dict)
 
 
 def _matches(
@@ -109,10 +132,19 @@ def strip_removed(raw: dict) -> StripResult:
         return StripResult(data=raw, changed=False)
     data = copy.deepcopy(raw)
     notes: list[str] = []
+    client_ids: dict[str, str] = {}
     for entry, concrete in found:
         parent = data
         for part in concrete[:-1]:
             parent = parent[part]
         value = parent.pop(concrete[-1])
-        notes.append(entry.note(".".join(concrete), value))
-    return StripResult(data=data, changed=True, notes=notes)
+        note = entry.note(".".join(concrete), value)
+        if note is not None:
+            notes.append(note)
+        if entry.path == PLUGIN_AUTH and isinstance(value, dict):
+            client_id = value.get("client_id")
+            if isinstance(client_id, str) and client_id:
+                client_ids[concrete[1]] = client_id
+            elif client_id is not None:
+                notes.append(f"removed {'.'.join(concrete)}.client_id: not a client ID")
+    return StripResult(data=data, changed=True, notes=notes, client_ids=client_ids)

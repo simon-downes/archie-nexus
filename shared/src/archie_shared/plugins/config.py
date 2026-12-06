@@ -1,6 +1,6 @@
 """The ``plugins:`` section of ``config.yaml``: structs, validation and snapshots.
 
-``plugins: {<id>: {enabled, policy: {read?, write?}, auth: {...}, settings: {...}}}``
+``plugins: {<id>: {enabled, policy: {read?, write?}, settings: {...}}}``
 is validated against each plugin's manifest (D7, D15). This module must not import
 ``archie_shared.schemas`` (schemas imports it).
 """
@@ -27,41 +27,11 @@ class PluginPolicyConfig(msgspec.Struct, forbid_unknown_fields=True):
     write: PolicyBlockConfig | None = None
 
 
-class PluginAuthConfig(msgspec.Struct, forbid_unknown_fields=True):
-    """Overrides for the plugin's credential provider (``None`` = provider value)."""
-
-    client_id: str | None = None
-    authorization_endpoint: str | None = None
-    token_endpoint: str | None = None
-    registration_endpoint: str | None = None
-    server_url: str | None = None
-    scopes: list[str] | None = None
-    token_path: str | None = None
-    refresh_token_path: str | None = None
-    expires_in_path: str | None = None
-    extra_params: dict[str, str] | None = None
-    env: dict[str, str] | None = None
-    set_env: bool | None = None
-
-
-_OAUTH_ONLY_AUTH_FIELDS = (
-    "client_id",
-    "authorization_endpoint",
-    "token_endpoint",
-    "registration_endpoint",
-    "server_url",
-    "scopes",
-    "token_path",
-    "refresh_token_path",
-    "expires_in_path",
-    "extra_params",
-)
-
-
 class PluginConfig(msgspec.Struct, forbid_unknown_fields=True):
+    """One plugin's config. Credential behaviour is the manifest's alone (plan 122)."""
+
     enabled: bool = True
     policy: PluginPolicyConfig = msgspec.field(default_factory=PluginPolicyConfig)
-    auth: PluginAuthConfig = msgspec.field(default_factory=PluginAuthConfig)
     settings: dict[str, Any] = msgspec.field(default_factory=dict)
 
 
@@ -94,23 +64,6 @@ def _validate_one(pid: str, config: PluginConfig, loaded: LoadedPlugin) -> None:
                 msgspec.convert(block.scope, loaded.scope_type)
             except msgspec.ValidationError as e:
                 raise ValueError(f"{prefix}.policy.{name}.scope: {e}") from None
-
-    credential = loaded.manifest.credential
-    if config.auth != PluginAuthConfig():
-        if credential is None:
-            raise ValueError(f"{prefix}.auth: plugin {pid!r} declares no credential")
-        if credential.kind == "oauth":
-            bad = [f for f in ("env", "set_env") if getattr(config.auth, f) is not None]
-            if bad:
-                raise ValueError(
-                    f"{prefix}.auth: {', '.join(bad)} not allowed for an oauth credential"
-                )
-        else:
-            bad = [f for f in _OAUTH_ONLY_AUTH_FIELDS if getattr(config.auth, f) is not None]
-            if bad:
-                raise ValueError(
-                    f"{prefix}.auth: {', '.join(bad)} not allowed for a static credential"
-                )
 
 
 def validate_plugins(plugins: dict[str, PluginConfig], manifests: dict[str, LoadedPlugin]) -> None:

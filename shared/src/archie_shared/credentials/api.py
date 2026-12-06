@@ -2,14 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import msgspec
-
-from archie_shared.plugins.config import PluginAuthConfig
-
-if TYPE_CHECKING:
-    from archie_shared.schemas import NexusConfig
 
 
 class StaticProviderResponse(msgspec.Struct, forbid_unknown_fields=True):
@@ -75,9 +68,3 @@ class OAuthClientResponse(msgspec.Struct, forbid_unknown_fields=True):
     provider: str
     client_id: str
     has_secret: bool
-
-
-def provider_override(config: NexusConfig, name: str) -> PluginAuthConfig | None:
-    """Return ``plugins.<name>.auth`` from ``config``, or None if not configured."""
-    plugin = config.plugins.get(name)
-    return None if plugin is None else plugin.auth

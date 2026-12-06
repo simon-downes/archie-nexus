@@ -1,7 +1,6 @@
 """In-repo plugin manifests (``plugins/<id>/plugin.yaml``), parsed without agent code."""
 
 from archie_shared.plugins.config import (
-    PluginAuthConfig,
     PluginConfig,
     PluginPolicyConfig,
     PolicyBlockConfig,
@@ -41,7 +40,6 @@ __all__ = [
     "FieldSpec",
     "HooksSpec",
     "LoadedPlugin",
-    "PluginAuthConfig",
     "PluginConfig",
     "PluginManifest",
     "PluginManifestError",

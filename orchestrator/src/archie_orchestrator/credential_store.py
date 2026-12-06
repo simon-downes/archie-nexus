@@ -24,22 +24,14 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple
+from typing import Any, Final, Literal, NamedTuple
 
-from archie_shared.credentials.api import provider_override
 from archie_shared.credentials.models import to_credential
-from archie_shared.credentials.providers import (
-    PROVIDERS,
-    OAuthProvider,
-    effective_provider,
-)
+from archie_shared.credentials.providers import PROVIDERS, OAuthProvider
 
 from archie_orchestrator import crypto
 from archie_orchestrator.crypto import DecryptError, SecretBox
 from archie_orchestrator.store import MIGRATIONS, connect, migrate, schema_version
-
-if TYPE_CHECKING:
-    from archie_shared.schemas import NexusConfig
 
 log = logging.getLogger(__name__)
 
@@ -530,6 +522,65 @@ def _write_client(
     conn.execute(_CLIENT_UPSERT_SQL, (provider, client_id, secret, datetime.now(UTC).isoformat()))
 
 
+ClientAdoption = Literal["stored", "kept", "same", "dynamic", "unknown"]
+"""What :func:`adopt_client_ids` did with one client ID."""
+
+
+def adopt_client_ids(db: Path, client_ids: dict[str, str]) -> dict[str, ClientAdoption]:
+    """Store client IDs that ``config.yaml`` held as ``oauth_clients`` rows (plan 122).
+
+    ``archie config migrate`` calls this for each ``plugins.<id>.auth.client_id`` it drops.
+    Only admin-client providers (:func:`uses_admin_client`) read the row, and an existing
+    row wins, as it did over the config value. The new row has no secret, and
+    ``client_id`` is stored in plain text, so no credentials key is needed. The database is
+    created or migrated first when its schema isn't current.
+
+    Args:
+        db: The ``archie.db`` path.
+        client_ids: Provider id to client ID.
+
+    Returns:
+        For each provider: ``stored`` (a row was written), ``kept`` (a row with another
+        client ID exists), ``same`` (the row already has it), ``dynamic`` (the provider
+        registers its client itself) or ``unknown`` (no such provider).
+
+    Raises:
+        sqlite3.Error: The database can't be read or written; nothing was stored.
+        RuntimeError: The database is newer than this code supports.
+    """
+    outcomes: dict[str, ClientAdoption] = {}
+    rows: dict[str, str] = {}
+    for provider, client_id in client_ids.items():
+        if provider not in PROVIDERS:
+            outcomes[provider] = "unknown"
+        elif not uses_admin_client(PROVIDERS[provider]):
+            outcomes[provider] = "dynamic"
+        else:
+            rows[provider] = client_id
+    if not rows:
+        return outcomes
+    if schema_version(db) != len(MIGRATIONS):
+        migrate(db)
+    with closing(connect(db)) as conn:
+        conn.isolation_level = None  # explicit transaction below
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for provider, client_id in rows.items():
+                row = conn.execute(
+                    "SELECT client_id FROM oauth_clients WHERE provider = ?", (provider,)
+                ).fetchone()
+                if row is None:
+                    _write_client(conn, provider, client_id, None)
+                    outcomes[provider] = "stored"
+                else:
+                    outcomes[provider] = "same" if row[0] == client_id else "kept"
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        conn.execute("COMMIT")
+    return outcomes
+
+
 TOKEN_FIELDS: Final = ("access_token", "refresh_token", "expires_at")
 """The only fields the row of an admin-client OAuth provider holds."""
 
@@ -560,19 +611,14 @@ def _json_default(value: object) -> str:
     raise TypeError(type(value).__name__)
 
 
-def import_legacy(
-    conn: sqlite3.Connection,
-    box: SecretBox,
-    config: NexusConfig | None = None,
-) -> int:
+def import_legacy(conn: sqlite3.Connection, box: SecretBox) -> int:
     """Import ``credentials.yaml`` into ``credentials`` inside the caller's transaction.
 
     Every provider, unknown ones included (``kind`` ``static``, so no ``expires_at`` or
     ``has_refresh``), becomes the ``credentials`` row for that provider with its fields as
     they are, so nothing is lost when the file is deleted. OAuth providers with
     an admin-managed client (google, slack: :func:`uses_admin_client`) are split: the
-    ``oauth_clients`` row gets the client_id (the config's ``plugins.<id>.auth.client_id``,
-    else the stored one) and the stored ``client_secret``, and the provider's row keeps
+    ``oauth_clients`` row gets the stored client_id and ``client_secret``, and the provider's row keeps
     only :data:`TOKEN_FIELDS`; with no client_id at all no client row is written.
     Existing rows for those providers are replaced. The caller deletes the file after its
     transaction commits (:func:`remove_legacy_file`).
@@ -580,7 +626,6 @@ def import_legacy(
     Args:
         conn: A connection inside the caller's transaction.
         box: The new key's box.
-        config: The config, for ``client_id`` overrides and provider ``server_url``.
 
     Returns:
         How many providers were imported (0 without a file).
@@ -607,19 +652,16 @@ def import_legacy(
             raise LegacyImportError(
                 f"the '{provider}' entry in {path} has a value that can't be stored"
             ) from None
-        if _import_splits_client(provider, config):
-            normalised = _import_client(conn, box, provider, normalised, config)
+        if _import_splits_client(provider):
+            normalised = _import_client(conn, box, provider, normalised)
         _write_row(conn, box, provider, normalised)
     log.info("Imported %d credentials from %s", len(data), path)
     return len(data)
 
 
-def _import_splits_client(provider: str, config: NexusConfig | None) -> bool:
+def _import_splits_client(provider: str) -> bool:
     """Whether ``provider``'s imported record is split into a client and tokens."""
-    if provider not in PROVIDERS:
-        return False
-    override = provider_override(config, provider) if config is not None else None
-    return uses_admin_client(effective_provider(provider, override))
+    return provider in PROVIDERS and uses_admin_client(PROVIDERS[provider])
 
 
 def _import_client(
@@ -627,12 +669,10 @@ def _import_client(
     box: SecretBox,
     provider: str,
     fields: dict[str, Any],
-    config: NexusConfig | None,
 ) -> dict[str, Any]:
     """Write ``provider``'s ``oauth_clients`` row from an imported record; returns the
     record's token fields, which are all its provider row keeps."""
-    override = provider_override(config, provider) if config is not None else None
-    client_id = (override.client_id if override is not None else None) or fields.get("client_id")
+    client_id = fields.get("client_id")
     client_secret = fields.get("client_secret")
     if isinstance(client_id, str) and client_id:
         secret = (

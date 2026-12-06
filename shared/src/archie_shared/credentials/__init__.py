@@ -20,7 +20,6 @@ from archie_shared.credentials.api import (
     OAuthLoginResponse,
     OAuthProviderResponse,
     StaticProviderResponse,
-    provider_override,
 )
 from archie_shared.credentials.models import (
     CREDENTIAL_TYPES,
@@ -31,7 +30,6 @@ from archie_shared.credentials.providers import (
     PROVIDERS,
     OAuthProvider,
     StaticProvider,
-    effective_provider,
 )
 from archie_shared.credentials.runtime import runtime_environment
 from archie_shared.credentials.store import load_store, store_path
@@ -48,8 +46,6 @@ __all__ = [
     "OAuthProvider",
     "PROVIDERS",
     "StaticProvider",
-    "effective_provider",
-    "provider_override",
     "load_store",
     "runtime_environment",
     "store_path",

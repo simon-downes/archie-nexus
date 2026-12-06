@@ -1,6 +1,6 @@
 import pytest
 from archie_shared.credentials.runtime import runtime_environment
-from archie_shared.plugins.config import PluginAuthConfig, PluginConfig
+from archie_shared.plugins.config import PluginConfig
 from archie_shared.schemas import NexusConfig
 
 from tests.credential_fakes import credential_store, seed_credential
@@ -11,21 +11,12 @@ def _lookup(name, credential_type):
     return credential_store().typed(name)
 
 
-def test_runtime_environment_projects_no_aws_credentials_by_default(monkeypatch, tmp_path):
+def test_runtime_environment_projects_no_aws_credentials(monkeypatch, tmp_path):
     """aws is read per call by its credential_process; bedrock is never projected."""
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     seed_credential("aws", {"access_key_id": "AKIA", "secret_access_key": "secret"})
     seed_credential("bedrock", {"aws_access_key_id": "BEDROCK"})
     assert runtime_environment(NexusConfig(), _lookup) == {}
-
-
-def test_runtime_environment_projects_aws_when_override_sets_env(monkeypatch, tmp_path):
-    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
-    seed_credential("aws", {"access_key_id": "AKIA", "secret_access_key": "secret"})
-    seed_credential("bedrock", {"aws_access_key_id": "BEDROCK"})
-    config = NexusConfig(plugins={"aws": PluginConfig(auth=PluginAuthConfig(set_env=True))})
-    env = runtime_environment(config, _lookup)
-    assert env == {"AWS_ACCESS_KEY_ID": "AKIA", "AWS_SECRET_ACCESS_KEY": "secret"}
 
 
 def test_runtime_environment_projects_scalr_but_not_github(monkeypatch, tmp_path):
@@ -76,14 +67,3 @@ def test_old_scalr_entry_with_hostname_fails_only_scalr(monkeypatch, tmp_path):
     assert _lookup("github", None).personal_token == "p"
     with pytest.raises(ValueError, match="'scalr'"):
         runtime_environment(NexusConfig(), _lookup)
-
-
-def test_runtime_environment_rejects_invalid_override_mapping(tmp_path, monkeypatch):
-    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
-    config = NexusConfig(
-        plugins={
-            "github": PluginConfig(auth=PluginAuthConfig(env={"token": "GH_TOKEN"}, set_env=True))
-        }
-    )
-    with pytest.raises(ValueError, match="unknown credential field"):
-        runtime_environment(config, _lookup)

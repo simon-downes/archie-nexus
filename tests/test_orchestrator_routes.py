@@ -6,21 +6,22 @@ import pytest
 from archie_orchestrator import api, pages
 from archie_orchestrator.app import app
 from archie_orchestrator.auth import AuthService
-from archie_shared.plugins.config import PluginAuthConfig, PluginConfig
 from archie_shared.protocol import API_PREFIX
 from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
 from starlette.routing import Mount
 
+from tests.credential_fakes import credential_store
 from tests.session_fakes import serve
 from tests.test_orchestrator_auth_oauth import FakeTransport, RecordingTransport
 
-GOOGLE = NexusConfig(plugins={"google": PluginConfig(auth=PluginAuthConfig(client_id="client"))})
+GOOGLE = NexusConfig()
 
 
 @pytest.fixture(autouse=True)
 def _auth_state(monkeypatch, tmp_path):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    credential_store().put_oauth_client("google", "client", None)
     monkeypatch.setattr(app.state, "config", GOOGLE, raising=False)
     service = AuthService(GOOGLE, transport=FakeTransport())
     monkeypatch.setattr(app.state, "auth_service", service, raising=False)

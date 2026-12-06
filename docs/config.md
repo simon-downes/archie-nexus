@@ -53,8 +53,7 @@ restarting it:
   the file becomes invalid (see
   [Command environment projection](auth-credentials.md#command-environment-projection)).
 - Authentication (`archie auth ...`, the auth web page and the background OAuth refresh)
-  reads `plugins.<id>.auth` overrides, `plugins.<id>.enabled` and the `default`
-  profile's `public_url` on each use. If the file becomes invalid, these keep using the
+  reads `plugins.<id>.enabled` and the `default` profile's `public_url` on each use. If the file becomes invalid, these keep using the
   last valid config and the orchestrator logs one warning per invalid version.
 - `orchestrator.profiles` host and port are read once by `archie serve` when it binds;
   changing them needs an orchestrator restart. The default profile's `public_url` and the
@@ -180,8 +179,6 @@ optional, and an unknown plugin id or field is a load error:
   credential login and refresh, environment variables and startup hook.
 - `policy`: overrides the `read` and `write` blocks of the plugin's tool policy. Each block
   takes `enabled` and, where the plugin supports one, a `scope`.
-- `auth`: overrides for the plugin's credential provider, such as an OAuth `client_id`. See
-  [Authentication and credentials](auth-credentials.md).
 - `settings`: values the plugin's code reads, declared in its `plugin.yaml`.
 
 The manifest keys behind each of these are described in [Plugins](plugins.md).
@@ -189,7 +186,7 @@ The manifest keys behind each of these are described in [Plugins](plugins.md).
 At each exec call the agent takes `policy` from the config it last synced from the
 orchestrator (every 5 minutes), so policy edits apply to running sessions within that time;
 if the file was invalid at the last sync, the last valid policy stays in force and the TUI
-shows a warning. `enabled`, `auth` and `settings` are read when a session starts, by both the
+shows a warning. `enabled` and `settings` are read when a session starts, by both the
 orchestrator (container environment) and the agent (tools and skills), so a new session
 picks up edits without an orchestrator restart. Setting
 `enabled: false` in a running session also turns both policy blocks off from the first exec
@@ -204,13 +201,8 @@ plugins:
     settings:
       work_orgs: [tillo]       # owners whose repos use github.work_token
   slack:
-    auth:
-      client_id: "111.222"
     policy:
       read: {enabled: true, scope: {deny: [C0123456789, "#hr-private"]}}
-  google:
-    auth:
-      client_id: your-client-id.apps.googleusercontent.com
   jira:
     policy:
       write: {enabled: true, scope: [OPS, PLAT]}
@@ -243,8 +235,9 @@ Per-plugin notes (each plugin's full settings, policy and scope rules are in its
 ## Migrating an old config
 
 Older configs used a `tools:` section for tool policy and `auth.providers` for provider
-overrides. Nexus no longer loads a file that has either section; the error names
-`archie config migrate`, which rewrites the file in place:
+overrides, and some keys are no longer config at all. Nexus doesn't load a file that has
+any of them; the error names each key, what replaced it, and `archie config migrate`, which
+rewrites the file in place:
 
 ```bash
 archie config migrate            # <ARCHIE_HOME_DIR>/config.yaml
@@ -257,6 +250,16 @@ It moves `tools.<id>` to `plugins.<id>.policy`, `auth.providers.github.work_orgs
 `plugins.<id>.auth.<field>`. `linear` entries are dropped with a note. An existing
 `plugins` section is merged; the command exits 1 naming the key if a value conflicts, or if
 a key has no new location (for example `auth.providers.bedrock`).
+
+It then removes the keys that are no longer config, printing a note for each:
+
+- `orchestrator.title_model`: titles are always on and use the session backend's light
+  tier (`agent.subagents.native.light` or `agent.subagents.kiro.light`).
+- `agent.compaction.model`: compaction uses `agent.subagents.native.light`.
+- `plugins.<id>.auth`: credential settings come from the plugin's manifest. A Google or
+  Slack `client_id` is stored in `archie.db` as that provider's OAuth client (with no
+  secret) unless one is already there, in which case the stored client is kept. The
+  database write happens before the file is replaced; if it fails, nothing is written.
 
 The result is validated before anything is written. The original is copied to
 `config.yaml.bak-<UTC timestamp>` and the file is replaced atomically with the same mode.

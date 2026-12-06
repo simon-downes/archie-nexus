@@ -7,6 +7,7 @@ Commands:
 
 import os
 import shutil
+import sqlite3
 import stat
 import tempfile
 from datetime import UTC, datetime
@@ -33,6 +34,42 @@ def _backup_path(path: Path) -> Path:
         n += 1
         candidate = base.with_name(f"{base.name}-{n}")
     return candidate
+
+
+_ADOPTION_NOTES = {
+    "stored": "moved {key} into archie.db as the {pid} OAuth client",
+    "same": "removed {key}: the {pid} OAuth client in archie.db already has it",
+    "kept": "removed {key}: kept the {pid} OAuth client in archie.db, whose client ID differs",
+    "dynamic": "removed {key}: {pid} registers its OAuth client itself",
+    "unknown": "removed {key}: there is no {pid} provider",
+}
+
+
+def _adopt_client_ids(client_ids: dict[str, str]) -> list[str]:
+    """Store dropped ``plugins.<id>.auth.client_id`` values in ``oauth_clients`` (plan 122).
+
+    Returns:
+        One note per client ID.
+
+    Raises:
+        click.ClickException: ``archie.db`` can't be written; the caller writes nothing.
+    """
+    if not client_ids:
+        return []
+    from archie_orchestrator.credential_store import adopt_client_ids
+    from archie_orchestrator.store import db_path
+
+    db = db_path(home_dir())
+    try:
+        outcomes = adopt_client_ids(db, client_ids)
+    except (sqlite3.Error, OSError, RuntimeError) as e:
+        raise click.ClickException(
+            f"Cannot store the OAuth client IDs in {db}, nothing written: {e}"
+        ) from None
+    return [
+        _ADOPTION_NOTES[outcome].format(key=f"plugins.{pid}.auth.client_id", pid=pid)
+        for pid, outcome in outcomes.items()
+    ]
 
 
 @config.command()
@@ -90,6 +127,7 @@ def migrate(path_opt: Path | None):
             raise click.ClickException(
                 f"Migrated config for {path} is invalid, nothing written: {detail}"
             ) from None
+        adopted = _adopt_client_ids(stripped.client_ids)
         os.chmod(tmp, mode)
         backup = _backup_path(path)
         shutil.copy2(path, backup)
@@ -98,6 +136,6 @@ def migrate(path_opt: Path | None):
         tmp.unlink(missing_ok=True)
         raise
 
-    for note in [*result.notes, *stripped.notes]:
+    for note in [*result.notes, *stripped.notes, *adopted]:
         click.echo(note)
     click.echo(f"Migrated {path}; backup at {backup}.")
