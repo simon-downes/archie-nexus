@@ -499,12 +499,8 @@ def normalize_responses_usage(
     return raw_input - cached - written, output, cached, written
 
 
-def load_models(overrides_path=None) -> dict[str, ModelEntry]:
-    """Return the validated built-in model catalog.
-
-    ``overrides_path`` remains accepted for caller compatibility but is ignored.
-    """
-    del overrides_path
+def load_models() -> dict[str, ModelEntry]:
+    """Return the validated built-in model catalog."""
     catalog = dict(DEFAULT_MODELS)
     for model in catalog.values():
         model.cost.validate()

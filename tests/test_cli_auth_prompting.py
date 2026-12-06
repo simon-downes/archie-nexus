@@ -129,13 +129,13 @@ def test_set_plugin_settings_creates_file_with_private_mode():
 
 def test_set_plugin_settings_leaves_untouched_lines_byte_identical():
     path = home_dir() / "config.yaml"
-    long_id = "492115156889-" + "a" * 60 + ".apps.googleusercontent.com"
+    long_note = "a" * 120
     original = (
         "# header\n"
         "plugins:\n"
-        "  google:\n"
-        "    auth:\n"
-        f"      client_id: {long_id}\n"
+        "  datadog:\n"
+        "    settings:\n"
+        f"      site: us5.datadoghq.com  # {long_note}\n"
         "  scalr:\n"
         "    settings:\n"
         "      hostname: 'quoted.example'  # note\n"

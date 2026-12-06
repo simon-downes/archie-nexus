@@ -180,15 +180,26 @@ async def test_a_user_named_session_is_never_titled(log):
     await tracker.close()
 
 
-async def test_titles_off_makes_no_calls(log):
-    titler = FakeTitler(enabled=False)
-    tracker = _tracker(titler)
+async def test_no_titler_makes_no_titles(log):
+    tracker = _tracker(None)
 
     await tracker._on_frame(SID, user_frame(turn=1))
     await idle(tracker)
 
-    assert titler.calls == []
     assert tracker.live(SID).name_source == "id"
+    await tracker.close()
+
+
+@pytest.mark.parametrize("backend", ["native", "kiro"])
+async def test_the_titler_gets_the_session_backend(log, backend):
+    """122: the title uses the session's backend's light tier."""
+    titler = FakeTitler("Workspaces API")
+    tracker = _tracker(titler, record(SID, backend=backend))
+
+    await tracker._on_frame(SID, user_frame(turn=1))
+    await idle(tracker)
+
+    assert titler.backends == [backend]
     await tracker.close()
 
 

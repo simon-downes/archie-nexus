@@ -39,10 +39,9 @@ def test_load_nexus_config_empty_file(monkeypatch, tmp_path):
 def test_compaction_defaults_and_custom_values(tmp_path):
     cfg = tmp_path / "config.yaml"
     cfg.write_text(
-        "agent:\n  compaction:\n    model: compact\n    percent: 90\n    tokens: 70000\n    cold_cost_threshold: 1.25\n"
+        "agent:\n  compaction:\n    percent: 90\n    tokens: 70000\n    cold_cost_threshold: 1.25\n"
     )
     config = load_nexus_config(path=cfg)
-    assert config.agent.compaction.model == "compact"
     assert config.agent.compaction.percent == 90
     assert config.agent.compaction.tokens == 70000
     assert config.agent.compaction.cold_cost_threshold == 1.25
@@ -81,9 +80,8 @@ def test_load_nexus_config_full(tmp_path):
         "  model: bedrock-claude-sonnet-5-5\n"
         "  workspace_root: ~/projects\n"
         "  region: us-east-1\n"
-        "cli: {}\n"
         "agent: {}\n"
-        "web: {}\n"
+        "orchestrator: {}\n"
     )
     config = load_nexus_config(path=cfg)
     assert config.global_.model == "bedrock-claude-sonnet-5-5"
@@ -279,7 +277,6 @@ plugins:
     policy:
       write: {enabled: true, scope: {pages: [abc]}}
   slack:
-    auth: {client_id: client}
     policy:
       read: {scope: {deny: ["#hr"]}}
   scalr:
@@ -292,7 +289,6 @@ def test_plugins_section_parses(tmp_path):
     assert config.plugins["github"].settings == {"work_orgs": ["tillo", "Tillo-Labs"]}
     assert config.plugins["jira"].policy.write.enabled is True
     assert config.plugins["jira"].policy.write.scope == ["PLAT"]
-    assert config.plugins["slack"].auth.client_id == "client"
     assert config.plugins["scalr"].enabled is False
     assert config.plugins["notion"].policy.read is None
 
@@ -359,36 +355,11 @@ def test_removed_section_checked_before_other_errors(tmp_path):
             "plugins:\n  datadog:\n    policy:\n      read: {enabled: true, bogus: 1}\n",
             "bogus",
         ),
-        ("plugins:\n  github:\n    auth: {site: x}\n", "site"),
-        ("plugins:\n  github:\n    auth: {work_orgs: [tillo]}\n", "work_orgs"),
-        (
-            "plugins:\n  slack:\n    auth: {set_env: true}\n",
-            r"plugins\.slack\.auth: set_env not allowed for an oauth credential",
-        ),
-        (
-            "plugins:\n  datadog:\n    auth: {client_id: x}\n",
-            r"plugins\.datadog\.auth: client_id not allowed for a static credential",
-        ),
-        (
-            "plugins:\n  scalr:\n    auth:\n      token_endpoint: https://x\n"
-            "      scopes: [a]\n      extra_params: {a: b}\n      set_env: true\n",
-            r"plugins\.scalr\.auth: token_endpoint, scopes, extra_params not allowed for a "
-            r"static credential",
-        ),
     ],
 )
 def test_plugins_validation_errors(tmp_path, text, match):
     with pytest.raises(ConfigError, match=match):
         _load(tmp_path, text)
-
-
-def test_auth_for_plugin_without_credential(tmp_path, monkeypatch):
-    plugins = tmp_path / "plugins"
-    (plugins / "demo").mkdir(parents=True)
-    (plugins / "demo" / "plugin.yaml").write_text("name: demo\n")
-    monkeypatch.setenv("ARCHIE_PLUGINS_DIR", str(plugins))
-    with pytest.raises(ConfigError, match=r"plugins\.demo\.auth: plugin 'demo' declares no"):
-        _load(tmp_path, "plugins:\n  demo:\n    auth: {client_id: x}\n")
 
 
 def test_empty_scope_allowed_without_scope_schema(tmp_path):

@@ -6,6 +6,7 @@ are relative to the mount:
 
   GET    /sessions                        — session records (?include=ended for all)
   POST   /sessions                        — start a new session (202, starting)
+  GET    /sessions/defaults               — what a session started without options gets
   GET    /sessions/feed                   — SSE: a snapshot, then every session change
   GET    /sessions/{session_id}           — one session record
   PATCH  /sessions/{session_id}           — rename a session or mark it seen
@@ -47,7 +48,7 @@ import httpx
 import msgspec
 from archie_shared.config import ConfigError, home_dir
 from archie_shared.schemas import expand_workspace_root
-from archie_shared.session import SessionDescriptor
+from archie_shared.session import SessionDefaults, SessionDescriptor
 from archie_shared.workspaces import Workspace
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
@@ -213,7 +214,8 @@ async def sessions_post(request: Request) -> Response:
     """Start a new agent session.
 
     Request body: ``{"workspace": "<name>", "backend": "native" | "kiro", "name": "<name>"}``
-    (``backend`` and ``name`` optional). The container starts in the background; poll
+    (``backend`` and ``name`` optional; without ``backend``, the session gets
+    ``global.backend``). The container starts in the background; poll
     ``GET /api/sessions/{id}`` until the status leaves ``starting``.
 
     Returns:
@@ -235,8 +237,8 @@ async def sessions_post(request: Request) -> Response:
             status_code=400,
         )
 
-    backend = data.get("backend", "native")
-    if backend not in BACKENDS:
+    backend = data.get("backend")
+    if backend is not None and backend not in BACKENDS:
         return JSONResponse(
             {"error": f"Invalid backend {backend!r}: expected 'native' or 'kiro'"},
             status_code=400,
@@ -252,6 +254,8 @@ async def sessions_post(request: Request) -> Response:
         config = config_source.get()
     except ConfigError as exc:
         return JSONResponse({"error": str(exc)}, status_code=500)
+    if backend is None:
+        backend = config.global_.backend
 
     user = access.current_user(request)
     try:
@@ -271,6 +275,21 @@ async def sessions_post(request: Request) -> Response:
         return JSONResponse({"error": "Session store unavailable"}, status_code=500)
 
     return _json(record, status_code=202)
+
+
+async def sessions_defaults(request: Request) -> Response:
+    """What a session started without options gets (122): ``{"backend": ...}``.
+
+    The TUI's New session dialog preselects this backend when no session is on screen.
+
+    Returns:
+        200 + :class:`SessionDefaults`; 500 for a config error.
+    """
+    try:
+        config = config_source.get()
+    except ConfigError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=500)
+    return _json(SessionDefaults(backend=config.global_.backend))
 
 
 async def session_patch(request: Request) -> Response:
@@ -734,6 +753,7 @@ routes = [
     Route("/sessions", sessions_get, methods=["GET"]),
     Route("/sessions", sessions_post, methods=["POST"]),
     Route("/sessions/feed", sessions_feed, methods=["GET"]),  # before /sessions/{session_id}
+    Route("/sessions/defaults", sessions_defaults, methods=["GET"]),  # likewise
     Route("/sessions/{session_id}", session_get, methods=["GET"]),
     Route("/sessions/{session_id}", session_patch, methods=["PATCH"]),
     Route("/sessions/{session_id}", session_delete, methods=["DELETE"]),

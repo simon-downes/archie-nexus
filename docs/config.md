@@ -8,15 +8,14 @@ Nexus reads configuration from `~/.nexus/config.yaml`. Set `ARCHIE_HOME_DIR` to 
 
 ```yaml
 global:
-  model: bedrock-openai-gpt-5-6-luna
+  backend: native                 # or kiro: the backend of a session started without one
+  model: bedrock-openai-gpt-5-6-luna  # the native backend's default model
   region: eu-west-1
   workspace_root: ~/dev
   scratch_workspace: chat
-cli: {}
-web: {}
 agent:
   subagents:
-    max_concurrent: 5
+    max_concurrent: 5             # 1-10
     native:                       # catalogue model key per tier
       light: bedrock-openai-gpt-6-luna
       standard: bedrock-claude-sonnet-5-5
@@ -26,8 +25,7 @@ agent:
       standard: claude-sonnet-5.5
       deep: claude-opus-5.5
   turn_cost_limit: 50.0
-  compaction:
-    model: bedrock-openai-gpt-6-luna
+  compaction:                     # runs on agent.subagents.native.light
     percent: 80
     cold_cost_threshold: 0.5
 orchestrator:
@@ -35,12 +33,11 @@ orchestrator:
     default:
       host: 127.0.0.1
       port: 7600
-  title_model: bedrock-openai-gpt-5-6-luna
   user_session_days: 30
 plugins: {}
 ```
 
-The agent gets the config from the orchestrator (it never reads the file itself) and uses each section as it was when the session started, except `plugins.<id>.policy`, which it takes from its latest copy at each exec call (see below). It syncs that copy every 5 minutes. `cli` and `web` are currently reserved for future settings.
+The agent gets the config from the orchestrator (it never reads the file itself) and uses each section as it was when the session started, except `plugins.<id>.policy`, which it takes from its latest copy at each exec call (see below). It syncs that copy every 5 minutes.
 
 The orchestrator re-reads `config.yaml` when it uses it, so most edits apply without
 restarting it:
@@ -55,8 +52,7 @@ restarting it:
   the file becomes invalid (see
   [Command environment projection](auth-credentials.md#command-environment-projection)).
 - Authentication (`archie auth ...`, the auth web page and the background OAuth refresh)
-  reads `plugins.<id>.auth` overrides, `plugins.<id>.enabled` and the `default`
-  profile's `public_url` on each use. If the file becomes invalid, these keep using the
+  reads `plugins.<id>.enabled` and the `default` profile's `public_url` on each use. If the file becomes invalid, these keep using the
   last valid config and the orchestrator logs one warning per invalid version.
 - `orchestrator.profiles` host and port are read once by `archie serve` when it binds;
   changing them needs an orchestrator restart. The default profile's `public_url` and the
@@ -66,15 +62,21 @@ restarting it:
   login lasts, for browsers and for the CLI and TUI alike. Each login reads it when it
   creates its session, so a change applies to new logins; the expiry of an existing login
   is fixed and doesn't slide. See [User login](login.md#bearer-tokens).
-- `orchestrator.title_model` is the catalogue model that titles sessions the user hasn't
-  named (see [Session titles](architecture.md#session-titles)); `null` turns titles off.
-  Each title call reads it, with `global.region` for models whose catalogue entry has no
-  region. If the file becomes invalid, titles keep using the last valid config.
-  `title_model: kiro` titles with Kiro instead, on the `light` tier's Kiro model
-  (`agent.subagents.kiro.light`, see [Subagent tiers](#subagent-tiers)). Each call runs
-  `kiro-cli` in a one-shot `archie:latest` container, so it needs the image (`archie build`)
-  and a Kiro key (`archie auth login kiro`, or `KIRO_API_KEY` in the orchestrator's
-  environment). See [kiro.md](kiro.md#session-titles).
+- Session titles are always on (see [Session titles](architecture.md#session-titles)) and
+  use the session backend's light tier (see [Subagent tiers](#subagent-tiers)): the
+  catalogue model `agent.subagents.native.light` for native sessions, with `global.region`
+  for models whose catalogue entry has no region, and Kiro on `agent.subagents.kiro.light`
+  for Kiro sessions. Each title call reads them; if the file becomes invalid, titles keep
+  using the last valid config. A Kiro title runs `kiro-cli` in a one-shot `archie:latest`
+  container, so it needs the image (`archie build`) and a Kiro key
+  (`archie auth login kiro`, or `KIRO_API_KEY` in the orchestrator's environment). See
+  [kiro.md](kiro.md#session-titles).
+
+- `global.backend` (`native` or `kiro`, default `native`) is the backend of a session
+  started without one: `archie start` with neither `--native` nor `--kiro`, a
+  `POST /api/sessions` without `backend`, and the TUI's New session dialog when no session
+  is on screen (it reads `GET /api/sessions/defaults`). A native session starts on
+  `global.model`, a Kiro session on `kiro.default_model`. Each start reads it.
 
 The file is parsed again only when its modification time, size or inode changes.
 
@@ -159,8 +161,9 @@ override all three `native` tiers. On Kiro, an account that doesn't offer one of
 
 On the native backend each `task` item takes a required `tier`; a missing or unknown tier
 runs on `standard` and the task's result starts with a warning. `native` values are
-catalogue keys, and a key that isn't in the catalogue stops a native session at startup,
-as an unknown `agent.compaction.model` does.
+catalogue keys, and a key that isn't in the catalogue stops a native session at startup.
+The `light` tier also compacts native sessions' transcripts and titles native sessions, and
+`agent.subagents.kiro.light` titles Kiro sessions.
 
 An agent definition under `persona/agents/` can pin its tier with `tier: deep` in its
 frontmatter (`build-it-reviewer` does), and then ignores the caller's tier. A `model:`
@@ -181,8 +184,6 @@ optional, and an unknown plugin id or field is a load error:
   credential login and refresh, environment variables and startup hook.
 - `policy`: overrides the `read` and `write` blocks of the plugin's tool policy. Each block
   takes `enabled` and, where the plugin supports one, a `scope`.
-- `auth`: overrides for the plugin's credential provider, such as an OAuth `client_id`. See
-  [Authentication and credentials](auth-credentials.md).
 - `settings`: values the plugin's code reads, declared in its `plugin.yaml`.
 
 The manifest keys behind each of these are described in [Plugins](plugins.md).
@@ -190,7 +191,7 @@ The manifest keys behind each of these are described in [Plugins](plugins.md).
 At each exec call the agent takes `policy` from the config it last synced from the
 orchestrator (every 5 minutes), so policy edits apply to running sessions within that time;
 if the file was invalid at the last sync, the last valid policy stays in force and the TUI
-shows a warning. `enabled`, `auth` and `settings` are read when a session starts, by both the
+shows a warning. `enabled` and `settings` are read when a session starts, by both the
 orchestrator (container environment) and the agent (tools and skills), so a new session
 picks up edits without an orchestrator restart. Setting
 `enabled: false` in a running session also turns both policy blocks off from the first exec
@@ -205,13 +206,8 @@ plugins:
     settings:
       work_orgs: [tillo]       # owners whose repos use github.work_token
   slack:
-    auth:
-      client_id: "111.222"
     policy:
       read: {enabled: true, scope: {deny: [C0123456789, "#hr-private"]}}
-  google:
-    auth:
-      client_id: your-client-id.apps.googleusercontent.com
   jira:
     policy:
       write: {enabled: true, scope: [OPS, PLAT]}
@@ -244,8 +240,9 @@ Per-plugin notes (each plugin's full settings, policy and scope rules are in its
 ## Migrating an old config
 
 Older configs used a `tools:` section for tool policy and `auth.providers` for provider
-overrides. Nexus no longer loads a file that has either section; the error names
-`archie config migrate`, which rewrites the file in place:
+overrides, and some keys are no longer config at all. Nexus doesn't load a file that has
+any of them; the error names each key, what replaced it, and `archie config migrate`, which
+rewrites the file in place:
 
 ```bash
 archie config migrate            # <ARCHIE_HOME_DIR>/config.yaml
@@ -255,9 +252,20 @@ archie config migrate --path ./config.yaml
 It moves `tools.<id>` to `plugins.<id>.policy`, `auth.providers.github.work_orgs` to
 `plugins.github.settings.work_orgs`, `auth.providers.datadog.site` to
 `plugins.datadog.settings.site`, and every other `auth.providers.<id>.<field>` to
-`plugins.<id>.auth.<field>`. `linear` entries are dropped with a note. An existing
+`plugins.<id>.auth.<field>`, which the next step removes. `linear` entries are dropped with a note. An existing
 `plugins` section is merged; the command exits 1 naming the key if a value conflicts, or if
 a key has no new location (for example `auth.providers.bedrock`).
+
+It then removes the keys that are no longer config, printing a note for each:
+
+- `orchestrator.title_model`: titles are always on and use the session backend's light
+  tier (`agent.subagents.native.light` or `agent.subagents.kiro.light`).
+- `agent.compaction.model`: compaction uses `agent.subagents.native.light`.
+- `cli` and `web`: removed; they had no settings.
+- `plugins.<id>.auth`: credential settings come from the plugin's manifest. A Google or
+  Slack `client_id` is stored in the `archie.db` next to the config file as that
+  provider's OAuth client (with no secret) unless one is already there, in which case the stored client is kept. The
+  database write happens before the file is replaced; if it fails, nothing is written.
 
 The result is validated before anything is written. The original is copied to
 `config.yaml.bak-<UTC timestamp>` and the file is replaced atomically with the same mode.
@@ -270,7 +278,8 @@ all sessions and the orchestrator **before** merging or pulling. Then run
 
 ## Kiro backend
 
-The `kiro` section configures sessions started with `archie start --kiro` (see
+The `kiro` section configures Kiro sessions: those started with `archie start --kiro`, or
+without a backend when `global.backend` is `kiro` (see
 [kiro.md](kiro.md)). These are the defaults:
 
 ```yaml

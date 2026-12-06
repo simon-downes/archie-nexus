@@ -25,17 +25,11 @@ from archie_shared.credentials.api import (
     OAuthFlowStatus,
     OAuthProviderResponse,
     StaticProviderResponse,
-    provider_override,
 )
 from archie_shared.credentials.models import CREDENTIAL_TYPES
 from archie_shared.credentials.oauth import build_auth_url, generate_pkce
-from archie_shared.credentials.providers import (
-    PROVIDERS,
-    OAuthProvider,
-    StaticProvider,
-    effective_provider,
-)
-from archie_shared.plugins.config import PluginAuthConfig, is_enabled
+from archie_shared.credentials.providers import PROVIDERS, OAuthProvider, StaticProvider
+from archie_shared.plugins.config import is_enabled
 from archie_shared.schemas import NexusConfig
 
 from archie_orchestrator.credential_store import (
@@ -290,14 +284,9 @@ class AuthService:
             client_id, client_secret = self._admin_client(provider_name)
             token_endpoint = provider.token_endpoint
         else:
-            override = provider_override(self.config, provider_name) or PluginAuthConfig()
-            client_id = override.client_id or getattr(credential, "client_id", None)
+            client_id = getattr(credential, "client_id", None)
             client_secret = getattr(credential, "client_secret", None)
-            token_endpoint = (
-                override.token_endpoint
-                or getattr(credential, "token_endpoint", None)
-                or provider.token_endpoint
-            )
+            token_endpoint = getattr(credential, "token_endpoint", None) or provider.token_endpoint
         if not client_id or not token_endpoint:
             raise AuthError(f"Provider '{provider_name}' requires reauthentication")
         try:
@@ -408,11 +397,10 @@ class AuthService:
     def _admin_client(self, provider_name: str) -> tuple[str, str | None]:
         """``(client_id, client_secret)`` of an admin-client provider.
 
-        The ``oauth_clients`` row wins; without one, ``plugins.<id>.auth.client_id`` from
-        config with no secret.
+        Only the ``oauth_clients`` row holds it (plan 122).
 
         Raises:
-            AuthError: Neither is configured (400), or the stored secret can't be read.
+            AuthError: No row (400), or the stored secret can't be read.
         """
         try:
             client = self.credentials.oauth_client(provider_name)
@@ -423,9 +411,6 @@ class AuthService:
             ) from exc
         if client is not None:
             return client.client_id, client.client_secret
-        override = provider_override(self.config, provider_name) or PluginAuthConfig()
-        if override.client_id:
-            return override.client_id, None
         raise AuthError(f"an admin must configure the OAuth client for {provider_name}")
 
     async def _dynamic_client(
@@ -456,25 +441,20 @@ class AuthService:
             )
             if credential is not None and getattr(credential, key, None) is not None
         }
-        override = provider_override(self.config, provider_name) or PluginAuthConfig()
         endpoints = {
             "authorization_endpoint": provider.authorization_endpoint,
             "token_endpoint": provider.token_endpoint,
             "registration_endpoint": provider.registration_endpoint,
         }
         for key in endpoints:
-            if getattr(override, key, None) is None and metadata.get(key):
+            if metadata.get(key):
                 endpoints[key] = metadata[key]
         if (
             not endpoints["authorization_endpoint"] or not endpoints["token_endpoint"]
         ) and provider.server_url:
             discovery = await self._discover(provider.server_url)
             for key in endpoints:
-                if (
-                    getattr(override, key, None) is None
-                    and not metadata.get(key)
-                    and discovery.get(key)
-                ):
+                if not metadata.get(key) and discovery.get(key):
                     endpoints[key] = discovery[key]
             discovered = {key: value for key, value in endpoints.items() if value}
             self._merge_metadata(provider_name, discovered)
@@ -482,7 +462,7 @@ class AuthService:
             raise AuthError(
                 f"OAuth provider '{provider_name}' has incomplete endpoint configuration"
             )
-        client_id = override.client_id or metadata.get("client_id")
+        client_id = metadata.get("client_id")
         client_secret = metadata.get("client_secret")
         if not client_id and endpoints["registration_endpoint"]:
             registration = await self._register(endpoints["registration_endpoint"], redirect_uri)
@@ -547,7 +527,7 @@ class AuthService:
     def provider(self, name: str):
         if name not in PROVIDERS or not is_enabled(name, self.config):
             raise UnknownProviderError(f"Unknown auth provider '{name}'")
-        return effective_provider(name, provider_override(self.config, name))
+        return PROVIDERS[name]
 
     def provider_names(self):
         """Provider ids, omitting plugins disabled in config (startup-only)."""
@@ -570,7 +550,6 @@ class AuthService:
                     )
                 )
             else:
-                override = provider_override(self.config, name) or PluginAuthConfig()
                 if uses_admin_client(provider):
                     # The row holds only tokens; the client is the admin-managed one.
                     try:
@@ -578,7 +557,7 @@ class AuthService:
                     except DecryptError:
                         client = None
                     persisted = {}
-                    client_id = (client.client_id if client else None) or override.client_id
+                    client_id = client.client_id if client else None
                 else:
                     try:
                         credential = self.credentials.typed(name)
@@ -597,7 +576,7 @@ class AuthService:
                         if credential
                         else {}
                     )
-                    client_id = override.client_id or persisted.get("client_id")
+                    client_id = persisted.get("client_id")
                 result.append(
                     OAuthProviderResponse(
                         name=name,

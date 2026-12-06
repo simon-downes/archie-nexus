@@ -25,12 +25,12 @@ Write = gated by `policy.write`; everything else by `policy.read`.
 One OAuth credential covers all five namespaces. `archie auth login google` runs the browser
 flow through the orchestrator with fixed Google endpoints, `access_type=offline` and
 `prompt=consent`, requesting the read-only Gmail, Calendar, Drive and Meet scopes plus
-`gmail.modify` and `userinfo.email`. Google has no dynamic client registration, so
-`plugins.google.auth.client_id` is required before login can start, and the redirect URI
+`gmail.modify` and `userinfo.email`. Google has no dynamic client registration, so an
+admin must set the Google OAuth client (client ID and optional secret) on the credentials
+page before login can start, and the redirect URI
 `<orchestrator public_url>/auth/callback/google` must be registered on the Google OAuth
-client. A client secret is not configuration: if one is needed it lives in the credential
-store entry (`client_secret`) and is sent on the token exchange and refresh; it is never
-returned by the auth API. The orchestrator refreshes the token before it expires. Not
+client. The client lives encrypted in `oauth_clients`, is sent on the token exchange and
+refresh, and its secret is never returned by the auth API. The orchestrator refreshes the token before it expires. Not
 projected into the container environment.
 
 ## Configuration
@@ -39,8 +39,6 @@ projected into the container environment.
 plugins:
   google:
     enabled: true
-    auth:
-      client_id: your-client-id.apps.googleusercontent.com   # required for login
     settings:
       timezone: Europe/London   # default
     policy:

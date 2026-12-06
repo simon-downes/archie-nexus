@@ -2,8 +2,10 @@
 
 `archie start --kiro` runs a session on [Kiro CLI](https://kiro.dev/docs/cli/acp/) instead of
 Archie's own agent loop. Kiro chooses and calls the model. Archie keeps the prompt, the tools,
-the session log, the TUI and accounting. Without `--kiro`, sessions run the native loop
-unchanged. The backend is chosen per session.
+the session log, the TUI and accounting. The backend is chosen per session: `--kiro` or
+`--native` picks it, and without either the orchestrator's `global.backend` applies
+(default `native`; see [Configuration](config.md)). A Kiro session starts on
+`kiro.default_model`.
 
 ## Requirements
 
@@ -27,7 +29,7 @@ unchanged. The backend is chosen per session.
 2. In the background, the orchestrator adds `-e ARCHIE_BACKEND=kiro` to `docker run` and waits up to 45 s for
    the agent's `/status`. Native sessions wait 30 s.
 3. The agent's lifespan loads the config and runs plugin startup hooks. It skips the native
-   model, compaction-model and LLM-client setup, so a bad `global.model` doesn't block a
+   model, subagent-tier and LLM-client setup, so a bad `global.model` doesn't block a
    Kiro session. It then starts `KiroHarness` (`agent/src/archie_agent/kiro/harness.py`).
 4. The harness completes these steps within a 30 s deadline:
    1. It sets `telemetry.enabled: false` in `~/.kiro/settings/cli.json`.
@@ -168,8 +170,8 @@ to re-check that later.
 
 ## Session titles
 
-`orchestrator.title_model: kiro` has the orchestrator title sessions (of either backend) with
-Kiro, on the light tier's model (`agent.subagents.kiro.light`). The orchestrator runs on the
+The orchestrator titles Kiro sessions with Kiro, on the light tier's model
+(`agent.subagents.kiro.light`); native sessions use `agent.subagents.native.light`. The orchestrator runs on the
 host, where there is no `kiro-cli`, so each title is one `docker run --rm -i --pull never
 archie:latest` container running `kiro-cli chat --v3 --no-interactive --agent archie-title
 --output-format stream-json`. `archie-title` is written inside the container: the title

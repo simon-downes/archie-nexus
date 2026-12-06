@@ -95,8 +95,8 @@ def _harness(
         active.name,
         tmp_path,
         model_catalog={"session": active, "compactor": _compaction_model()},
-        compaction=config or CompactionConfig(model="compactor", percent=50),
-        subagents=SubagentsConfig(native=NativeSubagentTiers(*["session"] * 3)),
+        compaction=config or CompactionConfig(percent=50),
+        subagents=SubagentsConfig(native=NativeSubagentTiers("compactor", "session", "session")),
         compaction_llm=compaction,
         **({"clock": clock} if clock is not None else {}),
     )
@@ -179,6 +179,7 @@ async def test_manual_compaction_priced_at_compaction_model_rates(tmp_path):
     await harness.run_manual_compaction()
 
     request = _of(_events(harness), LLMRequest)[0]
+    assert request.model_key == "compactor"  # the native light tier (plan 122)
     # Compactor rates: 100 input × $0.1/M + 20 output × $0.5/M.
     assert request.cost_usd == pytest.approx(100 * 0.1 / 1e6 + 20 * 0.5 / 1e6)
     assert harness.turn_active is False
@@ -622,7 +623,7 @@ def _cold_harness(tmp_path, *, threshold: float = 0.5, cache_ttl: int | None = 3
         [_reply(200_000), _reply(500), _reply(500)],
         [_summary()],
         model=_session_model(cache_ttl=cache_ttl, context=1_000_000),
-        config=CompactionConfig(model="compactor", cold_cost_threshold=threshold),
+        config=CompactionConfig(cold_cost_threshold=threshold),
         clock=clock,
     )
     return harness, compaction, clock
@@ -734,7 +735,7 @@ async def test_cold_without_prior_request_does_not_compact(tmp_path):
 
 async def test_cold_and_threshold_reason_is_cold_cache(tmp_path):
     harness, compaction, clock = _cold_harness(tmp_path)
-    harness._compaction_config = CompactionConfig(model="compactor", percent=50)
+    harness._compaction_config = CompactionConfig(percent=50)
     harness._llm = FakeLLMClient([_reply(600_000), _reply(500)])
     await harness.handle_message("first")
     clock.now += 301
@@ -847,7 +848,7 @@ def test_unknown_compaction_model_is_rejected(tmp_path):
             active.name,
             tmp_path,
             model_catalog={"session": active},
-            compaction=CompactionConfig(model="missing"),
+            subagents=SubagentsConfig(native=NativeSubagentTiers("missing", "session", "session")),
             compaction_llm=FakeLLMClient([]),
         )
 

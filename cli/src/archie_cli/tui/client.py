@@ -18,7 +18,7 @@ from typing import Literal, Protocol
 import httpx
 import msgspec
 from archie_shared.protocol import API_PREFIX
-from archie_shared.session import SessionBackend, SessionDescriptor
+from archie_shared.session import SessionBackend, SessionDefaults, SessionDescriptor
 from archie_shared.workspaces import Workspace
 
 from archie_cli import login
@@ -166,6 +166,14 @@ class OrchestratorClient(Protocol):
         """
         ...
 
+    async def defaults(self) -> SessionDefaults:
+        """Return what a session started without options gets (``global.backend``).
+
+        Raises:
+            OrchestratorError: The request failed.
+        """
+        ...
+
     async def patch(self, session_id: str, body: dict[str, object]) -> SessionDescriptor:
         """Change a session's ``name`` or clear ``unseen``; return the updated record.
 
@@ -298,6 +306,20 @@ class HttpOrchestrator:
             return msgspec.json.decode(response.content, type=list[Workspace])
         except (msgspec.DecodeError, msgspec.ValidationError) as exc:
             raise OrchestratorError(f"unexpected workspace list: {exc}") from exc
+
+    async def defaults(self) -> SessionDefaults:
+        """Send ``GET /api/sessions/defaults`` and return the defaults."""
+        url = f"{self.base_url}{API_PREFIX}/sessions/defaults"
+        try:
+            async with self._client() as client:
+                response = await client.get(url, timeout=WORKSPACES_TIMEOUT)
+        except httpx.HTTPError as exc:
+            raise OrchestratorError(str(exc)) from exc
+        _check(response, "reading the session defaults", self.base_url)
+        try:
+            return msgspec.json.decode(response.content, type=SessionDefaults)
+        except (msgspec.DecodeError, msgspec.ValidationError) as exc:
+            raise OrchestratorError(f"unexpected session defaults: {exc}") from exc
 
     async def patch(self, session_id: str, body: dict[str, object]) -> SessionDescriptor:
         """Send ``PATCH /api/sessions/{id}`` and return the updated record."""

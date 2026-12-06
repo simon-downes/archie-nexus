@@ -140,8 +140,9 @@ def build(no_cache: bool):
 @main.command()
 @click.option("-d", "--detach", is_flag=True, help="Start without attaching TUI")
 @click.option("--kiro", is_flag=True, help="Run the session on the Kiro CLI backend")
+@click.option("--native", is_flag=True, help="Run the session on Archie's own loop")
 @click.argument("workspace", required=False, default=None)
-def start(detach: bool, kiro: bool, workspace: str | None):
+def start(detach: bool, kiro: bool, native: bool, workspace: str | None):
     """Start a new agent session.
 
     WORKSPACE may be a plain workspace name ('myproject') or prefixed with a
@@ -149,8 +150,12 @@ def start(detach: bool, kiro: bool, workspace: str | None):
 
     By default, attaches an interactive TUI after the container is ready.
     Use -d/--detach to start headless (print connection info and exit).
-    Use --kiro to run the session on Kiro CLI instead of Archie's own loop.
+    Use --kiro to run the session on Kiro CLI, or --native on Archie's own loop;
+    without either, the orchestrator's global.backend applies.
     """
+    if kiro and native:
+        raise click.UsageError("--kiro and --native can't be used together")
+    backend = "kiro" if kiro else "native" if native else None
     from archie_shared.schemas import expand_workspace_root, get_profile, load_nexus_config
 
     config = load_nexus_config()
@@ -184,7 +189,7 @@ def start(detach: bool, kiro: bool, workspace: str | None):
         try:
             response = httpx.post(
                 f"{url}{API_PREFIX}/sessions",
-                json={"workspace": ws_name, **({"backend": "kiro"} if kiro else {})},
+                json={"workspace": ws_name, **({"backend": backend} if backend else {})},
                 headers=headers,
                 timeout=30.0,
             )

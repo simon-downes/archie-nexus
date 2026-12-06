@@ -26,7 +26,7 @@ from unittest.mock import AsyncMock
 import msgspec
 from archie_cli.tui.client import CursorNotFound, OrchestratorError, ProfileInfo
 from archie_shared.events import encode_event
-from archie_shared.session import SessionDescriptor, split_id
+from archie_shared.session import SessionDefaults, SessionDescriptor, split_id
 from archie_shared.workspaces import Workspace
 from websockets.exceptions import ConnectionClosedError
 from websockets.frames import Close
@@ -122,6 +122,8 @@ class FakeOrchestrator:
         create_error: Raised by ``create`` when set (after recording the call).
         workspace_list: What ``workspaces`` returns; None lists the records' workspaces.
         workspaces_error: Raised by ``workspaces`` when set.
+        default_backend: What ``defaults`` returns as the backend.
+        defaults_error: Raised by ``defaults`` when set.
     """
 
     def __init__(
@@ -142,6 +144,8 @@ class FakeOrchestrator:
         self.create_error: Exception | None = None
         self.workspace_list: list[Workspace] | None = None
         self.workspaces_error: Exception | None = None
+        self.default_backend: str = "native"
+        self.defaults_error: Exception | None = None
         self.patches: list[tuple[str, dict]] = []
         self.patch_gate: asyncio.Event | None = None  # set: PATCHes wait for it
         self.events_gate: asyncio.Event | None = None  # set: /events waits after reading
@@ -319,6 +323,12 @@ class FakeOrchestrator:
             return list(self.workspace_list)
         names = sorted({record.workspace for record in self.records.values()})
         return [Workspace(name=name) for name in names]
+
+    async def defaults(self) -> SessionDefaults:
+        await asyncio.sleep(0)
+        if self.defaults_error is not None:
+            raise self.defaults_error
+        return SessionDefaults(backend=self.default_backend)
 
 
 class RecordingListener:

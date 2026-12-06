@@ -1,7 +1,8 @@
 """Session titles from Kiro, run headless in a one-shot session-image container (plan 099).
 
-``orchestrator.title_model: kiro`` sends title requests here instead of to a catalogue
-model. ``kiro-cli`` exists only in the session image, so each call runs
+Titles of Kiro sessions are written here, on the ``light`` subagent tier's Kiro model
+(``agent.subagents.kiro.light``); native sessions use a catalogue model. ``kiro-cli``
+exists only in the session image, so each call runs
 ``docker run --rm -i --pull never archie:latest`` with a script that writes a tool-less ``archie-title``
 agent (the title system prompt, pinned to the ``light`` subagent tier's Kiro model) and runs
 ``kiro-cli chat --v3 --no-interactive --output-format stream-json``. The conversation
@@ -27,8 +28,6 @@ from archie_orchestrator.docker import IMAGE_TAG
 
 log = logging.getLogger(__name__)
 
-KIRO_TITLE_MODEL = "kiro"
-"""The ``orchestrator.title_model`` value that selects Kiro."""
 TITLE_AGENT = "archie-title"
 KIRO_TIMEOUT = 20
 """Seconds ``kiro-cli`` may run inside the container (``timeout`` exits 124 after).

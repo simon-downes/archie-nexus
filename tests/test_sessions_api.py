@@ -186,6 +186,55 @@ async def test_post_with_name_and_backend():
     assert runtime.prepared == [("proj", "kiro")]
 
 
+def _config_backend(backend: str) -> None:
+    (home_dir() / "config.yaml").write_text(f"global:\n  backend: {backend}\n")
+
+
+async def test_post_without_a_backend_uses_global_backend():
+    """122: an explicit backend wins; without one, global.backend applies."""
+    _config_backend("kiro")
+    runtime = FakeRuntime(run_error=RuntimeError("not in this test"))
+    with serve(app, runtime=runtime) as tracker:
+        async with _client() as http:
+            default = await http.post("/api/sessions", json={"workspace": "proj"})
+            explicit = await http.post(
+                "/api/sessions", json={"workspace": "proj", "backend": "native"}
+            )
+        await tracker.close()
+    assert (default.status_code, default.json()["backend"]) == (202, "kiro")
+    assert (explicit.status_code, explicit.json()["backend"]) == (202, "native")
+    assert runtime.prepared == [("proj", "kiro"), ("proj", "native")]
+
+
+@pytest.mark.parametrize("backend", ["native", "kiro"])
+async def test_get_defaults_returns_global_backend(backend):
+    _config_backend(backend)
+    with serve(app) as tracker:
+        async with _client() as http:
+            response = await http.get("/api/sessions/defaults")
+        await tracker.close()
+    assert response.status_code == 200
+    assert response.json() == {"backend": backend}
+
+
+async def test_get_defaults_without_a_config_file_is_native():
+    with serve(app) as tracker:
+        async with _client() as http:
+            response = await http.get("/api/sessions/defaults")
+        await tracker.close()
+    assert response.json() == {"backend": "native"}
+
+
+async def test_get_defaults_with_an_invalid_config_is_a_500():
+    _config_backend("other")
+    with serve(app) as tracker:
+        async with _client() as http:
+            response = await http.get("/api/sessions/defaults")
+        await tracker.close()
+    assert response.status_code == 500
+    assert "global.backend" in response.json()["error"]
+
+
 async def test_post_null_name_is_the_default():
     with serve(app, runtime=FakeRuntime(run_error=RuntimeError("x"))) as tracker:
         async with _client() as http:

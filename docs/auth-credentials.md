@@ -89,20 +89,7 @@ For example:
   `archie auth login slack` adds newly requested scopes to the existing token.
 - Google requests offline access with consent.
 
-Overrides are configured under `plugins.<id>.auth` in `config.yaml`; the orchestrator re-reads them on each auth request, so edits apply without a restart (see [Configuration](config.md)). Google and Slack use fixed endpoints and don't support dynamic client registration, so they need an admin-managed OAuth client (see [OAuth clients](#oauth-clients)). Without one, `plugins.<id>.auth.client_id` from config is used as a public client (no secret); with neither, login fails with "an admin must configure the OAuth client for <provider>":
-
-```yaml
-plugins:
-  google:
-    auth:
-      # Required: OAuth client ID from the Google Cloud OAuth client.
-      client_id: your-client-id.apps.googleusercontent.com
-      scopes:
-        - https://www.googleapis.com/auth/gmail.readonly
-  slack:
-    auth:
-      client_id: "111.222"
-```
+Endpoints, scopes, token paths and `env`/`set_env` come from each plugin's manifest only; they are not configuration. Google and Slack use fixed endpoints and don't support dynamic client registration, so they need an admin-managed OAuth client (see [OAuth clients](#oauth-clients)); without one, login fails with "an admin must configure the OAuth client for <provider>". The client ID is part of that client, not of `config.yaml`: `archie config migrate` moves an old `plugins.<id>.auth.client_id` there (see [Migrating an old config](config.md#migrating-an-old-config)).
 
 To pin the callback origin explicitly, add:
 
@@ -121,13 +108,10 @@ The exact Google redirect URI is then:
 http://127.0.0.1:7600/auth/callback/google
 ```
 
-Supported override fields are OAuth `client_id`, `authorization_endpoint`, `token_endpoint`, `registration_endpoint`, `server_url`, `scopes`, `token_path`, `refresh_token_path`, `expires_in_path` and `extra_params`, plus `env` and `set_env` for static providers. A static provider rejects the OAuth fields and an OAuth provider rejects `env` and `set_env`. Bedrock has no config overrides. Client secrets are never configuration: they live encrypted in `oauth_clients`.
-
 Effective OAuth values are resolved in this order:
 
-1. Code-defined provider defaults.
-2. Explicit `config.yaml` overrides.
-3. Persisted OAuth metadata, such as discovered endpoints and dynamically registered client IDs, where no explicit value already exists. For Notion (which has a `server_url`) these live in the `notion` row; for Google and Slack the client ID comes from `oauth_clients` first.
+1. The provider's manifest (or, for Bedrock, code) defaults.
+2. Persisted OAuth metadata, such as discovered endpoints and dynamically registered client IDs, where the manifest has no value. For Notion (which has a `server_url`) these live in the `notion` row; for Google and Slack the client comes from `oauth_clients` only.
 
 ### OAuth clients
 
@@ -339,7 +323,7 @@ Current mappings are:
 | `cloudflare` | `api_token` → `CLOUDFLARE_API_TOKEN` | `true` |
 | `openai` | `api_key` → `OPENAI_API_KEY` | `false` |
 
-The `aws` mapping is unused by default: containers get AWS access through the generated profiles, which ask the agent for the base credentials on every call (see [AWS credential refresh](#aws-credential-refresh)). Setting `plugins.aws.auth.set_env: true` projects the base credentials again. Profile calls ignore them, but calls without a profile would use them.
+The `aws` mapping is unused: its manifest sets `set_env: false`, and containers get AWS access through the generated profiles, which ask the agent for the base credentials on every call (see [AWS credential refresh](#aws-credential-refresh)).
 
 Plugin settings fields that declare `env` in their manifest are projected too, when the resolved value is set: `plugins.scalr.settings.hostname` → `SCALR_HOSTNAME`, `plugins.scalr.settings.account` → `SCALR_ACCOUNT`, `plugins.cloudflare.settings.account_id` → `CLOUDFLARE_ACCOUNT_ID`. Non-scalar settings cannot be projected: a manifest that puts `env` on a non-scalar or nested field is rejected at load. A plugin with `enabled: false` projects neither credentials nor settings.
 
@@ -370,7 +354,7 @@ Owner detection uses argument patterns rather than gh's flag definitions. A `gh 
 
 `work_orgs` is accepted only under `plugins.github.settings`.
 
-Upgrading from the single `github.token` field: the old entry fails validation and `archie auth status` reports it as needing reauthentication. Rerun `archie auth login github`. Also remove any `plugins.github.auth.env` override from `config.yaml`; mapping the removed `token` field stops containers from starting.
+Upgrading from the single `github.token` field: the old entry fails validation and `archie auth status` reports it as needing reauthentication. Rerun `archie auth login github`. An old `plugins.github.auth.env` override no longer loads; `archie config migrate` removes it.
 
 ### AWS credential refresh
 

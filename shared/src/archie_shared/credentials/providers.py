@@ -10,7 +10,6 @@ from typing import Final
 
 import msgspec
 
-from archie_shared.plugins.config import PluginAuthConfig
 from archie_shared.plugins.credentials import credential_plugins, provider_from_manifest
 from archie_shared.plugins.manifest import load_manifests
 
@@ -78,27 +77,6 @@ def is_secret_field(name: str) -> bool:
 
 
 # --- Provider registry ---
-
-
-def effective_provider(
-    name: str, override: PluginAuthConfig | None = None
-) -> StaticProvider | OAuthProvider:
-    """Return a code-defined provider with optional typed OAuth overrides."""
-    provider = PROVIDERS[name]
-    if override is None:
-        return provider
-    values = {field: getattr(provider, field) for field in provider.__struct_fields__}
-    for field in provider.__struct_fields__:
-        if hasattr(override, field):
-            value = getattr(override, field)
-            if value is not None:
-                values[field] = value
-    if isinstance(provider, StaticProvider):
-        if override.env is not None:
-            values["env"] = override.env
-        if override.set_env is not None:
-            values["set_env"] = override.set_env
-    return type(provider)(**values)
 
 
 def _generated_providers() -> dict[str, StaticProvider | OAuthProvider]:

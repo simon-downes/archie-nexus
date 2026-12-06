@@ -9,6 +9,7 @@ import pytest
 import yaml
 from archie_cli.cli import main
 from archie_shared.plugins.migrate import MigrationError, MigrationResult, migrate_config
+from archie_shared.removed_keys import strip_removed
 from archie_shared.schemas import load_nexus_config
 from click.testing import CliRunner
 
@@ -165,11 +166,12 @@ def test_realistic_config(tmp_path):
         "notion": {"policy": RW},
         "jira": {"policy": RW},
     }
+    stripped = strip_removed(result.data)  # 122: auth is no longer config
+    assert stripped.client_ids == {"slack": "111.222", "google": "abc.apps.googleusercontent.com"}
     path = tmp_path / "config.yaml"
-    path.write_text(yaml.safe_dump(result.data, sort_keys=False, default_flow_style=False))
+    path.write_text(yaml.safe_dump(stripped.data, sort_keys=False, default_flow_style=False))
     config = load_nexus_config(path)
     assert config.plugins["github"].settings == {"work_orgs": ["TilloTech"]}
-    assert config.plugins["slack"].auth.client_id == "111.222"
 
 
 # --- archie config migrate --------------------------------------------------------
@@ -194,9 +196,12 @@ def test_cli_migrates_and_backs_up(tmp_path):
     assert len(backups) == 1
     assert backups[0].read_bytes() == original
     assert f"Migrated {path}; backup at {backups[0]}." in result.output
-    assert yaml.safe_load(path.read_text()) == migrate_config(yaml.safe_load(REALISTIC)).data
+    expected = strip_removed(migrate_config(yaml.safe_load(REALISTIC)).data).data
+    assert yaml.safe_load(path.read_text()) == expected
     load_nexus_config(path)
-    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(["config.yaml", backups[0].name])
+    # The client IDs went to the archie.db next to the file (plan 122); no temp file is left.
+    left = sorted(p.name for p in tmp_path.iterdir() if not p.name.startswith("archie.db"))
+    assert left == sorted(["config.yaml", backups[0].name])
 
     migrated = path.read_bytes()
     again = _run(path)

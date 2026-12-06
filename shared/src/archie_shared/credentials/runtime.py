@@ -9,9 +9,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from archie_shared.schemas import NexusConfig
 
-from archie_shared.credentials.api import provider_override
 from archie_shared.credentials.models import CREDENTIAL_TYPES
-from archie_shared.credentials.providers import PROVIDERS, StaticProvider, effective_provider
+from archie_shared.credentials.providers import PROVIDERS, StaticProvider
 from archie_shared.plugins.config import enabled_plugins, is_enabled, resolved_settings
 from archie_shared.plugins.manifest import load_manifests
 
@@ -44,7 +43,7 @@ def runtime_environment(config: NexusConfig, lookup: Callable[[str, type], Any])
     for name in PROVIDERS:
         if not is_enabled(name, config):
             continue
-        provider = effective_provider(name, provider_override(config, name))
+        provider = PROVIDERS[name]
         if not isinstance(provider, StaticProvider) or not provider.set_env:
             continue
         for field, env_name in provider.env.items():

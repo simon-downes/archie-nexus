@@ -960,6 +960,27 @@ async def test_http_feed_and_patch_report_failures(monkeypatch):
     assert feed_error.value.status_code == 404
 
 
+async def test_http_defaults_reads_the_session_defaults(monkeypatch):
+    import httpx
+    from archie_cli.tui.client import HttpOrchestrator
+
+    replies = iter(
+        [httpx.Response(200, json={"backend": "kiro"}), httpx.Response(200, json={"x": 1})]
+    )
+    paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return next(replies)
+
+    _mock_httpx(monkeypatch, handler)
+    client = HttpOrchestrator("http://orch:7600")
+    assert (await client.defaults()).backend == "kiro"
+    with pytest.raises(OrchestratorError, match="unexpected session defaults"):
+        await client.defaults()
+    assert paths == ["/api/sessions/defaults"] * 2
+
+
 async def test_http_create_workspaces_and_delete_carry_the_servers_error_text(monkeypatch):
     import httpx
     from archie_cli.tui.client import HttpOrchestrator, RequestRefused
@@ -1853,6 +1874,26 @@ async def test_new_session_dialog_without_a_session_defaults_to_archie_and_error
         await pilot.press("ctrl+n")
         await settle(pilot, lambda: len(posted) == 3)
         assert posted[-1][:3] == ("Could not list workspaces", "connection refused", "error")
+
+
+async def test_new_session_dialog_without_a_session_preselects_the_default_backend():
+    """122: nothing on screen → the orchestrator's global.backend; native if it can't say."""
+    from archie_shared.workspaces import Workspace
+
+    client = _client()
+    client.workspace_list = [Workspace(name="alpha")]
+    client.default_backend = "kiro"
+    app = make_app(client, focus=None)
+    async with app.run_test(size=SIZE) as pilot:
+        await settle(pilot, lambda: app._snapshot_seen)
+        dialog = await _open_new_session_dialog(app, pilot)
+        assert dialog.backend.value == "kiro"
+        await pilot.press("escape")
+        await settle(pilot, lambda: not _screen_is(app, type(dialog)))
+
+        client.defaults_error = OrchestratorError("connection refused")
+        dialog = await _open_new_session_dialog(app, pilot)
+        assert dialog.backend.value == "native"
 
 
 async def _open_rename_dialog(app, pilot):

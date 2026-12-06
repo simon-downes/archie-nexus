@@ -17,14 +17,12 @@ import hmac
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
 from archie_orchestrator import access, crypto
-from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import (
     KeyExistsError,
     LegacyImportError,
@@ -41,9 +39,6 @@ from archie_orchestrator.login_state import LoginState, login_state
 from archie_orchestrator.login_web import KEY_EXPIRED, KEY_MISMATCH, _bad_form, _form, _page
 from archie_orchestrator.store import connect
 
-if TYPE_CHECKING:
-    from archie_shared.schemas import NexusConfig
-
 KEY_ACTION = "/admin/key"
 
 
@@ -52,7 +47,6 @@ def create_key(
     key: bytes,
     *,
     import_legacy: bool = False,
-    config: NexusConfig | None = None,
     on_commit: Callable[[], None] | None = None,
 ) -> int:
     """Set up ``key`` on an existing install in one ``BEGIN IMMEDIATE`` transaction.
@@ -67,7 +61,6 @@ def create_key(
         db: The ``archie.db`` path.
         key: The new key.
         import_legacy: Whether to import ``credentials.yaml``.
-        config: The config, for the import.
         on_commit: Called right after the commit, before the checkpoint: the caller loads
             the key here, so the window in which a key exists but isn't loaded (and TOTP
             enrolment refuses, ``UserStore.set_totp_secret``) is as short as it can be.
@@ -88,7 +81,7 @@ def create_key(
             write_key_check(conn, box)
             count = encrypt_totp_secrets(conn, box)
             if import_legacy:
-                import_legacy_file(conn, box, config)
+                import_legacy_file(conn, box)
         except BaseException:
             conn.execute("ROLLBACK")
             raise
@@ -171,7 +164,6 @@ async def key_post(request: Request) -> Response:
             db,
             pending.key,
             import_legacy=True,
-            config=config_source.latest(),
             on_commit=lambda: crypto.set_key(pending.key),
         )
     except KeyExistsError:

@@ -60,7 +60,7 @@ from archie_shared.events import (
 )
 from archie_shared.kiro import KIRO_MODEL_PREFIX
 from archie_shared.schemas import NexusConfig
-from archie_shared.session import SessionDescriptor, container_name, split_id
+from archie_shared.session import SessionBackend, SessionDescriptor, container_name, split_id
 from archie_shared.workspaces import SessionLocation
 from websockets.exceptions import WebSocketException
 
@@ -123,9 +123,9 @@ def title_due(turn: int) -> bool:
 class SessionTitler(Protocol):
     """What the tracker needs from :class:`archie_orchestrator.titles.Titler`."""
 
-    def enabled(self) -> bool: ...
-
-    def generate(self, session_id: str, title_input: TitleInput) -> TitleResult: ...
+    def generate(
+        self, session_id: str, title_input: TitleInput, backend: SessionBackend
+    ) -> TitleResult: ...
 
 
 def locate_session(
@@ -994,7 +994,7 @@ class SessionTracker:
     async def _title_once(self, session_id: str) -> None:
         """One title call for a session the user hasn't named (083 data flow, step 2)."""
         titler = self.titler
-        if titler is None or not titler.enabled():
+        if titler is None:
             return
         record = await self.get(session_id)
         if record is None or record.name_source == "user":
@@ -1010,7 +1010,9 @@ class SessionTracker:
         if title_input is None:
             return
         async with self._title_slots:
-            result = await asyncio.to_thread(titler.generate, session_id, title_input)
+            result = await asyncio.to_thread(
+                titler.generate, session_id, title_input, record.backend
+            )
         if result.title is None:
             if not result.keep and current is None:
                 self._title_failed_at[session_id] = self.clock()

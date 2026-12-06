@@ -8,7 +8,7 @@ Config file location: <ARCHIE_HOME_DIR>/config.yaml
 
 import ipaddress
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import msgspec
 
@@ -16,6 +16,7 @@ from archie_shared.config import ConfigError, guard_host_files, home_dir, load_c
 from archie_shared.plugins.config import PluginConfig, validate_plugins
 from archie_shared.plugins.errors import PluginManifestError
 from archie_shared.plugins.manifest import load_manifests
+from archie_shared.removed_keys import find_removed
 from archie_shared.workspaces import is_single_name
 
 # Sections replaced by ``plugins:`` (070 M4); ``archie config migrate`` converts them.
@@ -26,7 +27,9 @@ class GlobalConfig(msgspec.Struct, forbid_unknown_fields=True):
     """Global settings shared across all modes.
 
     Attributes:
-        model: Active model key from the catalog.
+        backend: The backend of a session started without one: ``native`` (Archie's own
+            loop, on ``model``) or ``kiro`` (on ``kiro.default_model``).
+        model: The native backend's default model, a key from the catalog.
         workspace_root: Base directory containing workspace projects.
         region: Session default AWS region (fallback for geo-inference models).
         scratch_workspace: Workspace whose sessions each get a fresh directory,
@@ -34,6 +37,7 @@ class GlobalConfig(msgspec.Struct, forbid_unknown_fields=True):
             Has no effect until that workspace directory exists.
     """
 
+    backend: Literal["native", "kiro"] = "native"
     model: str = "bedrock-openai-gpt-5-6-luna"
     workspace_root: str = "~/dev"
     region: str = "eu-west-1"
@@ -80,15 +84,14 @@ class KiroSubagentTiers(msgspec.Struct, forbid_unknown_fields=True):
 class SubagentsConfig(msgspec.Struct, forbid_unknown_fields=True):
     """Child-agent delegation: concurrency, and the model behind each tier per backend."""
 
-    max_concurrent: int = 5
+    max_concurrent: Annotated[int, msgspec.Meta(ge=1, le=10)] = 5
     native: NativeSubagentTiers = msgspec.field(default_factory=NativeSubagentTiers)
     kiro: KiroSubagentTiers = msgspec.field(default_factory=KiroSubagentTiers)
 
 
 class CompactionConfig(msgspec.Struct, forbid_unknown_fields=True):
-    """Settings controlling transcript compaction."""
+    """Settings controlling transcript compaction (its model is ``subagents.native.light``)."""
 
-    model: str = "bedrock-openai-gpt-6-luna"
     percent: Annotated[int, msgspec.Meta(ge=50, le=95)] = 80
     tokens: Annotated[int, msgspec.Meta(ge=64_000)] | None = None
     cold_cost_threshold: Annotated[float, msgspec.Meta(ge=0)] = 0.5
@@ -102,14 +105,6 @@ class AgentConfig(msgspec.Struct, forbid_unknown_fields=True):
     compaction: CompactionConfig = msgspec.field(default_factory=CompactionConfig)
 
 
-class CliConfig(msgspec.Struct, forbid_unknown_fields=True):
-    """CLI-specific settings (placeholder for future fields)."""
-
-
-class WebConfig(msgspec.Struct, forbid_unknown_fields=True):
-    """Web UI-specific settings (placeholder for future fields)."""
-
-
 class OrchestratorProfile(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A single orchestrator target (host + port)."""
 
@@ -119,7 +114,7 @@ class OrchestratorProfile(msgspec.Struct, frozen=True, forbid_unknown_fields=Tru
 
 
 class OrchestratorConfig(msgspec.Struct, forbid_unknown_fields=True):
-    """Orchestrator configuration — profiles keyed by name, and session titles.
+    """Orchestrator configuration — profiles keyed by name, and login lifetime.
 
     Named profiles are resolved by the CLI for multi-host addressing.
     The 'default' profile (or OrchestratorProfile() if absent) is used
@@ -127,15 +122,11 @@ class OrchestratorConfig(msgspec.Struct, forbid_unknown_fields=True):
 
     Attributes:
         profiles: Orchestrator addresses keyed by profile name.
-        title_model: Catalogue key of the model that writes session titles, or ``kiro``
-            for Kiro on the ``light`` subagent tier's model (``agent.subagents.kiro.light``,
-            plan 099); null turns titles off (sessions keep their ID unless renamed).
         user_session_days: Days a login (browser or CLI/TUI user session) lasts before
             the user must log in again (plan 100 D6); fixed at login, not sliding.
     """
 
     profiles: dict[str, OrchestratorProfile] = msgspec.field(default_factory=dict)
-    title_model: str | None = "bedrock-openai-gpt-5-6-luna"
     user_session_days: Annotated[int, msgspec.Meta(ge=1)] = 30
 
 
@@ -221,14 +212,12 @@ MountConfig = str | tuple[str, str]
 class NexusConfig(msgspec.Struct, forbid_unknown_fields=True):
     """Top-level application configuration.
 
-    Maps to config.yaml with sections: global, cli, agent, web, orchestrator.
+    Maps to config.yaml with sections: global, agent, orchestrator, plugins, mounts, kiro.
     The `global` key is renamed to `global_` in Python (reserved keyword).
     """
 
     global_: GlobalConfig = msgspec.field(default_factory=GlobalConfig, name="global")
-    cli: CliConfig = msgspec.field(default_factory=CliConfig)
     agent: AgentConfig = msgspec.field(default_factory=AgentConfig)
-    web: WebConfig = msgspec.field(default_factory=WebConfig)
     orchestrator: OrchestratorConfig = msgspec.field(default_factory=OrchestratorConfig)
     plugins: dict[str, PluginConfig] = msgspec.field(default_factory=dict)
     mounts: tuple[MountConfig, ...] = ()
@@ -236,6 +225,7 @@ class NexusConfig(msgspec.Struct, forbid_unknown_fields=True):
 
 
 def _reject_removed_sections(path: Path, data: object) -> None:
+    """Fail on the 070 ``tools``/``auth`` sections, then on any key in ``REMOVED_KEYS``."""
     if not isinstance(data, dict):
         return
     present = [name for name in _REMOVED_SECTIONS if name in data]
@@ -245,6 +235,13 @@ def _reject_removed_sections(path: Path, data: object) -> None:
         raise ConfigError(
             f"{path}: the {names} {noun} replaced by 'plugins'. "
             "Run `archie config migrate` to convert this file."
+        )
+    removed = find_removed(data)
+    if removed:
+        noun = "removed keys" if len(removed) > 1 else "removed key"
+        listed = "; ".join(f"'{key}' ({replacement})" for key, replacement in removed)
+        raise ConfigError(
+            f"{path}: {noun}: {listed}. Run `archie config migrate` to convert this file."
         )
 
 
@@ -272,7 +269,7 @@ def load_nexus_config(path: Path | None = None) -> NexusConfig:
 
     Raises:
         ConfigError: On explicit path missing, malformed YAML, validation failure,
-            or a removed ``tools``/``auth`` section.
+            a removed ``tools``/``auth`` section, or a key in ``REMOVED_KEYS``.
     """
     if path is not None:
         return _load(Path(path))

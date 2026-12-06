@@ -6,7 +6,6 @@ import pytest
 from archie_orchestrator import crypto
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.credential_refresh import refresh_expiring_credentials
-from archie_shared.plugins.config import PluginAuthConfig, PluginConfig
 from archie_shared.schemas import NexusConfig
 
 from tests.credential_fakes import credential_store, seed_credential, stored_credential
@@ -14,12 +13,7 @@ from tests.credential_fakes import credential_store, seed_credential, stored_cre
 NOW = datetime.now(UTC)
 SOON = (NOW + timedelta(minutes=2)).isoformat()
 LATER = (NOW + timedelta(hours=2)).isoformat()
-CONFIG = NexusConfig(
-    plugins={
-        name: PluginConfig(auth=PluginAuthConfig(client_id="client"))
-        for name in ("google", "slack")
-    }
-)
+CONFIG = NexusConfig()
 
 
 class Response:
@@ -47,6 +41,13 @@ class TokenEndpoint:
             return Response({"error": "invalid_grant"}, status_code=400)
         self.refreshed.append(token)
         return Response({"access_token": f"new-{token}", "expires_in": 3600})
+
+
+@pytest.fixture(autouse=True)
+def _admin_clients():
+    """The google and slack OAuth clients an admin configured."""
+    for name in ("google", "slack"):
+        credential_store().put_oauth_client(name, "client", None)
 
 
 def _row(refresh_token: str, expires_at: str = SOON) -> dict:

@@ -9,7 +9,6 @@ from archie_orchestrator import access
 from archie_orchestrator.app import app
 from archie_orchestrator.auth import AuthError, AuthService, ProviderUnavailableError
 from archie_orchestrator.users import User
-from archie_shared.plugins.config import PluginAuthConfig, PluginConfig
 from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
 
@@ -80,10 +79,6 @@ def fixed_clock(monkeypatch):
     monkeypatch.setattr("archie_orchestrator.auth.datetime", _FixedDatetime)
 
 
-def _google(client_id="config-client"):
-    return NexusConfig(plugins={"google": PluginConfig(auth=PluginAuthConfig(client_id=client_id))})
-
-
 class FailingTokenTransport:
     async def request(self, method, url, **kwargs):
         return FakeResponse(
@@ -109,14 +104,24 @@ ALICE = User(
     state="ACTIVE",
     created_at="2026-01-01T00:00:00+00:00",
 )
-GOOGLE = NexusConfig(plugins={"google": PluginConfig(auth=PluginAuthConfig(client_id="client"))})
-SLACK = NexusConfig(plugins={"slack": PluginConfig(auth=PluginAuthConfig(client_id="client"))})
 SLACK_ROW = {"access_token": "old-access", "refresh_token": "old-refresh", "client_id": "client"}
 
 
 @pytest.fixture(autouse=True)
 def _home(monkeypatch, tmp_path):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+
+
+@pytest.fixture
+def google_client():
+    """The google OAuth client an admin configured (``client``, no secret)."""
+    credential_store().put_oauth_client("google", "client", None)
+
+
+@pytest.fixture
+def slack_client():
+    """The slack OAuth client an admin configured (``client``, no secret)."""
+    credential_store().put_oauth_client("slack", "client", None)
 
 
 @pytest.mark.asyncio
@@ -128,8 +133,8 @@ async def test_google_login_without_a_client_needs_an_admin():
 
 
 @pytest.mark.asyncio
-async def test_token_exchange_preserves_sanitized_provider_error():
-    service = AuthService(GOOGLE, transport=FailingTokenTransport())
+async def test_token_exchange_preserves_sanitized_provider_error(google_client):
+    service = AuthService(NexusConfig(), transport=FailingTokenTransport())
     flow, _ = await service.start_login("google", "http://test/auth/callback/google", ALICE)
     with pytest.raises(AuthError, match="invalid_client: The OAuth client is not valid"):
         await service.complete(flow, "code")
@@ -137,8 +142,10 @@ async def test_token_exchange_preserves_sanitized_provider_error():
 
 
 @pytest.mark.asyncio
-async def test_login_callback_contract_persists_normalized_tokens_in_the_provider_row():
-    service = AuthService(GOOGLE, transport=FakeTransport())
+async def test_login_callback_contract_persists_normalized_tokens_in_the_provider_row(
+    google_client,
+):
+    service = AuthService(NexusConfig(), transport=FakeTransport())
     flow, url = await service.start_login("google", "http://test/auth/callback/google", ALICE)
     assert flow.user_id == "alice"
     assert "code_challenge_method=S256" in url
@@ -153,9 +160,9 @@ async def test_login_callback_contract_persists_normalized_tokens_in_the_provide
 
 
 @pytest.mark.asyncio
-async def test_the_public_callback_stores_tokens_in_the_provider_row(monkeypatch):
+async def test_the_public_callback_stores_tokens_in_the_provider_row(google_client, monkeypatch):
     """The callback carries no login cookie; it replaces the stored google tokens."""
-    service = AuthService(GOOGLE, transport=FakeTransport())
+    service = AuthService(NexusConfig(), transport=FakeTransport())
     monkeypatch.setattr(app.state, "auth_service", service, raising=False)
     seed_credential("google", {"access_token": "before"})
     redirect = service.redirect_uri("http://test", "google")
@@ -173,7 +180,7 @@ async def test_the_public_callback_stores_tokens_in_the_provider_row(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_completion_merges_into_the_row_as_it_is_after_the_token_call():
+async def test_completion_merges_into_the_row_as_it_is_after_the_token_call(google_client):
     """A refresh token written while the token call ran isn't lost."""
 
     class WritingTransport:
@@ -181,7 +188,7 @@ async def test_completion_merges_into_the_row_as_it_is_after_the_token_call():
             seed_credential("google", {"access_token": "x", "refresh_token": "meanwhile"})
             return FakeResponse({"access_token": "access", "expires_in": 60})
 
-    service = AuthService(GOOGLE, transport=WritingTransport())
+    service = AuthService(NexusConfig(), transport=WritingTransport())
     flow, _ = await service.start_login("google", "http://test/auth/callback/google", ALICE)
     await service.complete(flow, "code")
     stored = stored_credential("google")
@@ -189,10 +196,10 @@ async def test_completion_merges_into_the_row_as_it_is_after_the_token_call():
 
 
 @pytest.mark.asyncio
-async def test_refresh_converts_transport_failure_to_concise_error():
+async def test_refresh_converts_transport_failure_to_concise_error(slack_client):
     seed_credential("slack", SLACK_ROW)
     service = AuthService(
-        SLACK,
+        NexusConfig(),
         transport=FailingRefreshTransport(httpx.ConnectError("All connection attempts failed")),
     )
 
@@ -202,18 +209,18 @@ async def test_refresh_converts_transport_failure_to_concise_error():
 
 
 @pytest.mark.asyncio
-async def test_refresh_preserves_provider_error_message():
+async def test_refresh_preserves_provider_error_message(slack_client):
     seed_credential("slack", SLACK_ROW)
-    service = AuthService(SLACK, transport=FailingTokenTransport())
+    service = AuthService(NexusConfig(), transport=FailingTokenTransport())
 
     with pytest.raises(AuthError, match="invalid_client: The OAuth client is not valid"):
         await service.refresh("slack")
 
 
 @pytest.mark.asyncio
-async def test_refresh_accepts_slack_top_level_token_response():
+async def test_refresh_accepts_slack_top_level_token_response(slack_client):
     seed_credential("slack", SLACK_ROW)
-    service = AuthService(SLACK, transport=RefreshTransport())
+    service = AuthService(NexusConfig(), transport=RefreshTransport())
 
     status = await service.refresh("slack")
 
@@ -223,8 +230,8 @@ async def test_refresh_accepts_slack_top_level_token_response():
 
 
 @pytest.mark.asyncio
-async def test_refresh_with_nothing_stored_needs_reauthentication():
-    service = AuthService(SLACK, transport=RefreshTransport())
+async def test_refresh_with_nothing_stored_needs_reauthentication(slack_client):
+    service = AuthService(NexusConfig(), transport=RefreshTransport())
     with pytest.raises(AuthError, match="requires reauthentication"):
         await service.refresh("slack")
 
@@ -241,8 +248,8 @@ NOTION_ROW = {
 
 @pytest.mark.asyncio
 async def test_refresh_stores_rotated_tokens_and_new_expiry_and_keeps_client_fields(fixed_clock):
-    """A ``server_url`` provider's refresh: the config client_id overrides the stored one, the
-    stored secret is sent, and the row keeps its client fields."""
+    """A ``server_url`` provider's refresh sends the row's client_id and secret to the row's
+    token endpoint, and the row keeps its client fields."""
     seed_credential(
         "notion",
         {**NOTION_ROW, "refresh_token": "old-refresh", "expires_at": "2026-01-01T11:59:00+00:00"},
@@ -250,10 +257,7 @@ async def test_refresh_stores_rotated_tokens_and_new_expiry_and_keeps_client_fie
     transport = RecordingTransport(
         {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 3600}
     )
-    config = NexusConfig(
-        plugins={"notion": PluginConfig(auth=PluginAuthConfig(client_id="config-client"))}
-    )
-    service = AuthService(config, transport=transport)
+    service = AuthService(NexusConfig(), transport=transport)
 
     status = await service.refresh("notion")
 
@@ -264,7 +268,7 @@ async def test_refresh_stores_rotated_tokens_and_new_expiry_and_keeps_client_fie
             {
                 "grant_type": "refresh_token",
                 "refresh_token": "old-refresh",
-                "client_id": "config-client",
+                "client_id": "stored-client",
                 "client_secret": "stored-secret",
             },
         )
@@ -280,17 +284,18 @@ async def test_refresh_stores_rotated_tokens_and_new_expiry_and_keeps_client_fie
 
 @pytest.mark.asyncio
 async def test_refresh_of_an_admin_client_provider_stores_the_rotated_token_and_exact_expiry(
+    google_client,
     fixed_clock,
 ):
     seed_credential("google", {"access_token": "old-access", "refresh_token": "old-refresh"})
     transport = RecordingTransport(
         {"access_token": "new-access", "refresh_token": "new-refresh", "expires_in": 3600}
     )
-    service = AuthService(_google(), transport=transport)
+    service = AuthService(NexusConfig(), transport=transport)
 
     await service.refresh("google")
 
-    assert [form["client_id"] for _, _, form in transport.requests] == ["config-client"]
+    assert [form["client_id"] for _, _, form in transport.requests] == ["client"]
     assert stored_credential("google") == {
         "access_token": "new-access",
         "refresh_token": "new-refresh",
@@ -300,10 +305,12 @@ async def test_refresh_of_an_admin_client_provider_stores_the_rotated_token_and_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body", [["access_token", "new-access"], "new-access"])
-async def test_refresh_rejects_a_non_object_token_response_and_keeps_the_credential(body):
+async def test_refresh_rejects_a_non_object_token_response_and_keeps_the_credential(
+    google_client, body
+):
     stored = {"access_token": "old-access", "refresh_token": "old-refresh"}
     seed_credential("google", stored)
-    service = AuthService(_google(), transport=RecordingTransport(body))
+    service = AuthService(NexusConfig(), transport=RecordingTransport(body))
 
     with pytest.raises(ProviderUnavailableError, match="returned an invalid response"):
         await service.refresh("google")
@@ -439,7 +446,7 @@ async def test_google_login_uses_the_admin_client_and_the_callback_stores_only_t
 @pytest.mark.asyncio
 async def test_the_oauth_clients_row_wins_over_the_config_client_id():
     credential_store().put_oauth_client("google", "admin-client", None)
-    service = AuthService(GOOGLE)  # config client_id "client"
+    service = AuthService(NexusConfig())  # config client_id "client"
     flow, url = await service.start_login("google", "http://test/auth/callback/google", ALICE)
     assert (flow.client_id, flow.client_secret) == ("admin-client", None)
     assert parse_qs(urlparse(url).query)["client_id"] == ["admin-client"]
@@ -465,7 +472,7 @@ async def test_refresh_sends_the_admin_client_secret_and_writes_only_token_field
         {**SLACK_ROW, "client_secret": "stale-secret", "expires_at": "2020-01-01T00:00:00+00:00"},
     )
     endpoint = TokenEndpoint({"access_token": "new-access", "expires_in": 3600})
-    service = AuthService(SLACK, transport=endpoint.client())
+    service = AuthService(NexusConfig(), transport=endpoint.client())
 
     status = await service.refresh("slack")
 
@@ -497,8 +504,8 @@ async def test_refresh_without_any_client_fails_and_leaves_the_row():
 
 
 @pytest.mark.asyncio
-async def test_another_user_polling_a_flow_gets_404(act_as, monkeypatch):
-    service = AuthService(GOOGLE)
+async def test_another_user_polling_a_flow_gets_404(google_client, act_as, monkeypatch):
+    service = AuthService(NexusConfig())
     monkeypatch.setattr(app.state, "auth_service", service, raising=False)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         act_as(ALICE)
@@ -513,9 +520,9 @@ async def test_another_user_polling_a_flow_gets_404(act_as, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_another_admin_polling_a_flow_gets_404(act_as, monkeypatch):
+async def test_another_admin_polling_a_flow_gets_404(google_client, act_as, monkeypatch):
     """The flow is bound to the admin who started it, not to the role."""
-    service = AuthService(GOOGLE)
+    service = AuthService(NexusConfig())
     monkeypatch.setattr(app.state, "auth_service", service, raising=False)
     carol = User(
         user_id="carol",
@@ -536,10 +543,10 @@ async def test_another_admin_polling_a_flow_gets_404(act_as, monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["login", "refresh"])
-async def test_a_member_cannot_start_a_login_or_refresh(act_as, monkeypatch, action):
+async def test_a_member_cannot_start_a_login_or_refresh(google_client, act_as, monkeypatch, action):
     """403 before any flow or store access."""
     seed_credential("google", {"access_token": "a", "refresh_token": "r"})
-    service = AuthService(GOOGLE, transport=FakeTransport())
+    service = AuthService(NexusConfig(), transport=FakeTransport())
     monkeypatch.setattr(app.state, "auth_service", service, raising=False)
     act_as(BOB)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
@@ -550,8 +557,10 @@ async def test_a_member_cannot_start_a_login_or_refresh(act_as, monkeypatch, act
 
 
 @pytest.mark.asyncio
-async def test_an_admins_google_login_through_the_api_fills_the_google_row(act_as, monkeypatch):
-    service = AuthService(GOOGLE, transport=FakeTransport())
+async def test_an_admins_google_login_through_the_api_fills_the_google_row(
+    google_client, act_as, monkeypatch
+):
+    service = AuthService(NexusConfig(), transport=FakeTransport())
     monkeypatch.setattr(app.state, "auth_service", service, raising=False)
     act_as(ALICE)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:

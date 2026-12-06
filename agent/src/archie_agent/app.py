@@ -189,9 +189,7 @@ async def _backend_lifespan(backend: str, config: "NexusConfig"):
             yield
         return
     model = get_model(_catalog, _config.global_.model)
-    if _config.agent.compaction.model not in _catalog:
-        log.error("Unknown compaction model: %s", _config.agent.compaction.model)
-        sys.exit(1)
+    # Also the compaction model check: compaction runs on the native light tier (plan 122).
     tier_errors = unknown_native_tiers(
         msgspec.structs.asdict(_config.agent.subagents.native), _catalog
     )

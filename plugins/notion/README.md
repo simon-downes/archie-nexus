@@ -44,8 +44,7 @@ plugins:
 | `policy.write.enabled` | bool | `false` | every exec call | Write functions |
 | `policy.write.scope` | `{pages, databases}` | none | every exec call | Roots writes may touch |
 
-`auth` takes the usual OAuth overrides (see `docs/auth-credentials.md`); none are needed. No
-settings. Scope lists hold up to 100 Notion IDs each (32-hex or UUID form). Missing or empty
+No settings. Scope lists hold up to 100 Notion IDs each (32-hex or UUID form). Missing or empty
 means unrestricted; read and write scopes are independent. An invalid scope in either block
 fails every call closed. `enabled: false` removes the namespace and skill.
 

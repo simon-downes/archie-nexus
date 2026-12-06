@@ -156,13 +156,12 @@ Each plugin is configured under `plugins.<id>` in `~/.nexus/config.yaml`:
   credentials and settings being exported into agent commands.
 - `policy`: `read` and `write` blocks, each `{enabled, scope}`, validated against the
   manifest's `policy`.
-- `auth`: overrides for the credential provider, such as an OAuth `client_id`.
 - `settings`: values validated against the manifest's `settings`.
 
 `policy` is taken from the agent's latest copy of the config at each exec call; the agent
 syncs that copy from the orchestrator every 5 minutes. `enabled` is read at session start for
 which plugins are imported and which skills are listed; a plugin disabled while a session runs
-has both policy blocks turned off from the first exec call after the next sync. `auth` and `settings` are read at
+has both policy blocks turned off from the first exec call after the next sync. `settings` is read at
 session start; the orchestrator re-reads `config.yaml` on use, so no orchestrator restart
 is needed (see [Configuration](config.md)). Unknown plugin ids, unknown fields, wrong types, a `write` block for a plugin
 without writes and a `scope` for a plugin without one are load errors. See

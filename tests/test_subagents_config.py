@@ -32,13 +32,19 @@ def test_subagents_config_loads_yaml(tmp_path: Path):
     assert config.agent.subagents.max_concurrent == 1
 
 
-def test_subagents_config_rejects_non_positive(tmp_path: Path):
+@pytest.mark.parametrize("value", [1, 10])
+def test_max_concurrent_accepts_one_to_ten(tmp_path: Path, value: int):
     path = tmp_path / "config.yaml"
-    path.write_text("agent:\n  subagents:\n    max_concurrent: 0\n", encoding="utf-8")
+    path.write_text(f"agent:\n  subagents:\n    max_concurrent: {value}\n", encoding="utf-8")
+    assert load_nexus_config(path).agent.subagents.max_concurrent == value
 
-    # Schema decoding accepts the scalar; runtime validation belongs to the agent boundary.
-    config = load_nexus_config(path)
-    assert config.agent.subagents.max_concurrent == 0
+
+@pytest.mark.parametrize("value", [0, 11])
+def test_max_concurrent_rejects_values_outside_one_to_ten(tmp_path: Path, value: int):
+    path = tmp_path / "config.yaml"
+    path.write_text(f"agent:\n  subagents:\n    max_concurrent: {value}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"agent\.subagents\.max_concurrent"):
+        load_nexus_config(path)
 
 
 def test_one_tier_can_be_overridden(tmp_path: Path):

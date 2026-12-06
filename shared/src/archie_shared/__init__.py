@@ -26,12 +26,10 @@ from archie_shared.models import (
 from archie_shared.protocol import PROTOCOL_VERSION
 from archie_shared.schemas import (
     AgentConfig,
-    CliConfig,
     GlobalConfig,
     NexusConfig,
     OrchestratorConfig,
     OrchestratorProfile,
-    WebConfig,
     expand_workspace_root,
     get_profile,
     load_nexus_config,
@@ -44,7 +42,6 @@ __all__ = [
     "BedrockOpenAIProvider",
     "BedrockProvider",
     "ClientCommand",
-    "CliConfig",
     "ConfigError",
     "ContentBlock",
     "CostConfig",
@@ -64,7 +61,6 @@ __all__ = [
     "TextBlock",
     "ToolResultBlock",
     "ToolUseBlock",
-    "WebConfig",
     "__version__",
     "calculate_cost",
     "decode_command",

@@ -1,7 +1,8 @@
 """Session titles from a cheap model (plan 083).
 
 The tracker decides when a session needs a title; this module builds the request from
-the session log, sends it to ``orchestrator.title_model`` and cleans the reply. A call
+the session log, sends it to the session backend's ``light`` subagent tier and cleans the
+reply. A call
 is one short, tool-less request: the system prompt below and a user message holding the
 workspace, the current title and a few bounded excerpts of the conversation (root
 prompts and final replies only; no tool calls or results). The reply is display-only
@@ -16,10 +17,10 @@ the agent, they never fall back to the default AWS chain: on the host that is th
 own profiles, which may point at any account. Bedrock title models need the stored
 ``bedrock`` credential; OpenAI ones the ``openai`` key.
 
-``title_model: kiro`` is not a catalogue key: it titles with Kiro on the ``light`` subagent
-tier's model (``agent.subagents.kiro.light``) through :mod:`archie_orchestrator.kiro_titles`,
-priced from Kiro credits at ``kiro.credits`` rates, with the stored ``kiro`` key,
-whoever started the session.
+Titles are always on (plan 122). A native session is titled by the catalogue model
+``agent.subagents.native.light``; a Kiro session by Kiro on ``agent.subagents.kiro.light``
+through :mod:`archie_orchestrator.kiro_titles`, priced from Kiro credits at ``kiro.credits``
+rates, with the stored ``kiro`` key, whoever started the session.
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ from archie_shared.models import (
     provider_name,
 )
 from archie_shared.schemas import NexusConfig
+from archie_shared.session import SessionBackend
 
 from archie_orchestrator import kiro_titles
 from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
@@ -453,7 +455,7 @@ def _error_text(exc: BaseException) -> str:
 
 
 class Titler:
-    """Writes session titles with the configured title model.
+    """Writes session titles on the session backend's light tier.
 
     Args:
         config: Returns the config to use; the lifespan passes ``config_source.latest``
@@ -476,19 +478,15 @@ class Titler:
             credentials if credentials is not None else CredentialStore(db_path(home_dir()))
         )
 
-    def enabled(self) -> bool:
-        """True when ``orchestrator.title_model`` is set (and the config can be read)."""
-        try:
-            return self._config().orchestrator.title_model is not None
-        except Exception as exc:  # noqa: BLE001 — no readable config means no titles
-            log.warning("Session titles disabled: cannot read config: %s", exc)
-            return False
-
-    def generate(self, session_id: str, title_input: TitleInput) -> TitleResult:
+    def generate(
+        self, session_id: str, title_input: TitleInput, backend: SessionBackend
+    ) -> TitleResult:
         """Ask the title model for a title and log the call; never raises.
 
-        The config is read once, for the model key and ``global.region`` (or, for
-        ``kiro``, the light tier's model and ``kiro.credits``). A reply of ``KEEP`` keeps
+        ``backend`` is the session's: ``kiro`` titles with Kiro on
+        ``agent.subagents.kiro.light``, anything else with the catalogue model
+        ``agent.subagents.native.light``. The config is read once, for the model and
+        ``global.region`` (or ``kiro.credits``). A reply of ``KEEP`` keeps
         the current title; with no current title it is rejected, as are replies
         :func:`clean_title` refuses. Kiro titles use the stored ``kiro`` key for every
         session, owned or not.
@@ -497,15 +495,12 @@ class Titler:
         usage: dict = {}
         try:
             config = self._config()
-            configured = config.orchestrator.title_model
-            if configured is None:
-                raise ValueError("orchestrator.title_model is not set")
-            if configured == kiro_titles.KIRO_TITLE_MODEL:
+            if backend == "kiro":
                 text, usage = self._kiro(config, title_input)
                 model_key = usage["model_key"]
             else:
-                model_key = configured
-                text, usage = self._catalogue(config, configured, title_input)
+                model_key = config.agent.subagents.native.light
+                text, usage = self._catalogue(config, model_key, title_input)
         except Exception as exc:  # noqa: BLE001 — any failure keeps the current name
             if isinstance(exc, _KiroCallError):
                 model_key, usage, exc = exc.usage["model_key"], exc.usage, exc.cause
