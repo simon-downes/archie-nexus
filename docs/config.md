@@ -163,7 +163,7 @@ catalogue keys, and a key that isn't in the catalogue stops a native session at 
 as an unknown `agent.compaction.model` does.
 
 An agent definition under `persona/agents/` can pin its tier with `tier: deep` in its
-frontmatter (`build-it-reviewer` does), and then ignores the caller's tier. A `model:`
+frontmatter (`reviewer` does), and then ignores the caller's tier. A `model:`
 catalogue key in the frontmatter wins over both.
 
 On Kiro, `kiro` values are Kiro model ids. Each tier is a worker agent,

@@ -226,7 +226,7 @@ def locate(workspace_dir: Path, container_path: str) -> SessionLocation | None:
     - a ``.git`` file whose git dir has a ``commondir`` is a linked worktree: its
       branch and commit come from its own HEAD (refs from the common dir), ``repo``
       from the common dir;
-    - a path inside a repo's ``.git`` (``.git/build-it-worktrees/<name>/...``) is the
+    - a path inside a repo's ``.git`` (``.git/work-worktrees/<name>/...``) is the
       worktree recorded in ``.git/worktrees`` whose checkout holds it, with
       ``missing`` when that checkout has gone, else the repo itself.
 
@@ -519,7 +519,7 @@ class _Reader:
     def _inside_git_dir(self, git_dir: Path, path: Path) -> SessionLocation:
         """A path inside a repo's ``.git``: a recorded worktree checkout there, else the repo.
 
-        A worktree checked out under ``.git`` (``.git/build-it-worktrees/<name>``) whose
+        A worktree checked out under ``.git`` (``.git/work-worktrees/<name>``) whose
         checkout has gone is still found from ``.git/worktrees/<name>``, as ``missing``.
         """
         for tree, head in self._worktrees(git_dir):

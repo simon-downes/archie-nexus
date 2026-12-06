@@ -301,7 +301,7 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   tests/test_skills.py tests/test_work_skills.py tests/test_work_scripts.py tests/test_agents.py`:
   76 passed; ruff clean. Dry-run files deleted; `brain_search dryrun` returns `[]`.
 
-### [ ] M5 — Retire the old skills
+### [x] M5 — Retire the old skills
 
 - **Approach:** `git rm` the five skill directories and `build-it-reviewer.md`; remove its pin
   test; update `council/SKILL.md`, `create-skill/SKILL.md`, `CONTRIBUTING.md` (skill row),
@@ -312,7 +312,14 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
 - **Deliverable:** only the new skills remain; no stale references.
 - **Verify:** the skill row from M2 and `tests/test_agents.py` pass; the `rg` AC lists only the
   fixture tests and `tests/test_work_skills.py`.
-- **Outcome:**
+- **Outcome:** removed the five skill directories and `build-it-reviewer.md` (and its pin
+  test); council now points to review, create-skill's example to raise-pr, and the docs and
+  `workspaces.py` docstrings use `reviewer` and `.git/work-worktrees/`.
+  `test_retired_skills_are_gone_and_unreferenced` checks no retired `SKILL.md` remains and no
+  `.md` under `persona/` or `docs/` names one; it first failed on empty directories git left
+  behind, so it checks for `SKILL.md`, which is what discovery reads. Skill row plus
+  `tests/test_agents.py`: 137 passed. The `rg` AC lists the seven fixture tests and
+  `tests/test_work_skills.py`, nothing else.
 
 ## Deviations
 
