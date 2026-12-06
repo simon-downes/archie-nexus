@@ -1,6 +1,6 @@
 # 123 — Workflow skills: refine, plan, implement, review, raise-pr
 
-Status: building
+Status: reviewing
 Branch: build-it/123-work-skills (base: main @ 1e604e0)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/123-work-skills
 
