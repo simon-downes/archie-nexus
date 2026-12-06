@@ -263,8 +263,8 @@ Result.
 
 ## Review
 
-Written by review, append-only, one section per round. implement adds a resolution under each
-finding.
+Written by review, append-only, one section per round, headed `## Round <N>: approved`,
+`changes requested` or `blocked`. implement adds a resolution under each finding.
 
 ```markdown
 ## Round 1: changes requested
@@ -291,9 +291,11 @@ Risk: <low | medium | high | severe>: <the worst failure the change can still ca
   closes a ❓. `Blocked: <reason>` blocks the work.
 - Verdict: a round is `changes requested` when it raises any ❌, ⚠️ or ℹ️, and `approved`
   otherwise. ❓ alone never requests changes.
-- Fix rounds: at most two, counting a fix for a CI failure. The round after the second fix
-  round approves if no ❌ remains, moving open ⚠️ and ℹ️ to Result's follow-ups, and blocks the
-  work if a ❌ remains.
+- Fix rounds: at most two, counting a fix for a CI failure. Count them as the Journal's
+  `review round` entries after the latest `decision` entry that starts `resolved:`, so
+  resolving blocked work gives it a fresh budget. The round after the second fix round is
+  `approved` if no ❌ remains, and `blocked` if one does.
+- An approving round's open findings, including unanswered ❓, go to Result's follow-ups.
 - A later round reads earlier rounds and doesn't raise a Declined finding again unless its
   evidence is wrong.
 - Risk, on the approving round: **low** (narrow, no credible failure path that matters, easy to
@@ -320,5 +322,8 @@ Follow-ups: <items or tracker links, or "none">
 Cancelled because: <cancelled work only>
 ```
 
-After writing it, set `item.md`'s `summary` to the outcome delivered. If `source` is set, post
-the Result as a comment on the source issue through its tracker plugin and re-read it.
+After writing it, set `item.md`'s `summary` to the outcome delivered. If `source` is set and
+the work is done, post the Result as a comment on the source issue through its tracker plugin
+and re-read it: working on an issue authorises reporting back to it. Leave out brain paths,
+which are private; say "a document in the brain" instead. For cancelled work, ask before
+posting.

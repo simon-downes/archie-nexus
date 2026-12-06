@@ -44,8 +44,9 @@ stop.
 1. Find the work (`projects/*/work/<slug>/`). Read `item.md`, `brief.md`, `plan.md`,
    `journal.md` and the latest round in `review.md`. If `status` isn't `implement`, stop and
    tell the user which stage it is at.
-2. Decide the mode: a fix round if the latest review round is `changes requested` and has
-   findings with no resolution, or if `status_reason` names a CI failure; otherwise build.
+2. Decide the mode. It is a fix round if `status_reason` names a CI failure, or the latest
+   review round has a finding with no resolution, or one whose last resolution is `Blocked:`
+   (refine has since resolved it; act on the Brief's new decision). Otherwise build.
 3. **Reconcile with what exists.** A step is done only if the Journal has its `done` entry, its
    commit is in `git log`, and its Verify passes now. Keep uncommitted work you find, verify it,
    and commit it, or record why you discarded it.
@@ -58,15 +59,17 @@ stop.
    `error`; don't redo the script's work by hand.
 2. Work only in the returned worktree: use it as the working directory for every command, and
    absolute paths inside it for file tools. The user's checkout is never touched.
-3. If `uncommitted` lists changes to the files the work is about, block: the user decides
-   whether to commit them first. If `initial_commit` is non-empty, check those files for
-   secrets and generated files.
+3. After `start`: if `uncommitted` lists changes to the files the work is about, block, so
+   the user decides whether to commit them first. If `initial_commit` is non-empty, check
+   those files for secrets and generated files.
 4. Run the project's setup in the worktree, copying untracked config the checks need (such as
    `.env`) from the user's checkout. Run the checks and note what already fails: from now on,
    "checks pass" means no new failures.
 5. Write the setup `decision` entry: branch, worktree, base, check commands, checks already
-   failing, and setup leftovers: the untracked files or directories `git status --short` shows
-   after the baseline run. Add any the later checks create to a `done` entry.
+   failing, and setup leftovers: the untracked files `git status --short` shows after the
+   baseline run. Name a directory only when setup or the checks made all of it (a cache, a
+   virtualenv): `worktree.py remove` deletes everything untracked inside it. Add leftovers the
+   later checks create to a `done` entry.
 
 Other kinds need no worktree. Write a setup entry only if there is something to record.
 
@@ -101,8 +104,11 @@ claim, not a fact. Then add exactly one resolution under it:
 - `Answered: <answer>` for a ❓. Fix the code too if the answer shows a problem.
 - `Blocked: <reason>`: the fix needs a decision only the user can make.
 
-For a CI failure, reproduce it locally where you can, fix it, and record it as a `problem`
-entry and its fix. Then append a `review round` entry summarising the resolutions.
+For a CI failure, reproduce it locally where you can, fix it, and record the cause and the
+fix in a `problem` entry.
+
+Every fix round, CI fixes included, ends with one `review round` entry summarising the
+resolutions: review and raise-pr count these entries to enforce the two-round limit.
 
 ## 5. Hand on
 

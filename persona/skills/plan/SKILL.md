@@ -39,8 +39,10 @@ kinds of work and the shared rules.
 
 1. Find the work (`projects/*/work/<slug>/`) and read `item.md` and `brief.md`. If `status`
    isn't `plan`, stop and tell the user which stage it is at.
-2. If `plan.md` exists, this is a re-plan: read it, the Journal and the latest review round to
-   learn why, and write the new Plan in full, starting with `Re-planned <date>: <why>`.
+2. If `plan.md` exists and `status_reason` starts `resolved:`, this is a re-plan: read it, the
+   Journal and the latest review round to learn why, and write the new Plan in full, starting
+   with `Re-planned <date>: <why>`. If it exists otherwise, an earlier plan run stopped before
+   handing on: check it against step 5 and continue from there.
 
 ## 2. Learn, read-only
 

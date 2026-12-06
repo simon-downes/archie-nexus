@@ -15,12 +15,12 @@ failure the exit code is 1 and the JSON is {"error": "<message>"}.
 
   resume --repo PATH --branch work/<slug>
       Make sure the branch has a worktree (recreating a deleted one) and print the same
-      fields as start, with "recreated".
+      fields as start, without "uncommitted" and "initial_commit", plus "recreated".
 
   remove --repo PATH --worktree PATH [--leftover REL_PATH ...]
-      Remove the worktree without --force. Untracked files named with --leftover, or
-      inside a directory named with it, are deleted first; any other uncommitted file
-      makes it refuse. The branch is kept.
+      Remove a linked worktree without --force; the main checkout is refused. Untracked
+      files named with --leftover, or inside a directory named with it, are deleted
+      first; any other uncommitted file makes it refuse. The branch is kept.
 
 Standard library only.
 """
@@ -167,6 +167,7 @@ def cmd_resume(args: argparse.Namespace) -> dict:
     branch = args.branch
     if not branch.startswith(BRANCH_PREFIX) or not branch_exists(root, branch):
         raise ScriptError(f"no such work branch: {branch}")
+    read_base(root, branch)  # fail before recreating anything
     path = worktrees(root).get(branch)
     recreated = False
     if path is None or not path.exists():
@@ -182,6 +183,8 @@ def cmd_resume(args: argparse.Namespace) -> dict:
 def cmd_remove(args: argparse.Namespace) -> dict:
     root = repo_root(Path(args.repo).resolve())
     worktree = Path(args.worktree).resolve()
+    if worktree == root.resolve():
+        raise ScriptError(f"refusing to remove the main checkout: {worktree}")
     if worktree not in {p.resolve() for p in worktrees(root).values()}:
         raise ScriptError(f"not a registered worktree of {root}: {worktree}")
     status = git("status", "--porcelain", "--untracked-files=all", cwd=worktree).splitlines()

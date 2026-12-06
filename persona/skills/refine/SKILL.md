@@ -42,7 +42,9 @@ the shared rules used below.
 1. **Find the source.**
    - A prompt: there is no source.
    - A tracker issue ("work on FOO-123"): read it through its plugin (`jira`, or `gh` for
-     GitHub). The source is `jira:FOO-123` or `github:org/repo#12`.
+     GitHub). The source is `jira:FOO-123` or `github:org/repo#12`. Don't fill a weak ticket's
+     gaps (no clear problem, outcome or acceptance checks) with guesses: each gap is a
+     decision for step 3.
    - An epic ("work on the next issue in this epic"): search its issues for ones the tracker
      says aren't done, blocked or assigned to someone else. Pick the one that fits best and
      confirm it with the user (this counts as a question).
@@ -101,7 +103,8 @@ and its links. Don't change anything yet. Never ask the user a fact you can look
 2. Work the problem through with the user, asking as in step 3 of the Workflow, with a fresh
    budget of 10.
 3. Record the outcome where it belongs: new or changed requirements and `Q<n>` decisions in
-   `brief.md`, and a Journal `decision` entry if `journal.md` exists. Don't edit the Plan.
+   `brief.md`, and, if `journal.md` exists, a Journal `decision` entry starting `resolved:`
+   (it resets the fix-round count). Don't edit the Plan or the review rounds.
 4. Set `status` to the stage that should run next: `plan` if the Plan must change (a re-plan),
    `implement` if it holds, or `review` if only the review must run again. Set
    `status_reason` to `resolved: <one line>`, then continue with that skill.
@@ -114,6 +117,7 @@ and its links. Don't change anything yet. Never ask the user a fact you can look
    --repo <workspace> --worktree <path>`, naming the setup leftovers the Journal records with
    `--leftover`. Keep the branch. Closing a PR or an issue is visible to others: ask first.
 3. Write `result.md` with `Outcome: cancelled` and the reason, then set `status: cancelled`.
+   Ask before posting it to a source issue.
 
 ---
 

@@ -76,6 +76,7 @@ Run `pr.py ci --worktree <wt> --url <url>` with a shell timeout over 20 minutes.
   follow ARTEFACTS, Status: continue with `implement`, or stop and tell the user. Don't write
   Result yet.
 - `failed` for a reason outside the change: leave it alone and record it in Result.
+- Exit 1: record `CI: unknown` and the `error` in Result, and continue.
 
 ## 5. Close the work
 

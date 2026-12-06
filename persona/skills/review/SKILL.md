@@ -40,10 +40,15 @@ fix-round rules, Result and the shared rules. The reviewers follow
 
 1. Find the work (`projects/*/work/<slug>/`) and read `item.md`, `plan.md`, `journal.md` and
    `review.md`. If `status` isn't `review`, stop and tell the user which stage it is at.
-2. A round is complete once it is written; rounds are written whole. If the latest round
-   requests changes and has findings with no resolution, implement hasn't run: stop and say
-   so. Otherwise this is round N, one more than the last.
-3. Count the fix rounds so far: the Journal's `review round` entries.
+2. Count the fix rounds so far (ARTEFACTS, Review).
+3. **Reconcile.** Rounds are written whole, and `status` changes only after the round is
+   appended, so an interrupted session leaves `status: review` behind a finished round:
+   - the latest round is `approved`: delivery didn't finish. Go to step 5 and deliver again
+     (raise-pr updates an existing PR);
+   - the latest round is `changes requested` or `blocked` and some finding has no resolution:
+     go to step 5 and hand that round on;
+   - otherwise implement has resolved the latest round, or there is none: this is round N,
+     one more than the last.
 
 ## 2. Scope and lenses
 
@@ -56,7 +61,8 @@ fix-round rules, Result and the shared rules. The reviewers follow
    secrets, shell or SQL construction, a public interface with consumers (CLI flags, output
    formats, library APIs, config keys), or code that runs per request or per item in a loop.
    Small work (the Plan's `Size`) gets `general` only unless one of these `risk` triggers
-   applies. A later round uses the lenses that raised findings in the round before.
+   applies. In a later round, add `risk` only if it raised findings in the round before or
+   the new commits hit one of its triggers.
 
 ## 3. Run the reviewers
 
@@ -90,13 +96,14 @@ work isn't independent.
 - **Changes requested:** set `status: implement` and `status_reason: fix round <k>: <n>
   findings`. Then follow ARTEFACTS, Status: continue with `implement`, or stop and tell the
   user to say `run implement on <slug>`.
-- **A ❌ remains after two fix rounds:** block the work with the open findings as the reason.
+- **Blocked** (a ❌ remains after two fix rounds): block the work with the open findings as
+  the reason.
 - **Approved:** deliver now, in this session, whatever the Plan's `Run`:
   - code or infra: run the `raise-pr` skill, which writes Result and sets `done`;
   - decompose: create each issue in `issues.md` in the tracker with its links, re-read each,
     then write Result with the issue links and set `done`;
-  - research and ops: write Result (what was delivered, with links, and the open ⚠️ and ℹ️
-    as follow-ups) and set `done`.
+  - research and ops: write Result (what was delivered, with links, and the approving
+    round's open findings as follow-ups) and set `done`.
 
 ---
 
@@ -104,7 +111,7 @@ work isn't independent.
 
 For "review this PR" or a branch with no work artefacts, the request, or the PR description
 (`gh pr view`), stands in for the Brief. Check the change out read-only (`gh pr diff`, or a
-worktree at the PR head), choose lenses as in step 2, run the reviewers, and give the user the
+worktree at the PR head, removed afterwards), choose lenses as in step 2, run the reviewers, and give the user the
 round in the Review format with a verdict. Write no artefacts and change no status. Post
 nothing to the PR unless the user asks.
 

@@ -100,6 +100,17 @@ def test_resume_recreates_a_deleted_worktree_with_the_same_base(repo: Path):
     assert resumed["base_sha"] == started["base_sha"]
 
 
+def test_resume_without_a_recorded_base_changes_nothing(repo: Path):
+    git("branch", "work/other", cwd=repo)
+
+    failed = script(
+        "worktree.py", "resume", "--repo", str(repo), "--branch", "work/other", ok=False
+    )
+
+    assert "no recorded base" in failed["error"]
+    assert not (repo / ".git" / "work-worktrees" / "other").exists()
+
+
 def test_resume_rejects_a_branch_that_is_not_work(repo: Path):
     failed = script("worktree.py", "resume", "--repo", str(repo), "--branch", "main", ok=False)
 
@@ -140,6 +151,27 @@ def test_remove_accepts_a_leftover_directory(repo: Path):
 
     assert sorted(removed["deleted_leftovers"]) == ["__pycache__/a.pyc", "__pycache__/b.pyc"]
     assert not wt.exists()
+
+
+def test_remove_refuses_the_main_checkout_before_deleting_anything(repo: Path):
+    start(repo)
+    (repo / "stuff").mkdir()
+    (repo / "stuff" / "notes.txt").write_text("mine\n", encoding="utf-8")
+
+    failed = script(
+        "worktree.py",
+        "remove",
+        "--repo",
+        str(repo),
+        "--worktree",
+        str(repo),
+        "--leftover",
+        "stuff",
+        ok=False,
+    )
+
+    assert "main checkout" in failed["error"]
+    assert (repo / "stuff" / "notes.txt").read_text(encoding="utf-8") == "mine\n"
 
 
 def test_remove_keeps_a_worktree_with_other_untracked_files(repo: Path):

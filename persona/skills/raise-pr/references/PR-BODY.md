@@ -10,7 +10,8 @@ The title, body and browser-evidence steps for the PR that raise-pr opens.
   `.github/PULL_REQUEST_TEMPLATE/`, `docs/pull_request_template.md`, or
   `pull_request_template.md` at the root), fill in its sections with the content below and keep
   every section, marker and required line it has, such as a trailing HTML comment, exactly as
-  the template says. Otherwise use the body template below.
+  the template says. If a template directory holds several, use the one whose name fits the
+  change; with no clear fit, or no template, use the body template below.
 - **Draft and obligations.** Follow what the repo's CONTRIBUTING or AGENTS file says about PRs:
   draft PRs (`pr.py open --draft`), required reviewers, extra sections.
 
