@@ -1,6 +1,6 @@
 # 122 — Config: settle the schema before it moves into the database
 
-Status: reviewing
+Status: done
 Branch: build-it/122-config-schema-cleanup (base: main @ 1e604e0)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/122-config-schema-cleanup
 
@@ -217,9 +217,19 @@ CLI then writes collected client IDs to `oauth_clients` and replaces the file.
   - Recorded (risk ℹ️): always-on Kiro titles cost container time and credits; added to Risks.
   - Answered (❓ non-admin client IDs): the only `server_url` provider is notion, whose discovery yields a registration endpoint, so dropping its config `client_id` leaves login working.
   - Answered (❓ `--path`): resolved by the fix above; `docs/config.md` says the db is the one next to the file.
-- Merge risk:
+- Merge risk: Medium: a `config.yaml` with a removed key (the user's own has `plugins.google/slack.auth`) stops loading after the upgrade until `archie config migrate` runs; the load error names each key and the command, migrate is tested end to end, and both affected client IDs already have `oauth_clients` rows.
 
 ## Outcome
+
+Delivered all five milestones: titles and compaction on the Light tiers, plugin auth
+overrides removed with client IDs moved to `oauth_clients`, `max_concurrent` bounded, the
+`cli`/`web` sections and `load_models(overrides_path=)` gone, and `global.backend` with
+`archie start --native`, `GET /api/sessions/defaults` and the TUI preselection. Removed
+keys fail to load naming their replacement; `archie config migrate` rewrites the file.
+Evidence: full suite 6940 passed after the review fixes; `scripts/dev ruff check .` and
+`ruff format --check .` clean. Not verified: a live `archie serve` with a real Kiro or
+Bedrock title call, and running migrate against the user's real `~/.nexus/config.yaml`
+(left for the user; it would rewrite their file).
 
 PR: pending
 
