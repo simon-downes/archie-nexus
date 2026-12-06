@@ -342,7 +342,11 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   or rejects each finding, blocks for refine when a finding needs an outcome decision, runs a
   second pass only after fixing a ❌, and records the passes in `plan.md`. A session that
   can't spawn subagents blocks rather than reviewing itself. ARTEFACTS gains the shared rule
-  "never review your own work".
+  "never review in-session".
+- Following that rule, review's inline fallback for sessions without subagents (an M4
+  deviation) is gone: plan and review now leave the stage pending and stop, naming the session
+  to use. The size table moved to ARTEFACTS so the plan reviewer can read it, and plan gained a
+  review-only mode for "review the plan for <slug>" or a plan file.
 
 - M4: D6 gains a fallback for sessions that can't spawn subagents (Kiro workers): a review
   session that didn't implement the work reviews each lens inline and marks it
@@ -433,6 +437,17 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   now follows the new skills, so an instruction defect misroutes or stalls agent work across
   sessions; it can't lose data (the only deletion, `worktree.py remove`, refuses the main
   checkout and tracked or unnamed files) and a revert restores the old skills.
+
+- Plan review addition: a standard worker followed `PLAN-REVIEW.md` on a toy Plan with planted
+  defects (an uncovered requirement, two non-existent files, a generic ruling, "Verify: test
+  it", no test seam) and caught all of them; its notes on unclear wording (severity per check,
+  where an uncovered requirement goes, the size table living in another file) are fixed. Code
+  review (`general`, one round): 4 ⚠️ (the new shared rule contradicted review's inline
+  fallback; plan and review each sent plan checks to the other; the size table was out of the
+  reviewer's reach; a no-subagent block looped through resolve), 4 ℹ️ (Plan finality wording,
+  idempotency check lost from review-plan, Brief decisions not checked, recording and open ❌
+  after pass 2), 1 ❓ (explicit "re-plan" request). All fixed; an open ❌ after two passes now
+  blocks instead of going to Risks.
 
 ## Outcome
 

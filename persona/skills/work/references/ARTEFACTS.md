@@ -97,8 +97,8 @@ Every work skill follows these.
 
 - **Artefacts are the only input.** Don't rely on the conversation: whatever a later stage
   needs goes into an artefact.
-- **Never review your own work.** A Plan or a change is always reviewed by a fresh-context
-  subagent (plan, review), never by the session that wrote it.
+- **Never review in-session.** A Plan or a change is always reviewed by fresh-context
+  subagents (plan, review). A session that can't spawn them leaves the stage pending and stops.
 - **Decide; don't ask.** Only refine asks the user. In every other stage, each uncertainty is a
   decision: take the conventional, reversible option that follows the existing patterns, and
   record it (a Plan ruling or a Journal `decision`).
@@ -183,8 +183,8 @@ Out: <explicit exclusions>
 
 ## Plan
 
-Written by plan. It changes only when the work is re-planned: a re-plan replaces the file and
-starts it with `Re-planned <YYYY-MM-DD>: <why>`.
+Written by plan, and revised by plan while its review runs. Once plan hands on, it is final
+until a re-plan, which replaces the file and starts it with `Re-planned <YYYY-MM-DD>: <why>`.
 
 ```markdown
 # Plan: <title>
@@ -224,6 +224,14 @@ Run: combined | staged
 - Pass 1: <n ❌, n ⚠️, n ℹ️>. Fixed: <what>. Rejected: <finding> — <reason>.
 - Pass 2: <...>, only when pass 1 fixed a ❌.
 ```
+
+| Size | Looks like | Process |
+|---|---|---|
+| small | one step in one area, low risk | one-step Plan; review uses the `general` lens unless a `risk` trigger applies; `Run: combined` |
+| standard | a few steps, or a public interface | the full flow; `Run: combined`, or `staged` when the work is long or risky |
+| large | many steps, or several deliverables | `Run: staged`, or a decomposition |
+
+Every Plan, whatever its size, is reviewed by a subagent before implement starts.
 
 Plan rules (plan's reviewer checks the Plan against these):
 

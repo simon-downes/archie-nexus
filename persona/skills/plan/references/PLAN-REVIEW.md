@@ -11,6 +11,8 @@ any other file, and don't write fixes.
 1. Read the ARTEFACTS file your prompt names: its Brief and Plan formats, its Plan rules and
    its Kinds of work table are the standard you check against.
 2. Read the Brief, then the Plan. The Brief is the agreed outcome; the Plan is what you judge.
+   With `Brief: none` (a plan outside the work skills), judge the Plan against its own stated
+   objective and requirements, and skip what needs a Brief.
 3. On a second pass, read the Plan's `## Plan review` section: it records the first pass's
    findings and how each was resolved. Check the fixes hold. Don't raise a rejected finding
    again unless the stated reason is wrong; say why if so.
@@ -24,12 +26,12 @@ Work through these in order, and skip any that don't apply to this kind of work.
 
 1. **Brief fit.** Every requirement is covered by a step's `Covers`, and every step covers a
    requirement. Nothing in the Plan changes the outcome, scope or out-of-scope the Brief
-   agreed. If the Brief itself stops planning (a requirement with no check, two requirements
+   agreed, or contradicts a decision in its Decisions (the user's `Q#` answers above all). If the Brief itself stops planning (a requirement with no check, two requirements
    that contradict each other, a decision it leaves open that changes the outcome), report it
    at `Brief R#` as a ❌: plan sends it back to refine.
 2. **Size, kind and run.** The size fits the steps and the risk (a public interface or several
    areas isn't small). The kind matches what the Brief delivers. `Run` follows the size, as
-   plan's size table sets it.
+   the size table in ARTEFACTS sets it.
 3. **Unresolved decisions.** This is the core check. For each step, would implement have to:
    - choose a library, tool or service the Plan doesn't name;
    - decide where new code or content lives;
@@ -58,7 +60,9 @@ Work through these in order, and skip any that don't apply to this kind of work.
    marked new, and check commands exist. For each failure, name the closest real match.
 7. **Failure handling and limits.** Where a step makes external calls, runs a multi-step
    operation or touches shared state, each failure it names has a named response (retry, roll
-   back, fail open, surface it). "Handle errors gracefully" is a finding. A security,
+   back, fail open, surface it). "Handle errors gracefully" is a finding. A step that writes
+   outside the repo (tracker issues, messages, documents) says how a re-run avoids duplicating
+   the write. A security,
    performance or cost concern names a number or a mechanism, not "fast enough".
 8. **Coherence.** The Approach, the rulings and the steps don't contradict each other.
    Suspected work sits in Risks, not in a step stated as if it were settled.
@@ -80,8 +84,10 @@ findings. Don't read library source, download packages or run prototypes to chec
 - ℹ️ **<Location>**: <finding>
 ```
 
-- Location: `Brief R#`, `Size`, `Kind`, `Run`, `Approach`, `Rulings D#`, `M#`, `M#, <field>`
-  or `Risks`.
+- Location: `Brief R#` or `Brief Q#` (a defect in the Brief), `R#` (a requirement no step
+  covers), `Size`, `Kind`, `Run`, `Approach`, `Rulings D#`, `M#`, `M#, <field>` or `Risks`.
+- Rate every finding with one of these severities, whichever check it falls under, and report
+  each problem once, under the check it fits best.
 - ❌ a gap: implement would need missing information, a decision is unresolved, or the Plan
   doesn't deliver the Brief. ⚠️ a concern: an ambiguity or a probable problem. ℹ️ a smaller
   improvement; report every one, because plan fixes each it agrees with.

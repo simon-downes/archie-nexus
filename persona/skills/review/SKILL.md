@@ -76,10 +76,9 @@ Report findings only: don't edit, stage, commit, push or send messages. Return o
 reference's output format.
 ```
 
-If this session can't spawn subagents: when it didn't implement the work (a staged review
-session), review each lens inline by LENSES.md and mark it in the Scope line, as
-`Lenses: general (inline)`. When it did implement the work, block instead: a review of its own
-work isn't independent.
+If this session can't spawn subagents, don't review the work yourself. Leave `status: review`,
+set `status_reason: review pending: needs a session that can spawn subagents`, and stop,
+telling the user to say `run review on <slug>` in such a session.
 
 ## 4. Write the round
 

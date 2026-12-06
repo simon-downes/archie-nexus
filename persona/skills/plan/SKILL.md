@@ -4,9 +4,9 @@ description: >
   Turn a piece of work's Brief into a reviewed Plan (size, rulings and steps that each have an
   exact Verify) without asking the user anything: the second work-skill stage, after refine.
   A fresh-context subagent reviews every Plan before implement starts. Use when refine hands
-  over, or when asked to "run plan on <slug>" or "re-plan <slug>". Not for work with no Brief
-  (use refine), roadmaps or project planning (write a brain note), or reviewing code (use
-  review).
+  over, when asked to "run plan on <slug>" or "re-plan <slug>", or to "review the plan for
+  <slug>" or a plan file. Not for work with no Brief (use refine), roadmaps or project
+  planning (write a brain note), or reviewing code (use review).
 ---
 
 # Purpose
@@ -22,13 +22,14 @@ never asks: a question that changes the outcome goes back to refine.
 
 - refine has written a Brief and set `status: plan`.
 - A resolved piece of work needs a re-plan (`status: plan` with an existing `plan.md`).
+- Someone wants an existing Plan or plan file reviewed: Review-only mode below.
 
 # When Not to Use
 
 - There is no Brief: use refine.
 - A roadmap or a project overview: write a brain note. Large projects become a decomposition
   into tracker issues, through refine.
-- Checking an existing plan or change: use review.
+- Checking a change: use review.
 
 ---
 
@@ -42,10 +43,11 @@ kinds of work and the shared rules. The plan reviewer follows `references/PLAN-R
 
 1. Find the work (`projects/*/work/<slug>/`) and read `item.md` and `brief.md`. If `status`
    isn't `plan`, stop and tell the user which stage it is at.
-2. If `plan.md` exists and `status_reason` starts `resolved:`, this is a re-plan: read it, the
-   Journal and the latest review round to learn why, and write the new Plan in full, starting
-   with `Re-planned <date>: <why>`. If it exists otherwise, an earlier plan run stopped before
-   handing on: continue at step 5 with the passes its `## Plan review` section records.
+2. If `plan.md` exists and the user asked for a re-plan or `status_reason` starts `resolved:`,
+   this is a re-plan: read it, the Journal and the latest review round to learn why, and write
+   the new Plan in full, starting with `Re-planned <date>: <why>`. If it exists otherwise, an
+   earlier plan run stopped before handing on: continue at step 5 with the passes its
+   `## Plan review` section records.
 
 ## 2. Learn, read-only
 
@@ -55,13 +57,8 @@ changes a ruling.
 
 ## 3. Size and run mode
 
-Judge the size from the requirements and the code they touch, and record it.
-
-| Size | Looks like | Process |
-|---|---|---|
-| small | one step in one area, low risk | one-step Plan; review uses the `general` lens unless a `risk` trigger applies; `Run: combined` |
-| standard | a few steps, or a public interface | the full flow; `Run: combined`, or `staged` when the work is long or risky |
-| large | many steps, or several deliverables | `Run: staged`, or a decomposition |
+Judge the size from the requirements and the code they touch, and set `Size` and `Run` by the
+size table (ARTEFACTS, Plan).
 
 If large work splits into deliverables that could each ship alone, and the Brief doesn't
 already make it a decomposition, block it (`status_reason: large: decompose into tracker
@@ -98,23 +95,35 @@ can't judge it with a clean context.
    reference's output format.
    ```
 
-   If this session can't spawn subagents, block the work (`status_reason: plan review needs a
-   subagent`). Don't review the Plan yourself.
+   If this session can't spawn subagents, don't review the Plan yourself. Leave `status: plan`,
+   set `status_reason: plan review pending: needs a session that can spawn subagents`, and
+   stop, telling the user to say `run plan on <slug>` in such a session.
 2. **Resolve every finding.** Treat each as a claim: read the Plan, Brief or code it cites.
    - Agree: fix the Plan, whatever the severity.
    - Disagree, because the reviewer is wrong or missed context: reject it with the reason.
-   - It needs a decision that changes the outcome, or exposes a gap in the Brief: block the
-     work for refine with the finding as `status_reason`. Don't guess.
+   - It needs a decision that changes the outcome, or exposes a gap in the Brief: it blocks
+     the work for refine, with the finding as `status_reason`. Don't guess.
 3. **Record** the pass in a `## Plan review` section at the end of `plan.md`: the counts by
-   severity, what was fixed, and each rejection with its reason.
-4. **Second pass** only if you fixed a ❌, with `Pass: 2`. Stop after two passes, and move
-   anything still open into the Plan's Risks.
+   severity, what was fixed, each rejection with its reason, and any finding that blocks. Then
+   block if one does.
+4. **Second pass** only if you fixed a ❌, with `Pass: 2`, resolved and recorded the same way.
+   Stop after two passes. Move an open ⚠️ or ℹ️ into the Plan's Risks; an open ❌ blocks the
+   work, because implement must not start from a Plan with a known gap.
 
 ## 6. Hand on
 
 Set `status: implement` and `status_reason: ''` in `item.md`, then follow
 ARTEFACTS, Status: with `Run: combined`, continue with the `implement` skill in this session;
 with `staged`, stop and tell the user to say `run implement on <slug>`.
+
+---
+
+# Review-only mode
+
+For "review the plan for <slug>", or a plan file the user names: spawn the reviewer as in step
+5, with the work's `brief.md` (or `Brief: none` for a plan file outside the work skills), and
+give the user its findings as they are. Change nothing: no edits, no status. The user decides
+what to do, for example a re-plan.
 
 ---
 
