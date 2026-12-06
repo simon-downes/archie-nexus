@@ -1,21 +1,21 @@
-{% extends "login/base.html" %}
+{% extends "ui/minimal.html" %}
+{% import "ui/components.html" as ui %}
 {% block title %}Add an authenticator{% endblock %}
-{% block brand %}authenticator{% endblock %}
 {% block content %}
-<h1>Add an authenticator app</h1>
-<p>Scan this code with your authenticator app for <strong>{{ username }}</strong>, or enter the key below.</p>
-<figure>
-    <div role="img" aria-label="QR code for the authenticator key">{{ qr }}</div>
-    <figcaption>Key: <code>{{ secret }}</code></figcaption>
-</figure>
-<form method="post" action="{{ action }}">
-    <input type="hidden" name="enrolment" value="{{ enrolment_id }}">
-    {% if key_ref %}<input type="hidden" name="key_ref" value="{{ key_ref }}">{% endif %}
-    <p>
-        <label for="code">6-digit code</label>
-        <input id="code" name="code" required inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7"
-               autocomplete="one-time-code">
-    </p>
-    <button type="submit">Confirm</button>
-</form>
+<div class="narrow">
+    <h1>Add an authenticator app</h1>
+    {% if error %}{{ ui.notice(error, "err", role="alert") }}{% endif %}
+    <p>Scan this code with your authenticator app for <strong>{{ username }}</strong>, or enter the key below.</p>
+    <figure>
+        <div role="img" aria-label="QR code for the authenticator key">{{ qr }}</div>
+        <figcaption>Key: <code>{{ secret }}</code></figcaption>
+    </figure>
+    <form method="post" action="{{ action }}">
+        <input type="hidden" name="enrolment" value="{{ enrolment_id }}">
+        {% if key_ref %}<input type="hidden" name="key_ref" value="{{ key_ref }}">{% endif %}
+        {{ ui.field("code", "6-digit code", id="code", required=true, hint="The code your app shows for Archie.",
+                    attrs={"inputmode": "numeric", "pattern": "[0-9 ]{6,7}", "maxlength": "7", "autocomplete": "one-time-code"}) }}
+        {{ ui.button("Confirm", type="submit") }}
+    </form>
+</div>
 {% endblock %}

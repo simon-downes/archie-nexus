@@ -163,8 +163,12 @@ def test_minimal_shell_has_brand_and_version_only():
     assert '<meta name="referrer" content="same-origin">' in html
 
 
-def test_ui_templates_have_no_inline_styles_or_scripts():
-    for path in UI_TEMPLATES.glob("*.html"):
+def test_shell_templates_have_no_inline_styles_or_scripts():
+    """The design system and every page moved onto it run under VIEWER_CSP."""
+    templates_dir = UI_TEMPLATES.parent
+    paths = [*UI_TEMPLATES.glob("*.html"), templates_dir / "sessions.html"]
+    paths += (templates_dir / "login").glob("*.html")
+    for path in paths:
         text = path.read_text()
         assert "style=" not in text, path.name
         assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", text), path.name

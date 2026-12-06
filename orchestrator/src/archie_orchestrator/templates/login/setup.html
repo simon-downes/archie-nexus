@@ -1,33 +1,29 @@
-{% extends "login/base.html" %}
+{% extends "ui/minimal.html" %}
+{% import "ui/components.html" as ui %}
 {% block title %}Set up{% endblock %}
-{% block brand %}setup{% endblock %}
 {% block content %}
-<h1>Set up Archie</h1>
-{% if closed %}
-<p>Setup is complete. <a href="/login">Log in</a>.</p>
-{% elif invalid_token %}
-<p>This setup link isn't valid. Open the setup URL printed in the <code>archie serve</code> console.</p>
-{% else %}
-<p>Create the first admin. You'll add an authenticator app next.</p>
-<form method="post" action="/setup">
-    <input type="hidden" name="token" value="{{ token }}">
-    {% if key_ref %}<input type="hidden" name="key_ref" value="{{ key_ref }}">{% endif %}
-    <p>
-        <label for="username">Username</label>
-        <input id="username" name="username" value="{{ username }}" required maxlength="64"
-               pattern="[A-Za-z0-9._\-]{1,64}" autocomplete="username" autocapitalize="none" spellcheck="false">
-    </p>
-    <p>
-        <label for="password">Password (at least 12 characters)</label>
-        <input id="password" name="password" type="password" required minlength="12" maxlength="1024"
-               autocomplete="new-password">
-    </p>
-    <p>
-        <label for="password2">Password again</label>
-        <input id="password2" name="password2" type="password" required minlength="12" maxlength="1024"
-               autocomplete="new-password">
-    </p>
-    <button type="submit">Continue</button>
-</form>
-{% endif %}
+<div class="narrow">
+    <h1>Set up Archie</h1>
+    {% if error %}{{ ui.notice(error, "err", role="alert") }}{% endif %}
+    {% if closed %}
+    <p>Setup is complete. <a href="/login">Log in</a>.</p>
+    {% elif invalid_token %}
+    <p>This setup link isn't valid. Open the setup URL printed in the <code>archie serve</code> console.</p>
+    {% else %}
+    <p>Create the first admin. You'll add an authenticator app next.</p>
+    <form method="post" action="/setup">
+        <input type="hidden" name="token" value="{{ token }}">
+        {% if key_ref %}<input type="hidden" name="key_ref" value="{{ key_ref }}">{% endif %}
+        {{ ui.field("username", "Username", value=username, id="username", required=true,
+                    hint="Letters, numbers, dots, dashes and underscores.",
+                    attrs={"maxlength": "64", "pattern": "[A-Za-z0-9._\\-]{1,64}", "autocomplete": "username", "autocapitalize": "none", "spellcheck": "false"}) }}
+        {{ ui.field("password", "Password", type="password", id="password", required=true,
+                    hint="At least 12 characters.",
+                    attrs={"minlength": "12", "maxlength": "1024", "autocomplete": "new-password"}) }}
+        {{ ui.field("password2", "Password again", type="password", id="password2", required=true,
+                    attrs={"minlength": "12", "maxlength": "1024", "autocomplete": "new-password"}) }}
+        {{ ui.button("Continue", type="submit") }}
+    </form>
+    {% endif %}
+</div>
 {% endblock %}

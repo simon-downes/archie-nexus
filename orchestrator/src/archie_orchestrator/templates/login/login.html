@@ -1,24 +1,19 @@
-{% extends "login/base.html" %}
+{% extends "ui/minimal.html" %}
+{% import "ui/components.html" as ui %}
 {% block title %}Log in{% endblock %}
 {% block content %}
-<h1>Log in</h1>
-<form method="post" action="/login">
-    <input type="hidden" name="next" value="{{ next }}">
-    <p>
-        <label for="username">Username</label>
-        <input id="username" name="username" value="{{ username }}" required maxlength="64"
-               autocomplete="username" autocapitalize="none" spellcheck="false">
-    </p>
-    <p>
-        <label for="password">Password</label>
-        <input id="password" name="password" type="password" required maxlength="1024"
-               autocomplete="current-password">
-    </p>
-    <p>
-        <label for="code">6-digit code</label>
-        <input id="code" name="code" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7"
-               autocomplete="one-time-code">
-    </p>
-    <button type="submit">Log in</button>
-</form>
+<div class="narrow">
+    <h1>Log in</h1>
+    {% if error %}{{ ui.notice(error, "err", role="alert") }}{% endif %}
+    <form method="post" action="/login">
+        <input type="hidden" name="next" value="{{ next }}">
+        {{ ui.field("username", "Username", value=username, id="username", required=true,
+                    attrs={"maxlength": "64", "autocomplete": "username", "autocapitalize": "none", "spellcheck": "false"}) }}
+        {{ ui.field("password", "Password", type="password", id="password", required=true,
+                    attrs={"maxlength": "1024", "autocomplete": "current-password"}) }}
+        {{ ui.field("code", "6-digit code", id="code", hint="From your authenticator app.",
+                    attrs={"inputmode": "numeric", "pattern": "[0-9 ]{6,7}", "maxlength": "7", "autocomplete": "one-time-code"}) }}
+        {{ ui.button("Log in", type="submit") }}
+    </form>
+</div>
 {% endblock %}

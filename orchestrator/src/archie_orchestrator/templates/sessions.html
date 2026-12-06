@@ -1,31 +1,22 @@
-{% extends "base.html" %}
-{% block title %}Sessions — Archie{% endblock %}
-{% block head_meta %}<meta http-equiv="refresh" content="5">{% endblock %}
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% set active_nav = "running" %}
+{% block title %}Running sessions{% endblock %}
+{% block head %}
+    <meta http-equiv="refresh" content="5">
+{% endblock %}
 {% block content %}
-{% if sessions %}
-<table>
-    <thead>
-        <tr>
-            <th>Session ID</th>
-            <th>Name</th>
-            <th>Workspace</th>
-            <th>Status</th>
-            <th>Last activity</th>
-        </tr>
-    </thead>
-    <tbody>
-        {% for s in sessions %}
-        <tr>
-            <td>{{ s.session_id }}</td>
-            <td>{{ s.name }}</td>
-            <td>{{ s.workspace }}</td>
-            <td>{{ s.status }}</td>
-            <td>{{ s.last_activity }}</td>
-        </tr>
-        {% endfor %}
-    </tbody>
-</table>
-{% else %}
-<p class="empty">No running sessions.</p>
-{% endif %}
+{{ ui.page_header("Running sessions", "Sessions that haven't ended, from every user. Updates every 5 seconds; the orchestrator has been up " ~ uptime ~ ".") }}
+{%- if sessions %}
+{%- set columns = [{"label": "Session"}, {"label": "Name"}, {"label": "Workspace"}, {"label": "Status"}, {"label": "Last activity"}] %}
+{%- call(s) ui.table(columns, sessions) %}
+    <td>{% if s.has_log %}<a class="mono" href="/sessions/{{ s.session_id }}">{{ s.session_id }}</a>{% else %}<span class="mono">{{ s.session_id }}</span>{% endif %}</td>
+    <td>{{ s.name | dash }}</td>
+    <td>{{ s.workspace }}</td>
+    <td>{{ ui.badge(*s.status) }}</td>
+    <td>{{ s.last_activity }}</td>
+{%- endcall %}
+{%- else %}
+{{ ui.empty("No running sessions", "Start one with archie start <workspace>.") }}
+{%- endif %}
 {% endblock %}
