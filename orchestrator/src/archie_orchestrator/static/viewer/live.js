@@ -22,9 +22,11 @@
   var retryMs = 1000;
   var finished = false;
 
+  var LABELS = { connecting: "Connecting", live: "Live", reconnecting: "Reconnecting", ended: "Ended" };
+
   function setState(state) {
     if (stateEl) {
-      stateEl.textContent = state;
+      stateEl.textContent = LABELS[state] || state;
     }
     if (wrap) {
       wrap.className = "live is-" + state;

@@ -1,4 +1,6 @@
-{#- One macro per transcript node kind. Used by detail.html and by live fragments. -#}
+{#- One macro per transcript node kind. Used by detail.html and by live fragments
+    (web.render_change), which replace nodes by the ids set here. -#}
+{%- import "ui/components.html" as ui -%}
 
 {% macro node(n) -%}
 {%- if n.kind == "turn" %}{{ turn(n) }}
@@ -14,7 +16,7 @@
 
 {% macro turn(t) -%}
 <section class="turn" id="{{ t.id }}">
-    <div class="chrome turn-head"><span class="turn-no">Turn {{ t.number }}</span></div>
+    <div class="turn-head"><span class="turn-no">Turn {{ t.number }}</span></div>
     {% if t.user %}{{ text(t.user) }}{% endif %}
     <div class="turn-items" id="{{ t.items_id }}">
         {%- for item in t.items %}{{ node(item) }}{% endfor -%}
@@ -25,32 +27,36 @@
 {%- endmacro %}
 
 {% macro turn_footer(t) -%}
-<div class="chrome turn-foot" id="{{ t.footer_id }}">
+<div class="turn-foot" id="{{ t.footer_id }}">
     {%- set u = t.usage %}
+    {%- set parts = [] %}
     {%- if u.requests %}
-    <span title="Root-scope requests in this turn">{{ u.requests }} request{{ "" if u.requests == 1 else "s" }}</span>
-    <span title="Input tokens">in {{ u.input_tokens|tokens }}</span>
-    <span title="Cache read / write tokens">cache {{ u.cache_read_tokens|tokens }} / {{ u.cache_write_tokens|tokens }}</span>
-    <span title="Output tokens">out {{ u.output_tokens|tokens }}</span>
-    <span class="cost">{{ u.cost_usd|usd }}</span>
+    {%- set _ = parts.append(u.requests ~ (" request" if u.requests == 1 else " requests")) %}
+    {%- if not tokens_unknown(u) %}
+    {%- set _ = parts.append(u.input_tokens|tokens ~ " in") %}
+    {%- set _ = parts.append("cache " ~ u.cache_read_tokens|tokens ~ " / " ~ u.cache_write_tokens|tokens) %}
+    {%- set _ = parts.append(u.output_tokens|tokens ~ " out") %}
     {%- endif %}
-    {%- if t.stop_reason %}<span class="dim">{{ t.stop_reason }}</span>{% endif -%}
+    {%- set _ = parts.append(u.cost_usd|usd) %}
+    {%- endif %}
+    {%- if t.stop_reason %}{% set _ = parts.append(t.stop_reason) %}{% endif %}
+    {{- parts | join(" · ") -}}
 </div>
 {%- endmacro %}
 
 {% macro text(m) -%}
 <div class="msg msg-{{ m.role }}" id="{{ m.id }}">
-    <div class="chrome msg-role">{{ "You" if m.role == "user" else "Archie" }}{% if m.interrupted %} <span class="dim">(interrupted)</span>{% endif %}</div>
+    <div class="msg-role">{{ "You" if m.role == "user" else "Archie" }}{% if m.interrupted %} <span class="muted">interrupted</span>{% endif %}</div>
     {%- if m.content %}
-    <div class="md">{{ markdown(m.content) }}</div>
+    <div class="prose">{{ markdown(m.content) }}</div>
     {%- endif %}
 </div>
 {%- endmacro %}
 
 {% macro stream(s) -%}
 <div class="msg msg-assistant streaming" id="{{ s.id }}">
-    <div class="chrome msg-role">Archie <span class="dim">(streaming)</span></div>
-    <div class="md stream" id="{{ s.id }}-text">{{ s.text }}</div>
+    <div class="msg-role">Archie <span class="muted">streaming</span></div>
+    <div class="prose stream" id="{{ s.id }}-text">{{ s.text }}</div>
 </div>
 {%- endmacro %}
 
@@ -73,37 +79,40 @@
 <!-- /{{ t.id }} -->
 {%- endmacro %}
 
+{#- A tool call's two lines, as the TUI draws them (shared/.../tool_rows.py). The glyph
+    shows the state; hidden text says it for assistive technology. -#}
+{% macro tool_lines(r) -%}
+{%- set state = {"ok": "Succeeded", "error": "Failed", "running": "Running", "waiting": "Waiting for an answer"}[r.glyph] -%}
+<span class="row-glyph" aria-hidden="true">{{ glyphs.get(r.glyph, "") }}</span>
+<span class="visually-hidden">{{ state }}: </span>
+<span class="row-line1"><span class="row-label">{{ r.label }}</span>
+    {%- for metric in r.metrics %}<span class="row-sep"> · </span>{% for span in metric %}<span class="row-{{ span.tone }}">{{ span.text }}</span>{% endfor %}{% endfor %}
+    {%- if r.duration %}<span class="row-sep"> · </span><span class="row-muted">{{ r.duration }}</span>{% endif %}
+    {%- if r.error %}<span class="row-sep"> · </span><span class="row-error">{{ r.error }}</span>{% endif -%}
+</span>
+<span class="row-line2" title="{{ r.target ~ r.suffix }}"><span class="row-connector" aria-hidden="true">╰</span><span class="row-target">{{ r.target }}</span>
+    {%- if r.suffix %}<span class="row-muted">{{ r.suffix }}</span>{% endif -%}
+</span>
+{%- endmacro %}
+
 {#- The row and its overlay; a tool's live update replaces only this part, so its
     subagents (and any overlay open inside them) are left in place. -#}
 {% macro tool_head(t) -%}
+{%- set r = tool_row(t) %}
 <div class="tool-head is-{{ t.status }}" id="{{ t.head_id }}">
-    <button type="button" class="chrome tool-line" data-dialog="{{ t.id }}-dialog">
-        <span class="tool-status" title="{{ t.status }}"></span>
-        <span class="tool-text">
-            <span class="tool-summary">{{ tool_summary(t) }}</span>
-            {%- set lines, more = tool_preview(t) %}
-            {%- if lines %}
-            <span class="tool-preview">{% for line in lines %}{{ line }}
-{% endfor %}</span>
-            {%- endif %}
-            {%- if more %}<span class="tool-more">… +{{ more }} lines</span>{% endif %}
-            {%- set extra = tool_extra(t) %}
-            {%- if extra %}<span class="tool-extra">{{ extra }}</span>{% endif %}
-        </span>
+    <button type="button" class="tool-row is-{{ r.glyph }}" data-dialog="{{ t.id }}-dialog">
+        {{- tool_lines(r) -}}
     </button>
     <dialog class="overlay tool-dialog" id="{{ t.id }}-dialog" data-crumb="{{ tool_crumb(t) }}">
-        <header class="chrome overlay-head">
+        <header class="overlay-head">
             <nav class="crumbs" aria-label="Breadcrumb"></nav>
-            <button type="button" class="overlay-close" data-close aria-label="Close">✕</button>
+            <button type="button" class="overlay-close secondary outline" data-close aria-label="Close">✕</button>
         </header>
         <div class="overlay-body">
-            <p class="chrome tool-meta">
-                <span class="tool-status" title="{{ t.status }}"></span>
-                <span class="tool-summary">{{ tool_summary(t) }}</span>
-            </p>
+            <p class="tool-row tool-meta is-{{ r.glyph }}">{{ tool_lines(r) }}</p>
             {%- for s in tool_sections(t) %}
             <section class="tool-section">
-                <h4 class="chrome">{{ s.title }}</h4>
+                <h4>{{ s.title }}</h4>
                 {{ s.html }}
                 {%- if s.omitted %}<p class="omitted">… {{ s.omitted }} more characters</p>{% endif %}
             </section>
@@ -114,11 +123,11 @@
 {%- endmacro %}
 
 {% macro subagent_row(s) -%}
-<button type="button" class="chrome sub-row is-{{ s.status }}" id="{{ s.row_id }}" data-dialog="{{ s.id }}-dialog">
-    <span class="tool-status" title="{{ s.status }}"></span>
-    <span class="sub-label">{{ s.label }}</span>
-    <span class="sub-cost">{{ s.cost_usd|usd }}</span>
-    <span class="sub-status">{{ subagent_status(s) }}</span>
+{%- set glyph = {"complete": ("ok", "●", "Complete"), "error": ("error", "✕", "Failed"), "interrupted": ("interrupted", "✕", "Interrupted")}.get(s.status, ("running", "", "Running")) %}
+<button type="button" class="tool-row sub-row is-{{ glyph[0] }}" id="{{ s.row_id }}" data-dialog="{{ s.id }}-dialog">
+    <span class="row-glyph" aria-hidden="true">{{ glyph[1] }}</span>
+    <span class="visually-hidden">{{ glyph[2] }}: </span>
+    <span class="row-line1"><span class="row-label">{{ s.label }}</span><span class="row-sep"> · </span><span class="row-muted sub-status">{{ subagent_status(s) }}</span><span class="row-sep"> · </span><span class="row-muted sub-cost">{{ s.cost_usd|usd }}</span></span>
 </button>
 {%- endmacro %}
 
@@ -126,9 +135,9 @@
 <section class="subagent" id="{{ s.id }}">
     {{ subagent_row(s) }}
     <dialog class="overlay sub-dialog" id="{{ s.id }}-dialog" data-crumb="{{ s.label }}">
-        <header class="chrome overlay-head">
+        <header class="overlay-head">
             <nav class="crumbs" aria-label="Breadcrumb"></nav>
-            <button type="button" class="overlay-close" data-close aria-label="Close">✕</button>
+            <button type="button" class="overlay-close secondary outline" data-close aria-label="Close">✕</button>
         </header>
         <div class="overlay-body transcript sub-items" id="{{ s.items_id }}">
             {%- for item in s.items %}{{ node(item) }}{% endfor -%}
@@ -139,26 +148,29 @@
 
 {% macro compaction(c) -%}
 {%- set title, detail = compaction_text(c) %}
-<aside class="notice-block compaction is-{{ c.status }}" id="{{ c.id }}">
-    <p class="chrome"><strong>{{ title }}</strong>{% if detail %} <span class="detail">{{ detail }}</span>{% endif %}</p>
+{%- set tone = {"pending": "neutral", "success": "info", "failure": "err", "interrupted": "warn"}.get(c.status, "info") %}
+<aside class="notice-block compaction is-{{ c.status }} notice tone-{{ tone }}" id="{{ c.id }}">
+    <p><strong>{{ title }}</strong>{% if detail %} <span class="detail">{{ detail }}</span>{% endif %}</p>
     {%- if c.summary %}
-    <details class="chrome"><summary>Summary</summary><div class="md">{{ markdown(c.summary) }}</div></details>
+    <details><summary>Summary</summary><div class="prose">{{ markdown(c.summary) }}</div></details>
     {%- endif %}
 </aside>
 {%- endmacro %}
 
 {% macro notice(n) -%}
-<aside class="notice-block {{ n.variant }}" id="{{ n.id }}">
-    <p class="chrome"><strong>{{ n.title }}</strong>{% if n.detail %} <span class="detail">{{ n.detail }}</span>{% endif %}</p>
+{%- set tone = {"turn-error": "err", "turn-interrupted": "warn"}.get(n.variant, "info") %}
+<aside class="notice-block {{ n.variant }} notice tone-{{ tone }}" id="{{ n.id }}">
+    <p><strong>{{ n.title }}</strong>{% if n.detail %} <span class="detail">{{ n.detail }}</span>{% endif %}</p>
 </aside>
 {%- endmacro %}
 
 {% macro usage(u) -%}
-<dl class="chrome usage" id="session-usage">
-    <div><dt>Input</dt><dd>{{ u.input_tokens|tokens }}</dd></div>
-    <div><dt>Cache read</dt><dd>{{ u.cache_read_tokens|tokens }}</dd></div>
-    <div><dt>Cache write</dt><dd>{{ u.cache_write_tokens|tokens }}</dd></div>
-    <div><dt>Output</dt><dd>{{ u.output_tokens|tokens }}</dd></div>
-    <div><dt>Cost</dt><dd class="cost">{{ u.cost_usd|usd }}</dd></div>
+{%- set unknown = tokens_unknown(u) %}
+<dl class="stats usage" id="session-usage">
+    {{ ui.stat("Input", none if unknown else u.input_tokens|tokens) }}
+    {{ ui.stat("Cache read", none if unknown else u.cache_read_tokens|tokens) }}
+    {{ ui.stat("Cache write", none if unknown else u.cache_write_tokens|tokens) }}
+    {{ ui.stat("Output", none if unknown else u.output_tokens|tokens) }}
+    {{ ui.stat("Cost", u.cost_usd|usd) }}
 </dl>
 {%- endmacro %}

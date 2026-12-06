@@ -43,7 +43,7 @@ async def test_lists_logs_newest_first(session_logs):
     assert "text/html" in resp.headers["content-type"]
     assert _row_ids(resp.text) == ["c-01m4qq54e0", "b-01kx77jkz8", "a-01kx5yc7g0"]
     assert 'href="/sessions/c-01m4qq54e0"' in resp.text
-    assert "/ui/" not in resp.text
+    assert 'href="/ui/' not in resp.text
 
 
 @pytest.mark.asyncio
@@ -142,7 +142,7 @@ async def test_unreadable_and_partial_logs_still_render(session_logs):
     assert resp.status_code == 200
     assert "4,321" in resp.text
     row_bad = re.search(r'<tr[^>]*data-session-id="bad-01kx77jkz8".*?</tr>', resp.text, re.S)
-    assert row_bad and "unreadable" in row_bad.group(0)
+    assert row_bad and "Unreadable" in row_bad.group(0)
 
 
 @pytest.mark.asyncio
@@ -290,4 +290,4 @@ async def test_non_utf8_log_does_not_break_the_list(session_logs):
     resp = await _get("/sessions")
     assert resp.status_code == 200
     row = re.search(r'<tr[^>]*data-session-id="bin-01kx77jkz8".*?</tr>', resp.text, re.S)
-    assert row and "unreadable" in row.group(0)
+    assert row and "Unreadable" in row.group(0)

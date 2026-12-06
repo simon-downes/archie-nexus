@@ -1,16 +1,18 @@
-{% extends "viewer/base.html" %}
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% set active_nav = "logs" %}
 {% block title %}Session logs{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/logs/logs.css">{% endblock %}
 {% block content %}
-<section class="chrome search-bar">
-    <form role="search" action="/sessions" method="get">
-        <input type="search" name="q" value="{{ q }}" autocomplete="off" spellcheck="false"
-               aria-label="Search sessions"
-               placeholder='"quoted phrase" word after:2026-07-01 before:2026-10-01 workspace:name'
-               hx-get="/sessions" hx-trigger="input changed delay:250ms, search"
-               hx-target="#results" hx-swap="outerHTML" hx-push-url="true">
-    </form>
-    <p class="hint">Words and <code>"phrases"</code> match user and assistant messages, session IDs and workspaces.
+{{ ui.page_header("Session logs", "Every session's log, newest first. Open one to read its transcript.") }}
+<form role="search" class="log-search" action="/sessions" method="get">
+    <input type="search" name="q" value="{{ q }}" autocomplete="off" spellcheck="false"
+           aria-label="Search sessions" aria-describedby="log-search-hint"
+           placeholder='"quoted phrase" word after:2026-07-01 before:2026-10-01 workspace:name'
+           hx-get="/sessions" hx-trigger="input changed delay:250ms, search"
+           hx-target="#results" hx-swap="outerHTML" hx-push-url="true">
+    <p class="hint" id="log-search-hint">Words and <code>"phrases"</code> match user and assistant messages, session IDs and workspaces.
         Filters: <code>after:YYYY-MM-DD</code> (inclusive), <code>before:YYYY-MM-DD</code> (exclusive), <code>workspace:prefix</code>. Dates are UTC.</p>
-</section>
+</form>
 {% include "viewer/_results.html" %}
 {% endblock %}

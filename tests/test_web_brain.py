@@ -575,7 +575,7 @@ async def test_nav_links_to_brain():
         console = await _get("/")
     assert '<a href="/brain">Brain</a>' in logs.text
     assert '<a href="/brain">Brain</a>' in console.text
-    assert '<a class="brand" href="/sessions">Archie <span>session logs</span></a>' in logs.text
+    assert '<a href="/sessions" aria-current="page">Logs</a>' in logs.text
 
 
 BRAIN_CSS = (
