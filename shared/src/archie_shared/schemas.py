@@ -481,14 +481,15 @@ def _reject_removed_sections(path: Path, data: object) -> None:
         noun = "sections were" if len(present) > 1 else "section was"
         raise ConfigError(
             f"{path}: the {names} {noun} replaced by 'plugins'. "
-            "Run `archie config migrate` to convert this file."
+            "Start `archie serve`: importing the file into archie.db converts it."
         )
     removed = find_removed(data)
     if removed:
         noun = "removed keys" if len(removed) > 1 else "removed key"
         listed = "; ".join(f"'{key}' ({replacement})" for key, replacement in removed)
         raise ConfigError(
-            f"{path}: {noun}: {listed}. Run `archie config migrate` to convert this file."
+            f"{path}: {noun}: {listed}. Start `archie serve`: importing the file into "
+            "archie.db converts it."
         )
 
 

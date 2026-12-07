@@ -1,4 +1,4 @@
-"""Tests for ``migrate_config()`` and ``archie config migrate`` (070 M4, D1, D19)."""
+"""Tests for ``migrate_config()`` and the import of old-format files (070 M4; plan 125 D1)."""
 
 import os
 import stat
@@ -7,11 +7,13 @@ from pathlib import Path
 
 import pytest
 import yaml
-from archie_cli.cli import main
+from archie_orchestrator import config_store
+from archie_orchestrator.config_source import ConfigSource
+from archie_orchestrator.store import db_path, migrate
+from archie_shared.config import ConfigError
 from archie_shared.plugins.migrate import MigrationError, MigrationResult, migrate_config
 from archie_shared.removed_keys import strip_removed
 from archie_shared.schemas import load_nexus_config
-from click.testing import CliRunner
 
 REALISTIC = """\
 global:
@@ -174,135 +176,89 @@ def test_realistic_config(tmp_path):
     assert config.plugins["github"].settings == {"work_orgs": ["TilloTech"]}
 
 
-# --- archie config migrate --------------------------------------------------------
+# --- The import converts an old-format file (plan 125 D1) ---------------------------
 
 
-def _run(path: Path):
-    return CliRunner().invoke(main, ["config", "migrate", "--path", str(path)])
+def _import(path: Path) -> config_store.ImportResult | None:
+    migrate(db_path(path.parent))
+    return config_store.import_config(path.parent)
 
 
 def _backups(path: Path) -> list[Path]:
     return sorted(path.parent.glob(f"{path.name}.bak-*"))
 
 
-def test_cli_migrates_and_backs_up(tmp_path):
+def test_import_converts_and_backs_up(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text(REALISTIC)
     original = path.read_bytes()
 
-    result = _run(path)
-    assert result.exit_code == 0, result.output
-    backups = _backups(path)
-    assert len(backups) == 1
-    assert backups[0].read_bytes() == original
-    assert f"Migrated {path}; backup at {backups[0]}." in result.output
+    result = _import(path)
+
+    assert result is not None
+    assert [b.read_bytes() for b in _backups(path)] == [original]
+    assert result.backup == _backups(path)[0]
+    converted = tmp_path / "converted.yaml"
     expected = strip_removed(migrate_config(yaml.safe_load(REALISTIC)).data).data
-    assert yaml.safe_load(path.read_text()) == expected
-    load_nexus_config(path)
-    # The client IDs went to the archie.db next to the file (plan 122); no temp file is left.
-    left = sorted(p.name for p in tmp_path.iterdir() if not p.name.startswith("archie.db"))
-    assert left == sorted(["config.yaml", backups[0].name])
-
-    migrated = path.read_bytes()
-    again = _run(path)
-    assert again.exit_code == 0, again.output
-    assert f"{path} is already migrated." in again.output
-    assert _backups(path) == backups
-    assert path.read_bytes() == migrated
+    converted.write_text(yaml.safe_dump(expected))
+    assert ConfigSource(tmp_path).get() == load_nexus_config(converted)
+    assert yaml.safe_load(path.read_text()) == {
+        "global": {"workspace_root": "~/dev"},
+        "mounts": ["~/.gitconfig*", ["~/.ssh/id_ed25519*", "~/.ssh:ro"]],
+    }
+    assert _import(path) is None
+    assert len(_backups(path)) == 1
 
 
-def test_cli_prints_notes(tmp_path):
+def test_import_reports_conversion_notes(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text("tools:\n  linear: {read: {enabled: true}}\n")
-    result = _run(path)
-    assert result.exit_code == 0, result.output
-    assert "dropped linear (provider removed)" in result.output
-    assert yaml.safe_load(path.read_text()) == {"plugins": {}}
+    result = _import(path)
+    assert result is not None and "dropped linear (provider removed)" in result.notes
 
 
-def test_cli_backup_name_collision(tmp_path, monkeypatch):
-    import archie_cli.config_cmd as config_cmd
-
+def test_import_backup_name_collision(tmp_path, monkeypatch):
     class FixedDatetime:
         @staticmethod
         def now(tz):
             return datetime(2026, 1, 2, 3, 4, 5, tzinfo=tz)
 
-    monkeypatch.setattr(config_cmd, "datetime", FixedDatetime)
+    monkeypatch.setattr(config_store, "datetime", FixedDatetime)
     path = tmp_path / "config.yaml"
     path.write_text("tools: {}\n")
     (tmp_path / "config.yaml.bak-20260102T030405Z").write_text("old")
     (tmp_path / "config.yaml.bak-20260102T030405Z-1").write_text("old")
-    result = _run(path)
-    assert result.exit_code == 0, result.output
+    result = _import(path)
     backup = tmp_path / "config.yaml.bak-20260102T030405Z-2"
+    assert result is not None and result.backup == backup
     assert backup.read_text() == "tools: {}\n"
-    assert f"backup at {backup}." in result.output
 
 
-def test_cli_conflict_writes_nothing(tmp_path):
+@pytest.mark.parametrize(
+    ("text", "match"),
+    [
+        (
+            "plugins:\n  github:\n    settings: {work_orgs: [a]}\n"
+            "auth:\n  providers:\n    github: {work_orgs: [b]}\n",
+            r"plugins\.github\.settings\.work_orgs",
+        ),
+        ("tools:\n  unknownplugin: {read: {enabled: true}}\n", "unknownplugin"),
+    ],
+)
+def test_a_file_that_cannot_be_converted_writes_nothing(tmp_path, text, match):
     path = tmp_path / "config.yaml"
-    path.write_text(
-        "plugins:\n  github:\n    settings: {work_orgs: [a]}\n"
-        "auth:\n  providers:\n    github: {work_orgs: [b]}\n"
-    )
-    original = path.read_bytes()
-    result = _run(path)
-    assert result.exit_code == 1
-    assert "plugins.github.settings.work_orgs" in result.output
-    assert path.read_bytes() == original
-    assert list(tmp_path.iterdir()) == [path]
+    path.write_text(text)
+    with pytest.raises(ConfigError, match=match):
+        _import(path)
+    assert path.read_text() == text
+    assert not _backups(path)
+    assert config_store.read_documents(db_path(tmp_path)) == {}
 
 
-def test_cli_validation_failure_writes_nothing(tmp_path):
-    path = tmp_path / "config.yaml"
-    path.write_text("tools:\n  unknownplugin: {read: {enabled: true}}\n")
-    original = path.read_bytes()
-    result = _run(path)
-    assert result.exit_code == 1
-    assert "unknownplugin" in result.output
-    assert f"Migrated config for {path} is invalid, nothing written" in result.output
-    assert ".tmp" not in result.output
-    assert path.read_bytes() == original
-    assert list(tmp_path.iterdir()) == [path]
-
-
-def test_cli_missing_file(tmp_path):
-    path = tmp_path / "config.yaml"
-    result = _run(path)
-    assert result.exit_code == 0
-    assert f"No config file at {path}; nothing to migrate." in result.output
-    assert not path.exists()
-
-
-def test_cli_default_path_uses_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
-    result = CliRunner().invoke(main, ["config", "migrate"])
-    assert result.exit_code == 0
-    assert f"No config file at {tmp_path / 'config.yaml'}" in result.output
-
-
-def test_cli_non_mapping_is_error(tmp_path):
-    path = tmp_path / "config.yaml"
-    path.write_text("- a\n- b\n")
-    result = _run(path)
-    assert result.exit_code == 1
-    assert list(tmp_path.iterdir()) == [path]
-
-
-def test_cli_empty_file_is_already_migrated(tmp_path):
-    path = tmp_path / "config.yaml"
-    path.write_text("")
-    result = _run(path)
-    assert result.exit_code == 0
-    assert "is already migrated" in result.output
-
-
-def test_cli_preserves_mode(tmp_path):
+def test_import_preserves_modes(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_text(REALISTIC)
     os.chmod(path, 0o600)
-    result = _run(path)
-    assert result.exit_code == 0, result.output
+    _import(path)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
     assert stat.S_IMODE(_backups(path)[0].stat().st_mode) == 0o600

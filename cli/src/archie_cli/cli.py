@@ -67,13 +67,11 @@ main.invoke = _main_invoke
 
 # Register subcommand groups
 from archie_cli.auth import auth  # noqa: E402
-from archie_cli.config_cmd import config  # noqa: E402
 from archie_cli.stats import stats  # noqa: E402
 
 main.add_command(auth)
 main.add_command(login.login_cmd)
 main.add_command(login.logout_cmd)
-main.add_command(config)
 main.add_command(stats)
 
 
@@ -750,9 +748,10 @@ def serve(reset_key: bool):
     lost key by deleting it and every secret encrypted with it, then starts with no key.
     """
     from archie_orchestrator.agent_gateway import gateway_port
-    from archie_shared.schemas import get_profile, load_nexus_config
+    from archie_shared.schemas import get_profile, load_host_config
 
-    cfg = load_nexus_config()
+    # Host keys only: the lifespan imports an old-format file before anything else reads it.
+    cfg = load_host_config()
     profile = get_profile(cfg.orchestrator)
     host = profile.host
     port = profile.port

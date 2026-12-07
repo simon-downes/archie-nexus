@@ -584,7 +584,7 @@ ClientAdoption = Literal["stored", "kept", "same", "dynamic", "static", "unknown
 def adopt_client_ids(db: Path, client_ids: dict[str, str]) -> dict[str, ClientAdoption]:
     """Store client IDs that ``config.yaml`` held as ``oauth_clients`` rows (plan 122).
 
-    ``archie config migrate`` calls this for each ``plugins.<id>.auth.client_id`` it drops.
+    The import of ``config.yaml`` (plan 125) calls this for each ``plugins.<id>.auth.client_id`` it drops.
     Only admin-client providers (:func:`uses_admin_client`) read the row, and an existing
     row wins, as it did over the config value. The new row has no secret, and
     ``client_id`` is stored in plain text, so no credentials key is needed. The database is

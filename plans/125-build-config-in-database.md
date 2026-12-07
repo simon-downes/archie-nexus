@@ -283,7 +283,7 @@ imports once, backfills hints, then loads config as before.
   backfill. Manifests: jira, aws, github, kiro, openai. New `tests/test_credential_hints.py`
   (15 tests). Verify: 304 passed; full suite: 7073 passed.
 
-### [ ] M4 — Legacy conversions in the import; `archie config` removed
+### [x] M4 — Legacy conversions in the import; `archie config` removed
 
 - **Approach:** `import_config` runs `migrate_config`, `strip_removed` and
   `adopt_client_ids` before validating, and logs their notes. `archie serve` reads the
@@ -294,7 +294,13 @@ imports once, backfills hints, then loads config as before.
 - **Test seam:** `import_config`; `archie serve`'s config read through `CliRunner`.
 - **Deliverable:** a 070/122-format file upgrades on first start.
 - **Verify:** `scripts/dev test tests/test_config_store.py tests/test_removed_keys.py tests/test_cli_*.py` passes; `scripts/dev run archie --help` lists no `config` command.
-- **Outcome:**
+- **Outcome:** `import_config` converts (`_convert`) and adopts client IDs
+  (`_adopt_client_ids`, `_ADOPTION_NOTES` moved from `config_cmd.py`; notes name
+  `archie.db`), and returns the notes. `config_cmd.py` deleted; `archie serve` reads
+  `load_host_config()`. `tests/test_config_migrate.py` renamed `tests/test_config_import.py`
+  (the `migrate_config` unit tests kept, the CLI tests replaced by import tests);
+  `tests/test_removed_keys.py` uses the import. Verify (plus `test_config_import.py`,
+  `test_orchestrator_cli.py`): 306 passed; `archie --help` has no `config`.
 
 ### [ ] M5 — CLI and TUI read only host keys
 

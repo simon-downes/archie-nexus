@@ -192,6 +192,30 @@ def test_serve_invokes_both_servers_with_config(monkeypatch, tmp_path):
     )
 
 
+def test_serve_reads_only_host_keys_so_an_old_file_reaches_the_import(monkeypatch, tmp_path):
+    """An old-format file must not stop serve before the lifespan converts it (plan 125)."""
+    monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(
+        "tools:\n  jira: {read: {enabled: true}}\norchestrator:\n  title_model: x\n"
+        "  profiles:\n    default:\n      port: 9900\n"
+    )
+
+    with (
+        patch("archie_cli.cli._agent_gateway_host", return_value="127.0.0.1"),
+        patch("archie_cli.cli._serve_servers", new_callable=AsyncMock) as mock_serve,
+    ):
+        result = CliRunner().invoke(main, ["serve"])
+
+    assert result.exit_code == 0, result.output
+    assert mock_serve.await_args.kwargs["main_port"] == 9900
+
+
+def test_there_is_no_config_command():
+    result = CliRunner().invoke(main, ["config", "migrate"])
+    assert result.exit_code == 2
+    assert "No such command 'config'" in result.output
+
+
 def test_serve_rejects_occupied_port_before_logging(monkeypatch, tmp_path):
     """An occupied main port fails before gateway discovery or logging."""
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))

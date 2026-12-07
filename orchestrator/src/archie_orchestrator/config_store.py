@@ -41,6 +41,8 @@ from archie_shared.plugins.config import (
     validate_plugins,
 )
 from archie_shared.plugins.manifest import load_manifests
+from archie_shared.plugins.migrate import MigrationError, migrate_config
+from archie_shared.removed_keys import strip_removed
 from archie_shared.schemas import (
     HOST_KEYS,
     SUBAGENT_TIERS,
@@ -49,6 +51,7 @@ from archie_shared.schemas import (
     split_raw,
 )
 
+from archie_orchestrator.credential_store import adopt_client_ids
 from archie_orchestrator.store import MIGRATIONS, connect, db_path, migrate, now_iso, schema_version
 
 log = logging.getLogger(__name__)
@@ -458,6 +461,49 @@ def _rewrite_host_only(path: Path, host: dict[str, Any]) -> None:
         raise
 
 
+_ADOPTION_NOTES: Final = {
+    "stored": "moved {key} into {db} as the {pid} OAuth client",
+    "same": "removed {key}: the {pid} OAuth client in {db} already has it",
+    "kept": "removed {key}: kept the {pid} OAuth client in {db}, whose client ID differs",
+    "dynamic": "removed {key}: {pid} registers its OAuth client itself",
+    "static": "removed {key}: {pid} doesn't use OAuth",
+    "unknown": "removed {key}: there is no {pid} provider",
+}
+
+
+def _adopt_client_ids(db: Path, client_ids: dict[str, str]) -> list[str]:
+    """Store dropped ``plugins.<id>.auth.client_id`` values in ``oauth_clients`` (plan 122).
+
+    Returns:
+        One note per client ID.
+    """
+    if not client_ids:
+        return []
+    outcomes = adopt_client_ids(db, client_ids)
+    return [
+        _ADOPTION_NOTES[outcome].format(key=f"plugins.{pid}.auth.client_id", pid=pid, db=db.name)
+        for pid, outcome in outcomes.items()
+    ]
+
+
+def _convert(raw: dict, path: Path) -> tuple[dict, list[str], dict[str, str]]:
+    """Convert an old-format file: 070 ``tools``/``auth`` into ``plugins``, then drop the
+    keys removed in 122 (plan 125 D1; this was ``archie config migrate``).
+
+    Returns:
+        The converted mapping, one note per change, and the OAuth client IDs to adopt.
+
+    Raises:
+        ConfigError: The old sections can't be converted.
+    """
+    try:
+        migrated = migrate_config(raw)
+    except MigrationError as e:
+        raise ConfigError(f"{path}: {e}") from None
+    stripped = strip_removed(migrated.data)
+    return stripped.data, [*migrated.notes, *stripped.notes], stripped.client_ids
+
+
 def _has_core(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT 1 FROM config WHERE document = ?", (CORE,)).fetchone() is not None
 
@@ -481,11 +527,14 @@ def import_config(home: Path) -> ImportResult | None:
 
     The database must be migrated. In order (plan 125 D9):
 
-    1. Parse and validate the whole file as the pre-import ``NexusConfig``.
-    2. Copy it to ``config.yaml.bak-<UTC stamp>``.
-    3. Store ``core`` and one ``plugin:<id>`` per configured plugin, revision 1, with
+    1. Parse it, convert an old format (070 ``tools``/``auth`` sections, keys removed in
+       122), and validate the result as the pre-import ``NexusConfig``.
+    2. Copy the file to ``config.yaml.bak-<UTC stamp>``.
+    3. Store the dropped ``plugins.<id>.auth.client_id`` values as OAuth clients (their
+       own transaction; an existing client wins, so a rerun is harmless).
+    4. Store ``core`` and one ``plugin:<id>`` per configured plugin, revision 1, with
        history rows that have no user, in one transaction.
-    4. Rewrite the file with the host keys only.
+    5. Rewrite the file with the host keys only.
 
     Without a file it stores an empty ``core`` document, so the import still runs once.
 
@@ -493,8 +542,8 @@ def import_config(home: Path) -> ImportResult | None:
         What was imported, or None when a ``core`` document already existed.
 
     Raises:
-        ConfigError: The file can't be read or doesn't validate; nothing is stored and
-            the file is unchanged.
+        ConfigError: The file can't be read, converted or validated; nothing is stored
+            and the file is unchanged.
         OSError: The backup or the rewrite failed. After a failed rewrite the documents
             are stored, so the next load reports the file's database-owned keys.
     """
@@ -515,6 +564,7 @@ def import_config(home: Path) -> ImportResult | None:
     raw = read_yaml(path)
     if not isinstance(raw, dict):
         raise ConfigError(f"Validation error in {path}: the top level must be a mapping")
+    raw, notes, client_ids = _convert(raw, path)
     parse_nexus_config(raw, path)
     host, core, plugins = split_raw(raw)
     try:
@@ -530,6 +580,7 @@ def import_config(home: Path) -> ImportResult | None:
 
     backup = _backup_path(path)
     shutil.copy2(path, backup)
+    notes += _adopt_client_ids(db, client_ids)
     with _transaction(db) as conn:
         if _has_core(conn):
             log.info("Config was imported by another process; %s left as is", path)
@@ -537,6 +588,8 @@ def import_config(home: Path) -> ImportResult | None:
         for document, value in documents.items():
             _write(conn, document, value, old=None, user_id=None, username=None)
     _rewrite_host_only(path, host)
+    for note in notes:
+        log.info("Imported config: %s", note)
     log.info(
         "Imported %s into %s (%s); backup at %s. %s now holds only the host keys.",
         path,
@@ -545,4 +598,4 @@ def import_config(home: Path) -> ImportResult | None:
         backup,
         CONFIG_FILE,
     )
-    return ImportResult(documents=tuple(sorted(documents)), backup=backup)
+    return ImportResult(documents=tuple(sorted(documents)), backup=backup, notes=tuple(notes))

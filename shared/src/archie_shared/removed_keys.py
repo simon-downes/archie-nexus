@@ -2,7 +2,8 @@
 
 One table drives two consumers: :func:`find_removed` names each removed key present in a
 parsed ``config.yaml`` mapping, for ``load_nexus_config``'s error, and
-:func:`strip_removed` drops them for ``archie config migrate``. Both are pure. This
+:func:`strip_removed` drops them when ``archie serve`` imports the file into ``archie.db``
+(plan 125). Both are pure. This
 module must not import ``archie_shared.schemas`` (schemas imports it).
 """
 

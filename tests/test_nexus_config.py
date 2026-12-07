@@ -301,15 +301,15 @@ def test_plugins_section_parses(tmp_path):
         ("tools: {}\nauth: {}\n", "'tools' and 'auth' sections were"),
     ],
 )
-def test_removed_sections_name_migrate(tmp_path, text, names):
-    with pytest.raises(ConfigError, match="archie config migrate") as exc:
+def test_removed_sections_name_the_import(tmp_path, text, names):
+    with pytest.raises(ConfigError, match="importing the file into archie.db") as exc:
         _load(tmp_path, text)
     assert names in str(exc.value)
     assert str(tmp_path / "config.yaml") in str(exc.value)
 
 
 def test_removed_section_checked_before_other_errors(tmp_path):
-    with pytest.raises(ConfigError, match="archie config migrate"):
+    with pytest.raises(ConfigError, match="importing the file into archie.db"):
         _load(tmp_path, "tools: {}\nbogus_top_level: 1\n")
 
 
