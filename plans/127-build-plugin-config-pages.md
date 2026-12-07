@@ -394,7 +394,7 @@ callback enables (D13).
   migration 8 before/after the import, `set_plugin_enabled` and its retry), one default
   test in `test_plugin_enabled.py`. Full suite 7236 passed; ruff check and format clean.
 
-### [ ] M4 — OAuth: client, Connect and "Connected as"
+### [x] M4 — OAuth: client, Connect and "Connected as"
 
 - **Approach:** D13–D16; migration 9; `oauth_identity.py`; account fragment; `plugin.js`;
   callback enabling; Redirect URI line; `row(id=)` and `#plugin-status`.
@@ -405,7 +405,20 @@ callback enables (D13).
   without ID → 422; backfill of an existing client.
 - **Deliverable:** an admin sets the Google client, connects, and sees "Connected as".
 - **Verify:** `scripts/dev test tests/test_web_plugins.py tests/test_oauth_identity.py tests/test_orchestrator_auth_*.py tests/test_orchestrator_oauth_clients.py tests/test_credential*.py` passes; `node --check orchestrator/src/archie_orchestrator/static/settings/plugin.js`.
-- **Outcome:**
+- **Outcome:** `store._migration_9`; `credential_store`: `client_secret_hint`,
+  `OAuthClientInfo.secret_hint`, hints written by `put_oauth_client` and the legacy
+  import, `backfill_hints` fills client rows; `oauth_identity.py` (`lookup`, google
+  userinfo, slack `auth.test`, `REFUSED`/`FAILED`, `HTTP_TRANSPORT`); `plugins_web`:
+  `client_view`, `client_change`, the client save after the credential, `_account` (an
+  expired token refreshed first) and `plugin_account`; `pages._enable_connected` after a
+  successful callback; templates: client fields and Redirect URI, `account_line`,
+  `plugin_account` (load-triggered), Connect and its message line, the Disable dialog
+  moved inside `#plugin-status` (so a refreshed status has it); `_plugin_account.html`;
+  `static/settings/plugin.js`; connect-line CSS. Tests: `tests/test_oauth_identity.py`
+  (15), 12 OAuth tests in `test_web_plugins.py` (the callback test checks the user ID; the
+  username comes from `UserStore`, None for a user that isn't stored), 2 client-hint
+  tests and the schema/count updates in `test_credential_db.py` and the migration-count
+  tests. Verify row plus `tests/test_web_*.py`: 674 passed; `node --check` ok; ruff clean.
 
 ### [x] M5 — CLI login saves and enables
 

@@ -217,6 +217,17 @@
         font-size: var(--ui-text-sm);
     }
 
+    .connect-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-3);
+    }
+
+    .connect-line > * {
+        margin: 0;
+    }
+
     .back-link {
         margin-block-start: var(--ui-space-4);
     }

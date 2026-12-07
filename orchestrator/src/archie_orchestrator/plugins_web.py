@@ -5,6 +5,7 @@
   POST /settings/plugins/{plugin}     — save its credential, settings and tool policy; admins
   POST /settings/plugins/{plugin}/enable  — enable it (needs its credential); admins
   POST /settings/plugins/{plugin}/disable — delete its credential and disable it; admins
+  GET  /settings/plugins/{plugin}/account — "Connected as …" for an OAuth plugin (a fragment)
 
 A plugin page renders from the plugin's manifest (title, summary, labels, hints and
 constraints) and its stored ``plugin:<id>`` document. Its one form saves by the form
@@ -19,6 +20,11 @@ Enable and Disable are direct POSTs (no Save): Enable only once the credential t
 manifest declares is stored; Disable (confirmed on the page) deletes the stored credential,
 OAuth tokens included, and keeps the settings and the admin-managed OAuth client. Both
 answer htmx with the page and a notice, and a plain POST with a 303 back to the page.
+
+An OAuth plugin's credential row has Connect (``static/settings/plugin.js`` starts the flow
+through ``/api/auth/login`` and polls it; the callback enables the plugin), the connected
+account (looked up when the page loads, ``oauth_identity``), and, for google and slack, the
+admin-managed OAuth client, saved with the form.
 """
 
 from __future__ import annotations
@@ -40,9 +46,15 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
-from archie_orchestrator import access, config_store, forms, settings_web
+from archie_orchestrator import access, config_store, forms, oauth_identity, settings_web
 from archie_orchestrator.auth import AuthError
-from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
+from archie_orchestrator.credential_store import (
+    CredentialsLocked,
+    CredentialStore,
+    OAuthClientInfo,
+    uses_admin_client,
+)
+from archie_orchestrator.crypto import DecryptError
 from archie_orchestrator.store import db_path
 from archie_orchestrator.web import _viewer_response
 
@@ -435,6 +447,85 @@ def credential_views(
     return views
 
 
+CLIENT_ID: Final = "oauth_client.client_id"
+CLIENT_SECRET: Final = "oauth_client.client_secret"
+CLIENT_LABELS: Final = {CLIENT_ID: "OAuth client ID", CLIENT_SECRET: "OAuth client secret"}
+
+
+def has_admin_client(loaded: LoadedPlugin) -> bool:
+    """Whether the plugin's OAuth client is the admin-managed ``oauth_clients`` row."""
+    return uses_admin_client(PROVIDERS.get(loaded.name))
+
+
+def _stored_client(request: Request, name: str) -> OAuthClientInfo | None:
+    """The plugin's admin-managed OAuth client, never its secret. Blocking.
+
+    Raises:
+        CredentialsLocked: No key is loaded.
+    """
+    return next((c for c in _credentials(request).oauth_clients() if c.provider == name), None)
+
+
+def client_view(
+    loaded: LoadedPlugin, client: OAuthClientInfo | None, redirect_uri: str, form: FormData | None
+) -> dict[str, Any]:
+    """The admin OAuth client's fields: the ID in full, the secret as its hint."""
+    spec = loaded.manifest.credential
+    if form is not None and CLIENT_ID in form:
+        raw = form.get(CLIENT_ID)
+        client_id = raw.strip() if isinstance(raw, str) else ""
+    else:
+        client_id = client.client_id if client else None
+    common = {"options": [], "groups": [], "checked": False, "code": True}
+    secret_set = bool(client and client.has_secret)
+    return {
+        "redirect_uri": redirect_uri,
+        "fields": [
+            {
+                **common,
+                "name": CLIENT_ID,
+                "label": CLIENT_LABELS[CLIENT_ID],
+                "type": "text",
+                "value": client_id,
+                "hint": spec.client_hint if spec else None,
+                "attrs": {**_TEXT_ATTRS, "class": "mono"},
+                "mask": None,
+                "display": (client.client_id if client else None) or "Not set",
+            },
+            {
+                **common,
+                "name": CLIENT_SECRET,
+                "label": CLIENT_LABELS[CLIENT_SECRET],
+                "type": "secret",
+                "value": None,
+                "hint": None if secret_set else "Leave it empty for a public client.",
+                "attrs": {"class": "mono"},
+                # A secret stored before migration 9 has no hint until it's backfilled.
+                "mask": (client.secret_hint or "…") if secret_set else None,
+                "display": (client.secret_hint or "Set") if secret_set else "Not set",
+            },
+        ],
+    }
+
+
+def client_change(
+    form: FormData, client: OAuthClientInfo | None
+) -> tuple[dict[str, str | None] | None, list[FieldError]]:
+    """The OAuth client a save writes (``{client_id, client_secret}``), or None, and errors.
+
+    It changes when the client ID differs from the stored one or a secret was typed; an
+    empty secret keeps the stored one.
+    """
+    client_id = settings_web._submitted(form, CLIENT_ID)
+    secret = settings_web._submitted(form, CLIENT_SECRET)
+    stored_id = client.client_id if client else ""
+    if not secret and (CLIENT_ID not in form or client_id == stored_id):
+        return None, []
+    if not client_id:
+        return None, [FieldError(CLIENT_ID, "Enter the OAuth client ID.")]
+    return {"client_id": client_id, "client_secret": secret or None}, []
+
+
 def _and_list(items: list[str]) -> str:
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
@@ -502,11 +593,22 @@ async def _plugin_view(
                 "scope": [field_view(f, shown, form) for f in scope],
             }
         )
+    client = None
+    if spec is not None and spec.kind == "oauth" and has_admin_client(loaded):
+        try:
+            stored_client = await asyncio.to_thread(_stored_client, request, loaded.name)
+        except CredentialsLocked:
+            stored_client = None
+        origin = f"{request.url.scheme}://{request.url.netloc}"
+        redirect_uri = request.app.state.auth_service.redirect_uri(origin, loaded.name)
+        client = client_view(loaded, stored_client, redirect_uri, form)
     return {
         "id": loaded.name,
         "title": loaded.title,
         "summary": loaded.manifest.summary,
         "enabled": enabled,
+        "client": client,
+        "account_url": f"{BASE}/{loaded.name}/account",
         "badge": ("Enabled", "ok") if enabled else ("Disabled", "neutral"),
         "kind": None if spec is None else spec.kind,
         "configured": configured,
@@ -526,6 +628,8 @@ def _labels(loaded: LoadedPlugin) -> dict[str, str]:
     labels = {f.path: f.summary_label or f.label for f in document_fields(loaded)}
     for spec in credential_specs(loaded):
         labels[settings_web.credential_path(loaded.name, spec.name)] = spec.title
+    if has_admin_client(loaded):
+        labels |= CLIENT_LABELS
     return labels
 
 
@@ -639,6 +743,15 @@ async def plugin_save(request: Request) -> Response:
             settings_web.credential_changes, credentials, form, hints, (loaded.name,), copy_
         )
         errors += credential_errors
+    client: dict[str, str | None] | None = None
+    if has_admin_client(loaded):
+        try:
+            stored_client = await asyncio.to_thread(_stored_client, request, loaded.name)
+        except CredentialsLocked:
+            errors.append(FieldError("", settings_web.LOCKED_NOTICE))
+        else:
+            client, client_errors = client_change(form, stored_client)
+            errors += client_errors
 
     if errors:
         context = await _context(request, loaded, form=form, revision=revision)
@@ -675,9 +788,87 @@ async def plugin_save(request: Request) -> Response:
             )
             return _viewer_response(request, TEMPLATE, context, status_code=422)
         log.info("Saved the %s credential from its plugin page", name)
+    if client is not None:
+        try:
+            await asyncio.to_thread(
+                service.put_oauth_client, loaded.name, msgspec.json.encode(client), keep_secret=True
+            )
+        except (AuthError, CredentialsLocked) as exc:
+            log.error("Saving the %s OAuth client failed: %s", loaded.name, exc)
+            context = await _context(request, loaded)
+            context.update(
+                notice=f"The OAuth client wasn't saved: {exc}. Other changes on this page were saved.",
+                notice_tone="err",
+            )
+            return _viewer_response(request, TEMPLATE, context, status_code=422)
+        log.info("Saved the %s OAuth client from its plugin page", loaded.name)
     return forms.save_response(
         request, TEMPLATE, await _context(request, loaded), errors=[], redirect=url
     )
+
+
+# --- the connected account ---------------------------------------------------------
+
+ACCOUNT_TEMPLATE: Final = "settings/_plugin_account.html"
+RECONNECT: Final = "Reconnect to restore access."
+
+
+async def _account(request: Request, name: str) -> dict[str, Any]:
+    """``{connected, account, problem, note}`` for the plugin's stored OAuth token."""
+    service = request.app.state.auth_service
+    try:
+        status = await asyncio.to_thread(service.status, name)
+    except CredentialsLocked:
+        return {"connected": False, "problem": settings_web.LOCKED_NOTICE}
+    if status.state == "needs_reauthentication":
+        return {"connected": False, "problem": RECONNECT}
+    if not status.configured:
+        return {"connected": False}
+    if status.state == "expired":
+        try:  # what credential_refresh would do; a refused refresh needs a new login
+            await service.refresh(name)
+        except (AuthError, CredentialsLocked) as exc:
+            log.info("Refreshing the %s token for its page failed: %s", name, exc)
+            return {"connected": True, "problem": RECONNECT}
+    try:
+        credential = await asyncio.to_thread(_credentials(request).typed, name)
+    except (CredentialsLocked, DecryptError, ValueError, TypeError):
+        return {"connected": False, "problem": RECONNECT}
+    token = getattr(credential, "access_token", None) if credential is not None else None
+    if not token:
+        return {"connected": False}
+    identity = await oauth_identity.lookup(name, token)
+    if identity is None:
+        return {"connected": True}
+    if identity.refused:
+        return {"connected": True, "problem": RECONNECT}
+    if identity.failed:
+        return {"connected": True, "note": "The account couldn't be looked up."}
+    return {"connected": True, "account": identity.account}
+
+
+async def plugin_account(request: Request) -> Response:
+    """GET /settings/plugins/{plugin}/account — who the stored token belongs to (a fragment).
+
+    The page asks for it when it loads. Always 200, so htmx swaps it; never cached.
+    """
+    loaded = _plugin(request)
+    spec = loaded.manifest.credential if loaded is not None else None
+    if loaded is None or spec is None or spec.kind != "oauth":
+        return await settings_web.not_found(request)
+    context = {"account": await _account(request, loaded.name), "enabled": None}
+    context["enabled"] = _effective_enabled(
+        config_store.plugin_document(loaded.name),
+        (
+            await asyncio.to_thread(
+                config_store.read_document, _db(), config_store.plugin_document(loaded.name)
+            )
+        ).value,
+        {loaded.name: loaded},
+    )
+    response = _viewer_response(request, ACCOUNT_TEMPLATE, context)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 # --- enable and disable ---------------------------------------------------------
@@ -777,4 +968,5 @@ routes = [
     Route(BASE + "/{plugin}", plugin_save, methods=["POST"]),
     Route(BASE + "/{plugin}/enable", plugin_enable, methods=["POST"]),
     Route(BASE + "/{plugin}/disable", plugin_disable, methods=["POST"]),
+    Route(BASE + "/{plugin}/account", plugin_account, methods=["GET"]),
 ]

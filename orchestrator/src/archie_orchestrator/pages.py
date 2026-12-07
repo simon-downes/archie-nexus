@@ -29,10 +29,16 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET /settings/plugins, GET|POST /settings/plugins/{plugin} — plugin pages (plugins_web)
 """
 
+import asyncio
 import html
+import logging
+import sqlite3
 from datetime import UTC, datetime
 
 import httpx
+from archie_shared.config import home_dir
+from archie_shared.config_errors import ConfigValidationError
+from archie_shared.plugins.manifest import load_manifests
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
@@ -40,6 +46,7 @@ from starlette.routing import Route
 from archie_orchestrator import (
     admin_web,
     brain_web,
+    config_store,
     credentials_web,
     design_web,
     insights_web,
@@ -47,14 +54,18 @@ from archie_orchestrator import (
     plugins_web,
     settings_web,
 )
-from archie_orchestrator.auth import AuthError
+from archie_orchestrator.auth import AuthError, AuthFlow
 from archie_orchestrator.credential_store import CredentialsLocked
+from archie_orchestrator.store import db_path
+from archie_orchestrator.users import UserStore
 from archie_orchestrator.web import (
     session_detail_page,
     session_list_page,
     session_live,
     sessions_page,
 )
+
+log = logging.getLogger(__name__)
 
 
 async def auth_callback(request: Request) -> Response:
@@ -118,12 +129,38 @@ async def auth_callback(request: Request) -> Response:
             status_code=502,
             media_type="text/html",
         )
+    await asyncio.to_thread(_enable_connected, flow)
     flow.status = "succeeded"
     flow.expires_at = datetime.now(UTC) + service.flows.retention
     return Response(
         "<h1>Authentication successful</h1><p>You can close this window.</p>",
         media_type="text/html",
     )
+
+
+def _enable_connected(flow: AuthFlow) -> None:
+    """Enable the plugin whose OAuth login just completed, as the flow's user (plan 127).
+
+    Connecting is how an OAuth plugin is set up, from its page or ``archie auth login``.
+    A failure is logged and the login still succeeds: the tokens are stored, and the page
+    then offers Enable.
+    """
+    if flow.provider not in load_manifests():
+        return
+    db = db_path(home_dir())
+    username = None
+    if flow.user_id is not None:
+        try:
+            user = UserStore(db).get(flow.user_id)
+        except (sqlite3.Error, CredentialsLocked, ValueError):
+            user = None
+        username = user.username if user is not None else None
+    try:
+        config_store.set_plugin_enabled(
+            db, flow.provider, True, user_id=flow.user_id, username=username
+        )
+    except (config_store.ConfigConflict, ConfigValidationError, sqlite3.Error, KeyError) as exc:
+        log.error("Enabling %s after its OAuth login failed: %s", flow.provider, exc)
 
 
 routes = [

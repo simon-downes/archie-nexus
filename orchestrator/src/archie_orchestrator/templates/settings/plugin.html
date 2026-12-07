@@ -8,6 +8,7 @@
 {% set p = plugin %}
 {% block title %}{{ p.title }} — Plugins — Settings{% endblock %}
 {% block styles %}<link rel="stylesheet" href="/static/settings/settings.css">{% endblock %}
+{% block scripts %}{% if editable and p.kind == "oauth" %}<script src="/static/settings/plugin.js" defer></script>{% endif %}{% endblock %}
 {% block content %}
 {{ ui.crumbs([("Settings", "/settings"), ("Plugins", "/settings/plugins"), (p.title, none)]) }}
 {{ ui.page_header(p.title) }}
@@ -21,7 +22,6 @@
 <input type="hidden" name="revision" value="{{ revision }}">
 <div class="settings-rows">{{ sf.plugin_rows(p, true, errors, read_when, policy_when) }}</div>
 {% endcall %}
-{{ sf.disable_dialog(p) }}
 {%- else %}
 <div class="settings-rows">{{ sf.plugin_rows(p, false, [], read_when, policy_when) }}</div>
 <p class="back-link"><a href="/settings/plugins">Back to plugins</a></p>

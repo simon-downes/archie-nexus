@@ -400,6 +400,16 @@ def _migration_8(conn: sqlite3.Connection, sessions_dir: Path) -> None:
         )
 
 
+def _migration_9(conn: sqlite3.Connection, sessions_dir: Path) -> None:
+    """Add ``oauth_clients.secret_hint`` (plan 127): the client secret's masked hint.
+
+    Pages show it without decrypting, as ``credentials.hints`` does for credentials. NULL
+    for a public client, and until it is computed (``CredentialStore.backfill_hints``).
+    """
+    del sessions_dir
+    conn.execute("ALTER TABLE oauth_clients ADD COLUMN secret_hint TEXT")
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_1,
     _migration_2,
@@ -409,6 +419,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_6,
     _migration_7,
     _migration_8,
+    _migration_9,
 )
 """Canonical schema migrations; migration N brings ``user_version`` to N."""
 

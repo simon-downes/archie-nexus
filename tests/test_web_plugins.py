@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+import httpx
 import pytest
 from archie_orchestrator import access, config_store, crypto, plugins_web
 from archie_orchestrator.app import app
@@ -490,3 +491,167 @@ async def test_oauth_plugins_wait_for_a_connection(act_as):
     _store("slack", {"enabled": False})
     html = (await _request("GET", "/settings/plugins/slack")).text
     assert "Connect an account to enable it." in html
+
+
+# --- OAuth: the client, Connect and "Connected as" ---------------------------------
+
+GOOGLE_SECRET = "GOCSPX-abcdefghw2Lm"
+
+
+async def test_an_oauth_page_has_the_client_and_connect(act_as):
+    act_as("ADMIN")
+    _store("google", {"enabled": False})
+    credential_store().put_oauth_client(
+        "google", "123-abc.apps.googleusercontent.com", GOOGLE_SECRET
+    )
+    html = (await _request("GET", "/settings/plugins/google")).text
+    assert 'value="123-abc.apps.googleusercontent.com"' in _input(html, "oauth_client.client_id")
+    secret = _input(html, "oauth_client.client_secret")
+    assert 'placeholder="…w2Lm"' in secret and "value=" not in secret
+    assert GOOGLE_SECRET not in html
+    assert '<dt>Redirect URI</dt><dd class="mono">http://test/auth/callback/google</dd>' in html
+    assert 'data-oauth-connect="google"' in html and ">Connect Google Workspace</button>" in html
+    assert '<script src="/static/settings/plugin.js" defer></script>' in html
+    assert "No account connected. Connecting enables the plugin." in html
+    assert "/settings/plugins/google/account" not in html  # nothing stored, nothing to look up
+
+
+async def test_a_dynamic_client_plugin_has_no_client_fields(act_as):
+    act_as("ADMIN")
+    html = (await _request("GET", "/settings/plugins/notion")).text
+    assert "oauth_client.client_id" not in html and "Redirect URI" not in html
+    assert 'data-oauth-connect="notion"' in html
+
+
+async def test_members_see_the_client_without_connect(act_as):
+    act_as("MEMBER")
+    credential_store().put_oauth_client("google", "cid", GOOGLE_SECRET)
+    html = (await _request("GET", "/settings/plugins/google")).text
+    assert '<dt>OAuth client ID</dt><dd class="mono">cid</dd>' in html
+    assert "…w2Lm" in html
+    assert "data-oauth-connect" not in html and "plugin.js" not in html
+
+
+async def test_saving_the_oauth_client(act_as):
+    act_as("ADMIN")
+    revision = str(_doc("google").revision)
+    form = {
+        "revision": revision,
+        "oauth_client.client_id": "cid",
+        "oauth_client.client_secret": GOOGLE_SECRET,
+    }
+    assert (await _request("POST", "/settings/plugins/google", data=form)).status_code == 303
+    assert credential_store().oauth_client("google").client_secret == GOOGLE_SECRET
+    form = {
+        "revision": revision,
+        "oauth_client.client_id": "cid2",
+        "oauth_client.client_secret": "",
+    }
+    assert (await _request("POST", "/settings/plugins/google", data=form)).status_code == 303
+    client = credential_store().oauth_client("google")
+    assert (client.client_id, client.client_secret) == ("cid2", GOOGLE_SECRET)
+
+
+async def test_a_client_secret_needs_a_client_id(act_as):
+    act_as("ADMIN")
+    form = {
+        "revision": str(_doc("slack").revision),
+        "oauth_client.client_id": "",
+        "oauth_client.client_secret": "shh-secret-value",
+    }
+    response = await _request("POST", "/settings/plugins/slack", data=form)
+    assert response.status_code == 422
+    assert (
+        'href="#field-oauth_client.client_id">OAuth client ID</a>: Enter the OAuth client ID.'
+        in response.text
+    )
+    assert credential_store().oauth_client("slack") is None
+
+
+def _lookup_answers(monkeypatch, identity):
+    from archie_orchestrator import oauth_identity
+
+    async def found(token):
+        assert token == "tok"
+        return identity
+
+    monkeypatch.setitem(oauth_identity.LOOKUPS, "google", found)
+
+
+async def test_a_stored_token_loads_the_account(act_as, monkeypatch):
+    from archie_orchestrator.oauth_identity import Identity
+
+    act_as("MEMBER")
+    seed_credential("google", {"access_token": "tok", "refresh_token": "ref"})
+    html = (await _request("GET", "/settings/plugins/google")).text
+    assert 'hx-get="/settings/plugins/google/account" hx-trigger="load"' in html
+    _lookup_answers(monkeypatch, Identity(account="a@example.com"))
+    response = await _request("GET", "/settings/plugins/google/account")
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert "Connected as <strong>a@example.com</strong>" in response.text
+    assert "tok" not in response.text
+
+
+async def test_a_refused_token_asks_to_reconnect(act_as, monkeypatch):
+    from archie_orchestrator.oauth_identity import REFUSED
+
+    act_as("ADMIN")
+    seed_credential("google", {"access_token": "tok"})
+    _lookup_answers(monkeypatch, REFUSED)
+    text = (await _request("GET", "/settings/plugins/google/account")).text
+    assert "Reconnect to restore access." in text
+
+
+async def test_an_expired_token_is_refreshed_before_the_lookup(act_as, monkeypatch):
+    from archie_orchestrator.oauth_identity import Identity
+
+    act_as("ADMIN")
+    seed_credential(
+        "google",
+        {"access_token": "old", "refresh_token": "ref", "expires_at": "2020-01-01T00:00:00+00:00"},
+    )
+    refreshed = []
+
+    async def refresh(self, name):
+        refreshed.append(name)
+        credential_store().put("google", {"access_token": "tok", "refresh_token": "ref"})
+
+    monkeypatch.setattr(AuthService, "refresh", refresh)
+    _lookup_answers(monkeypatch, Identity(account="a@example.com"))
+    text = (await _request("GET", "/settings/plugins/google/account")).text
+    assert refreshed == ["google"] and "Connected as <strong>a@example.com</strong>" in text
+
+
+async def test_notion_has_no_lookup_and_reads_connected(act_as):
+    act_as("ADMIN")
+    seed_credential("notion", {"access_token": "tok", "client_id": "dyn"})
+    text = (await _request("GET", "/settings/plugins/notion/account")).text
+    assert "<p>Connected</p>" in text and "Connected as" not in text
+
+
+async def test_the_account_of_a_static_plugin_is_404(act_as):
+    act_as("ADMIN")
+    assert (await _request("GET", "/settings/plugins/jira/account")).status_code == 404
+
+
+async def test_connecting_enables_the_plugin(act_as, monkeypatch):
+    act_as("ADMIN")
+    _store("google", {"enabled": False, "settings": {"timezone": "UTC"}})
+    credential_store().put_oauth_client("google", "client", None)
+
+    class Tokens:
+        async def request(self, method, url, **kwargs):
+            return httpx.Response(200, json={"access_token": "access", "expires_in": 3600})
+
+    service = AuthService(NexusConfig(), transport=Tokens())
+    monkeypatch.setattr(app.state, "auth_service", service, raising=False)
+    login = await _request("POST", "/api/auth/login/google")
+    assert login.status_code == 200, login.text  # a disabled plugin can connect
+    flow = service.flows.flows[login.json()["flow_id"]]
+    callback = await _request(
+        "GET", "/auth/callback/google", params={"state": flow.state, "code": "abc"}
+    )
+    assert callback.status_code == 200
+    assert _doc("google").value == {"enabled": True, "settings": {"timezone": "UTC"}}
+    entry = config_store.read_history(db_path(home_dir()))[0]
+    assert (entry.document, entry.user_id) == ("plugin:google", "admin-1")

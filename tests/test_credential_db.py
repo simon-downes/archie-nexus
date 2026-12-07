@@ -62,7 +62,7 @@ def _write_check(db, key=KEY):
 
 def test_migration_6_on_a_fresh_database_creates_both_tables(tmp_path):
     db = db_path(tmp_path)
-    assert migrate(db) == 8
+    assert migrate(db) == 9
     # One row per provider, no scope or owner column.
     assert _columns(db, "credentials") == [
         ("provider", "TEXT", 0, None, 1),
@@ -78,6 +78,7 @@ def test_migration_6_on_a_fresh_database_creates_both_tables(tmp_path):
         ("client_id", "TEXT", 1, None, 0),
         ("secret", "TEXT", 0, None, 0),
         ("updated_at", "TEXT", 1, None, 0),
+        ("secret_hint", "TEXT", 0, None, 0),  # migration 9
     ]
 
 
@@ -88,7 +89,7 @@ def test_migration_6_upgrades_a_version_5_database(tmp_path, monkeypatch):
     SessionStore(db).save(record(SID))
     monkeypatch.undo()
 
-    assert migrate(db) == 8
+    assert migrate(db) == 9
 
     assert SessionStore(db).get(SID) == record(SID)
     assert _query(db, "SELECT COUNT(*) FROM credentials") == [(0,)]
@@ -123,7 +124,7 @@ def test_migrate_restricts_an_existing_database(tmp_path):
     db = db_path(tmp_path)
     migrate(db)
     db.chmod(0o644)
-    assert migrate(db) == 8
+    assert migrate(db) == 9
     assert _mode(db) == 0o600
     for suffix in ("-wal", "-shm"):
         sidecar = db.with_name(db.name + suffix)
@@ -538,8 +539,8 @@ def test_oauth_clients_round_trip_encrypted_and_bound_to_their_provider(tmp_path
     assert store.oauth_client("google").client_secret == "g-secret"
     assert store.oauth_client("slack").client_secret is None
     assert [tuple(item) for item in store.oauth_clients()] == [
-        ("google", "g", True),
-        ("slack", "s", False),
+        ("google", "g", True, "…cret"),  # the secret's masked hint (plan 127)
+        ("slack", "s", False, None),
     ]
     # A secret moved to another provider's row doesn't decrypt.
     db = db_path(tmp_path)
@@ -640,3 +641,26 @@ def test_a_leftover_file_is_warned_about_only_once_a_key_exists(tmp_path, monkey
     _warn_legacy_credentials(db)
     [record] = [r for r in caplog.records if r.name == "archie_orchestrator.app"]
     assert "credentials.yaml is no longer read" in record.getMessage()
+
+
+# --- OAuth client secret hints (plan 127, migration 9) ---
+
+
+def test_a_client_id_change_keeps_the_secret_hint(tmp_path):
+    store = _store(tmp_path)
+    store.put_oauth_client("google", "g", "GOCSPX-abcdefghw2Lm")
+    store.set_oauth_client_id("google", "g2")
+    (client,) = store.oauth_clients()
+    assert (client.client_id, client.secret_hint) == ("g2", "…w2Lm")
+
+
+def test_backfill_fills_client_secret_hints(tmp_path):
+    store = _store(tmp_path)
+    store.put_oauth_client("google", "g", "GOCSPX-abcdefghw2Lm")
+    store.put_oauth_client("slack", "s", None)
+    with closing(sqlite3.connect(db_path(tmp_path))) as conn, conn:
+        conn.execute("UPDATE oauth_clients SET secret_hint = NULL")
+    assert store.backfill_hints() == 1
+    hints = {c.provider: c.secret_hint for c in store.oauth_clients()}
+    assert hints == {"google": "…w2Lm", "slack": None}
+    assert store.backfill_hints() == 0

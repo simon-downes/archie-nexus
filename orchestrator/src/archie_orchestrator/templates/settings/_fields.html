@@ -165,11 +165,13 @@
         {{ ui.button("Enable", "link-button", type="submit") }}
     </form>
     {%- endif %}
+    {{ disable_dialog(p) }}
     {%- endif %}
 </div>
 {%- endmacro %}
 
-{#- Disable…'s confirmation, inside the swap region and outside the edit form. -#}
+{#- Disable…'s confirmation, in the status (outside the edit form), so it is there
+    whenever the status is re-rendered with Disable… (plugin.js refreshes the status). -#}
 {%- macro disable_dialog(p) -%}
 {%- if p.enabled %}
 {%- set url = p.url ~ "/disable" %}
@@ -180,14 +182,56 @@
 {%- endif %}
 {%- endmacro %}
 
-{#- The credential row's body: static fields, or (OAuth) the account. -#}
+{#- An OAuth plugin's account line. With a stored token it shows Checking… and asks for
+    "Connected as …" when the page loads (it overrides the swap region's target and
+    select, and the form's hx-disabled-elt, as provider_status does). -#}
+{%- macro plugin_account(p) -%}
+{%- if p.configured %}
+<div class="account-line" data-account hx-get="{{ p.account_url }}" hx-trigger="load" hx-target="this" hx-select=".account-line" hx-swap="outerHTML" hx-disabled-elt="this">
+    <p class="muted">Checking…</p>
+</div>
+{%- else %}
+{{ account_line({"connected": false}, p.enabled) }}
+{%- endif %}
+{%- endmacro %}
+
+{#- The account line itself. a: {connected, account?, problem?, note?}; enabled: whether
+    the plugin is enabled. -#}
+{%- macro account_line(a, enabled) -%}
+<div class="account-line" data-account>
+    {%- if a.problem %}
+    {{ ui.notice(a.problem, "err") }}
+    {%- endif %}
+    {%- if a.account %}
+    <p>Connected as <strong>{{ a.account }}</strong></p>
+    {%- elif a.connected %}
+    <p>Connected</p>
+    {%- if a.note %}
+    <p class="muted text-sm">{{ a.note }}</p>
+    {%- endif %}
+    {%- else %}
+    <p class="muted">No account connected.{% if not enabled %} Connecting enables the plugin.{% endif %}</p>
+    {%- endif %}
+</div>
+{%- endmacro %}
+
+{#- The credential row's body: static fields, or (OAuth) the admin-managed client, the
+    account and Connect. Connect is a plain button (static/settings/plugin.js). -#}
 {%- macro plugin_credential(p, editable, errors) -%}
 {%- if p.kind == "static" %}
 {{ field_list(p.credential, editable, errors) }}
 {%- elif p.kind == "oauth" %}
-<div class="account-line" data-account>
-    <p>{% if p.configured %}Connected{% else %}<span class="muted">No account connected.</span>{% endif %}</p>
+{%- if p.client %}
+{{ field_list(p.client.fields, editable, errors) }}
+<dl class="facts compact-facts"><dt>Redirect URI</dt><dd class="mono">{{ p.client.redirect_uri }}</dd></dl>
+{%- endif %}
+{{ plugin_account(p) }}
+{%- if editable %}
+<div class="connect-line">
+    {{ ui.button("Reconnect" if p.configured else "Connect " ~ p.title, "secondary outline" if p.configured else "primary", attrs={"data-oauth-connect": p.id, "data-page": p.url}) }}
+    <p class="field-hint" role="status" data-connect-message hidden></p>
 </div>
+{%- endif %}
 {%- endif %}
 {%- endmacro %}
 
