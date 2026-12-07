@@ -95,9 +95,8 @@ can't judge it with a clean context.
    reference's output format.
    ```
 
-   If this session can't spawn subagents, don't review the Plan yourself. Leave `status: plan`,
-   set `status_reason: plan review pending: needs a session that can spawn subagents`, and
-   stop, telling the user to say `run plan on <slug>` in such a session.
+   If this session can't spawn subagents, don't review the Plan yourself: leave the stage
+   pending as ARTEFACTS, Status says.
 2. **Resolve every finding.** Treat each as a claim: read the Plan, Brief or code it cites.
    - Agree: fix the Plan, whatever the severity.
    - Disagree, because the reviewer is wrong or missed context: reject it with the reason.
@@ -114,7 +113,7 @@ can't judge it with a clean context.
 
 Set `status: implement` and `status_reason: ''` in `item.md`, then follow
 ARTEFACTS, Status: with `Run: combined`, continue with the `implement` skill in this session;
-with `staged`, stop and tell the user to say `run implement on <slug>`.
+with `staged`, stop and give the user the next prompt.
 
 ---
 

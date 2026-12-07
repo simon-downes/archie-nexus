@@ -121,8 +121,8 @@ When every step is done (build mode) or every finding is resolved (fix mode), se
 `status: review`, with `status_reason: ''` in build mode or the fix summary in fix mode
 (`fix round 1: 3 fixed, 1 declined`). If any finding's last resolution is `Blocked`, block the work
 instead.
-Then follow ARTEFACTS, Status: continue with the `review` skill, or stop and tell the user to
-say `run review on <slug>`.
+Then follow ARTEFACTS, Status: continue with the `review` skill, or stop and give the user the
+next prompt.
 
 ---
 

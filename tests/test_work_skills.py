@@ -38,13 +38,16 @@ def test_work_skill_owns_the_shared_files():
     assert {"references/ARTEFACTS.md", "scripts/worktree.py"} <= paths
 
 
-def test_build_it_keeps_its_triggers():
+BUILD_IT_PHRASES = ("build it", "build-it", "build this end to end", "run with it")
+
+
+@pytest.mark.parametrize("skill", [*WORK_SKILLS, "work", "raise-pr"])
+def test_build_it_keeps_its_triggers(skill: str):
     """build-it stays the primary workflow while the work skills are on trial."""
-    for skill in ("work", "refine"):
-        description = _parse_skill_file(SKILLS_DIR / skill / "SKILL.md").description
-        use_when, _, not_for = description.partition("Not for")
-        assert '"build it"' not in use_when, skill
-        assert '"build it"' in not_for, skill
+    description = _parse_skill_file(SKILLS_DIR / skill / "SKILL.md").description
+    use_when = description.partition("Not for")[0].lower()
+    quoted = re.findall(r'"([^"]*)"', use_when)
+    assert not [q for q in quoted for p in BUILD_IT_PHRASES if p in q]
 
 
 @pytest.mark.parametrize("skill", WORK_SKILLS)

@@ -41,6 +41,9 @@ the shared rules used below.
 
 ## 1. Intake
 
+If you were given the slug of existing work at `status: refine` (an interview that stopped
+part way), skip intake: read its `item.md` and any draft `brief.md`, and go on at step 2.
+
 1. **Find the source.**
    - A prompt: there is no source.
    - A tracker issue ("work on FOO-123"): read it through its plugin (`jira`, or `gh` for

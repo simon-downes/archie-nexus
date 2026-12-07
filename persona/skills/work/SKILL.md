@@ -43,16 +43,16 @@ and it doesn't chain the stages itself: each stage skill does that.
 
 ## 1. Start or continue
 
-- **New work:** run the `refine` skill. It handles intake (prompt, issue or epic), finds
-  existing work for the same source, creates the work directory, writes the Brief with the
-  user and continues into plan.
-- **`continue <slug>`, or existing work found:** find `projects/*/work/<slug>/item.md` in the
+- **New work:** run the `refine` skill. It handles intake (prompt, issue or epic), picks up
+  existing work for the same source instead of starting again, creates the work directory,
+  writes the Brief with the user and continues into plan.
+- **`continue <slug>`:** find `projects/*/work/<slug>/item.md` in the
   brain (glob with the brain root, `~/.nexus/brain`, as the search path) and read its
   `status` and `status_reason`. Then run the skill for that status:
 
   | `status` | Run |
   |---|---|
-  | `refine`, `blocked` | `refine` (resolve mode for `blocked`) |
+  | `refine`, `blocked` | `refine`, given the slug (resolve mode for `blocked`) |
   | `plan` | `plan` |
   | `implement` | `implement` |
   | `review` | `review` |
@@ -64,17 +64,19 @@ and it doesn't chain the stages itself: each stage skill does that.
 ## 2. Follow the stages
 
 Let each stage skill run and hand on. When one stops, re-read `item.md`, because the status is
-the only reliable record of where the work is:
+the only reliable record of where the work is. Take the first case that applies:
 
 - `done` or `cancelled`: go to step 3.
 - `blocked`: tell the user the `status_reason` in a sentence or two, and that `resolve <slug>`
   (or `continue <slug>`) picks it up with them.
-- Another stage, and the Plan says `Run: staged`: the stage ended at its boundary on purpose.
-  Tell the user to say `continue <slug>` in a new session, which is how a staged run gets a
-  fresh context per stage before the orchestrator exists.
-- Another stage in a combined run: the session stopped early. Run the skill for that status,
-  as in step 1. If the same stage stops twice without changing the status, stop and tell the
-  user what happened.
+- `status_reason` ends `pending: needs a session that can spawn subagents`: the stage has
+  already given the user the prompt for such a session. Add nothing and stop.
+- Another stage, and the Plan says `Run: staged`: the stage ended at its boundary on purpose
+  and has given the next prompt. A new session per stage is how a staged run gets a fresh
+  context before the orchestrator exists. Stop.
+- Another stage in a combined run, or with no `plan.md` yet: the session stopped early. Run
+  the skill for that status, as in step 1. If the same stage stops twice without changing the
+  status, stop and tell the user what happened.
 
 ## 3. Report
 
@@ -108,8 +110,8 @@ PRs go through the generic `raise-pr` skill, which review calls after approval.
 
 "Work on FOO-123." work runs refine, which reads the Jira issue, asks two questions and writes
 the Brief for `foo-123-export-csv`. plan sizes it standard with `Run: staged`, gets its Plan
-reviewed and fixed, sets `status: implement` and stops. work tells the user to say `continue
+reviewed and fixed, sets `status: implement`, stops and tells the user to say `continue
 foo-123-export-csv` in a new session. There, work reads `status: implement` and runs
 implement, which builds both steps and stops at `review`; the next `continue` runs review,
-which approves, raises the PR, waits for CI and writes the Result. work reports the PR link and
-the Result.
+which approves, raises the PR, waits for CI, writes the Result and reports it. work adds
+nothing.

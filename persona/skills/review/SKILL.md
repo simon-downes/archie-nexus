@@ -76,9 +76,8 @@ Report findings only: don't edit, stage, commit, push or send messages. Return o
 reference's output format.
 ```
 
-If this session can't spawn subagents, don't review the work yourself. Leave `status: review`,
-set `status_reason: review pending: needs a session that can spawn subagents`, and stop,
-telling the user to say `run review on <slug>` in such a session.
+If this session can't spawn subagents, don't review the work yourself: leave the stage pending
+as ARTEFACTS, Status says.
 
 ## 4. Write the round
 
@@ -93,8 +92,8 @@ telling the user to say `run review on <slug>` in such a session.
 ## 5. Hand on, or deliver
 
 - **Changes requested:** set `status: implement` and `status_reason: fix round <k>: <n>
-  findings`. Then follow ARTEFACTS, Status: continue with `implement`, or stop and tell the
-  user to say `run implement on <slug>`.
+  findings`. Then follow ARTEFACTS, Status: continue with `implement`, or stop and give the
+  user the next prompt.
 - **Blocked** (a ❌ remains after two fix rounds): block the work with the open findings as
   the reason.
 - **Approved:** deliver now, in this session, whatever the Plan's `Run`:

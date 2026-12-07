@@ -455,6 +455,12 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   idempotency check lost from review-plan, Brief decisions not checked, recording and open ❌
   after pass 2), 1 ❓ (explicit "re-plan" request). All fixed; an open ❌ after two passes now
   blocks instead of going to Risks.
+- work skill: code review (`general`, one round) raised 1 ⚠️ (work's step 2 missed the
+  subagent-pending stop) and 5 ℹ️ (the staged next prompt set in two places, now owned by
+  ARTEFACTS, Status; the example reported twice; existing-work routing in two skills; no
+  `plan.md` yet; the build-it trigger test was too narrow, now checks every build-it phrase
+  across all six skills and fails on a planted trigger), 1 ❓ (refine resuming by slug at
+  `status: refine`, now explicit). All fixed.
 
 ## Outcome
 

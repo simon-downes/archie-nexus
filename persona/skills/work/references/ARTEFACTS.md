@@ -87,8 +87,11 @@ any status → cancelled
   needs explaining.
 - Each skill sets the next status as its last write, then reads the Plan's `Run`:
   - `combined`: run the next skill in this session.
-  - `staged`: stop, and tell the user the next prompt: `continue <slug>` (the work skill) or
+  - `staged`: stop, and give the user the next prompt: `continue <slug>` (the work skill) or
     `run <stage> on <slug>`, in a new session.
+- A stage that must wait for a session able to spawn subagents leaves its status, sets
+  `status_reason` to `<stage> pending: needs a session that can spawn subagents`, stops, and
+  gives the user the same prompt for such a session.
 - refine has no Plan to read yet, so it always continues into plan.
 
 ---
