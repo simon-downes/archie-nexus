@@ -1,6 +1,6 @@
 # 127 — Web UI: plugin configuration pages, replacing Credentials
 
-Status: planning
+Status: building
 Branch: build-it/127-plugin-config-pages (base: main @ cca6968)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/127-plugin-config-pages
 
@@ -74,7 +74,7 @@ a member sees it all read-only.
 |----|----------|--------|----------|-----|--------|
 | D1 | `archie auth login <plugin>` for a disabled plugin | Allowed: it saves the credential, then enables the plugin (no-op if already enabled) | Save and leave disabled with a hint; keep refusing | One command still sets a plugin up end to end, matching Connect | user Q1 |
 | D2 | What a plugin with no stored `enabled` is | `PluginConfig.enabled: bool \| None = None`; None resolves to "enabled when the manifest declares no credential", through one shared helper used by `enabled_plugins`, `is_enabled`, `policy_snapshot` and `config_store.effective_value` | Keep `true` for everything; a manifest `default_enabled` key | The issue's recommendation: a credential plugin can't work until its credential is saved, and Enable needs that credential | self (issue) |
-| D3 | Keeping today's effective state | (a) New store migration 9: when a `core` row exists, write `enabled: true` into every manifest plugin's `plugin:<id>` document that has no `enabled` (a history row with no user and old value `{}` or the stored one). (b) `import_config` writes `enabled` explicitly for every manifest plugin when it imports a file (`false` only where the file said so). A fresh install without a file pins nothing | Pin only at import (the live database is already imported); a stored "known plugins" list | Migrations run exactly once per database; existing plugins keep working and only plugins added later start disabled | self |
+| D3 | Keeping today's effective state | (a) New store migration 8: when a `core` row exists, write `enabled: true` into every manifest plugin's `plugin:<id>` document that has no `enabled`. It can't import `config_store` (which imports `store`), so it repeats `config_store._write`'s two statements (revision + 1, `updated_at = now_iso()`, `_encode`'s JSON form) with a history row whose `old_value` is the stored value or None, `user_id` None and `username` "Upgrade"; `settings_web.history_changes` keeps the import wording for rows with no username. (b) `import_config` writes `enabled` explicitly for every manifest plugin when it imports a file (`false` only where the file said so). A fresh install without a file pins nothing | Pin only at import (the live database is already imported); a stored "known plugins" list | Migrations run exactly once per database; existing plugins keep working and only plugins added later start disabled | self |
 | D4 | Where the pages live | New `plugins_web.py`: `GET /settings/plugins` (the tab), `GET\|POST /settings/plugins/{id}`, `POST /settings/plugins/{id}/enable`, `POST /settings/plugins/{id}/disable`, `GET /settings/plugins/{id}/account`; its routes go before `settings_web.routes` in `pages.py`; `settings_web`'s tab loop skips `plugins`. Unknown id → the settings 404 page | Adding them to `settings_web.py` (1006 lines) | Separate module, shared helpers imported from `settings_web` | self |
 | D5 | Manifest metadata | All optional: `PluginManifest.title`, `summary`; `CredentialField.label`, `hint`; `CredentialSpec.client_hint` (where to make the admin-managed OAuth client); `FieldSpec.label`, `hint`, `min`, `max`, `choices` (each a value or `{value, label}`); `PolicyBlockSpec.hint`. Missing title/label falls back to the name with `_` as spaces, capitalised. `tests/test_plugin_layout.py` requires title, summary and every label in the in-repo manifests | Required keys | Optional keeps test and third-party manifests loading; the layout test enforces the in-repo ones | self |
 | D6 | Enforcing `min`/`max`/`choices` | Compiled into the settings/scope struct by `schema.compile_type`: `Annotated[int\|float, Meta(ge=min, le=max)]`, `Literal[...]` for choices; `min`/`max` only on `int`/`float`, `choices` only on `str`/`int`/`float` (else a `PluginManifestError`). The page's number inputs get `forms.constraint_attrs(settings_type, name)` | Checks in the page only | Brain doc: one validator, browser limits generated from the struct | self |
@@ -82,16 +82,16 @@ a member sees it all read-only.
 | D8 | Keys a save writes | Overlay the submitted paths on the stored document; drop a path that wasn't stored before and equals its manifest default (plan 126 D5's rule) | Store every shown value | Later manifest default changes keep applying | self |
 | D9 | Scope fields | Each policy block shows its own scope fields under its toggle (read always; write when the manifest has writes) | One merged scope | Config and the plugins read scope per block (`jira/policy.py`, `notion/policy.py`, `slack/policy.py`) | self |
 | D10 | Static credential on the page | `settings_web.credential_changes` generalised to any static provider (names and labels passed in); the same merge-over-stored and every-field rules; saving never enables | Saving enables | The issue: Enable is its own direct POST | self |
-| D11 | Enable and Disable | Direct POSTs from small forms in the swap region, outside the edit form. Enable shows only when the credential is configured (`AuthService.status(id).configured`) or none is declared; otherwise a line "Save the credential to enable it." / "Connect an account to enable it.". A POST enable without it → 409 page with a notice. Disable: `ui.dialog(submit_attrs={"hx-post": …})`; deletes the credential (`AuthService.delete`; the `oauth_clients` row stays), then saves `enabled: false` via new `config_store.set_plugin_enabled` (read, overlay, save at the current revision, up to 3 tries on a conflict). Locked store → 503 with a notice, nothing changed | Disable first, then delete | Deleting first means a locked store changes nothing | self |
+| D11 | Enable and Disable | Direct POSTs from small forms in the swap region, outside the edit form. Enable shows only when the credential is configured (`AuthService.status(id).configured`) or none is declared; otherwise a line "Save the credential to enable it." / "Connect an account to enable it.". A POST enable without it → 409 page with a notice. Disable: `ui.dialog(submit_attrs={"hx-post": …})`; deletes the credential (`AuthService.delete`; the `oauth_clients` row stays), then saves `enabled: false` via new `config_store.set_plugin_enabled` (read, overlay, save at the current revision, up to 3 tries on a conflict). Locked store → 503 with a notice, nothing changed | Disable first, then delete | Deleting first means a locked store changes nothing. If the delete succeeds and the disable save then fails, the answer is a 422 page with a notice ("The credential was deleted, but <Title> couldn't be disabled: … Try again."), as plan 126 answers a write that fails after a save | self |
 | D12 | Disabled plugins in `AuthService` | `provider()` no longer rejects disabled plugins, so save, connect, status and delete work while disabled; `provider_names()` (CLI status, `/api/auth/status`, `/api/auth/providers`) still lists enabled ones only | A flag per call | Connect-then-enable and save-then-enable need every write path | self |
-| D13 | "Connecting OAuth enables the plugin" | `pages.auth_callback`, after a successful `complete()`, calls `set_plugin_enabled(id, True)` as the flow's user (username from `UserStore.get`) | Enable from the page's JavaScript | The CLI and the web share the callback, so both get it | self |
-| D14 | Connect on the page | New `static/settings/plugin.js`: Connect POSTs `/api/auth/login/{id}`, opens `authorization_url` in a new tab (as `auth.js` does), polls `GET /api/auth/flow/{flow_id}` every 2 s for up to 10 minutes, then `htmx.ajax` GETs the page into `#plugin-status` and `#section-credential` (each with its own `select`); a failure shows in the section's message line | Reloading the page | Keeps unsaved edits in the other sections | self |
-| D15 | "Connected as …" | `GET /settings/plugins/{id}/account`, an htmx fragment loaded with `hx-trigger="load"` when a token is stored. New `oauth_identity.py` `LOOKUPS`: google `GET https://openidconnect.googleapis.com/v1/userinfo` → email; slack `POST https://slack.com/api/auth.test` → `@<user> in <team>`; 10 s timeout; patchable `HTTP_TRANSPORT`. Notion has no lookup and shows "Connected". A refused token or `needs_reauthentication` → "Reconnect to restore access."; network failure → "Connected (the account couldn't be looked up)." | Storing the account at connect time | Works for accounts connected before this change, with no new stored field | self |
-| D16 | Masked OAuth client secret | New store migration 8 adds `oauth_clients.secret_hint`; `put_oauth_client` writes `field_hint` of the secret; `CredentialStore.backfill_hints` also fills client rows with a secret and no hint | A "Set" badge only | Brain doc: secrets show their last 4 from a hint stored at save time | self |
+| D13 | "Connecting OAuth enables the plugin" | `pages.auth_callback`, after a successful `complete()`, calls `set_plugin_enabled(id, True)` as the flow's user (username from `UserStore.get`; a flow with no user, or a user no longer stored, saves with `user_id`/`username` None) | Enable from the page's JavaScript | The CLI and the web share the callback, so both get it | self |
+| D14 | Connect on the page | New `static/settings/plugin.js`: Connect POSTs `/api/auth/login/{id}`, opens `authorization_url` in a new tab (as `auth.js` does), polls `GET /api/auth/flow/{flow_id}` every 2 s for up to 10 minutes, then `htmx.ajax` GETs the page into `#plugin-status` (the status line's new id) and `#section-credential` (the credential row; `settings/_fields.html` `row` gains an optional `id`), each with its own `select`; a failure shows in the section's message line (`[data-connect-message]`). Typed but unsaved `oauth_client.*` values in that section are replaced; they don't matter by then, because Connect uses the stored client. The form's dirty flag is left as it was | Reloading the page | Keeps unsaved edits in the Settings and Tool access rows | self |
+| D15 | "Connected as …" | `GET /settings/plugins/{id}/account`, an htmx fragment loaded with `hx-trigger="load"` when a token is stored. New `oauth_identity.py` `LOOKUPS`: google `GET https://openidconnect.googleapis.com/v1/userinfo` → email; slack `POST https://slack.com/api/auth.test` → `@<user> in <team>`; 10 s timeout; patchable `HTTP_TRANSPORT`. Notion has no lookup and shows "Connected". An `expired` token is refreshed first (`AuthService.refresh`, what `credential_refresh` would do); a refused token, a failed refresh or `needs_reauthentication` → "Reconnect to restore access."; network failure → "Connected (the account couldn't be looked up)." | Storing the account at connect time | Works for accounts connected before this change, with no new stored field | self |
+| D16 | Masked OAuth client secret | New store migration 9 adds `oauth_clients.secret_hint`; `put_oauth_client` writes `field_hint` of the secret; `CredentialStore.backfill_hints` also fills client rows with a secret and no hint | A "Set" badge only | Brain doc: secrets show their last 4 from a hint stored at save time | self |
 | D17 | Saying what reaches running sessions | Settings row: "Read when a session starts."; Tool access row: "Running sessions pick up changes within 5 minutes."; Enable notice "<Title> is enabled. New sessions get it."; Disable dialog body "Running sessions lose access within 5 minutes." | A general banner | `enabled` and settings are startup-only; policy and credentials sync every 300 s | self |
 | D18 | Members | The same pages read-only (`facts`), with no forms, Connect, Enable or Disable; the card button reads "View"; the account lookup still runs. Every POST calls `access.require_admin` first | Hiding the pages | Brain doc: members see everything read-only | self |
 | D19 | Removing `/auth` | Delete `credentials_web.py` (page and its `/auth/credentials/*`, `/auth/clients/*` form routes), `templates/auth_status.html`, `static/auth/`; `GET /auth` → 303 `/settings/plugins`; drop the Credentials nav link; point the legacy `templates/base.html` and `viewer/base.html` links at `/settings/plugins` | Keeping the form routes | Only that page posts to them; the CLI uses `/api/auth/*` | self |
-| D20 | Plugin page layout | Crumbs Settings › Plugins › Title; header with the title; status line (pill, summary, Enable/Disable); rows Credential, Settings (if any), Tool access (if a policy) in one `ui.edit_form` with `back=("Back to plugins", "/settings/plugins")`; the credential row's aside has "Or run `archie auth login <id>` on the host." (admins) and the exported env names when the manifest sets any | The mock's own save bar | Reuses the #101 macros, as the brain doc requires | self |
+| D20 | Plugin page layout | Crumbs Settings › Plugins › Title; header with the title; status line (pill, summary, Enable/Disable); rows Credential, Settings (if any), Tool access (if a policy) in one `ui.edit_form` with `back=("Back to plugins", "/settings/plugins")`; the credential row's aside has "Or run `archie auth login <id>` on the host." (admins) and the exported env names when the manifest sets any. An admin OAuth client block shows the Redirect URI (`AuthService.redirect_uri`) to admins and members | The mock's own save bar | Reuses the #101 macros, as the brain doc requires | self |
 
 ## Requirements
 
@@ -120,11 +120,13 @@ Plugins tab and pages
     Refresh or Advanced control; `/settings/plugins/nope` is 404.
 - MUST save settings, policy (read, write, per-block scope) and a static credential from
   that form, all or nothing, by the form conventions.
-  - AC: posting `settings.site`, `policy.write.enabled`, `policy.read.scope` (lines) and
-    `credentials.datadog.api_key`/`app_key` stores them (plain POST 303 `?saved=1`, htmx
-    200 "Saved"); an invalid value (e.g. a scope for a plugin without one, or a missing
-    credential field) → 422 with the field error, document revision and credential
-    unchanged; a stale revision → 409 with the reload notice.
+  - AC: for jira, posting `policy.write.enabled`, `policy.read.scope` and
+    `policy.write.scope` (lines) and `credentials.jira.email`/`token`/`cloud_id` stores
+    them (plain POST 303 `?saved=1`, htmx 200 "Saved"); for datadog, `settings.site`
+    saves. A new credential with a missing field → 422 on that field, document revision
+    and credential unchanged; a stale revision → 409 (plain POST: the page with the reload
+    notice; htmx: ui.js's error line). Submitted names the page doesn't render are
+    ignored.
   - AC: clearing `settings.region` for aws removes the key (effective `eu-west-1`);
     saving an untouched page stores no new keys.
 - MUST show secrets only as masked hints; non-secret credential fields in full.
@@ -141,7 +143,8 @@ Enable, disable and default state
   included) and keeps the settings.
   - AC: Disable… opens a `ui-dialog`; POST `/disable` deletes the credential row, sets
     `enabled: false`, keeps `settings` and the `oauth_clients` row; htmx → 200 page with
-    the notice, plain → 303; locked store → 503, nothing changed.
+    the notice, plain → 303; locked store → 503 (the page with a notice for a plain POST;
+    htmx shows ui.js's error line), nothing changed.
 - MUST block Enable until the required credential is saved, and enable on a direct POST
   otherwise.
   - AC: without a credential the page shows no Enable button and the hint line; POST
@@ -155,8 +158,9 @@ Enable, disable and default state
 - MUST start a newly added plugin that declares a credential as disabled, and keep each
   existing plugin's effective state.
   - AC: `enabled_plugins` with no documents excludes credential plugins and includes a
-    plugin without one; on an imported database, migration 9 writes `enabled: true` into
-    each manifest plugin without a stored `enabled` and keeps `false`; `import_config` of
+    plugin without one; on an imported database, migration 8 writes `enabled: true` into
+    each manifest plugin without a stored `enabled` and keeps `false`, and History shows
+    "Upgrade" with `enabled: default → true`; `import_config` of
     a file with `plugins.jira.enabled: false` stores `enabled: false` for jira and `true`
     for the other nine.
 - MUST say on the page which changes apply only to new sessions (D17).
@@ -186,8 +190,9 @@ CLI
 - MUST make `archie auth login <plugin>` work for a disabled plugin: save the credential,
   then enable it (D1).
   - AC: with jira disabled, login PUTs the credential and then PUTs the `plugin:jira`
-    document with `enabled: true` at its revision, and prints that it enabled jira; with
-    jira enabled, no enable PUT.
+    document with `enabled: true` at its revision, and prints "✓ Enabled jira."; with
+    jira enabled, no enable PUT. For an OAuth plugin that was disabled, the callback
+    enables it and the CLI prints the same line without a PUT.
 
 Removing `/auth` and docs
 
@@ -199,7 +204,9 @@ Removing `/auth` and docs
 - MUST update `docs/plugins.md`, `docs/auth-credentials.md`, `docs/web-ui.md` (and the
   other docs naming `/auth`: `docs/config.md`, `docs/login.md`, `docs/architecture.md`,
   `README.md`, `CONTRIBUTING.md` rows).
-  - AC: `rg -n '"/auth"|/auth page|`/auth`' docs README.md` finds only the redirect note.
+  - AC: `rg -n '/auth\b' docs README.md CONTRIBUTING.md orchestrator/src shared/src agent/src cli/src`
+    shows only `/api/auth/*`, `/auth/callback`, OAuth endpoint URLs and the redirect
+    (route and its doc line).
 - MUST confirm the prototype is absent and keep the checks passing under `VIEWER_CSP`.
   - AC: `rg -n 'design/mock|mock_config_web' orchestrator` finds nothing; `scripts/dev
     test`, `scripts/dev ruff check .`, `ruff format --check .` pass;
@@ -265,9 +272,9 @@ callback enables (D13).
 
 - `plugin:<id>` document: `enabled` becomes optional (absent = D2 default); otherwise
   unchanged.
-- `oauth_clients.secret_hint TEXT NULL` (migration 8): `field_hint(CredentialField(
+- `oauth_clients.secret_hint TEXT NULL` (migration 9): `field_hint(CredentialField(
   "client_secret"), secret)` for a client with a secret, NULL otherwise.
-- Migration 9 writes rows in `config` and `config_history` only (no schema change).
+- Migration 8 writes rows in `config` and `config_history` only (no schema change).
 
 ### Data flow
 
@@ -297,6 +304,11 @@ callback enables (D13).
 
 ### Non-functional
 
+- A stored credential for a disabled plugin is now a normal state (save-then-enable).
+  That was already possible (disabling through the config API kept the credential). The
+  agent sync still answers any requested provider (`agent_api.answer_sync`), and the agent
+  filters by enabled (`credentials/runtime.py`, plugin loading); the model never receives
+  credentials. Unchanged.
 - Security: every POST is admin-only before reading the body and passes the access
   middleware's Origin check; secrets render only as hints; tokens are decrypted only
   server-side for the identity lookup and never rendered; `plugin.js` uses the existing
@@ -307,6 +319,8 @@ callback enables (D13).
 
 ### [ ] M1 — Manifest metadata (prefactor)
 
+- **Why a prefactor:** it's a `shared/` contract change (full suite) that every later
+  milestone renders from; keeping it apart keeps M2's diff to the orchestrator.
 - **Approach:** D5, D6 in `manifest.py` and `schema.py`; fill in all ten manifests (labels
   and hints from the mock where they match the real fields; datadog `site` stays free
   text, since stored values may be `datadoghq.eu` or `app.datadoghq.eu`); layout test.
@@ -333,12 +347,17 @@ callback enables (D13).
 
 ### [ ] M3 — Default state, Enable and Disable
 
-- **Approach:** D2, D3, D11, D12, D17; `set_plugin_enabled`; migration 9; import pin;
-  `effective_value`; routes and dialog.
+- **Approach:** D2, D3, D11, D12, D17; `set_plugin_enabled`; migration 8; import pin;
+  `effective_value`; routes and dialog; `history_changes` wording for "Upgrade" rows.
+  ⚠️ D2 flips every credential plugin without a document to disabled, and all ten
+  declare one: tests that build a `NexusConfig` with no plugin documents and expect
+  plugins enabled (runtime env projection, skills, `tool_policy_live`, `credential_refresh`,
+  `AuthService.provider_names`) will fail by design. Give them explicit
+  `plugins: {<id>: {enabled: true}}`, not a code workaround.
 - **Test seam:** HTTP; `enabled_plugins`/`is_enabled`/`policy_snapshot`; `migrate` on a
   fixture database; `import_config`.
 - **Edge cases:** enable without credential → 409; disable with locked store → 503;
-  stored `enabled: false` kept by migration 9; fresh install without a file → credential
+  stored `enabled: false` kept by migration 8; fresh install without a file → credential
   plugins disabled.
 - **Deliverable:** plugins enable and disable from their pages; existing state is kept.
 - **Verify:** `scripts/dev test tests/test_web_plugins.py tests/test_plugin_enabled.py tests/test_config_store.py tests/test_session_store.py tests/test_orchestrator_auth_*.py tests/test_credentials_runtime.py`, then the full suite (a `shared/` change), pass.
@@ -346,8 +365,8 @@ callback enables (D13).
 
 ### [ ] M4 — OAuth: client, Connect and "Connected as"
 
-- **Approach:** D13–D16; migration 8; `oauth_identity.py`; account fragment; `plugin.js`;
-  callback enabling.
+- **Approach:** D13–D16; migration 9; `oauth_identity.py`; account fragment; `plugin.js`;
+  callback enabling; Redirect URI line; `row(id=)` and `#plugin-status`.
 - **Test seam:** HTTP (page, fragment, callback with a stubbed token endpoint as
   `tests/test_orchestrator_auth_oauth.py` does); `oauth_identity.lookup` with
   `httpx.MockTransport`; `CredentialStore` client hints.
@@ -359,8 +378,9 @@ callback enables (D13).
 
 ### [ ] M5 — CLI login saves and enables
 
-- **Approach:** D1 in `cli/auth.py` `login`: drop the refusal; after the credential step,
-  re-read the document and PUT `enabled: true` when the effective value isn't true.
+- **Approach:** D1 in `cli/auth.py` `login`: drop the refusal; note the effective
+  `enabled` before; after the credential step, re-read the document and PUT
+  `enabled: true` when it isn't true; print "✓ Enabled <id>." when it was false before.
 - **Test seam:** `tests/test_cli_auth_login.py` (its fake orchestrator).
 - **Deliverable:** `archie auth login jira` sets up a disabled jira end to end.
 - **Verify:** `scripts/dev test tests/test_cli_auth_*.py` passes.
@@ -368,11 +388,15 @@ callback enables (D13).
 
 ### [ ] M6 — Remove `/auth`, and docs
 
-- **Approach:** D19; docs listed in the requirement; CONTRIBUTING rows (`plugins_web.py`,
-  `oauth_identity.py`, drop `test_web_auth_status.py`); confirm no prototype.
+- **Approach:** D19; docs listed in the requirement; CONTRIBUTING line 82's row gains
+  `plugins_web.py` and `oauth_identity.py` and `tests/test_oauth_identity.py`; user-facing
+  strings naming `/auth`: `shared/src/archie_shared/removed_keys.py` (the OAuth client
+  message), `agent/src/archie_agent/kiro/harness.py` ("credentials page (/auth)"), and the
+  docstrings in `shared/src/archie_shared/credentials/providers.py`, `auth.py`
+  (`keep_secret`) and `web.py`; confirm no prototype.
 - **Test seam:** HTTP for the redirect and the removed routes.
 - **Deliverable:** `/auth` is gone and the docs match.
-- **Verify:** `scripts/dev test tests/test_web_*.py tests/test_orchestrator_routes.py tests/test_plugin_layout.py` passes; the docs and prototype `rg` checks find nothing.
+- **Verify:** `scripts/dev test tests/test_web_*.py tests/test_orchestrator_routes.py tests/test_plugin_layout.py tests/test_removed_keys.py tests/test_kiro_harness.py` passes; the docs `rg` shows only the allowed lines; the prototype `rg` finds nothing.
 - **Outcome:**
 
 ## Deviations
@@ -383,8 +407,24 @@ callback enables (D13).
   transports here; the real responses are assumed from their public docs.
 - `plugin.js`'s popup opens after an `await`, as `auth.js` did; a strict popup blocker may
   block it.
+- An agent running code older than the orchestrator decodes `"enabled": null` (a plugin
+  document saved without `enabled`, e.g. by the CLI for a plugin never stored) against
+  `enabled: bool = True` and keeps its last valid config. Migration 8 pins every existing
+  plugin, and sessions restart with the upgrade, so this needs a mixed-version session.
 
 ## Review
+
+- Plan review pass 1: one ❌, 10 ⚠️, 9 ℹ️; all accepted. ❌ migrations were numbered
+  against the milestone order (the pin is now 8, in M3; the client hint 9, in M4). ⚠️:
+  M1 keeps the prefactor label with its reason; the save AC uses jira (scoped) and says
+  unrendered names are ignored; migration 8's history row and what it repeats from
+  `_write` are named, with "Upgrade" as the username; D14 names the new ids and the
+  dropped client edits; 409/503 notices are plain-POST only (htmx shows ui.js's line), as
+  in plan 126; an expired token is refreshed before the lookup; the disabled-credential
+  sync is stated as unchanged; M3 names the D2 test fallout; the `/auth` code strings
+  are in M6. ℹ️: docs `rg` widened and matched to M6; CONTRIBUTING row wording; D11's
+  delete-then-fail answer; the Redirect URI line; D13 with no user; the null-`enabled`
+  skew as a Risk; the CLI's OAuth line.
 
 ## Outcome
 
