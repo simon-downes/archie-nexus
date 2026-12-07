@@ -62,7 +62,7 @@ def _write_check(db, key=KEY):
 
 def test_migration_6_on_a_fresh_database_creates_both_tables(tmp_path):
     db = db_path(tmp_path)
-    assert migrate(db) == 6
+    assert migrate(db) == 7
     # One row per provider, no scope or owner column.
     assert _columns(db, "credentials") == [
         ("provider", "TEXT", 0, None, 1),
@@ -71,6 +71,7 @@ def test_migration_6_on_a_fresh_database_creates_both_tables(tmp_path):
         ("expires_at", "TEXT", 0, None, 0),
         ("has_refresh", "INTEGER", 1, "0", 0),
         ("updated_at", "TEXT", 1, None, 0),
+        ("hints", "TEXT", 0, None, 0),  # migration 7
     ]
     assert _columns(db, "oauth_clients") == [
         ("provider", "TEXT", 0, None, 1),
@@ -87,7 +88,7 @@ def test_migration_6_upgrades_a_version_5_database(tmp_path, monkeypatch):
     SessionStore(db).save(record(SID))
     monkeypatch.undo()
 
-    assert migrate(db) == 6
+    assert migrate(db) == 7
 
     assert SessionStore(db).get(SID) == record(SID)
     assert _query(db, "SELECT COUNT(*) FROM credentials") == [(0,)]
@@ -122,7 +123,7 @@ def test_migrate_restricts_an_existing_database(tmp_path):
     db = db_path(tmp_path)
     migrate(db)
     db.chmod(0o644)
-    assert migrate(db) == 6
+    assert migrate(db) == 7
     assert _mode(db) == 0o600
     for suffix in ("-wal", "-shm"):
         sidecar = db.with_name(db.name + suffix)

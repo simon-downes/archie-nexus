@@ -173,11 +173,8 @@ def start(detach: bool, kiro: bool, native: bool, workspace: str | None):
     nexus_home.mkdir(parents=True, exist_ok=True)
     config_file = nexus_home / "config.yaml"
     if not config_file.exists():
-        config_file.write_text(
-            'global:\n  model: "bedrock-openai-gpt-5-6-luna"\n'
-            '  region: "eu-west-1"\n'
-            '  workspace_root: "~/dev"\n'
-        )
+        # Host keys only: everything else is in archie.db (plan 125).
+        config_file.write_text('global:\n  workspace_root: "~/dev"\n')
 
     url = login.base_url(profile)
     if not detach:

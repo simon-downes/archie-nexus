@@ -64,8 +64,14 @@ def test_one_tier_can_be_overridden(tmp_path: Path):
     ("body", "message"),
     [
         ("native:\n      huge: x\n", "huge"),
-        ("native:\n      light: ''\n", "agent.subagents.native.light must be a non-empty string"),
-        ("kiro:\n      deep: '  '\n", "agent.subagents.kiro.deep must be a non-empty string"),
+        (
+            "native:\n      light: ''\n",
+            r"light: Enter a model for the light tier.*agent\.subagents\.native",
+        ),
+        (
+            "kiro:\n      deep: '  '\n",
+            r"deep: Enter a model for the deep tier.*agent\.subagents\.kiro",
+        ),
     ],
 )
 def test_bad_tier_maps_are_rejected(tmp_path: Path, body: str, message: str):

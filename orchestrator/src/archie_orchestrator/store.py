@@ -11,7 +11,9 @@ migration 3 adds the ``location`` column (JSON, plan 084 D25); migration 4 adds
 adds the ``users`` and ``user_sessions`` tables (read and written by
 :mod:`archie_orchestrator.users`) and ``owner_id``, the user who started the session
 (for attribution only). Migration 6 adds the encrypted ``credentials`` and
-``oauth_clients`` tables. ``agent_token_hash`` and
+``oauth_clients`` tables. Migration 7 adds the ``config`` documents and their
+``config_history`` (read and written by :mod:`archie_orchestrator.config_store`), and
+``credentials.hints``. ``agent_token_hash`` and
 ``owner_id`` aren't part of ``SessionDescriptor``, so they aren't in :data:`COLUMNS` and
 record writes leave them alone.
 
@@ -323,6 +325,32 @@ def _migration_6(conn: sqlite3.Connection, sessions_dir: Path) -> None:
     )
 
 
+def _migration_7(conn: sqlite3.Connection, sessions_dir: Path) -> None:
+    """Add ``config``, ``config_history`` and ``credentials.hints`` (plan 125).
+
+    ``config`` holds one JSON document per row (``core``, ``plugin:<id>``) with a revision
+    that each save bumps; ``config_history`` keeps every saved version. ``hints`` is a JSON
+    object of each credential field's masked hint, so pages show it without decrypting;
+    NULL until it is computed. The import of ``config.yaml`` isn't a migration: it rewrites
+    the file, so the orchestrator runs it at startup.
+    """
+    del sessions_dir
+    conn.execute(
+        """CREATE TABLE config (
+ document TEXT PRIMARY KEY, value TEXT NOT NULL,
+ revision INTEGER NOT NULL CHECK (revision >= 1),
+ updated_at TEXT NOT NULL, updated_by TEXT)"""
+    )
+    conn.execute(
+        """CREATE TABLE config_history (
+ history_id INTEGER PRIMARY KEY AUTOINCREMENT, document TEXT NOT NULL,
+ revision INTEGER NOT NULL, old_value TEXT, new_value TEXT NOT NULL,
+ user_id TEXT, username TEXT, changed_at TEXT NOT NULL)"""
+    )
+    conn.execute("CREATE INDEX idx_config_history_document ON config_history(document, revision)")
+    conn.execute("ALTER TABLE credentials ADD COLUMN hints TEXT")
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_1,
     _migration_2,
@@ -330,6 +358,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_4,
     _migration_5,
     _migration_6,
+    _migration_7,
 )
 """Canonical schema migrations; migration N brings ``user_version`` to N."""
 

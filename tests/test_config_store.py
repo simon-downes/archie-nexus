@@ -1,0 +1,321 @@
+"""Config documents in archie.db: the one-time import and the live config (plan 125)."""
+
+import json
+import os
+import sqlite3
+from contextlib import closing
+
+import msgspec
+import pytest
+import yaml
+from archie_orchestrator import config_store
+from archie_orchestrator.app import app, lifespan
+from archie_orchestrator.config_source import ConfigSource, config_source
+from archie_orchestrator.store import db_path, migrate
+from archie_shared.config import ConfigError, home_dir
+from archie_shared.schemas import load_host_config, load_nexus_config
+
+from tests.session_fakes import FakeRuntime, use_runtime
+
+FULL = """\
+global:
+  backend: kiro
+  model: bedrock-claude-sonnet-5-5
+  workspace_root: ~/projects
+  region: us-east-1
+  scratch_workspace: scratch
+agent:
+  turn_cost_limit: 12.5
+  compaction: {percent: 90}
+orchestrator:
+  profiles:
+    default: {host: 127.0.0.1, port: 7700}
+  user_session_days: 7
+mounts:
+  - ~/.gitconfig
+kiro:
+  default_model: claude-sonnet-5.5
+plugins:
+  datadog:
+    settings: {site: us5.datadoghq.com}
+  scalr:
+    enabled: false
+"""
+
+
+def _home():
+    return home_dir()
+
+
+def _write(text: str) -> None:
+    path = _home() / "config.yaml"
+    path.write_text(text)
+    st = path.stat()  # a later mtime, so back-to-back writes are never seen as unchanged
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+
+
+def _migrated():
+    db = db_path(_home())
+    migrate(db)
+    return db
+
+
+def _rows(sql: str):
+    with closing(sqlite3.connect(db_path(_home()))) as conn:
+        return conn.execute(sql).fetchall()
+
+
+# --- Migration 7 ---
+
+
+def test_migration_7_adds_config_tables_and_hints_column():
+    db = _migrated()
+    with closing(sqlite3.connect(db)) as conn:
+        config = [row[1] for row in conn.execute("PRAGMA table_info(config)")]
+        history = [row[1] for row in conn.execute("PRAGMA table_info(config_history)")]
+        credentials = [row[1] for row in conn.execute("PRAGMA table_info(credentials)")]
+    assert config == ["document", "value", "revision", "updated_at", "updated_by"]
+    assert history == [
+        "history_id",
+        "document",
+        "revision",
+        "old_value",
+        "new_value",
+        "user_id",
+        "username",
+        "changed_at",
+    ]
+    assert "hints" in credentials
+
+
+# --- The import ---
+
+
+def test_import_moves_database_keys_and_keeps_host_keys():
+    _write(FULL)
+    before = load_nexus_config()
+    original = (_home() / "config.yaml").read_text()
+    _migrated()
+
+    result = config_store.import_config(_home())
+
+    assert result is not None
+    assert result.documents == ("core", "plugin:datadog", "plugin:scalr")
+    assert result.backup is not None and result.backup.read_text() == original
+    host = yaml.safe_load((_home() / "config.yaml").read_text())
+    assert host == {
+        "global": {"workspace_root": "~/projects"},
+        "orchestrator": {"profiles": {"default": {"host": "127.0.0.1", "port": 7700}}},
+        "mounts": ["~/.gitconfig"],
+    }
+    documents = config_store.read_documents(db_path(_home()))
+    assert documents["core"].value == {
+        "global": {
+            "backend": "kiro",
+            "model": "bedrock-claude-sonnet-5-5",
+            "region": "us-east-1",
+            "scratch_workspace": "scratch",
+        },
+        "agent": {"turn_cost_limit": 12.5, "compaction": {"percent": 90}},
+        "orchestrator": {"user_session_days": 7},
+        "kiro": {"default_model": "claude-sonnet-5.5"},
+    }
+    assert documents["plugin:scalr"].value == {"enabled": False}
+    assert {d.revision for d in documents.values()} == {1}
+    assert {d.updated_by for d in documents.values()} == {None}
+    assert ConfigSource().get() == before
+
+
+def test_import_records_history_without_a_user():
+    _write(FULL)
+    _migrated()
+    config_store.import_config(_home())
+    rows = _rows(
+        "SELECT document, revision, old_value, new_value, user_id, username "
+        "FROM config_history ORDER BY document"
+    )
+    assert [(r[0], r[1], r[2], r[4], r[5]) for r in rows] == [
+        ("core", 1, None, None, None),
+        ("plugin:datadog", 1, None, None, None),
+        ("plugin:scalr", 1, None, None, None),
+    ]
+    assert json.loads(rows[1][3]) == {"settings": {"site": "us5.datadoghq.com"}}
+
+
+def test_import_runs_once():
+    _write(FULL)
+    _migrated()
+    assert config_store.import_config(_home()) is not None
+    backups = sorted(_home().glob("config.yaml.bak-*"))
+    assert config_store.import_config(_home()) is None
+    assert sorted(_home().glob("config.yaml.bak-*")) == backups
+    assert {d.revision for d in config_store.read_documents(db_path(_home())).values()} == {1}
+
+
+def test_import_without_a_file_stores_an_empty_core_document():
+    _migrated()
+    result = config_store.import_config(_home())
+    assert result is not None and result.documents == ("core",) and result.backup is None
+    assert config_store.read_documents(db_path(_home()))["core"].value == {}
+    assert not (_home() / "config.yaml").exists()
+
+
+def test_import_of_an_empty_file():
+    _write("")
+    _migrated()
+    result = config_store.import_config(_home())
+    assert result is not None and result.documents == ("core",)
+    assert yaml.safe_load((_home() / "config.yaml").read_text()) is None
+
+
+def test_import_keeps_the_file_mode():
+    _write(FULL)
+    (_home() / "config.yaml").chmod(0o640)
+    _migrated()
+    config_store.import_config(_home())
+    assert (_home() / "config.yaml").stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["agent: {turn_cost_limit: lots}\n", "plugins:\n  nope: {}\n", "global: [\n", "- a list\n"],
+)
+def test_invalid_file_fails_the_import_and_writes_nothing(text):
+    _write(text)
+    _migrated()
+    with pytest.raises(ConfigError):
+        config_store.import_config(_home())
+    assert (_home() / "config.yaml").read_text() == text
+    assert not list(_home().glob("config.yaml.bak-*"))
+    assert config_store.read_documents(db_path(_home())) == {}
+
+
+def test_normalize_types_given_keys_and_adds_no_defaults():
+    from archie_shared.schemas import CoreConfig
+
+    value = {"agent": {"turn_cost_limit": "5", "compaction": {}}, "global": {"region": "x"}}
+    assert config_store.normalize(value, CoreConfig) == {
+        "agent": {"turn_cost_limit": 5.0, "compaction": {}},
+        "global": {"region": "x"},
+    }
+    with pytest.raises(msgspec.ValidationError):
+        config_store.normalize({"agent": {"bogus": 1}}, CoreConfig)
+
+
+# --- The live config after the import ---
+
+
+def _imported(text: str = FULL) -> None:
+    _write(text)
+    _migrated()
+    config_store.import_config(_home())
+
+
+def test_before_the_import_the_whole_file_is_the_config():
+    _write(FULL)
+    _migrated()  # tables exist, no core row yet
+    assert ConfigSource().get() == load_nexus_config()
+
+
+def test_without_a_database_the_whole_file_is_the_config():
+    _write(FULL)
+    assert ConfigSource().get().agent.turn_cost_limit == 12.5
+    assert not db_path(_home()).exists()
+
+
+def test_a_stored_document_applies_on_the_next_get():
+    _imported()
+    source = ConfigSource()
+    assert source.get().agent.turn_cost_limit == 12.5
+    db = db_path(_home())
+    with config_store._transaction(db) as conn:
+        old = config_store.read_document(db, "core")
+        value = {**old.value, "agent": {"turn_cost_limit": 3.0}}
+        config_store._write(conn, "core", value, old=old, user_id=None, username=None)
+    assert source.get().agent.turn_cost_limit == 3.0
+    assert source.get().agent.compaction.percent == 80  # the default again
+
+
+def test_a_host_key_edit_applies_on_the_next_get():
+    _imported()
+    source = ConfigSource()
+    assert source.get().global_.workspace_root == "~/projects"
+    _write("global:\n  workspace_root: ~/elsewhere\n")
+    config = source.get()
+    assert config.global_.workspace_root == "~/elsewhere"
+    assert config.global_.model == "bedrock-claude-sonnet-5-5"  # still from the database
+
+
+@pytest.mark.parametrize(
+    ("text", "key", "page"),
+    [
+        ("agent: {turn_cost_limit: 5}\n", "'agent'", "Settings › Agents"),
+        ("global: {model: x}\n", "'global.model'", "Settings › Agents"),
+        ("global: {region: x}\n", "'global.region'", "Settings › Providers"),
+        ("orchestrator: {user_session_days: 2}\n", "'orchestrator.user_session_days'", "General"),
+        ("kiro: {}\n", "'kiro'", "Settings › Providers"),
+        ("plugins:\n  jira: {}\n", "'plugins.jira'", "Settings › Plugins › jira"),
+    ],
+)
+def test_a_database_key_in_the_file_is_a_load_error_naming_its_page(text, key, page):
+    _imported()
+    source = ConfigSource()
+    good = source.get()
+    _write(text)
+    with pytest.raises(ConfigError) as exc:
+        source.get()
+    assert key in str(exc.value) and page in str(exc.value)
+    assert source.latest() == good
+
+
+def test_an_unknown_key_in_the_file_after_the_import_is_an_error():
+    _imported()
+    _write("tools: {}\n")
+    with pytest.raises(ConfigError, match="tools"):
+        ConfigSource().get()
+
+
+def test_stored_config_for_an_unknown_plugin_is_ignored(caplog):
+    _imported()
+    db = db_path(_home())
+    with config_store._transaction(db) as conn:
+        config_store._write(conn, "plugin:gone", {}, old=None, user_id=None, username=None)
+    config = ConfigSource().get()
+    assert "gone" not in config.plugins
+    assert "datadog" in config.plugins
+    assert any("unknown plugins: gone" in r.getMessage() for r in caplog.records)
+
+
+def test_the_cli_reads_only_host_keys_before_and_after_the_import():
+    _write(FULL)
+    before = load_host_config()
+    assert before.global_.workspace_root == "~/projects"
+    assert before.orchestrator.profiles["default"].port == 7700
+    _migrated()
+    config_store.import_config(_home())
+    assert load_host_config() == before
+
+
+# --- The lifespan ---
+
+
+@pytest.mark.asyncio
+async def test_lifespan_imports_and_sessions_see_the_same_config():
+    _write(FULL)
+    before = load_nexus_config()
+    with use_runtime(app, FakeRuntime()):
+        async with lifespan(app):
+            assert config_source.get() == before
+    assert yaml.safe_load((_home() / "config.yaml").read_text())["mounts"] == ["~/.gitconfig"]
+    assert "agent" not in yaml.safe_load((_home() / "config.yaml").read_text())
+    assert len(list(_home().glob("config.yaml.bak-*"))) == 1
+
+
+@pytest.mark.asyncio
+async def test_lifespan_fails_on_an_invalid_file_and_writes_nothing():
+    _write("plugins:\n  nope: {}\n")
+    with use_runtime(app, FakeRuntime()), pytest.raises(ConfigError, match="nope"):
+        async with lifespan(app):
+            pass
+    assert (_home() / "config.yaml").read_text() == "plugins:\n  nope: {}\n"
+    assert not list(_home().glob("config.yaml.bak-*"))

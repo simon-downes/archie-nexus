@@ -216,7 +216,7 @@ imports once, backfills hints, then loads config as before.
 
 ## Milestones
 
-### [ ] M1 — Config documents in the database, imported once
+### [x] M1 — Config documents in the database, imported once
 
 - **Approach:** Split the structs (D3) and add `config_errors.py` (D19) with
   `FieldValueError` used by the existing `__post_init__` checks. Migration 7. New
@@ -233,7 +233,15 @@ imports once, backfills hints, then loads config as before.
   written; second start → no-op; stray key → error with page; database at version 6.
 - **Deliverable:** an existing home upgrades and sessions get the same config.
 - **Verify:** `scripts/dev test tests/test_config_store.py tests/test_orchestrator_config_reload.py tests/test_nexus_config.py tests/test_session_store.py tests/test_agent_sync_api.py` passes (`test_config_store.py` is new), then `scripts/dev test` (M1 changes `shared/`).
-- **Outcome:**
+- **Outcome:** Built `config_errors.py`, the struct split with `split_raw`/`stray_keys`/
+  `load_host_raw`/`load_host_config`/`assemble`/`parse_nexus_config` in `schemas.py`,
+  `read_yaml` in `config.py`, migration 7, `config_store.py` (reads, `normalize`, `_write`,
+  `import_config`), the new `ConfigSource`, the lifespan import, and `archie start`'s
+  host-only default file. `tests/test_config_store.py` (29 tests) covers the import, the
+  stray-key pages, unknown plugin documents and the lifespan. Focused tests: 161 passed;
+  full suite: 7017 passed after updating migration-count and table-list asserts
+  (`test_users.py`, `test_session_store.py`, `test_credential_db.py`,
+  `test_orchestrator_metrics.py`) and the tier messages in `test_subagents_config.py`.
 
 ### [ ] M2 — Save path and admin API
 

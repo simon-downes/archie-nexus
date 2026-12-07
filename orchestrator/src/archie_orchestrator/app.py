@@ -24,7 +24,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from archie_orchestrator import access, api, configure_logging, pages, stopping
+from archie_orchestrator import access, api, config_store, configure_logging, pages, stopping, store
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_refresh import credential_refresh_loop
@@ -104,19 +104,23 @@ def _warn_legacy_credentials(db: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Lifespan — validate config at startup; it is re-read on use afterwards
+# Lifespan — import and validate config at startup; it is re-read on use afterwards
 # ---------------------------------------------------------------------------
 
 
 @asynccontextmanager
 async def lifespan(app: Starlette):
-    """Validate config at startup and wire services to the live config source."""
+    """Import config.yaml once, validate config at startup and wire the live config source."""
     configure_logging()
     app.state.start_time = datetime.now(UTC)
+    home = home_dir()
+    db = db_path(home)
+    # Migrate, then copy config.yaml into archie.db if that hasn't happened yet (plan 125).
+    await asyncio.to_thread(store.migrate, db)
+    await asyncio.to_thread(config_store.import_config, home)
     # Fail fast on an invalid config at startup; later reads go through
     # config_source so edits apply without restarting the orchestrator.
     config_source.get()
-    db = db_path(home_dir())
     credentials = CredentialStore(db)
     app.state.auth_service = AuthService(config_source.latest, credentials)
     # Migrate archie.db, reconcile with Docker and follow running sessions before the
