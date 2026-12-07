@@ -45,8 +45,9 @@ and `README.md`; `cloudflare` adds a skill and tests for it.
 
 Each plugin's `README.md` covers what is specific to it: what it does and how it talks to the
 service, its namespaces and functions grouped read vs write, its credential and
-`archie auth login` behaviour (and any environment variables it projects), a `plugins.<id>`
-config snippet with every setting and policy default and the scope semantics, how the code
+`archie auth login` behaviour (and any environment variables it projects), a config snippet
+(the plugin's `plugin:<id>` document) with every setting and policy default and the scope
+semantics, how the code
 works (module layout, safety rules, caching, hooks), and how to run its tests. It links back
 here instead of repeating the manifest format, SDK or testing conventions. Skills are read
 only from `skills/<name>/SKILL.md`, so the README is never loaded as a skill.
@@ -80,8 +81,8 @@ Static fields:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `fields` | required | Credential field names, at least one |
-| `env` | `{}` | Field → environment variable. `archie auth login` reads these variables; keys must be in `fields` |
+| `fields` | required | Credential fields, at least one: a name, or a mapping (see [Credential fields](#credential-fields)) |
+| `env` | `{}` | Field → environment variable. `archie auth login` reads these variables; keys must be field names |
 | `set_env` | `false` | Export the `env` variables into agent shell commands and exec runs |
 | `login` | none | `aws_chain`: `archie auth login` reads the AWS credential chain |
 
@@ -100,6 +101,36 @@ OAuth fields:
 A static credential may not set OAuth fields, and an OAuth credential may not set `fields`,
 `env`, `set_env` or `login`. See [Authentication and credentials](auth-credentials.md) for
 the login flows and the encrypted storage in `archie.db`.
+
+#### Credential fields
+
+Each entry of a static `fields` list is a field name or a mapping `{name, secret: true,
+prefix: null}`:
+
+```yaml
+credential:
+  kind: static
+  fields:
+    - {name: email, secret: false}
+    - {name: token, prefix: ATATT}
+    - {name: cloud_id, secret: false}
+```
+
+A bare name is a secret with no prefix. The mapping has these keys, and unknown keys are
+errors:
+
+- `name` (required): the field name.
+- `secret` (default `true`): a secret is prompted with hidden input, written to a password
+  input on the `/auth` page, and shown masked. A non-secret value, such as an account email,
+  is prompted with visible input, and its stored hint is the full value.
+- `prefix` (default none): a fixed type prefix the value starts with (`github_pat_`). A
+  masked hint shows it before the last 4 characters.
+
+The shared helper `is_secret_field(provider, field)` reads this declaration. See
+[Field hints](auth-credentials.md#field-hints) for how hints are formed. The manifests
+declare `email` and `cloud_id` of `jira` and `access_key_id` of `aws` as non-secret, and a
+prefix for `github` (`github_pat_` on both tokens), `jira` (`ATATT`), `kiro` (`ksk_`) and
+`openai` (`sk-`).
 
 ### `policy`
 
@@ -126,7 +157,8 @@ Each field is `{type, default?, fields?, env?}`:
   of type `str`, `int`, `float` or `bool` (not inside an `object`). When the resolved value
   is set, the agent exports it into each shell command and exec run (Scalr's `hostname` →
   `SCALR_HOSTNAME`). `archie auth login <id>` prompts for a scalar setting that has no
-  default and no configured value, and writes the answer to `config.yaml`.
+  default and no configured value, and saves the answer to the plugin's config document
+  through the admin API.
 
 Field names follow `[a-z][a-z0-9_]*` and may not be Python keywords. The field map is
 compiled to a msgspec struct with unknown fields forbidden, so the host validates config
@@ -148,9 +180,12 @@ settings:
   site: {type: str, default: app.datadoghq.eu}
 ```
 
-## `config.yaml`: `plugins.<id>`
+## Plugin config: `plugins.<id>`
 
-Each plugin is configured under `plugins.<id>` in `~/.nexus/config.yaml`:
+Each plugin's config is stored in its own `plugin:<id>` document in `archie.db`, not in
+`config.yaml`. It is set on the plugin's page in Settings; until those pages exist (issue
+#83), through `GET`/`PUT /api/config/plugins/<id>` (see
+[Configuration](config.md#changing-the-database-keys-through-the-api)). The keys are:
 
 - `enabled` (default `true`): `false` removes the plugin's tools and skills and stops its
   credentials and settings being exported into agent commands.
@@ -162,10 +197,12 @@ Each plugin is configured under `plugins.<id>` in `~/.nexus/config.yaml`:
 syncs that copy from the orchestrator every 5 minutes. `enabled` is read at session start for
 which plugins are imported and which skills are listed; a plugin disabled while a session runs
 has both policy blocks turned off from the first exec call after the next sync. `settings` is read at
-session start; the orchestrator re-reads `config.yaml` on use, so no orchestrator restart
-is needed (see [Configuration](config.md)). Unknown plugin ids, unknown fields, wrong types, a `write` block for a plugin
-without writes and a `scope` for a plugin without one are load errors. See
-[Configuration](config.md#plugins) for examples.
+session start; the orchestrator assembles the config on use, so a saved document applies
+without an orchestrator restart (see [Configuration](config.md)). A save is refused, with a
+field error for each problem, for unknown fields, wrong types, a `write` block for a plugin
+without writes and a `scope` for a plugin without one. A plugin id with no manifest has no
+document: the API answers 404, and a stored document for a plugin that was removed is
+ignored with a warning. See [Configuration](config.md#plugins) for examples.
 
 ## The plugin SDK
 

@@ -27,10 +27,11 @@ Daybreak approval on the key's OpenAI organisation.
 
 ## Configuration
 
+Set on the plugin's page in Settings; the only key of the `plugin:openai` config document is
+`enabled` (see [docs/config.md](../../docs/config.md#plugins)).
+
 ```yaml
-plugins:
-  openai:
-    enabled: true
+enabled: true
 ```
 
 No settings and no tool policy (no tools). `enabled: false` hides login and status for the

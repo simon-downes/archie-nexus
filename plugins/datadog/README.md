@@ -28,15 +28,16 @@ credential through its context on each call.
 
 ## Configuration
 
+Set on the plugin's page in Settings; the keys below are the `plugin:datadog` config
+document (see [docs/config.md](../../docs/config.md#plugins)).
+
 ```yaml
-plugins:
-  datadog:
-    enabled: true
-    settings:
-      site: app.datadoghq.eu   # default
-    policy:
-      read: {enabled: true}    # default
-      write: {enabled: true}   # default false; needed for create/update_monitor
+enabled: true
+settings:
+  site: app.datadoghq.eu   # default
+policy:
+  read: {enabled: true}    # default
+  write: {enabled: true}   # default false; needed for create/update_monitor
 ```
 
 | Key | Type | Default | Read | Meaning |

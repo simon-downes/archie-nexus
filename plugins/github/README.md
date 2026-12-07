@@ -20,12 +20,13 @@ agent's local socket for the one token it needs on each call.
 
 ## Configuration
 
+Set on the plugin's page in Settings; the keys below are the `plugin:github` config
+document (see [docs/config.md](../../docs/config.md#plugins)).
+
 ```yaml
-plugins:
-  github:
-    enabled: true
-    settings:
-      work_orgs: [tillo]   # owners whose repos use work_token; default none
+enabled: true
+settings:
+  work_orgs: [tillo]   # owners whose repos use work_token; default none
 ```
 
 | Key | Type | Default | Read | Meaning |

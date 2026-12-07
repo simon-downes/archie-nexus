@@ -24,17 +24,18 @@ environment.
 
 ## Configuration
 
+Set on the plugin's page in Settings; the keys below are the `plugin:notion` config
+document (see [docs/config.md](../../docs/config.md#plugins)).
+
 ```yaml
-plugins:
-  notion:
+enabled: true
+policy:
+  read:                       # default: enabled, no scope
     enabled: true
-    policy:
-      read:                       # default: enabled, no scope
-        enabled: true
-        scope: {pages: [<page-id>], databases: [<database-id>]}
-      write:                      # default: disabled
-        enabled: true
-        scope: {pages: [<page-id>]}
+    scope: {pages: [<page-id>], databases: [<database-id>]}
+  write:                      # default: disabled
+    enabled: true
+    scope: {pages: [<page-id>]}
 ```
 
 | Key | Type | Default | Read | Meaning |

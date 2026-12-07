@@ -152,7 +152,7 @@ archie_login_<port>=<token>; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=<us
 
 The CLI and TUI send the same kind of token as `Authorization: Bearer <token>`. The middleware reads the header only on `/api/*` and WebSocket requests; there it decides: an invalid or non-Bearer header is 401 even when a valid cookie is also sent. Pages use the cookie only.
 
-A token works only while its user is `ACTIVE` and `expires_at` is in the future. The expiry is fixed when the row is created, the same for browsers and clients, and set by `orchestrator.user_session_days` (an integer of at least 1, default 30; see [Configuration](config.md)). It doesn't slide, so users log in again after that many days. Agent sessions don't depend on user sessions.
+A token works only while its user is `ACTIVE` and `expires_at` is in the future. The expiry is fixed when the row is created, the same for browsers and clients, and set by `orchestrator.user_session_days` (Settings › General; an integer of at least 1, default 30; see [Configuration](config.md)). It doesn't slide, so users log in again after that many days. Agent sessions don't depend on user sessions.
 
 `POST /api/logout` with a bearer token deletes its user session and returns 204.
 

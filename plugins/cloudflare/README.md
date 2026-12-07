@@ -71,12 +71,13 @@ line, as above. If `settings.account_id` is unset, login then prompts for it on 
 
 ## Configuration
 
+Set on the plugin's page in Settings; the keys below are the `plugin:cloudflare` config
+document (see [docs/config.md](../../docs/config.md#plugins)).
+
 ```yaml
-plugins:
-  cloudflare:
-    enabled: true
-    settings:
-      account_id: 0123456789abcdef0123456789abcdef   # default none -> CLOUDFLARE_ACCOUNT_ID
+enabled: true
+settings:
+  account_id: 0123456789abcdef0123456789abcdef   # default none -> CLOUDFLARE_ACCOUNT_ID
 ```
 
 | Key | Type | Default | Read | Meaning |

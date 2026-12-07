@@ -44,9 +44,9 @@ To give people separate authority, run separate orchestrators.
 
 ## Credential storage
 
-Credentials live in two tables of `archie.db` (migration 6), which `migrate` keeps at mode `0600`:
+Credentials live in two tables of `archie.db` (migration 6, plus the `hints` column from migration 7), which `migrate` keeps at mode `0600`:
 
-- `credentials`: one row per provider (`provider` is the primary key). The provider's fields are one JSON object encrypted into the `secret` column. `kind` (`static` or `oauth`), `expires_at`, `has_refresh` and `updated_at` are kept in plain text so status and the refresh loop don't decrypt.
+- `credentials`: one row per provider (`provider` is the primary key). The provider's fields are one JSON object encrypted into the `secret` column. `kind` (`static` or `oauth`), `expires_at`, `has_refresh`, `updated_at` and `hints` are kept in plain text so status, the refresh loop and pages don't decrypt (see [Field hints](#field-hints)).
 - `oauth_clients`: the admin-managed OAuth app registration of a provider: `client_id` in plain text and the encrypted `client_secret` (NULL for a public client). See [OAuth clients](#oauth-clients).
 
 Each value is encrypted with AES-256-GCM, a random 96-bit nonce and associated data naming its place (`credential|<provider>`, `oauth_client|<provider>`), and stored as `v1.<key_id>.<base64url>`. A value copied to another provider's row fails to decrypt, and is reported as `needs_reauthentication`. Users' TOTP secrets are encrypted the same way (see [User login](login.md)).
@@ -54,6 +54,16 @@ Each value is encrypted with AES-256-GCM, a random 96-bit nonce and associated d
 A static credential write replaces the provider's whole row; omitted optional fields are removed. Every read-modify-write (OAuth completion, refresh, discovery metadata) re-reads and writes its row in one transaction. Known provider entries are validated against concrete `msgspec.Struct` types; unknown fields are rejected, and invalid stored data is reported as status/error information rather than returned as a credential object.
 
 Credential values are never returned by status or provider-description APIs or the credentials page. They should not be logged or included in command arguments.
+
+### Field hints
+
+A plugin manifest declares whether each static credential field is a secret, and a masked hint is stored for each field when the credential is saved, so a page can show which value is set without decrypting. The hints are the `hints` JSON column of `credentials` (`{field: hint}`):
+
+- A secret field's hint is `…` and the last 4 characters of the value. When the value starts with the field's declared `prefix`, the prefix is shown first (`github_pat_…abcd`). When fewer than 8 characters follow the prefix, no characters are shown, only `…` (after the prefix, if any).
+- A non-secret field's hint is the full value, such as a Jira email.
+- An OAuth row has no fields to hint; its hints are `{}`.
+
+Every credential write computes the hints. A row written before migration 7 has NULL hints; the orchestrator fills them in at startup, once a key is loaded. A row that can't be decrypted keeps NULL hints and the provider is logged. No page shows hints yet; they arrive with the Settings pages (issue #83). The fields are declared in the manifest's `credential.fields` (see [Declaring fields](plugins.md#credential-fields)); the core `bedrock` provider declares `aws_access_key_id` as non-secret.
 
 ### The credentials key
 
@@ -89,7 +99,7 @@ For example:
   `archie auth login slack` adds newly requested scopes to the existing token.
 - Google requests offline access with consent.
 
-Endpoints, scopes, token paths and `env`/`set_env` come from each plugin's manifest only; they are not configuration. Google and Slack use fixed endpoints and don't support dynamic client registration, so they need an admin-managed OAuth client (see [OAuth clients](#oauth-clients)); without one, login fails with "an admin must configure the OAuth client for <provider>". The client ID is part of that client, not of `config.yaml`: `archie config migrate` moves an old `plugins.<id>.auth.client_id` there (see [Migrating an old config](config.md#migrating-an-old-config)).
+Endpoints, scopes, token paths and `env`/`set_env` come from each plugin's manifest only; they are not configuration. Google and Slack use fixed endpoints and don't support dynamic client registration, so they need an admin-managed OAuth client (see [OAuth clients](#oauth-clients)); without one, login fails with "an admin must configure the OAuth client for <provider>". The client ID is part of that client, not of the config: the first `archie serve` after upgrading moves an old `plugins.<id>.auth.client_id` from `config.yaml` into the client (see [Old formats](config.md#old-formats)).
 
 To pin the callback origin explicitly, add:
 
@@ -121,7 +131,7 @@ An OAuth provider without a `server_url` (Google, Slack) shares one app registra
 
 `/auth` in the web client is the credentials page. It has two sections:
 
-- **Providers**: every enabled provider, its state as a badge (Valid, Set, Expired, Needs login, Not set, Unavailable) and, for OAuth, when its token expires, for every logged-in user. For an admin, each row has one action. A static provider has Set up or Configure, which opens a dialog with one input per field (secret-like fields such as tokens, keys and passwords are password inputs); stored values are never shown or pre-filled, saving replaces every field, and Remove sits in the dialog once a credential is stored. An OAuth provider has Connect (Reconnect once set), which opens the provider's login in a new tab, Refresh when it can refresh, and Remove behind a confirmation dialog. A member sees the states only, with no buttons or dialogs.
+- **Providers**: every enabled provider, its state as a badge (Valid, Set, Expired, Needs login, Not set, Unavailable) and, for OAuth, when its token expires, for every logged-in user. For an admin, each row has one action. A static provider has Set up or Configure, which opens a dialog with one input per field (fields the manifest declares as secret, the default, are password inputs; a non-secret field such as an email is a plain input); stored values are never shown or pre-filled, saving replaces every field, and Remove sits in the dialog once a credential is stored. An OAuth provider has Connect (Reconnect once set), which opens the provider's login in a new tab, Refresh when it can refresh, and Remove behind a confirmation dialog. A member sees the states only, with no buttons or dialogs.
 - **OAuth clients** (admins only): each provider that takes an admin-managed client, its `client_id` and whether a secret is set, and Set up or Configure, which opens a dialog with the client ID and a write-only secret (an empty secret keeps the stored one; a client saved without one is a public client) and Remove.
 
 The forms post to `POST /auth/credentials/{provider}`, `POST /auth/credentials/{provider}/delete`, `POST /auth/clients/{provider}` and `POST /auth/clients/{provider}/delete`, which answer with a 303 back to `/auth` and a short fixed message; submitted values are never echoed. A member posting to any of them gets a 403 page.
@@ -162,38 +172,35 @@ bedrock → aws_access_key_id, aws_secret_access_key, aws_session_token
 aws     → access_key_id, secret_access_key, session_token
 ```
 
-For Scalr, the CLI reads `SCALR_TOKEN` into `token`, or prompts for it when the variable is unset. The non-secret hostname and account are plugin settings, projected into agent commands as `SCALR_HOSTNAME` and `SCALR_ACCOUNT`; login prompts for them when they are missing:
+For Scalr, the CLI reads `SCALR_TOKEN` into `token`, or prompts for it when the variable is unset. The non-secret hostname and account are plugin settings, set in Settings › Plugins › scalr (the `settings` of the `plugin:scalr` document) and projected into agent commands as `SCALR_HOSTNAME` and `SCALR_ACCOUNT`; login prompts for them when they are missing:
 
 ```yaml
-plugins:
-  scalr:
-    settings:
-      hostname: scalr.example.com
-      account: account-name
+# plugin:scalr
+settings:
+  hostname: scalr.example.com
+  account: account-name
 ```
 
-A stored `scalr` entry that still has `hostname`/`account` fields (pre-settings shape) fails validation as unknown fields; move the values to `plugins.scalr.settings` and re-run `archie auth login scalr`.
+A stored `scalr` entry that still has `hostname`/`account` fields (pre-settings shape) fails validation as unknown fields; set the values as `settings.hostname` and `settings.account` of the scalr plugin and re-run `archie auth login scalr`.
 
 For Cloudflare, the CLI reads `CLOUDFLARE_API_TOKEN` into `api_token`. Login stores the token it is given (from the variable or the prompt) without checking its permissions, so use a dedicated read-only token (`CLOUDFLARE_API_TOKEN=... archie auth login cloudflare`); its permissions are the only limit on what the agent's `cf` CLI can do (see `plugins/cloudflare/README.md`). The non-secret account id is a plugin setting, projected into agent commands as `CLOUDFLARE_ACCOUNT_ID`; login prompts for it if it is unset:
 
 ```yaml
-plugins:
-  cloudflare:
-    settings:
-      account_id: 0123456789abcdef0123456789abcdef
+# plugin:cloudflare
+settings:
+  account_id: 0123456789abcdef0123456789abcdef
 ```
 
-For other static providers, the CLI first uses each mapped environment variable that is set, such as `SCALR_TOKEN`. If fields are still missing, it reads a JSON object from stdin when stdin is a non-empty pipe; that object supplies all fields. Otherwise it prompts on the terminal for each missing field. Secret-like fields such as tokens, keys, and passwords are hidden while prompting. With no terminal, no stdin and missing fields, login fails and names the missing variables.
+For other static providers, the CLI first uses each mapped environment variable that is set, such as `SCALR_TOKEN`. If fields are still missing, it reads a JSON object from stdin when stdin is a non-empty pipe; that object supplies all fields. Otherwise it prompts on the terminal for each missing field. Fields the manifest declares as secret (the default) are hidden while prompting; a non-secret field, such as an account email, is shown. See [Declaring fields](plugins.md#credential-fields). With no terminal, no stdin and missing fields, login fails and names the missing variables.
 
-After the credential is saved, for both static and OAuth providers, the CLI checks the plugin's settings. For each scalar setting (`str`, `int`, `float`, `bool`) with no manifest default and no value in `config.yaml`, it prompts on the terminal; an empty answer skips the setting. Answers are written to `plugins.<id>.settings` in `config.yaml` with `ruamel.yaml`, which keeps comments; a file with non-default indentation may be re-indented. The edited file is validated before it replaces the original. Without a terminal, the CLI lists the missing setting keys instead. List and dict settings, such as `plugins.github.settings.work_orgs`, are never prompted for.
+After the credential is saved, for both static and OAuth providers, the CLI checks the plugin's settings. It asks the orchestrator for the plugin's config document (`GET /api/config/plugins/<id>`). For each scalar setting (`str`, `int`, `float`, `bool`) with no manifest default and no configured value, it prompts on the terminal; an empty answer skips the setting. The answers are merged into the stored `settings` and saved with `PUT /api/config/plugins/<id>` at the revision the CLI read, as the logged-in admin, so the change is in the config history. If the document changed in between (409), the CLI stops and asks you to run `archie auth login <provider>` again; if a value is invalid (422), it prints the field errors and saves nothing. The CLI never edits `config.yaml`. Without a terminal, the CLI lists the missing setting keys and names the plugin's page in Settings instead. List and dict settings, such as `plugins.github.settings.work_orgs`, are never prompted for. A provider with no plugin manifest (`bedrock`) has no settings and counts as enabled. A disabled plugin's login stops with a message to enable it in Settings.
 
-Datadog uses `api_key` and `app_key` as secrets. Its non-secret site is the plugin setting `plugins.datadog.settings.site`, default `app.datadoghq.eu`; Datadog API clients derive the API host (`https://api.datadoghq.eu` by default) from that site:
+Datadog uses `api_key` and `app_key` as secrets. Its non-secret site is the plugin setting `settings.site` of the datadog plugin (Settings › Plugins › datadog), default `app.datadoghq.eu`; Datadog API clients derive the API host (`https://api.datadoghq.eu` by default) from that site:
 
 ```yaml
-plugins:
-  datadog:
-    settings:
-      site: datadoghq.com
+# plugin:datadog
+settings:
+  site: datadoghq.com
 ```
 
 OpenAI uses one `api_key` secret, read from `OPENAI_API_KEY` on the host. It authenticates the direct OpenAI Responses backend for the `openai-*` catalog models; the agent reads the stored key and falls back to an `OPENAI_API_KEY` already in its environment. Unlike the `bedrock-*` models, these requests go to `https://api.openai.com/v1` and leave AWS, so prompts, tool results and images are subject to OpenAI's data handling rather than Bedrock's. `gpt-5.6-cyber` also needs Daybreak approval on the key's OpenAI organisation:
@@ -342,19 +349,18 @@ GitHub credentials are not projected into the container environment. The image i
 3. Asks the socket for the `github` credential (`GET /credentials/github`), takes that one token and runs `gh-base` with all arguments unchanged and `GH_TOKEN` set only in that process.
 
 ```yaml
-plugins:
-  github:
-    settings:
-      work_orgs: [tillo]
+# plugin:github
+settings:
+  work_orgs: [tillo]
 ```
 
 The wrapper asks on every call, so changes apply to running sessions after the agent's next sync. If the caller already set `GH_TOKEN` or `GITHUB_TOKEN`, the wrapper leaves the environment alone. If the settings can't be fetched, it uses the personal token. If the selected token is missing or not a string, or the agent can't answer, the wrapper prints a warning to stderr and runs `gh-base` without a token; gh then falls back to its own stored login, if one exists in the container.
 
 Owner detection uses argument patterns rather than gh's flag definitions. A `gh repo` argument that directly follows another flag is skipped, because it may be that flag's value (`gh repo view -b feature/x`). The cost is that `gh repo view --web o/r` uses the remote's token. A command that names its repository only through a URL argument (for example `gh pr view https://github.com/o/r/pull/1`) also uses the token for the current directory's remote. Pass `-R owner/repo` in those cases.
 
-`work_orgs` is accepted only under `plugins.github.settings`.
+`work_orgs` is accepted only under `settings` of the github plugin's config (`plugins.github.settings`).
 
-Upgrading from the single `github.token` field: the old entry fails validation and `archie auth status` reports it as needing reauthentication. Rerun `archie auth login github`. An old `plugins.github.auth.env` override no longer loads; `archie config migrate` removes it.
+Upgrading from the single `github.token` field: the old entry fails validation and `archie auth status` reports it as needing reauthentication. Rerun `archie auth login github`. An old `plugins.github.auth.env` override no longer loads; the import of `config.yaml` on the first `archie serve` removes it (see [Old formats](config.md#old-formats)).
 
 ### AWS credential refresh
 

@@ -326,7 +326,7 @@ imports once, backfills hints, then loads config as before.
   points at Settings. New `tests/config_fakes.py`; `test_cli_auth_prompting.py` rewritten.
   Both rows: 2677 passed; full suite: 7072 passed; ruff check and format clean.
 
-### [ ] M6 — Docs
+### [x] M6 — Docs
 
 - **Approach:** rewrite `docs/config.md`; update `docs/architecture.md` (routes,
   migration 7, tables, import), `docs/auth-credentials.md`, `docs/plugins.md` (credential
@@ -335,7 +335,11 @@ imports once, backfills hints, then loads config as before.
 - **Test seam:** none (docs); `tests/test_plugin_layout.py` if links change.
 - **Deliverable:** docs match the code.
 - **Verify:** the docs MUST's `rg` finds nothing.
-- **Outcome:**
+- **Outcome:** `docs/config.md` rewritten (host keys, document shape, import, old formats,
+  stray keys, how changes apply, the admin API); `architecture.md`, `auth-credentials.md`,
+  `plugins.md`, `login.md`, `kiro.md`, `web-ui.md`, `README.md`, `CONTRIBUTING.md` (config
+  modules and tests in the orchestrator API row) and all 12 plugin READMEs updated. The
+  `rg` finds nothing; `tests/test_plugin_layout.py`: 61 passed.
 
 ## Deviations
 
@@ -363,3 +367,6 @@ imports once, backfills hints, then loads config as before.
 PR: pending
 
 ## Follow-ups
+
+- `plugins/google/README.md` and `plugins/slack/README.md` still list `auth.client_id` as a
+  config key, though plan 122 removed `plugins.<id>.auth`; the client ID is an OAuth client.

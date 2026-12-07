@@ -28,13 +28,14 @@ environment.
 
 ## Configuration
 
+Set on the plugin's page in Settings; the keys below are the `plugin:jira` config document
+(see [docs/config.md](../../docs/config.md#plugins)).
+
 ```yaml
-plugins:
-  jira:
-    enabled: true
-    policy:
-      read: {enabled: true, scope: [OPS, PLAT]}    # default: enabled, no scope
-      write: {enabled: true, scope: [OPS]}         # default: disabled
+enabled: true
+policy:
+  read: {enabled: true, scope: [OPS, PLAT]}    # default: enabled, no scope
+  write: {enabled: true, scope: [OPS]}         # default: disabled
 ```
 
 | Key | Type | Default | Read | Meaning |
