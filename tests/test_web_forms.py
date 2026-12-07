@@ -41,7 +41,8 @@ async def _request(method: str, path: str, **kwargs):
 def _region(html: str) -> str:
     """The example's swap region: what htmx would swap in."""
     start = html.index('<div id="design-example"')
-    return html[start : html.index("</form>", start)]
+    form = html.index('<form class="edit-form"', start)
+    return html[start : html.index("</form>", form)]
 
 
 def _value(html: str, name: str) -> str | None:
@@ -266,3 +267,24 @@ async def test_valid_token_is_not_stored_when_another_field_fails():
 
     assert resp.status_code == 422
     assert design_web._example["token_mask"] is None
+
+
+# --- the reset confirmation ------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [{}, HTMX], ids=["plain", "htmx"])
+async def test_reset_puts_the_example_back_to_its_defaults(headers):
+    await _request("POST", "/design", data={**VALID, "api_token": "demo_good1234"})
+    resp = await _request("POST", "/design/example/reset", headers=headers)
+
+    assert design_web._example == {"settings": design_web.ExampleSettings(), "token_mask": None}
+    if headers:
+        assert resp.status_code == 200
+        assert resp.headers["content-security-policy"] == VIEWER_CSP
+        region = _region(resp.text)
+        assert _value(region, "display_name") == "Archie"
+        assert "data-state" not in region
+    else:
+        assert resp.status_code == 303
+        assert resp.headers["location"] == "/design#c-form"

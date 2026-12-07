@@ -762,3 +762,33 @@ def test_secret_is_preserved_by_htmx_only_when_the_form_has_errors():
     assert "hx-preserve" in failed
     assert "hx-preserve" not in clean
     assert "hx-preserve" not in text
+
+
+def test_dialog_submit_attrs_go_on_save_only():
+    html = _ui(
+        '{% call ui.dialog("d", "Disable?", action="/x/disable", submit_variant="danger",'
+        ' submit_attrs={"hx-post": "/x/disable"}) %}{% endcall %}'
+    )
+
+    assert '<button type="submit" class="danger" hx-post="/x/disable">Save</button>' in html
+    assert html.count("hx-post") == 1
+
+
+def test_ui_css_centres_open_dialogs():
+    css = re.sub(r"/\*.*?\*/", "", UI_CSS.read_text(), flags=re.S)
+    components = css[css.index("@layer archie.components {") :]
+
+    assert re.search(r"\.ui-dialog\[open\] \{\s*margin: auto;\s*\}", components)
+
+
+@pytest.mark.asyncio
+async def test_design_example_reset_dialog_sits_in_the_region_outside_the_form():
+    html = (await _get("/design")).text
+    region = html[html.index('<div id="design-example"') :]
+    dialog = region.index('<dialog id="design-reset"')
+    form = region.index('<form class="edit-form"')
+
+    assert 'data-dialog-open="design-reset"' in region[:dialog]
+    assert dialog < region.index("</dialog>") < form
+    assert '<form method="post" action="/design/example/reset" autocomplete="off">' in region
+    assert 'class="danger" hx-post="/design/example/reset">Reset example</button>' in region

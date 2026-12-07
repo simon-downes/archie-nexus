@@ -279,7 +279,7 @@ Files:
   typed; then saved with `archie` → "✓ Saved", input empty, placeholder `demo_••••5678`,
   Set badge; `limits.sessions` has `max="10"`.
 
-### [ ] M4 — Confirmation dialog, centring fix and docs
+### [x] M4 — Confirmation dialog, centring fix and docs
 
 - **Approach:** cherry-pick `a83bae6`; `dialog` gains `submit_attrs`; the example region
   gains "Reset example…" (`danger outline`) opening a `ui.dialog` with
@@ -294,7 +294,16 @@ Files:
   browser: the open dialog's bounding box is vertically centred in the viewport (top and
   bottom gaps within a few px), and confirming swaps the region back to the defaults; with
   htmx blocked, confirming while dirty navigates without a leave prompt.
-- **Outcome:**
+- **Outcome:** cherry-picked `a83bae6` (as `ce3e37f`); `dialog(submit_attrs=)`; "Reset
+  example…" and its dialog in the region; `design_reset` and its route; "Forms and saving"
+  in `docs/web-ui.md` plus the macro table, field and parts-table updates (`rg` finds every
+  new macro and parameter name). `scripts/dev test tests/test_web_design.py
+  tests/test_web_forms.py`: 104 passed. Browser: the open dialog's top and bottom gaps are
+  214px each; confirming reset (htmx) restored "Archie" with no open dialog and the URL
+  unchanged. With `htmx.min.js` aborted (`typeof htmx` is `undefined`): a 422 page loaded
+  with focus on the summary and `data-dirty`; a valid save went to
+  `/design?saved=1#c-form` with "✓ Saved"; confirming reset while dirty navigated to
+  `/design#c-form` with no prompt and the defaults back.
 
 ## Deviations
 

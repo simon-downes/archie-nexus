@@ -6,8 +6,9 @@ drift from the pages. ``?scheme=light`` or ``?scheme=dark`` forces a colour sche
 anything else follows the browser. Conventions are in ``docs/web-ui.md``.
 
 The ``#c-form`` section is a working editing form that follows the form conventions
-(``forms.py``): ``POST /design`` saves it. Its values are sample data held in memory
-until the orchestrator restarts; nothing reads or changes real config.
+(``forms.py``): ``POST /design`` saves it, and ``POST /design/example/reset`` (behind a
+confirmation dialog) puts it back to its defaults. Its values are sample data held in
+memory until the orchestrator restarts; nothing reads or changes real config.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from typing import Annotated, Any
 import msgspec
 from starlette.datastructures import FormData
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, Response
+from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from archie_orchestrator import access, forms
 from archie_orchestrator.forms import FieldError
@@ -233,3 +234,14 @@ async def design_save(request: Request) -> Response:
         errors=errors,
         redirect=EXAMPLE_REDIRECT,
     )
+
+
+async def design_reset(request: Request) -> Response:
+    """POST /design/example/reset — the example's confirmed action: back to the defaults.
+
+    htmx swaps the example from the re-rendered page; without htmx, a 303 back to it.
+    """
+    reset_example()
+    if forms.is_htmx(request):
+        return _viewer_response(request, "ui/design.html", _context(request, _stored_values()))
+    return RedirectResponse(EXAMPLE_REDIRECT, status_code=303)

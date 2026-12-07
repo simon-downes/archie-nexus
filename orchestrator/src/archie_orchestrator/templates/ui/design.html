@@ -253,6 +253,12 @@
         <h2>Form</h2>
         <p>An editing page: one form, one Save kept in view, results shown inline. This one works and keeps its sample values until the orchestrator restarts. Edit a field to see "Unsaved changes", and leave the page to be asked first. Type a token, then enter a workspace other than archie or website to see the errors: the token is kept.</p>
         {%- call ui.swap_region("design-example") %}
+        <p>
+            {{ ui.button("Reset example…", "danger outline", attrs={"data-dialog-open": "design-reset"}) }}
+        </p>
+        {%- call ui.dialog("design-reset", "Reset the example?", action="/design/example/reset", submit_label="Reset example", submit_variant="danger", submit_attrs={"hx-post": "/design/example/reset"}) %}
+            <p>Every field goes back to its default, and the token is forgotten.</p>
+        {%- endcall %}
         {%- call ui.edit_form("/design", errors=errors, labels=example_labels, saved=saved) %}
             {{ ui.field("display_name", "Display name", value=example.display_name, required=true, errors=errors, hint="Shown in the top bar.", attrs=constraint_attrs(example_schema, "display_name")) }}
             {{ ui.field("workspace", "Workspace", value=example.workspace, errors=errors, hint="The workspace new sessions open: archie or website.", attrs={"class": "mono", "autocapitalize": "none", "spellcheck": "false"}) }}

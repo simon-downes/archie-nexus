@@ -14,6 +14,7 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET /brain/{path}                     — brain browser: one file or directory
   GET /design[?scheme=light|dark]       — design system style guide (design_web)
   POST /design                          — save the style guide's example form (design_web)
+  POST /design/example/reset            — reset the example form (design_web)
   GET /auth                             — credentials page (credentials_web)
   POST /auth/credentials/{provider}[/delete] — save or remove a credential (credentials_web)
   POST /auth/clients/{provider}[/delete]     — save or remove an OAuth client; admins
@@ -136,6 +137,7 @@ routes = [
     Route("/brain/{path:path}", brain_web.path_page, methods=["GET"]),
     Route("/design", design_web.design_page, methods=["GET"]),
     Route("/design", design_web.design_save, methods=["POST"]),
+    Route("/design/example/reset", design_web.design_reset, methods=["POST"]),
     Route("/auth", credentials_web.credentials_page, methods=["GET"]),
     Route("/auth/credentials/{provider}", credentials_web.credential_save, methods=["POST"]),
     Route(
