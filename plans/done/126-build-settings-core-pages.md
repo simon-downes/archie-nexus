@@ -469,7 +469,7 @@ checks, and the docs. Evidence: full suite 7172 passed; ruff check and format cl
 against live AWS, OpenAI and Kiro (stubbed everywhere; the Kiro `--list-models` call was
 only seen failing on an invalid key); screen-reader behaviour of the tier grid.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/107
 
 ## Follow-ups
 
