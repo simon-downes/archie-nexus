@@ -133,12 +133,17 @@
     <label for>, never a wrapper, except for toggles. -#}
 {%- macro field(name, label, type="text", value=none, id=none, hint=none, error=none,
                 required=false, options=[], checked=false, is_set=false, attrs={},
-                errors=[]) -%}
-{#- attrs adds attributes (for example class or htmx ones); it can't override the id,
-    name or ARIA wiring, or give a secret field a value. Select values compare as
-    strings, so an int setting matches its option. errors: the form's (path, message)
-    pairs; the field shows those whose path is its name, after error. -#}
+                errors=[], mask=none, min=none, max=none, step=none) -%}
+{#- attrs adds attributes (for example class, htmx ones, or constraint_attrs(Struct,
+    path) for a struct field's limits); it can't override the id, name or ARIA wiring,
+    or give a secret field a value. min, max and step set those limits directly, over
+    attrs. Select values compare as strings, so an int setting matches its option.
+    errors: the form's (path, message) pairs; the field shows those whose path is its
+    name, after error. A secret's mask is the stored hint (such as ATATT••••Q8vk),
+    shown as the placeholder; it means a value is set. While errors is non-empty a
+    secret input carries hx-preserve, so htmx keeps what the user typed across a 422. -#}
 {%- set fid = id or "field-" ~ name -%}
+{%- set is_set = is_set or mask -%}
 {%- if type == "secret" and is_set -%}
 {%- set hint = (hint ~ " " if hint else "") ~ "Leave it empty to keep the current value." -%}
 {%- endif -%}
@@ -149,6 +154,8 @@
 {%- set common = {"id": fid, "name": name} -%}
 {%- for key, attr in attrs.items() if key not in ("id", "name", "aria-describedby", "aria-invalid")
     and not (type == "secret" and key == "value") %}{% set _ = common.update({key: attr}) %}{% endfor -%}
+{%- for key, limit in (("min", min), ("max", max), ("step", step)) if limit is not none %}{% set _ = common.update({key: limit}) %}{% endfor -%}
+{%- if type == "secret" and mask %}{% set _ = common.update({"placeholder": mask}) %}{% endif -%}
 {%- if described %}{% set _ = common.update({"aria-describedby": described | join(" ")}) %}{% endif -%}
 {%- if messages %}{% set _ = common.update({"aria-invalid": "true"}) %}{% endif -%}
 <div class="field field-{{ type }}{% if messages %} has-error{% endif %}">
@@ -170,7 +177,7 @@
     {%- elif type == "textarea" %}
     <textarea rows="4"{{ common | xmlattr }}{% if required %} required{% endif %}>{{ value if value is not none }}</textarea>
     {%- elif type == "secret" %}
-    <input type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false"{{ common | xmlattr }}{% if required and not is_set %} required{% endif %}>
+    <input type="password" autocomplete="new-password" autocapitalize="none" spellcheck="false"{{ common | xmlattr }}{% if required and not is_set %} required{% endif %}{% if errors %} hx-preserve{% endif %}>
     {%- else %}
     <input type="{{ type }}"{{ common | xmlattr }}{% if value is not none %} value="{{ value }}"{% endif %}{% if required %} required{% endif %}>
     {%- endif %}

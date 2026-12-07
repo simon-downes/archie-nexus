@@ -12,6 +12,9 @@ submission, saves it only if there are no errors, and answers with :func:`save_r
 
 Errors are ``(path, message)`` pairs: ``path`` is the dotted field path within the
 document, the same string as the form field's ``name``.
+
+:func:`constraint_attrs` gives a field the browser-side form of a struct field's
+constraints, so the browser and the server enforce the same limits.
 """
 
 from __future__ import annotations
@@ -19,10 +22,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+import msgspec
+import msgspec.inspect as mi
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
-from archie_orchestrator.web import _viewer_response
+from archie_orchestrator.web import _viewer_response, templates
 
 FieldError = tuple[str, str]
 """One validation error: the field's dotted path and a plain sentence."""
@@ -74,3 +79,62 @@ def save_response(
     if is_htmx(request):
         return _viewer_response(request, template, {**context, "errors": [], "saved": True})
     return RedirectResponse(saved_url(redirect), status_code=303)
+
+
+def _unwrap_optional(info: mi.Type) -> mi.Type:
+    """``X | None`` as ``X``; any other type unchanged."""
+    if isinstance(info, mi.UnionType):
+        types = [t for t in info.types if not isinstance(t, mi.NoneType)]
+        if len(types) == 1:
+            return types[0]
+    return info
+
+
+def constraint_attrs(struct_type: type[msgspec.Struct], path: str) -> dict[str, str]:
+    """The input attributes for a struct field's ``msgspec.Meta`` constraints.
+
+    Pass the result as a field's ``attrs``. Rules that depend on context stay
+    server-only.
+
+    - int: ``ge``/``le`` as ``min``/``max`` (``gt``/``lt`` as one more or less), and
+      ``step`` (``multiple_of``, else 1);
+    - float: ``ge``/``le`` as ``min``/``max``, and ``step`` (``multiple_of``, else
+      ``any``); ``gt``/``lt`` have no HTML form and stay server-only;
+    - str: ``min_length``/``max_length`` as ``minlength``/``maxlength``.
+
+    Args:
+        struct_type: The document's struct, such as ``NexusConfig``.
+        path: The dotted field path, as in the form field's ``name``
+            (``agent.compaction.percent``). ``X | None`` fields are followed as ``X``.
+
+    Returns:
+        Attribute names and values; empty for a field with no constraints.
+
+    Raises:
+        KeyError: ``path`` doesn't name a field of ``struct_type``.
+    """
+    info: mi.Type = mi.type_info(struct_type)
+    for part in path.split("."):
+        info = _unwrap_optional(info)
+        fields = info.fields if isinstance(info, mi.StructType) else ()
+        field = next((f for f in fields if f.encode_name == part), None)
+        if field is None:
+            raise KeyError(path)
+        info = field.type
+    info = _unwrap_optional(info)
+    if isinstance(info, mi.IntType):
+        low = info.ge if info.ge is not None else None if info.gt is None else info.gt + 1
+        high = info.le if info.le is not None else None if info.lt is None else info.lt - 1
+        step = info.multiple_of or 1
+    elif isinstance(info, mi.FloatType):
+        low, high, step = info.ge, info.le, info.multiple_of or "any"
+    elif isinstance(info, mi.StrType):
+        lengths = {"minlength": info.min_length, "maxlength": info.max_length}
+        return {name: str(value) for name, value in lengths.items() if value is not None}
+    else:
+        return {}
+    attrs = {"min": low, "max": high, "step": step}
+    return {name: str(value) for name, value in attrs.items() if value is not None}
+
+
+templates.env.globals["constraint_attrs"] = constraint_attrs

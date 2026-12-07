@@ -256,7 +256,7 @@ Files:
   again."; (6) no CSP messages in the console. D19 needs no code: htmx 2.0.11 follows
   `HX-Redirect` and returns before its error handling (checked in `htmx.min.js`).
 
-### [ ] M3 — Secrets and constraint attributes
+### [x] M3 — Secrets and constraint attributes
 
 - **Approach:** `field` gains `mask`, `min`/`max`/`step`, secret `hx-preserve` on errors;
   `forms.constraint_attrs` + Jinja global; the example gains `limits.sessions` (int 1–10),
@@ -269,7 +269,15 @@ Files:
   survives a 422 under htmx.
 - **Verify:** `scripts/dev test tests/test_web_design.py tests/test_web_forms.py` passes;
   browser: type a token, trigger a workspace error, the token is still typed.
-- **Outcome:**
+- **Outcome:** `forms.constraint_attrs` (+ Jinja global); `field` gains `mask`,
+  `min`/`max`/`step` and secret `hx-preserve` on errors; the example gains
+  `limits.sessions`, `limits.percent` (`ExampleLimits`) and `api_token` (mask
+  `demo_••••<last 4>`, kept outside the struct). The range messages are built from
+  `constraint_attrs`, so input limits and messages share the struct. `scripts/dev test
+  tests/test_web_design.py tests/test_web_forms.py`: 99 passed. Browser: typed
+  `demo_typed5678`, saved with workspace `nowhere` → one summary item, the token still
+  typed; then saved with `archie` → "✓ Saved", input empty, placeholder `demo_••••5678`,
+  Set badge; `limits.sessions` has `max="10"`.
 
 ### [ ] M4 — Confirmation dialog, centring fix and docs
 

@@ -251,11 +251,14 @@
 
     <section id="c-form">
         <h2>Form</h2>
-        <p>An editing page: one form, one Save kept in view, results shown inline. This one works and keeps its sample values until the orchestrator restarts. Edit a field to see "Unsaved changes", and leave the page to be asked first. Enter a workspace other than archie or website to see the errors.</p>
+        <p>An editing page: one form, one Save kept in view, results shown inline. This one works and keeps its sample values until the orchestrator restarts. Edit a field to see "Unsaved changes", and leave the page to be asked first. Type a token, then enter a workspace other than archie or website to see the errors: the token is kept.</p>
         {%- call ui.swap_region("design-example") %}
         {%- call ui.edit_form("/design", errors=errors, labels=example_labels, saved=saved) %}
-            {{ ui.field("display_name", "Display name", value=example.display_name, required=true, errors=errors, hint="Shown in the top bar.") }}
+            {{ ui.field("display_name", "Display name", value=example.display_name, required=true, errors=errors, hint="Shown in the top bar.", attrs=constraint_attrs(example_schema, "display_name")) }}
             {{ ui.field("workspace", "Workspace", value=example.workspace, errors=errors, hint="The workspace new sessions open: archie or website.", attrs={"class": "mono", "autocapitalize": "none", "spellcheck": "false"}) }}
+            {{ ui.field("limits.sessions", "Sessions at once", type="number", value=example["limits.sessions"], required=true, errors=errors, attrs=constraint_attrs(example_schema, "limits.sessions")) }}
+            {{ ui.field("limits.percent", "Compaction threshold", type="number", value=example["limits.percent"], required=true, errors=errors, hint="Percent of the context window.", attrs=constraint_attrs(example_schema, "limits.percent")) }}
+            {{ ui.field("api_token", "API token", type="secret", mask=example_token_mask, errors=errors, hint="Starts with demo_.") }}
             {{ ui.field("notify", "Notify when a session finishes", type="toggle", checked=example.notify, errors=errors) }}
         {%- endcall %}
         {%- endcall %}

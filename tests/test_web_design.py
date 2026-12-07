@@ -721,3 +721,44 @@ def test_edit_form_with_errors_starts_dirty_and_shows_the_summary_first():
     assert html.index("data-error-summary") < html.index('name="a"')
     assert 'data-state="dirty">Unsaved changes' in html
     assert "✓" not in html
+
+
+def test_field_limits_go_on_the_control_over_attrs():
+    control = _attrs(
+        _ui(
+            '{{ ui.field("n", "N", type="number", min=1, max=10, step="any",'
+            ' attrs={"min": "0", "max": "99", "class": "x"}) }}'
+        ),
+        "input",
+    )
+    plain = _attrs(_ui('{{ ui.field("n", "N", type="number") }}'), "input")
+
+    assert 'min="1"' in control
+    assert 'max="10"' in control
+    assert 'step="any"' in control
+    assert 'class="x"' in control
+    assert not re.search(r"\b(min|max|step)=", plain)
+
+
+def test_secret_mask_is_the_placeholder_and_means_set():
+    html = _ui(
+        '{{ ui.field("token", "Token", type="secret", mask="ATATT••••Q8vk", required=true) }}'
+    )
+    control = _attrs(html, "input")
+
+    assert 'placeholder="ATATT••••Q8vk"' in control
+    assert "value=" not in control
+    assert "required" not in control
+    assert '<span class="badge tone-ok">Set</span>' in html
+    assert "Leave it empty to keep the current value." in html
+
+
+def test_secret_is_preserved_by_htmx_only_when_the_form_has_errors():
+    call = '{{ ui.field("token", "Token", type="secret", errors=errors) }}'
+    failed = _attrs(_ui(call, errors=[("workspace", "Wrong.")]), "input")
+    clean = _attrs(_ui(call, errors=[]), "input")
+    text = _attrs(_ui('{{ ui.field("w", "W", errors=errors) }}', errors=[("w", "x")]), "input")
+
+    assert "hx-preserve" in failed
+    assert "hx-preserve" not in clean
+    assert "hx-preserve" not in text
