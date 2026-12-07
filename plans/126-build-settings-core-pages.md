@@ -1,6 +1,6 @@
 # 126 — Web UI: Settings pages for core config
 
-Status: planning
+Status: building
 Branch: build-it/126-settings-core-pages (base: main @ 3682d85)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/126-settings-core-pages
 
@@ -76,8 +76,8 @@ providers beside Bedrock, so they never appear as plugins.
 | #  | Decision | Chosen | Rejected | Why | Source |
 |----|----------|--------|----------|-----|--------|
 | D1 | How an admin deletes a provider's stored credential | A red "Remove…" link beside a stored provider's status opens a centred `ui.dialog`; confirming POSTs `/settings/providers/<id>/remove` | A checkbox applied on Save; no removal in Settings | Secret inputs are write-only (empty keeps), so "clear the fields" can't express it; matches the plugin page's confirmed Disable | user Q1 |
-| D2 | Routes and module | New `settings_web.py`. `GET /settings` → 303 `/settings/general`; `GET\|POST /settings/{general,agents,providers}`; `GET /settings/{plugins,host,history}`; `GET /settings/providers/{id}/status`; `POST /settings/providers/{id}/remove`. Unknown tab or provider → 404 page | One route with a `{tab}` parameter for everything | Fixed routes give read-only tabs no POST (405) and keep `pages.py`'s route list readable | self |
-| D3 | Where `global.region` and `kiro.*` live | `global.region` on Providers under Bedrock; every `kiro.*` key (default model, models, effort, credits) on Agents. `_SETTINGS_PAGES` maps `kiro` to Settings › Agents | `kiro.models` and credits on Providers (the mock) | The issue lists Kiro's model, effort and credits on Agents; keeping all of `kiro` together lets the default-model select and tiers sit beside the list they come from | self |
+| D2 | Routes and module | New `settings_web.py`. `GET /settings` → 303 `/settings/general`; `GET\|POST /settings/{general,agents,providers}`; `GET /settings/{plugins,host,history}`; `GET /settings/providers/{id}/status`; `POST /settings/providers/{id}/remove`. Unknown tab or provider → 404 with a new `templates/settings/not_found.html` (the existing not-found pages are session-specific) | One route with a `{tab}` parameter for everything | Fixed routes give the read-only tabs no POST (405) | self |
+| D3 | Where `global.region` and `kiro.*` live | `global.region` on Providers under Bedrock; every `kiro.*` key (default model, models, effort, credits) on Agents. `_SETTINGS_PAGES` maps `kiro` to Settings › Agents | `kiro.models` and credits on Providers (the mock) | Issue #102 puts the Kiro default model, effort and credits on Agents (beside the tier grid); keeping all of `kiro` together lets the default-model select and Kiro tiers sit beside the list they choose from | self |
 | D4 | Turning a submitted tab into the `core` value | `forms.form_value(form, fields)`: each field is `(path, kind)`; kinds `text` (stripped), `optional` (empty → None), `lines` (one item per non-empty line), `toggle` (present → True). Numbers pass as strings; `config_store.normalize` converts them (`strict=False`) and reports bad input on the path | A parser per tab; converting numbers in the page | #101 left this shared parser to #102 for #83 to reuse; msgspec already owns type errors and their sentences | self |
 | D5 | Keys a tab writes into the sparse `core` value (plan 125 D4) | Start from the stored value; overlay the tab's fields; validate; then drop each tab path that wasn't stored before and whose normalised value equals the code default; save the result at the form's `revision` | Store every submitted key | Saving a tab must not pin every default it shows, or later code-default changes stop applying | self |
 | D6 | A stale revision | 409 page: the tab as it is now, with an error notice "These settings changed since you opened the page. Reload it and make your change again." (htmx shows ui.js's "Not saved (error 409). Reload the page and try again.") | Treating it as a 422 | Brain doc: a conflict isn't a validation error; htmx's `responseHandling` already reports 4xx in the save bar | self |
@@ -85,16 +85,17 @@ providers beside Bedrock, so they never appear as plugins.
 | D8 | Option groups in the macro | `ui.field` gains `groups=[]`: `(label, options)` pairs rendered as `<optgroup>`s after any `options` | A page-local select macro | The tier grid and default model need field errors and ARIA wiring the macro already has | self |
 | D9 | Kiro selects (default model, three Kiro tiers) | Options are the effective `kiro.models`, by name, plus the stored value if it isn't one | Free text | `KiroConfig` requires `default_model` in `models`; tiers have no such check, so a stored odd value must still show | self |
 | D10 | Provider credential fields and paths | Names `credentials.<provider>.<field>` beside `global.region`. Non-secret fields (Bedrock's access key ID) prefilled from the hint; secrets show the hint as `mask`, empty keeps. A provider changes when a secret is typed or a non-secret differs from its hint; its new value is the stored credential (decrypted server-side) with the typed fields replaced, saved through `AuthService.replace_static` | Partial writes; a form per provider | One form per tab (brain doc); `replace_static` keeps today's every-field rule and writes hints | self |
-| D11 | All-or-nothing across `core` and credentials | Validate `global.region` (the `core` save's validation) and every changed provider (all fields present) first; with any error, nothing is written. A credential change while the store is locked is an error on the summary. Then save `core`, then each credential | A cross-store transaction | Separate stores; validating first leaves only write failures (disk, lock) after the `core` save, recorded in Risks | self |
-| D12 | Provider status | Disabled (no row in `CredentialStore.hints()`) renders without a request. Otherwise the cell has `hx-get=".../status" hx-trigger="load"`; the endpoint runs that provider's check and returns `_provider_status.html`: Enabled (ok), Expired (warn) with the check's one-line reason, or Unavailable (err) when the store is locked. Always 200, `Cache-Control: no-store` | Background checks; status from `AuthService.status` only | Brain doc: the check runs when the tab loads, never in the background | self |
-| D13 | The checks | New `provider_checks.py`, `CHECKS = {"bedrock", "kiro", "openai"} → async fn(credential, config) -> CheckResult(ok, reason)`. Bedrock: boto3 STS `get_caller_identity` in a thread, region `global.region`, 10 s timeouts, 1 attempt. OpenAI: httpx `GET https://api.openai.com/v1/models` with the key as bearer, 10 s. Kiro: `docker run --rm --pull never -e KIRO_API_KEY <IMAGE_TAG> kiro-cli chat --list-models --format json`, key in the docker CLI's environment, 30 s; exit 0 passes | `kiro-cli whoami` (probed: never contacts the service); a model call (costs credits) | `--list-models` is the only authenticated Kiro call found that spends no credits; it needs the session image, as Kiro titles do | self |
+| D11 | All-or-nothing across `core` and credentials | Validate `global.region` (the `core` save's validation) and every changed provider (all fields present) first; with any error, nothing is written. A credential change while the store is locked is an error on the summary. Then save `core`, then each credential. Remove while the store is locked → 503 with the Providers page and an error notice (htmx: ui.js's "That didn't work …" in the region's save status) | A cross-store transaction | Separate stores; validating first leaves only write failures (disk, lock) after the `core` save, recorded in Risks | self |
+| D12 | Provider status | Disabled (no row in `CredentialStore.hints()`) renders without a request. Otherwise the cell shows "Checking…" and has `hx-get=".../status" hx-trigger="load"`; the endpoint runs that provider's check and returns `_provider_status.html`: Enabled (ok), Expired (warn) with the check's one-line reason, or Unavailable (err) when the store is locked. Always 200, `Cache-Control: no-store` | Background checks; status from `AuthService.status` only | Brain doc: the check runs when the tab loads, never in the background | self |
+| D13 | The checks | New `provider_checks.py`, `CHECKS = {"bedrock", "kiro", "openai"} → async fn(credential, config) -> CheckResult(ok, reason)`. Bedrock: boto3 STS `get_caller_identity` in a thread, region `global.region`, 10 s timeouts, 1 attempt. OpenAI: httpx `GET https://api.openai.com/v1/models` with the key as bearer, 10 s. Kiro: `docker run --rm --pull never --name archie_check_<token> -e KIRO_API_KEY <IMAGE_TAG> kiro-cli chat --list-models --format json` in `asyncio.to_thread`, key in the docker CLI's environment, 30 s host timeout, then `docker rm -f` the named container (as `kiro_titles.complete` and `_remove` do); exit 0 passes. Checks are single-flight per provider: a request while one runs awaits the same result, so at most one check (one Kiro container) per provider runs at a time; nothing is cached | `kiro-cli whoami` (probed: never contacts the service); a model call (costs credits) | `--list-models` is the only authenticated Kiro call found that spends no credits; it needs the session image, as Kiro titles do | self |
 | D14 | Members | Same pages with values as `<dl class="facts">` (secrets as their hints), no forms, no Remove, no "Or run …" CLI hint; status checks still load. Every POST calls `access.require_admin` first (403 page) | Hiding secret hints from members | Brain doc: members see everything read-only; a hint shows at most 4 characters | self |
 | D15 | Kiro and OpenAI as core providers | `StaticProvider` entries for `kiro` and `openai` in `providers.py` (same fields, prefixes, env, `set_env=False`), hand-written `KiroCredential`/`OpenaiCredential` in `credentials/models.py`, `CORE_PROVIDERS = ("bedrock", "kiro", "openai")`; delete `plugins/kiro` and `plugins/openai`. Stored `plugin:kiro`/`plugin:openai` documents stay and are ignored with plan 125's one warning | A migration deleting those rows | Plan 125 D8 already handles a removed plugin's documents; deleting stored data isn't needed for correctness | self |
-| D16 | History rows | `config_store.read_history(db, limit=200)`, newest first. Columns: When (`YYYY-MM-DD HH:MM UTC`), Who (username, or —), Document (`Core` or the plugin id), Change: one line per changed leaf of the stored values, `path: old → new` (JSON-compact, cut at 80 characters; an unset side reads `default`); an import row (no user, no old value) reads "Imported from config.yaml" | Raw JSON; paging | Sparse values make leaf diffs short; 200 rows covers a long history without a paging UI | self |
+| D16 | History rows | `config_store.read_history(db, limit=200)`, newest first. Columns: When (`YYYY-MM-DD HH:MM UTC`), Who (username, or —), Document (`Core` or the plugin id), Change: one line per changed leaf of the stored values, `path: old → new` (JSON-compact, cut at 80 characters; an unset side reads `default`); an import row (no user, no old value) reads "Imported from config.yaml", or "Started with the default settings" when its value is `{}` (no file to import) | Raw JSON; paging | Sparse values make leaf diffs short; 200 rows covers a long history without a paging UI | self |
 | D17 | Host tab | From `config_source.latest()`: workspace root, mounts (as written: `spec` or `src → dst`), and a profiles table (name, `host:port`, public URL or —), with "Set in `<home>/config.yaml` on the host." | Showing the raw file | The brain doc keeps these host-only and read-only; the assembled config is what sessions use | self |
 | D18 | Plugins tab until #83 | One line: "Plugin settings arrive here soon. Plugin credentials are on the Credentials page." with a link to `/auth` | Building cards now | The issue puts the Plugins content in #83 | self |
 | D19 | Nav | Add Settings (`/settings`, key `settings`) after Brain; keep Credentials until #83 removes `/auth` | Replacing Credentials | Removing `/auth` is out of scope | self |
 | D20 | Page styles | New `static/settings/settings.css` (layer `archie.pages`) with the mock's settings rows, field row, tier grid, status line and link-button rules; templates under `templates/settings/` extending `ui/base.html`, as `templates/insights/` does | Mock CSS in `ui.css` | Page rules stay with their page area, as for insights and brain | self |
+| D21 | An error on a path that isn't on the submitted tab (every save validates the whole `core`, so a stored model that left the catalogue fails a General save) | Shown unlinked in the summary as `<Tab> › <Label>: <message>` | Unlinked bare message | The user must know which tab to fix | self |
 
 ## Requirements
 
@@ -106,8 +107,9 @@ Shell and access
   - AC: each GET is 200 with `aria-current="page"` on its tab; `GET /settings` is 303 to
     `/settings/general`; `GET /settings/nope` is 404.
 - MUST give members read-only tabs and refuse their POSTs.
-  - AC: as a member, no `<form method="post"` on any tab and the values show; member POST
-    to each of the three save URLs and to `/remove` is 403 and changes nothing.
+  - AC: as a member, no tab has `data-save-form`, `save-bar` or a form whose action starts
+    with `/settings`, and the values show; member POST to each of the three save URLs and
+    to `/remove` is 403 and changes nothing.
 
 Saving core settings
 
@@ -117,12 +119,16 @@ Saving core settings
     with `HX-Request` it is 200 with "Saved"; afterwards `config_source.get()` holds the
     new values.
   - AC: General sets `global.scratch_workspace` (empty → null) and
-    `orchestrator.user_session_days`; Agents sets every key listed in the issue plus
-    `kiro.models`; Providers sets `global.region`.
+    `orchestrator.user_session_days`; Agents sets `global.backend`, `global.model`,
+    `kiro.default_model`, `kiro.models`, `kiro.effort`, `kiro.credits.{included,
+    resets_on, rate_usd, overage_rate_usd}`, `agent.subagents.{native,kiro}.{light,
+    standard,deep}`, `agent.subagents.max_concurrent`, `agent.compaction.{percent, tokens,
+    cold_cost_threshold}` and `agent.turn_cost_limit`; Providers sets `global.region`.
 - MUST save nothing on invalid input and show the summary and per-field errors.
   - AC: `agent.compaction.percent=120` → 422, a summary item linking `#field-agent.compaction.percent`, the field's message, the `core` revision unchanged; `global.model=nope` → 422 on `global.model`; a stale `revision` → 409 with the reload notice, nothing saved.
 - MUST keep untouched defaults out of the stored value (D5).
-  - AC: saving Agents unchanged on a fresh `core` stores no new keys (revision unchanged);
+  - AC: saving Agents unchanged on a just-imported `core` stores no new keys (revision
+    unchanged);
     changing only `agent.turn_cost_limit` stores only that key.
 - MUST list native models as "Model name (Provider)", grouped by provider and ordered by
   name, and offer the Agent Tiers grid (native and Kiro × Light, Standard, Deep).
@@ -147,7 +153,8 @@ Providers
     refusal and on a network error or timeout, without the key in the reason.
 - MUST let an admin remove a stored provider credential after a confirmation (D1).
   - AC: POST `/settings/providers/openai/remove` deletes the row; the page then shows
-    OpenAI as Disabled; htmx → 200 page, plain → 303 `/settings/providers`.
+    OpenAI as Disabled; htmx → 200 page, plain → 303 `/settings/providers`; with the
+    store locked → 503 with the notice, nothing deleted.
 - MUST make `kiro` and `openai` core providers, never plugins, with `archie auth login
   kiro|openai` unchanged.
   - AC: `load_manifests()` has neither; `PROVIDERS` and `CREDENTIAL_TYPES` have both with
@@ -161,9 +168,10 @@ Host and History
   - AC: with a profile and two mounts in the file, the Host page lists them and names
     the file path; it has no form.
 - MUST list `config_history` entries: when, who, which document, what changed.
-  - AC: after an admin save of `agent.turn_cost_limit` 50 → 12.5, the first row reads
-    the admin's username, `Core`, `agent.turn_cost_limit: 50.0 → 12.5`; the import row
-    reads "Imported from config.yaml".
+  - AC: with the `tests/test_config_api.py`-style fixture (imported `turn_cost_limit:
+    12.5`), after an admin saves 20, the first row reads the admin's username, `Core`,
+    `agent.turn_cost_limit: 12.5 → 20.0`; the import row reads "Imported from
+    config.yaml"; an import without a file reads "Started with the default settings".
 
 Docs and checks
 
@@ -237,8 +245,8 @@ and an on-load status fragment backed by `provider_checks.py`.
 - Check failures (refused, timeout, network, docker or image missing) become Expired with
   a one-line reason; an unexpected exception is logged and shown as "The check failed
   unexpectedly." Reasons never include credential values.
-- `sqlite3.Error` reading or saving config → 500 page via the existing error handling
-  (as `config_api._unavailable` logs).
+- `sqlite3.Error` reading or saving config → the app's existing unhandled-error answer
+  (JSON 500, `app.py`); no HTML 500 page is added for this rare case.
 - A credential write failing after the `core` save → summary error "The credential
   wasn't saved: …"; the region change stays saved (Risks).
 
@@ -248,8 +256,8 @@ and an on-load status fragment backed by `provider_checks.py`.
   the access middleware's Origin check; secrets are never rendered (only hints); a typed
   secret survives a 422 only through `hx-preserve`. Check reasons are built from status
   codes and exception types, not response bodies that might echo a key.
-- The status endpoint makes at most one outbound call per stored provider per tab load;
-  the Kiro check starts one container (seconds).
+- The status endpoint is single-flight per provider (D13): however many loads arrive, at
+  most one check per provider runs at a time, so at most one Kiro container.
 
 ## Milestones
 
@@ -287,8 +295,9 @@ and an on-load status fragment backed by `provider_checks.py`.
 
 ### [ ] M3 — Kiro and OpenAI as core providers
 
-- **Approach:** D15. Search for `plugins/kiro`, `plugins/openai` and plugin-id lists in
-  tests and fix each. Update the CONTRIBUTING note that names `openai` and `kiro` plugins.
+- **Approach:** D15. Search for `plugins/kiro`, `plugins/openai`, `plugins/<id>` comments
+  (`tests/test_kiro_harness.py` "Without plugins/kiro …") and plugin-id lists in tests
+  and fix each. Update the CONTRIBUTING note that names `openai` and `kiro` plugins.
 - **Test seam:** `PROVIDERS`, `CREDENTIAL_TYPES`, `load_manifests()`; the CLI auth tests.
 - **Deliverable:** `archie auth login kiro` works with no `plugins/kiro`.
 - **Verify:** `scripts/dev test tests/test_providers.py tests/test_plugin_*.py tests/test_credential*.py tests/test_cli_auth_*.py tests/test_openai_api.py tests/test_kiro_titles.py`, then `scripts/dev test` (a `shared/` change), pass.
@@ -337,9 +346,11 @@ and an on-load status fragment backed by `provider_checks.py`.
 
 - **Approach:** `docs/web-ui.md` (Settings pages, `field` `groups`), `docs/config.md`
   (tabs and their keys; the API section after them; stray-key pages), `docs/plugins.md`,
-  `docs/auth-credentials.md`, `docs/kiro.md`, `docs/architecture.md` (routes, modules),
+  `docs/auth-credentials.md`, `docs/kiro.md`, `docs/architecture.md` (routes, modules).
+  `docs/config.md`'s stray-key table moves `kiro.*` to Agents; `docs/plugins.md`'s list of
+  manifest-only plugins drops `openai`;
   `CONTRIBUTING.md` (test rows for `settings_web.py`, `provider_checks.py`).
-- **Test seam:** none; `tests/test_plugin_layout.py` if docs links change.
+- **Test seam:** none (docs only).
 - **Deliverable:** docs match the code.
 - **Verify:** the docs MUST's `rg` finds nothing; `scripts/dev test tests/test_plugin_layout.py` passes.
 - **Outcome:**
@@ -355,6 +366,17 @@ and an on-load status fragment backed by `provider_checks.py`.
 - Every Providers tab load starts a Kiro container when a Kiro key is stored.
 
 ## Review
+
+- Plan review pass 1: no ❌; 8 ⚠️ and 9 ℹ️, all accepted and fixed. ⚠️: the member
+  AC now checks `data-save-form`/`save-bar`/`/settings` actions (the old string couldn't
+  fail); Agents paths listed in the AC and D3's reason restated; the History AC uses the
+  imported 12.5 → 20 (50 is the default, which reads `default`); the Kiro check names its
+  container and removes it after a timeout (D13); a locked Remove answers 503 (D11);
+  off-tab error paths shown as `<Tab> › <Label>` (D21); checks are single-flight per
+  provider (D13, Non-functional); the 500 case uses the app's JSON handler. ℹ️: "just
+  imported" in the D5 AC; Kiro check in `to_thread`; D2's reason; a settings 404
+  template; the empty-import History wording (D16); the docs table and `plugins.md`
+  list in M7; the `test_kiro_harness.py` comment in M3; "Checking…" in D12; M7 seam.
 
 ## Outcome
 
