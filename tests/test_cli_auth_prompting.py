@@ -2,24 +2,23 @@
 
 from unittest.mock import MagicMock, patch
 
+import click
+import httpx
 import pytest
-import yaml
+from archie_cli import auth
 from archie_cli.auth import _missing_settings, _prompt_settings, _set_static_from_login, login
-from archie_cli.config_edit import ConfigEditError, set_plugin_settings
-from archie_shared.config import home_dir
-from archie_shared.schemas import load_nexus_config
 from click.testing import CliRunner
 
-COMMENTED = """\
-# top comment
-agent:
-  turn_cost_limit: 20.0   # inline comment
-plugins:
-  scalr:
-    # keep me
-    settings:
-      hostname: scalr.example
-"""
+from tests.config_fakes import plugin_documents
+
+SCALR = {"scalr": {"enabled": True, "settings": {"hostname": "scalr.example"}}}
+REAL_PLUGIN_CONFIG = auth._plugin_config
+
+
+@pytest.fixture(autouse=True)
+def _documents(monkeypatch):
+    """The orchestrator's plugin documents: scalr has a hostname and no account."""
+    monkeypatch.setattr(auth, "_plugin_config", plugin_documents(SCALR))
 
 
 def _response():
@@ -73,116 +72,127 @@ def test_missing_values_without_terminal_or_stdin_fail_with_env_names(monkeypatc
 
 
 def test_missing_settings_lists_only_unset_scalars_without_default():
-    (home_dir() / "config.yaml").write_text(COMMENTED)
-    config = load_nexus_config()
-    assert _missing_settings("scalr", config) == {"account": "str"}
-    assert _missing_settings("datadog", config) == {}  # site has a default
-    assert _missing_settings("github", config) == {}  # work_orgs is a list
-    assert _missing_settings("bedrock", config) == {}  # core provider, no manifest
+    documents = plugin_documents(SCALR)
+    assert _missing_settings("scalr", documents("scalr")["effective"]) == {"account": "str"}
+    assert _missing_settings("datadog", documents("datadog")["effective"]) == {}  # a default
+    assert _missing_settings("github", documents("github")["effective"]) == {}  # a list
+    assert _missing_settings("bedrock", {}) == {}  # core provider, no manifest
 
 
-def test_prompt_settings_writes_config_and_keeps_comments(monkeypatch):
-    path = home_dir() / "config.yaml"
-    path.write_text(COMMENTED)
+def _put_reply(status: int, body: dict | None = None) -> httpx.Response:
+    request = httpx.Request("PUT", "http://test/api/config/plugins/scalr")
+    return httpx.Response(status, json=body or {}, request=request)
+
+
+def test_prompt_settings_saves_merged_settings_at_the_read_revision(monkeypatch):
     _tty(monkeypatch)
-    with patch("archie_cli.auth.click.prompt", return_value="acct-1"):
+    with (
+        patch("archie_cli.auth.click.prompt", return_value="acct-1"),
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch("archie_cli.auth.httpx.put", return_value=_put_reply(200)) as put,
+    ):
         _prompt_settings("scalr")
-    text = path.read_text()
-    for comment in ("# top comment", "# inline comment", "# keep me"):
-        assert comment in text
-    assert yaml.safe_load(text)["plugins"]["scalr"]["settings"] == {
-        "hostname": "scalr.example",
-        "account": "acct-1",
+    assert put.call_args.args == ("http://test/api/config/plugins/scalr",)
+    assert put.call_args.kwargs["json"] == {
+        "revision": 1,
+        "value": {
+            "enabled": True,
+            "settings": {"hostname": "scalr.example", "account": "acct-1"},
+        },
     }
 
 
-def test_prompt_settings_blank_answer_leaves_config_alone(monkeypatch):
-    path = home_dir() / "config.yaml"
-    path.write_text(COMMENTED)
+def test_prompt_settings_for_a_plugin_never_saved_uses_revision_0(monkeypatch):
+    monkeypatch.setattr(auth, "_plugin_config", plugin_documents())
     _tty(monkeypatch)
-    with patch("archie_cli.auth.click.prompt", return_value=""):
+    answers = iter(["h.example", "acct"])
+    with (
+        patch("archie_cli.auth.click.prompt", side_effect=lambda *a, **k: next(answers)),
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch("archie_cli.auth.httpx.put", return_value=_put_reply(200)) as put,
+    ):
         _prompt_settings("scalr")
-    assert path.read_text() == COMMENTED
+    assert put.call_args.kwargs["json"] == {
+        "revision": 0,
+        "value": {"settings": {"hostname": "h.example", "account": "acct"}},
+    }
+
+
+def test_prompt_settings_blank_answer_saves_nothing(monkeypatch):
+    _tty(monkeypatch)
+    with (
+        patch("archie_cli.auth.click.prompt", return_value=""),
+        patch("archie_cli.auth.httpx.put") as put,
+    ):
+        _prompt_settings("scalr")
+    put.assert_not_called()
+
+
+def test_a_conflict_asks_to_run_login_again(monkeypatch):
+    _tty(monkeypatch)
+    with (
+        patch("archie_cli.auth.click.prompt", return_value="acct-1"),
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch("archie_cli.auth.httpx.put", return_value=_put_reply(409, {"revision": 2})),
+        pytest.raises(click.ClickException, match="Run `archie auth login scalr` again"),
+    ):
+        _prompt_settings("scalr")
+
+
+def test_field_errors_are_shown(monkeypatch):
+    _tty(monkeypatch)
+    reply = _put_reply(
+        422,
+        {"error": "Not saved", "errors": [{"path": "settings.account", "message": "Enter text."}]},
+    )
+    with (
+        patch("archie_cli.auth.click.prompt", return_value="acct-1"),
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch("archie_cli.auth.httpx.put", return_value=reply),
+        pytest.raises(click.ClickException, match="settings.account: Enter text."),
+    ):
+        _prompt_settings("scalr")
 
 
 def test_login_without_terminal_reports_missing_settings(monkeypatch):
     monkeypatch.setenv("SCALR_TOKEN", "env-token")
+    monkeypatch.setattr(auth, "_plugin_config", plugin_documents())
     with (
         patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
-        patch("archie_cli.auth.httpx.put", return_value=_response()),
+        patch("archie_cli.auth.httpx.put", return_value=_response()) as put,
     ):
         result = CliRunner().invoke(login, ["scalr"])
     assert result.exit_code == 0, result.output
     assert "plugins.scalr.settings.hostname" in result.output
     assert "plugins.scalr.settings.account" in result.output
-    assert not (home_dir() / "config.yaml").exists()
-
-
-def test_set_plugin_settings_creates_file_with_private_mode():
-    path = home_dir() / "config.yaml"
-    set_plugin_settings(path, "scalr", {"hostname": "h"})
-    assert yaml.safe_load(path.read_text()) == {
-        "plugins": {"scalr": {"settings": {"hostname": "h"}}}
-    }
-    assert path.stat().st_mode & 0o777 == 0o600
-
-
-def test_set_plugin_settings_leaves_untouched_lines_byte_identical():
-    path = home_dir() / "config.yaml"
-    long_note = "a" * 120
-    original = (
-        "# header\n"
-        "plugins:\n"
-        "  datadog:\n"
-        "    settings:\n"
-        f"      site: us5.datadoghq.com  # {long_note}\n"
-        "  scalr:\n"
-        "    settings:\n"
-        "      hostname: 'quoted.example'  # note\n"
-    )
-    path.write_text(original)
-    set_plugin_settings(path, "scalr", {"account": "acct"})
-    assert path.read_text() == original + "      account: acct\n"
-
-
-def test_set_plugin_settings_quotes_strings_yaml11_would_misread():
-    path = home_dir() / "config.yaml"
-    set_plugin_settings(path, "scalr", {"hostname": "yes", "account": "1:20"})
-    assert yaml.safe_load(path.read_text())["plugins"]["scalr"]["settings"] == {
-        "hostname": "yes",
-        "account": "1:20",
-    }
-
-
-def test_set_plugin_settings_writes_through_symlink(tmp_path):
-    real = tmp_path / "real.yaml"
-    real.write_text(COMMENTED)
-    link = home_dir() / "config.yaml"
-    link.symlink_to(real)
-    set_plugin_settings(link, "scalr", {"account": "acct"})
-    assert link.is_symlink()
-    assert yaml.safe_load(real.read_text())["plugins"]["scalr"]["settings"]["account"] == "acct"
+    assert "Settings › Plugins › scalr" in result.output
+    assert put.call_count == 1  # the credential only
 
 
 def test_prompt_settings_reprompts_on_invalid_typed_value(monkeypatch):
-    from archie_cli import auth
-
     _tty(monkeypatch)
-    monkeypatch.setattr(auth, "_missing_settings", lambda service, config: {"port": "int"})
+    monkeypatch.setattr(auth, "_missing_settings", lambda service, effective: {"port": "int"})
     answers = iter(["not-a-number", "8080"])
     with (
         patch("archie_cli.auth.click.prompt", side_effect=lambda *a, **k: next(answers)),
-        patch("archie_cli.config_edit.set_plugin_settings") as write,
+        patch("archie_cli.auth._save_settings") as save,
     ):
         _prompt_settings("scalr")
-    write.assert_called_once()
-    assert write.call_args.args[1:] == ("scalr", {"port": 8080})
+    save.assert_called_once()
+    assert save.call_args.args[2] == {"port": 8080}
 
 
-def test_set_plugin_settings_rejects_invalid_result_and_keeps_file():
-    path = home_dir() / "config.yaml"
-    path.write_text(COMMENTED)
-    with pytest.raises(ConfigEditError, match="config.yaml"):
-        set_plugin_settings(path, "scalr", {"nosuchsetting": "x"})
-    assert path.read_text() == COMMENTED
-    assert [p.name for p in path.parent.iterdir()] == ["config.yaml"]
+def test_plugin_config_reads_the_plugin_document():
+    request = httpx.Request("GET", "http://test/api/config/plugins/scalr")
+    document = plugin_documents(SCALR)("scalr")
+    with (
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch(
+            "archie_cli.auth.httpx.get",
+            return_value=httpx.Response(200, json=document, request=request),
+        ) as get,
+    ):
+        assert REAL_PLUGIN_CONFIG("scalr") == document
+        assert REAL_PLUGIN_CONFIG("bedrock") is None
+    assert get.call_count == 1
+    assert get.call_args.args == ("http://test/api/config/plugins/scalr",)

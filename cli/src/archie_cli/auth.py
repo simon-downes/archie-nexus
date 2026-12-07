@@ -31,9 +31,9 @@ def auth():
 
 def _orchestrator_url() -> str:
     """The default profile's orchestrator base URL (plan 100 D29)."""
-    from archie_shared.schemas import get_profile, load_nexus_config
+    from archie_shared.schemas import get_profile, load_host_config
 
-    return user_login.base_url(get_profile(load_nexus_config().orchestrator))
+    return user_login.base_url(get_profile(load_host_config().orchestrator))
 
 
 def _response_error(response: httpx.Response) -> str:
@@ -134,16 +134,54 @@ def _static_fields(service: str, provider: StaticProvider) -> dict[str, str]:
 _PROMPT_TYPES = {"str": click.STRING, "int": click.INT, "float": click.FLOAT, "bool": click.BOOL}
 
 
-def _missing_settings(service: str, config) -> dict[str, str]:
-    """Scalar settings with no manifest default and no configured value: ``{name: type}``."""
+def _plugin_config(service: str) -> dict | None:
+    """The plugin's config document from the orchestrator, or None without a manifest.
+
+    A provider with no plugin manifest (the core ``bedrock``) has no config and counts
+    as enabled (plan 125 D21).
+
+    Returns:
+        ``{document, revision, value, effective, ...}`` (``GET /api/config/plugins/<id>``).
+
+    Raises:
+        click.ClickException: The orchestrator couldn't be asked.
+    """
+    from archie_shared.plugins.manifest import load_manifests
+
+    if service not in load_manifests():
+        return None
+    url = _orchestrator_url()
+    headers = user_login.auth_headers(url)
+    try:
+        response = httpx.get(
+            f"{url}{API_PREFIX}/config/plugins/{service}", headers=headers, timeout=10
+        )
+        user_login.check_unauthorized(response, url)
+        response.raise_for_status()
+        document = response.json()
+    except httpx.HTTPError as exc:
+        raise _http_failure(f"Could not read the {service} config", exc) from exc
+    except ValueError as exc:
+        raise click.ClickException(f"Could not read the {service} config: not JSON") from exc
+    if not isinstance(document, dict) or not isinstance(document.get("effective"), dict):
+        raise click.ClickException(f"Could not read the {service} config: unexpected reply")
+    return document
+
+
+def _missing_settings(service: str, effective: dict) -> dict[str, str]:
+    """Scalar settings with no manifest default and no configured value: ``{name: type}``.
+
+    Args:
+        service: The plugin id.
+        effective: The plugin's effective config (``effective`` of its document).
+    """
     import msgspec
-    from archie_shared.plugins.config import resolved_settings
     from archie_shared.plugins.manifest import load_manifests
 
     manifests = load_manifests()
     if service not in manifests:
         return {}
-    current = resolved_settings(service, config.plugins, manifests)
+    current = effective.get("settings") or {}
     return {
         name: spec.type
         for name, spec in manifests[service].manifest.settings.items()
@@ -153,25 +191,31 @@ def _missing_settings(service: str, config) -> dict[str, str]:
     }
 
 
+def _settings_page(service: str) -> str:
+    return f"Settings › Plugins › {service} in the web UI"
+
+
 def _prompt_settings(service: str) -> None:
-    """Prompt for missing required scalar settings and write them to ``config.yaml``."""
-    from archie_shared.config import home_dir
-    from archie_shared.schemas import load_nexus_config
+    """Prompt for missing required scalar settings and save them through the orchestrator.
 
-    from archie_cli.config_edit import ConfigEditError, set_plugin_settings
-
-    missing = _missing_settings(service, load_nexus_config())
+    The prompted values are merged into the stored settings and saved with
+    ``PUT /api/config/plugins/<id>`` at the revision just read.
+    """
+    document = _plugin_config(service)
+    if document is None:
+        return
+    missing = _missing_settings(service, document["effective"])
     if not missing:
         return
     keys = ", ".join(f"plugins.{service}.settings.{name}" for name in missing)
     if not sys.stdin.isatty():
         click.echo(
-            f"Not set in config.yaml: {keys}. Add them to finish setting up {service}.", err=True
+            f"Not set: {keys}. Set them on {_settings_page(service)} to finish setting up "
+            f"{service}.",
+            err=True,
         )
         return
-    click.echo(
-        f"{service} needs settings that aren't in config.yaml. Leave blank to skip.", err=True
-    )
+    click.echo(f"{service} needs settings that aren't set yet. Leave blank to skip.", err=True)
     values = {}
     for name, type_name in missing.items():
         while True:
@@ -191,12 +235,59 @@ def _prompt_settings(service: str) -> None:
                 click.echo(f"Error: {exc.message}", err=True)
     if not values:
         return
-    path = home_dir() / "config.yaml"
+    _save_settings(service, document, values)
+    click.echo(f"✓ Saved {', '.join(values)} to the {service} config.", err=True)
+
+
+def _save_settings(service: str, document: dict, values: dict) -> None:
+    """Merge ``values`` into the stored settings and save the plugin's document.
+
+    Raises:
+        click.ClickException: The save was refused: a conflict (someone saved first), a
+            validation error, or a failed request.
+    """
+    stored = dict(document.get("value") or {})
+    stored["settings"] = {**(stored.get("settings") or {}), **values}
+    url = _orchestrator_url()
+    headers = user_login.auth_headers(url)
     try:
-        set_plugin_settings(path, service, values)
-    except ConfigEditError as exc:
-        raise click.ClickException(f"Could not update {path}: {exc}") from exc
-    click.echo(f"✓ Saved {', '.join(values)} to {path}.", err=True)
+        response = httpx.put(
+            f"{url}{API_PREFIX}/config/plugins/{service}",
+            json={"revision": document.get("revision", 0), "value": stored},
+            headers=headers,
+            timeout=10,
+        )
+        user_login.check_unauthorized(response, url)
+    except httpx.HTTPError as exc:
+        raise _http_failure(f"Could not save the {service} settings", exc) from exc
+    if response.status_code == 409:
+        raise click.ClickException(
+            f"The {service} config changed while you were typing; nothing was saved. "
+            f"Run `archie auth login {service}` again."
+        )
+    if response.status_code == 422:
+        errors = _validation_errors(response)
+        raise click.ClickException(f"The {service} settings weren't saved: {errors}")
+    try:
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        raise _http_failure(f"Could not save the {service} settings", exc) from exc
+
+
+def _validation_errors(response: httpx.Response) -> str:
+    """``path: message; ...`` from a 422 reply, or its plain error."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return _response_error(response)
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    if not isinstance(errors, list) or not errors:
+        return _response_error(response)
+    return "; ".join(
+        f"{item.get('path') or 'config'}: {item.get('message')}"
+        for item in errors
+        if isinstance(item, dict)
+    )
 
 
 def _set_aws_from_chain(service: str, provider: StaticProvider) -> None:
@@ -246,13 +337,9 @@ def _set_aws_from_chain(service: str, provider: StaticProvider) -> None:
 @click.argument("service")
 def login(service: str):
     """Authenticate an OAuth or static provider through the local orchestrator."""
-    from archie_shared.plugins.config import is_enabled
-    from archie_shared.schemas import load_nexus_config
-
-    if not is_enabled(service, load_nexus_config()):
-        raise click.ClickException(
-            f"{service} is disabled in config (plugins.{service}.enabled: false)"
-        )
+    document = _plugin_config(service)
+    if document is not None and document["effective"].get("enabled") is False:
+        raise click.ClickException(f"{service} is disabled; enable it on {_settings_page(service)}")
     if isinstance(PROVIDERS.get(service), StaticProvider):
         _set_static_from_login(service)
     else:

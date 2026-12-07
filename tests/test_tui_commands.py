@@ -40,16 +40,14 @@ def _entry(*rates: Rate) -> ModelEntry:
 
 def test_kiro_session_lists_allowlisted_kiro_models_only(monkeypatch):
     monkeypatch.setattr(commands, "_get_catalog", lambda: CATALOG)
-    monkeypatch.setattr(commands, "_kiro_models", lambda: ("gpt-5.6-luna", "claude-opus-5.5"))
-    choices = model_choices("kiro/gpt-5.6-luna")
+    choices = model_choices("kiro/gpt-5.6-luna", ("gpt-5.6-luna", "claude-opus-5.5"))
     assert [c.key for c in choices] == ["kiro/gpt-5.6-luna", "kiro/claude-opus-5.5"]
     assert choices[0] == ModelChoice("kiro/gpt-5.6-luna", "gpt-5.6-luna (Kiro)", KIRO_PRICE)
 
 
 def test_native_session_lists_catalog(monkeypatch):
     monkeypatch.setattr(commands, "_get_catalog", lambda: CATALOG)
-    monkeypatch.setattr(commands, "_kiro_models", lambda: ("gpt-5.6-luna",))
-    assert model_choices("model-sonnet") == [
+    assert model_choices("model-sonnet", ("gpt-5.6-luna",)) == [
         ModelChoice("model-sonnet", "Claude Sonnet 4.6", " $3.00 / $15.00")
     ]
 
@@ -77,7 +75,6 @@ def test_prices_are_aligned_and_free_and_tiered_are_named():
 
 async def test_provider_discover_uses_session_key(monkeypatch):
     monkeypatch.setattr(commands, "_get_catalog", lambda: CATALOG)
-    monkeypatch.setattr(commands, "_kiro_models", lambda: ("gpt-5.6-luna",))
     switched = []
 
     class FakeApp:
@@ -85,6 +82,9 @@ async def test_provider_discover_uses_session_key(monkeypatch):
 
         def switch_model(self, key):
             switched.append(key)
+
+        async def kiro_models(self):
+            return ("gpt-5.6-luna",)
 
     provider = ModelCommands.__new__(ModelCommands)
     provider._Provider__screen = MagicMock(app=FakeApp())

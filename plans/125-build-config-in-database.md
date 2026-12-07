@@ -302,7 +302,7 @@ imports once, backfills hints, then loads config as before.
   `tests/test_removed_keys.py` uses the import. Verify (plus `test_config_import.py`,
   `test_orchestrator_cli.py`): 306 passed; `archie --help` has no `config`.
 
-### [ ] M5 — CLI and TUI read only host keys
+### [x] M5 — CLI and TUI read only host keys
 
 - **Approach:** `load_host_config()` in the rest of `cli.py`, `login.py`, `auth.py`.
   `auth.py`: `GET /api/config/plugins/<id>` for `is_enabled` and missing settings; saving
@@ -317,7 +317,14 @@ imports once, backfills hints, then loads config as before.
   `tests/test_cli_auth_prompting.py`); TUI fake client (`tests/test_tui_*`).
 - **Deliverable:** CLI and TUI work with a host-only `config.yaml`.
 - **Verify:** `scripts/dev test tests/test_cli_*.py tests/test_ws_client.py tests/test_orchestrator_cli.py tests/test_orchestrator_remote.py tests/test_plugin_enabled.py` and `scripts/dev test tests/test_tui_*.py tests/test_markup.py tests/test_cli_attach.py tests/test_model_switch.py tests/test_orchestrator_bounce.py` pass, then `scripts/dev test`.
-- **Outcome:**
+- **Outcome:** CLI reads `load_host_config()` everywhere; `auth.py` has `_plugin_config`
+  (GET), `_missing_settings(service, effective)`, `_save_settings` (merge into stored
+  `value`, PUT at the read revision; 409 and 422 become CLI errors). TUI:
+  `OrchestratorClient.kiro_models()`, `ArchieApp.kiro_models()` (defaults on
+  `OrchestratorError`), `ModelActions.kiro_models`, `model_choices(key, kiro_models)`.
+  `config_edit.py` and `ruamel-yaml` removed (`uv lock`: 11 lines out). `/auth` empty state
+  points at Settings. New `tests/config_fakes.py`; `test_cli_auth_prompting.py` rewritten.
+  Both rows: 2677 passed; full suite: 7072 passed; ruff check and format clean.
 
 ### [ ] M6 — Docs
 

@@ -18,7 +18,7 @@ part ``ModelActions`` for the picker.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from typing import Protocol, runtime_checkable
@@ -50,6 +50,10 @@ class ModelActions(Protocol):
 
     def switch_model(self, model_key: str) -> None:
         """Ask the on-screen session to switch to ``model_key``."""
+        ...
+
+    async def kiro_models(self) -> tuple[str, ...]:
+        """The Kiro models a Kiro session may switch to (``kiro.models``)."""
         ...
 
 
@@ -211,16 +215,6 @@ def _get_catalog() -> dict[str, ModelEntry]:
     return _catalog_cache
 
 
-def _kiro_models() -> tuple[str, ...]:
-    """``kiro.models`` from this host's config (defaults if the config is invalid)."""
-    from archie_shared.schemas import KiroConfig, load_nexus_config
-
-    try:
-        return load_nexus_config().kiro.models
-    except Exception:  # noqa: BLE001 — the picker must open even with a bad config
-        return KiroConfig().models
-
-
 def model_price(model: ModelEntry) -> str:
     """``$ 3.00 / $15.00``: the base input and output price per M tokens, aligned.
 
@@ -257,14 +251,14 @@ class ModelChoice:
     price: str
 
 
-def model_choices(session_model_key: str) -> list[ModelChoice]:
+def model_choices(session_model_key: str, kiro_models: Sequence[str] = ()) -> list[ModelChoice]:
     """The models a session can switch to (077 D25).
 
-    Kiro sessions (``kiro/`` keys) list the allowlisted Kiro models; other sessions list
-    the token-priced catalog, by key.
+    Kiro sessions (``kiro/`` keys) list ``kiro_models``, the orchestrator's allowlist;
+    other sessions list the token-priced catalog, by key.
     """
     if kiro_model_id(session_model_key) is not None:
-        return [ModelChoice(kiro_model_key(m), f"{m} (Kiro)", KIRO_PRICE) for m in _kiro_models()]
+        return [ModelChoice(kiro_model_key(m), f"{m} (Kiro)", KIRO_PRICE) for m in kiro_models]
     catalog = _get_catalog()
     return [
         ModelChoice(key, catalog[key].name, model_price(catalog[key])) for key in sorted(catalog)
@@ -281,14 +275,15 @@ def model_line(choice: ModelChoice, name: Content, width: int, current: bool) ->
 class ModelCommands(Provider):
     """The model picker (alt+m): picking a model switches the on-screen session."""
 
-    def _choices(self) -> tuple[ModelActions, str, list[ModelChoice]]:
+    async def _choices(self) -> tuple[ModelActions, str, list[ModelChoice]]:
         actions = model_actions(self.app)
         current = actions.session_model_key
-        return actions, current, model_choices(current)
+        kiro = await actions.kiro_models() if kiro_model_id(current) is not None else ()
+        return actions, current, model_choices(current, kiro)
 
     async def discover(self) -> Hits:
         """Every model, the current one ticked and bold."""
-        actions, current, choices = self._choices()
+        actions, current, choices = await self._choices()
         width = max((len(c.name) for c in choices), default=0)
         for choice in choices:
             is_current = choice.key == current
@@ -301,7 +296,7 @@ class ModelCommands(Provider):
 
     async def search(self, query: str) -> Hits:
         """Models whose name matches ``query``."""
-        actions, current, choices = self._choices()
+        actions, current, choices = await self._choices()
         matcher = self.matcher(query)
         width = max((len(c.name) for c in choices), default=0)
         for choice in choices:

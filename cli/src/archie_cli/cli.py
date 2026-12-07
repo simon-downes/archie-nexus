@@ -38,9 +38,9 @@ START_TIMEOUT_S = 60.0
 def main(ctx: click.Context):
     """Archie — personal AI platform."""
     if ctx.invoked_subcommand is None:
-        from archie_shared.schemas import get_profile, load_nexus_config
+        from archie_shared.schemas import get_profile, load_host_config
 
-        config = load_nexus_config()
+        config = load_host_config()
         profile = (
             _parse_archie_host(os.environ["ARCHIE_HOST"])
             if os.environ.get("ARCHIE_HOST")
@@ -154,9 +154,9 @@ def start(detach: bool, kiro: bool, native: bool, workspace: str | None):
     if kiro and native:
         raise click.UsageError("--kiro and --native can't be used together")
     backend = "kiro" if kiro else "native" if native else None
-    from archie_shared.schemas import expand_workspace_root, get_profile, load_nexus_config
+    from archie_shared.schemas import expand_workspace_root, get_profile, load_host_config
 
-    config = load_nexus_config()
+    config = load_host_config()
 
     if workspace is None:
         ws_name = detect_project_dir(workspace_root=expand_workspace_root(config)).name
@@ -845,9 +845,9 @@ def ls_cmd(profile: str | None):
     implicit default); a profile this machine isn't logged in to is reported and
     skipped. With a profile name, lists sessions for that profile only.
     """
-    from archie_shared.schemas import get_profile, load_nexus_config
+    from archie_shared.schemas import get_profile, load_host_config
 
-    config = load_nexus_config()
+    config = load_host_config()
 
     # ARCHIE_HOST env override: query that single address regardless of profiles
     env_host = os.environ.get("ARCHIE_HOST", "")
@@ -938,9 +938,9 @@ def shell(session_id: str | None):
     and runs docker exec locally. Profile-prefixed session IDs are not supported
     because docker exec requires local container access.
     """
-    from archie_shared.schemas import get_profile, load_nexus_config
+    from archie_shared.schemas import get_profile, load_host_config
 
-    config = load_nexus_config()
+    config = load_host_config()
     profile = get_profile(config.orchestrator)
     url = login.base_url(profile)
     sessions = _fetch_sessions(url)

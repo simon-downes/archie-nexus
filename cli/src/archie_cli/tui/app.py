@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Any
 
 import msgspec
+from archie_shared.schemas import KiroConfig
 from archie_shared.session import SessionBackend, SessionDescriptor, container_name
 from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.binding import Binding
@@ -865,6 +866,14 @@ class ArchieApp(App):
             return controller.model_key
         record = self.on_screen
         return (record.model_key or "") if record is not None else ""
+
+    async def kiro_models(self) -> tuple[str, ...]:
+        """The orchestrator's ``kiro.models`` (the model picker); defaults if unreadable."""
+        try:
+            return await self._client.kiro_models()
+        except OrchestratorError as exc:
+            log.info("Using the default Kiro models: %s", exc)
+            return KiroConfig().models
 
     def action_change_model(self) -> None:
         """alt+m: the palette with only the session's models."""
