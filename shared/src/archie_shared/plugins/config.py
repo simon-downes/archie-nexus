@@ -11,6 +11,7 @@ from typing import Any
 
 import msgspec
 
+from archie_shared.config_errors import FieldError, field_errors
 from archie_shared.plugins.manifest import LoadedPlugin
 from archie_shared.plugins.schema import to_builtins
 
@@ -39,38 +40,80 @@ def _is_empty_scope(scope: Any) -> bool:
     return scope is None or scope == [] or scope == {}
 
 
+class PluginConfigError(ValueError):
+    """A plugin's config doesn't fit its manifest.
+
+    ``str()`` names the full key (``plugins.<id>.settings: ...``), for file load errors.
+
+    Attributes:
+        plugin_id: The plugin.
+        errors: The same failure as field errors with paths relative to the plugin's
+            document (``settings.site``, ``policy.write``), for the save path (plan 125).
+    """
+
+    def __init__(self, plugin_id: str, message: str, errors: list[FieldError]) -> None:
+        super().__init__(message)
+        self.plugin_id = plugin_id
+        self.errors = errors
+
+
 def _validate_one(pid: str, config: PluginConfig, loaded: LoadedPlugin) -> None:
     prefix = f"plugins.{pid}"
     try:
         msgspec.convert(config.settings, loaded.settings_type)
     except msgspec.ValidationError as e:
-        raise ValueError(f"{prefix}.settings: {e}") from None
+        raise PluginConfigError(
+            pid, f"{prefix}.settings: {e}", field_errors(e, "settings")
+        ) from None
 
     policy = loaded.policy
     blocks = {"read": config.policy.read, "write": config.policy.write}
     if policy is None:
         given = [name for name, block in blocks.items() if block is not None]
         if given:
-            raise ValueError(f"{prefix}.policy: plugin {pid!r} has no tool policy")
+            raise PluginConfigError(
+                pid,
+                f"{prefix}.policy: plugin {pid!r} has no tool policy",
+                [FieldError(f"policy.{given[0]}", "This plugin has no tool policy.")],
+            )
     else:
         if blocks["write"] is not None and policy.write is None:
-            raise ValueError(f"{prefix}.policy.write: plugin {pid!r} has no write tools")
+            raise PluginConfigError(
+                pid,
+                f"{prefix}.policy.write: plugin {pid!r} has no write tools",
+                [FieldError("policy.write", "This plugin has no write tools.")],
+            )
         for name, block in blocks.items():
             if block is None or _is_empty_scope(block.scope):
                 continue
+            path = f"policy.{name}.scope"
             if loaded.scope_type is None:
-                raise ValueError(f"{prefix}.policy.{name}.scope: plugin {pid!r} has no scope")
+                raise PluginConfigError(
+                    pid,
+                    f"{prefix}.{path}: plugin {pid!r} has no scope",
+                    [FieldError(path, "This plugin has no scope.")],
+                )
             try:
                 msgspec.convert(block.scope, loaded.scope_type)
             except msgspec.ValidationError as e:
-                raise ValueError(f"{prefix}.policy.{name}.scope: {e}") from None
+                raise PluginConfigError(
+                    pid, f"{prefix}.{path}: {e}", field_errors(e, path)
+                ) from None
 
 
 def validate_plugins(plugins: dict[str, PluginConfig], manifests: dict[str, LoadedPlugin]) -> None:
-    """Validate a ``plugins:`` section against manifests; raise ``ValueError``."""
+    """Validate a ``plugins:`` section against manifests.
+
+    Raises:
+        PluginConfigError: The first plugin that doesn't fit (a ``ValueError``).
+    """
     for pid in plugins:
         if pid not in manifests:
-            raise ValueError(f"plugins.{pid}: unknown plugin {pid!r}")
+            raise PluginConfigError(
+                pid,
+                f"plugins.{pid}: unknown plugin {pid!r}",
+                [FieldError("", f"There is no plugin named '{pid}'.")],
+            )
     for pid, config in plugins.items():
         _validate_one(pid, config, manifests[pid])
 

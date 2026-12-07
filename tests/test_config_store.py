@@ -319,3 +319,225 @@ async def test_lifespan_fails_on_an_invalid_file_and_writes_nothing():
             pass
     assert (_home() / "config.yaml").read_text() == "plugins:\n  nope: {}\n"
     assert not list(_home().glob("config.yaml.bak-*"))
+
+
+# --- Validation and the save path ---
+
+from archie_shared.config_errors import ConfigValidationError, FieldError  # noqa: E402
+
+
+def _errors(document, value):
+    with pytest.raises(ConfigValidationError) as exc:
+        config_store.validate_document(document, value)
+    return exc.value.errors
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (
+            {"agent": {"compaction": {"percent": 40}}},
+            FieldError("agent.compaction.percent", "Enter a whole number of at least 50."),
+        ),
+        (
+            {"agent": {"compaction": {"percent": 99}}},
+            FieldError("agent.compaction.percent", "Enter a whole number of at most 95."),
+        ),
+        (
+            {"agent": {"turn_cost_limit": "lots"}},
+            FieldError("agent.turn_cost_limit", "Enter a number."),
+        ),
+        ({"agent": {"bogus": 1}}, FieldError("agent.bogus", "This isn't a known setting.")),
+        ({"nope": {}}, FieldError("nope", "This isn't a known setting.")),
+        (
+            {"global": {"workspace_root": "~/x"}},
+            FieldError("global.workspace_root", "This is a host setting: set it in config.yaml."),
+        ),
+        (
+            {"global": {"backend": "other"}},
+            FieldError("global.backend", "Choose one of the allowed values."),
+        ),
+        (
+            {"kiro": {"default_model": "nope"}},
+            FieldError("kiro.default_model", "'nope' isn't one of the Kiro models."),
+        ),
+        (
+            {"global": {"scratch_workspace": "a/b"}},
+            FieldError("global.scratch_workspace", "'a/b' isn't a single directory name."),
+        ),
+        (
+            {"agent": {"subagents": {"native": {"light": " "}}}},
+            FieldError("agent.subagents.native.light", "Enter a model for the light tier."),
+        ),
+        (
+            {"kiro": {"models": ["gpt-5.6-luna", 3]}},
+            FieldError("kiro.models[1]", "Enter text."),
+        ),
+    ],
+)
+def test_core_errors_carry_field_paths_and_plain_sentences(value, expected):
+    assert _errors("core", value) == [expected]
+
+
+def test_core_context_checks():
+    errors = _errors(
+        "core",
+        {
+            "global": {"model": "no-such-model"},
+            "agent": {
+                "subagents": {"native": {"deep": "also-missing"}},
+                "compaction": {"tokens": 50_000_000},
+            },
+        },
+    )
+    assert [e.path for e in errors] == [
+        "global.model",
+        "agent.subagents.native.deep",
+        "agent.compaction.tokens",
+    ]
+    assert errors[0].message == "'no-such-model' isn't a model in the catalogue."
+    assert errors[2].message.startswith("Enter at most ")
+    assert "native Light tier's model" in errors[2].message
+
+
+def test_compaction_tokens_within_the_light_context_are_fine():
+    assert config_store.validate_document("core", {"agent": {"compaction": {"tokens": 100_000}}})
+
+
+@pytest.mark.parametrize(
+    ("pid", "value", "expected"),
+    [
+        ("datadog", {"settings": {"site": 5}}, FieldError("settings.site", "Enter text.")),
+        (
+            "datadog",
+            {"settings": {"region": "x"}},
+            FieldError("settings.region", "This isn't a known setting."),
+        ),
+        ("datadog", {"enabled": "maybe"}, FieldError("enabled", "Enter true or false.")),
+        (
+            "incident_io",
+            {"policy": {"write": {"enabled": True}}},
+            FieldError("policy.write", "This plugin has no write tools."),
+        ),
+        (
+            "datadog",
+            {"policy": {"read": {"scope": ["x"]}}},
+            FieldError("policy.read.scope", "This plugin has no scope."),
+        ),
+        (
+            "github",
+            {"policy": {"read": {"enabled": True}}},
+            FieldError("policy.read", "This plugin has no tool policy."),
+        ),
+        (
+            "jira",
+            {"policy": {"read": {"scope": [1]}}},
+            FieldError("policy.read.scope[0]", "Enter text."),
+        ),
+    ],
+)
+def test_plugin_errors_carry_document_paths(pid, value, expected):
+    assert _errors(f"plugin:{pid}", value) == [expected]
+
+
+def test_unknown_documents_are_refused():
+    for name in ("plugin:nope", "other", "plugin:"):
+        with pytest.raises(config_store.UnknownDocumentError):
+            config_store.validate_document(name, {})
+
+
+def _save(document, value, revision, user="u1"):
+    return config_store.save_document(
+        db_path(_home()), document, value, revision=revision, user_id=user, username=f"{user}-name"
+    )
+
+
+def test_save_bumps_the_revision_and_records_history():
+    _imported()
+    saved = _save("core", {"agent": {"turn_cost_limit": 4}}, revision=1)
+    assert (saved.revision, saved.value, saved.updated_by) == (
+        2,
+        {"agent": {"turn_cost_limit": 4.0}},
+        "u1",
+    )
+    row = _rows(
+        "SELECT revision, old_value, new_value, user_id, username FROM config_history "
+        "WHERE document = 'core' ORDER BY revision DESC LIMIT 1"
+    )[0]
+    assert row[0] == 2 and row[3:] == ("u1", "u1-name")
+    assert json.loads(row[1])["agent"] == {"turn_cost_limit": 12.5, "compaction": {"percent": 90}}
+    assert json.loads(row[2]) == {"agent": {"turn_cost_limit": 4.0}}
+    assert config_source.get().agent.turn_cost_limit == 4.0
+
+
+def test_a_stale_revision_conflicts_and_saves_nothing():
+    _imported()
+    _save("core", {"agent": {"turn_cost_limit": 4}}, revision=1)
+    with pytest.raises(config_store.ConfigConflict) as exc:
+        _save("core", {"agent": {"turn_cost_limit": 9}}, revision=1)
+    assert exc.value.revision == 2
+    assert config_store.read_document(db_path(_home()), "core").value == {
+        "agent": {"turn_cost_limit": 4.0}
+    }
+
+
+def test_an_invalid_value_saves_nothing():
+    _imported()
+    with pytest.raises(ConfigValidationError):
+        _save("core", {"agent": {"turn_cost_limit": "x"}}, revision=1)
+    assert config_store.read_document(db_path(_home()), "core").revision == 1
+    assert len(_rows("SELECT * FROM config_history WHERE document = 'core'")) == 1
+
+
+def test_saving_the_stored_value_again_changes_nothing():
+    _imported()
+    first = _save("plugin:jira", {"settings": {}}, revision=0)
+    assert first.revision == 1
+    again = _save("plugin:jira", {"settings": {}}, revision=1)
+    assert again == first
+    assert len(_rows("SELECT * FROM config_history WHERE document = 'plugin:jira'")) == 1
+
+
+def test_a_new_plugin_document_needs_revision_0():
+    _imported()
+    with pytest.raises(config_store.ConfigConflict) as exc:
+        _save("plugin:jira", {"enabled": False}, revision=1)
+    assert exc.value.revision == 0
+    assert _save("plugin:jira", {"enabled": False}, revision=0).revision == 1
+    assert config_source.get().plugins["jira"].enabled is False
+
+
+def test_effective_values_fill_defaults():
+    effective = config_store.effective_value("core", {"agent": {"turn_cost_limit": 4.0}})
+    assert effective["agent"]["turn_cost_limit"] == 4.0
+    assert effective["kiro"]["models"][0] == "claude-opus-5.5"
+    plugin = config_store.effective_value("plugin:datadog", {})
+    assert plugin == {
+        "enabled": True,
+        "policy": {"read": None, "write": None},
+        "settings": {"site": "app.datadoghq.eu"},
+    }
+    assert config_store.effective_value("plugin:datadog", {"settings": {"x": 1}}) is None
+
+
+def test_agent_sync_follows_a_save():
+    from archie_orchestrator.agent_api import answer_sync
+    from archie_shared.agent_sync import SyncRequest
+
+    _imported()
+    first = answer_sync(SyncRequest(), load_config=config_source.get, lookup=lambda _: None)
+    _save("core", {"agent": {"turn_cost_limit": 4}}, revision=1)
+    second = answer_sync(
+        SyncRequest(config=first.config.version),
+        load_config=config_source.get,
+        lookup=lambda _: None,
+    )
+    assert second.config is not None and second.config.version != first.config.version
+    assert second.config.value["agent"]["turn_cost_limit"] == 4.0
+
+
+def test_import_logs_context_problems_without_failing(caplog):
+    _write("global:\n  model: retired-model\n")
+    _migrated()
+    assert config_store.import_config(_home()) is not None
+    assert any("global.model" in r.getMessage() for r in caplog.records)

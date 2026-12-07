@@ -85,7 +85,10 @@ def join_path(*parts: str) -> str:
 
 
 def _type_words(spec: str) -> str:
-    words = [_TYPE_WORDS.get(name.strip().strip("`"), name.strip()) for name in spec.split("|")]
+    """Plain words for a msgspec type spec; ``null`` is left out of a union (it is optional)."""
+    names = [name.strip().strip("`") for name in spec.split("|")]
+    names = [name for name in names if name != "null"] or names
+    words = [_TYPE_WORDS.get(name, name) for name in names]
     return " or ".join(dict.fromkeys(words))
 
 

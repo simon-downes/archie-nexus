@@ -32,10 +32,24 @@ from typing import Any, Final
 import msgspec
 import yaml
 from archie_shared.config import ConfigError, read_yaml
-from archie_shared.plugins.config import PluginConfig
-from archie_shared.schemas import CoreConfig, parse_nexus_config, split_raw
+from archie_shared.config_errors import ConfigValidationError, FieldError, field_errors
+from archie_shared.models import ModelEntry, load_models
+from archie_shared.plugins.config import (
+    PluginConfig,
+    PluginConfigError,
+    resolved_settings,
+    validate_plugins,
+)
+from archie_shared.plugins.manifest import load_manifests
+from archie_shared.schemas import (
+    HOST_KEYS,
+    SUBAGENT_TIERS,
+    CoreConfig,
+    parse_nexus_config,
+    split_raw,
+)
 
-from archie_orchestrator.store import connect, db_path, now_iso
+from archie_orchestrator.store import MIGRATIONS, connect, db_path, migrate, now_iso, schema_version
 
 log = logging.getLogger(__name__)
 
@@ -169,6 +183,133 @@ def normalize(value: dict[str, Any], struct_type: type) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Validation (the error contract: archie_shared.config_errors)
+# ---------------------------------------------------------------------------
+
+_HOST_PATHS = frozenset(".".join(key) for key in HOST_KEYS)
+
+
+class UnknownDocumentError(KeyError):
+    """Not a config document: neither ``core`` nor ``plugin:<id>`` of a known plugin."""
+
+
+def check_document(document: str) -> str | None:
+    """The plugin id of ``document`` (None for ``core``).
+
+    Raises:
+        UnknownDocumentError: ``document`` isn't ``core`` or a known plugin's document.
+    """
+    if document == CORE:
+        return None
+    pid = document_plugin(document)
+    if pid is None or pid not in load_manifests():
+        raise UnknownDocumentError(document)
+    return pid
+
+
+def _core_field_errors(exc: msgspec.ValidationError) -> list[FieldError]:
+    """msgspec's error for a ``core`` value; a host key says where it is set instead."""
+    return [
+        FieldError(e.path, "This is a host setting: set it in config.yaml.")
+        if e.path in _HOST_PATHS
+        else e
+        for e in field_errors(exc)
+    ]
+
+
+def context_errors(
+    core: CoreConfig, catalog: dict[str, ModelEntry] | None = None
+) -> list[FieldError]:
+    """The rules that need more than the struct: the model catalogue (plan 125).
+
+    - ``global.model`` and every ``agent.subagents.native`` tier are catalogue keys;
+    - ``agent.compaction.tokens`` fits the native Light model's context, the model that
+      summarises the transcript.
+
+    ``kiro.default_model`` in ``kiro.models`` is a struct check (``KiroConfig``).
+    """
+    catalog = load_models() if catalog is None else catalog
+    errors: list[FieldError] = []
+    model = core.global_.model
+    if model not in catalog:
+        errors.append(FieldError("global.model", f"'{model}' isn't a model in the catalogue."))
+    native = core.agent.subagents.native
+    for tier in SUBAGENT_TIERS:
+        key = getattr(native, tier)
+        if key not in catalog:
+            errors.append(
+                FieldError(
+                    f"agent.subagents.native.{tier}", f"'{key}' isn't a model in the catalogue."
+                )
+            )
+    tokens = core.agent.compaction.tokens
+    light = catalog.get(native.light)
+    if tokens is not None and light is not None and tokens > light.context:
+        errors.append(
+            FieldError(
+                "agent.compaction.tokens",
+                f"Enter at most {light.context:,}, the context of the native Light tier's "
+                f"model ({light.name}).",
+            )
+        )
+    return errors
+
+
+def validate_document(document: str, value: object) -> dict[str, Any]:
+    """Validate a whole document's value and return it normalised (D4).
+
+    Args:
+        document: ``core`` or ``plugin:<id>``.
+        value: The submitted value.
+
+    Returns:
+        The value to store.
+
+    Raises:
+        UnknownDocumentError: ``document`` isn't a config document.
+        ConfigValidationError: The value doesn't validate; one error per problem found.
+    """
+    pid = check_document(document)
+    if not isinstance(value, dict):
+        raise ConfigValidationError([FieldError("", "The config must be an object.")])
+    if pid is None:
+        try:
+            normalized = normalize(value, CoreConfig)
+        except msgspec.ValidationError as e:
+            raise ConfigValidationError(_core_field_errors(e)) from None
+        errors = context_errors(msgspec.convert(normalized, CoreConfig))
+        if errors:
+            raise ConfigValidationError(errors)
+        return normalized
+    try:
+        normalized = normalize(value, PluginConfig)
+    except msgspec.ValidationError as e:
+        raise ConfigValidationError(field_errors(e)) from None
+    try:
+        validate_plugins({pid: msgspec.convert(normalized, PluginConfig)}, load_manifests())
+    except PluginConfigError as e:
+        raise ConfigValidationError(e.errors) from None
+    return normalized
+
+
+def effective_value(document: str, value: dict[str, Any]) -> dict[str, Any] | None:
+    """The document's full value with every default filled; None if it doesn't validate.
+
+    A plugin's ``settings`` are its manifest defaults merged with the stored ones.
+    """
+    try:
+        pid = check_document(document)
+        if pid is None:
+            return msgspec.to_builtins(msgspec.convert(value, CoreConfig, strict=False))
+        config = msgspec.convert(value, PluginConfig, strict=False)
+        full = msgspec.to_builtins(config)
+        full["settings"] = resolved_settings(pid, {pid: config}, load_manifests())
+        return full
+    except (UnknownDocumentError, msgspec.ValidationError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------------------
 # Writes
 # ---------------------------------------------------------------------------
 
@@ -222,6 +363,65 @@ def _write(
         ),
     )
     return StoredDocument(document, revision, value, updated_at=now, updated_by=user_id)
+
+
+class ConfigConflict(Exception):  # noqa: N818 — names the condition, as HTTP 409 does
+    """The document's revision isn't the one the save expected; nothing was saved.
+
+    Attributes:
+        document: The document.
+        revision: Its current revision.
+    """
+
+    def __init__(self, document: str, revision: int) -> None:
+        super().__init__(
+            f"The {document} config has changed since it was loaded (it is now revision "
+            f"{revision}). Reload it and make the change again."
+        )
+        self.document = document
+        self.revision = revision
+
+
+def save_document(
+    db: Path,
+    document: str,
+    value: object,
+    *,
+    revision: int,
+    user_id: str | None,
+    username: str | None,
+) -> StoredDocument:
+    """Validate and save one whole document: all or nothing.
+
+    The save bumps the revision and records the old and new value in ``config_history``.
+    A value equal to the stored one saves nothing and returns the stored document (D11).
+    The next ``ConfigSource.get()`` sees the change.
+
+    Args:
+        db: The ``archie.db`` path; migrated first if its schema isn't current.
+        document: ``core`` or ``plugin:<id>``.
+        value: The whole new value.
+        revision: The revision the caller loaded; 0 for a document never saved.
+        user_id: Who saved it, for ``updated_by`` and the history.
+        username: The same user's name at the time, for the history.
+
+    Raises:
+        UnknownDocumentError: ``document`` isn't a config document.
+        ConfigValidationError: The value doesn't validate.
+        ConfigConflict: ``revision`` isn't the current one.
+    """
+    normalized = validate_document(document, value)
+    if schema_version(db) != len(MIGRATIONS):
+        migrate(db)
+    with _transaction(db) as conn:
+        row = conn.execute("SELECT * FROM config WHERE document = ?", (document,)).fetchone()
+        current = _from_row(row) if row is not None else None
+        current_revision = current.revision if current is not None else 0
+        if revision != current_revision:
+            raise ConfigConflict(document, current_revision)
+        if current is not None and current.value == normalized:
+            return current
+        return _write(conn, document, normalized, old=current, user_id=user_id, username=username)
 
 
 # ---------------------------------------------------------------------------
@@ -324,6 +524,9 @@ def import_config(home: Path) -> ImportResult | None:
         }
     except msgspec.ValidationError as e:  # parse_nexus_config passed, so not expected
         raise ConfigError(f"Validation error in {path}: {e}") from None
+    # A config that loads today still upgrades; saves enforce these rules (D10).
+    for error in context_errors(msgspec.convert(documents[CORE], CoreConfig)):
+        log.warning("Imported config: %s: %s Fix it in Settings.", error.path, error.message)
 
     backup = _backup_path(path)
     shutil.copy2(path, backup)

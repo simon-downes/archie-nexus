@@ -243,7 +243,7 @@ imports once, backfills hints, then loads config as before.
   (`test_users.py`, `test_session_store.py`, `test_credential_db.py`,
   `test_orchestrator_metrics.py`) and the tier messages in `test_subagents_config.py`.
 
-### [ ] M2 — Save path and admin API
+### [x] M2 — Save path and admin API
 
 - **Approach:** `validate_document`, context checks, msgspec message translation,
   `save_document` with revision check, history and no-op (D11). `PluginConfigError` in
@@ -256,7 +256,12 @@ imports once, backfills hints, then loads config as before.
   a new plugin document; unknown plugin 404; member 403; equal value no-op.
 - **Deliverable:** an admin reads and writes each document over the API.
 - **Verify:** `scripts/dev test tests/test_config_store.py tests/test_config_api.py` (both new) `tests/test_web_forms.py tests/test_nexus_config.py tests/test_plugin_loader.py tests/test_local_api.py tests/test_agent_sync_api.py` passes.
-- **Outcome:**
+- **Outcome:** `PluginConfigError` (document-relative `errors`, old `str()`),
+  `validate_document`, `context_errors`, `effective_value`, `save_document`,
+  `ConfigConflict`, `UnknownDocumentError` in `config_store.py`; `config_api.py` routes
+  added to `api.routes` with full `/config...` paths (a `Mount` would need a trailing slash
+  for `GET /api/config`); `forms.FieldError` is the shared type. Import logs context
+  problems. Verify plus `test_orchestrator_routes.py` and `test_access.py`: 350 passed.
 
 ### [ ] M3 — Credential hints
 
