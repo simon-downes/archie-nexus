@@ -40,7 +40,7 @@ from archie_shared.plugins.config import (
     resolved_settings,
     validate_plugins,
 )
-from archie_shared.plugins.manifest import load_manifests
+from archie_shared.plugins.manifest import LoadedPlugin, load_manifests
 from archie_shared.plugins.migrate import MigrationError, migrate_config
 from archie_shared.removed_keys import strip_removed
 from archie_shared.schemas import (
@@ -196,8 +196,12 @@ class UnknownDocumentError(KeyError):
     """Not a config document: neither ``core`` nor ``plugin:<id>`` of a known plugin."""
 
 
-def check_document(document: str) -> str | None:
+def check_document(document: str, manifests: dict[str, LoadedPlugin] | None = None) -> str | None:
     """The plugin id of ``document`` (None for ``core``).
+
+    Args:
+        document: The document name.
+        manifests: The loaded manifests, to save loading them again; None loads them.
 
     Raises:
         UnknownDocumentError: ``document`` isn't ``core`` or a known plugin's document.
@@ -205,7 +209,7 @@ def check_document(document: str) -> str | None:
     if document == CORE:
         return None
     pid = document_plugin(document)
-    if pid is None or pid not in load_manifests():
+    if pid is None or pid not in (manifests if manifests is not None else load_manifests()):
         raise UnknownDocumentError(document)
     return pid
 
@@ -295,18 +299,22 @@ def validate_document(document: str, value: object) -> dict[str, Any]:
     return normalized
 
 
-def effective_value(document: str, value: dict[str, Any]) -> dict[str, Any] | None:
+def effective_value(
+    document: str, value: dict[str, Any], manifests: dict[str, LoadedPlugin] | None = None
+) -> dict[str, Any] | None:
     """The document's full value with every default filled; None if it doesn't validate.
 
-    A plugin's ``settings`` are its manifest defaults merged with the stored ones.
+    A plugin's ``settings`` are its manifest defaults merged with the stored ones. Pass
+    ``manifests`` when computing several, so they are loaded once.
     """
+    manifests = manifests if manifests is not None else load_manifests()
     try:
-        pid = check_document(document)
+        pid = check_document(document, manifests)
         if pid is None:
             return msgspec.to_builtins(msgspec.convert(value, CoreConfig, strict=False))
         config = msgspec.convert(value, PluginConfig, strict=False)
         full = msgspec.to_builtins(config)
-        full["settings"] = resolved_settings(pid, {pid: config}, load_manifests())
+        full["settings"] = resolved_settings(pid, {pid: config}, manifests)
         return full
     except (UnknownDocumentError, msgspec.ValidationError, ValueError):
         return None
@@ -444,7 +452,12 @@ def _backup_path(path: Path) -> Path:
 
 
 def _rewrite_host_only(path: Path, host: dict[str, Any]) -> None:
-    """Replace ``path`` atomically with the host keys only, keeping its mode."""
+    """Replace ``path`` atomically with the host keys only, keeping its mode.
+
+    A symlinked ``config.yaml`` (a dotfiles checkout) keeps its link: the target is
+    rewritten, as the old ``archie auth login`` settings writer did.
+    """
+    path = path.resolve()
     text = _HOST_HEADER + (
         yaml.safe_dump(host, sort_keys=False, default_flow_style=False) if host else ""
     )
@@ -569,8 +582,7 @@ def import_config(home: Path) -> ImportResult | None:
     host, core, plugins = split_raw(raw)
     try:
         documents = {CORE: normalize(core, CoreConfig)} | {
-            plugin_document(pid): normalize(value or {}, PluginConfig)
-            for pid, value in plugins.items()
+            plugin_document(pid): normalize(value, PluginConfig) for pid, value in plugins.items()
         }
     except msgspec.ValidationError as e:  # parse_nexus_config passed, so not expected
         raise ConfigError(f"Validation error in {path}: {e}") from None

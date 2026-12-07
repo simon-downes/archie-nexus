@@ -26,7 +26,7 @@ from starlette.staticfiles import StaticFiles
 
 from archie_orchestrator import access, api, config_store, configure_logging, pages, stopping, store
 from archie_orchestrator.auth import AuthService
-from archie_orchestrator.config_source import config_source
+from archie_orchestrator.config_source import StoredConfigError, config_source
 from archie_orchestrator.credential_refresh import credential_refresh_loop
 from archie_orchestrator.credential_store import (
     CredentialsLocked,
@@ -139,9 +139,13 @@ async def lifespan(app: Starlette):
     # Migrate, then copy config.yaml into archie.db if that hasn't happened yet (plan 125).
     await asyncio.to_thread(store.migrate, db)
     await asyncio.to_thread(config_store.import_config, home)
-    # Fail fast on an invalid config at startup; later reads go through
-    # config_source so edits apply without restarting the orchestrator.
-    config_source.get()
+    # Fail fast on an invalid config file at startup; later reads go through
+    # config_source so edits apply without restarting the orchestrator. A stored document
+    # that no longer validates only degrades it, so an admin can fix it through the API.
+    try:
+        config_source.get()
+    except StoredConfigError as exc:
+        log.error("Invalid stored config: %s", exc)
     credentials = CredentialStore(db)
     app.state.auth_service = AuthService(config_source.latest, credentials)
     # Migrate archie.db, reconcile with Docker and follow running sessions before the

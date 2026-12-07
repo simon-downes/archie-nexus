@@ -273,12 +273,22 @@ def model_line(choice: ModelChoice, name: Content, width: int, current: bool) ->
 
 
 class ModelCommands(Provider):
-    """The model picker (alt+m): picking a model switches the on-screen session."""
+    """The model picker (alt+m): picking a model switches the on-screen session.
+
+    The palette makes one provider per opening, so a Kiro session's model list is asked
+    for once per opening, not on every keystroke.
+    """
+
+    _kiro: tuple[str, ...] | None = None
 
     async def _choices(self) -> tuple[ModelActions, str, list[ModelChoice]]:
         actions = model_actions(self.app)
         current = actions.session_model_key
-        kiro = await actions.kiro_models() if kiro_model_id(current) is not None else ()
+        kiro: tuple[str, ...] = ()
+        if kiro_model_id(current) is not None:
+            if self._kiro is None:
+                self._kiro = await actions.kiro_models()
+            kiro = self._kiro
         return actions, current, model_choices(current, kiro)
 
     async def discover(self) -> Hits:

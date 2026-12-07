@@ -76,6 +76,7 @@ def test_prices_are_aligned_and_free_and_tiered_are_named():
 async def test_provider_discover_uses_session_key(monkeypatch):
     monkeypatch.setattr(commands, "_get_catalog", lambda: CATALOG)
     switched = []
+    asked = []
 
     class FakeApp:
         session_model_key = "kiro/gpt-5.6-luna"
@@ -84,6 +85,7 @@ async def test_provider_discover_uses_session_key(monkeypatch):
             switched.append(key)
 
         async def kiro_models(self):
+            asked.append(1)
             return ("gpt-5.6-luna",)
 
     provider = ModelCommands.__new__(ModelCommands)
@@ -93,6 +95,12 @@ async def test_provider_discover_uses_session_key(monkeypatch):
     assert hits[0].prompt.plain == f"✓ gpt-5.6-luna (Kiro)   {KIRO_PRICE}"
     hits[0].command()
     assert switched == ["kiro/gpt-5.6-luna"]
+    from textual.content import Content
+
+    provider.matcher = lambda query: MagicMock(match=lambda text: 1.0, highlight=Content)
+    assert len([h async for h in provider.search("g")]) == 1
+    assert len([h async for h in provider.search("gp")]) == 1
+    assert asked == [1]  # once per opening, not per keystroke
 
 
 async def _status_name(model_key: str) -> str:

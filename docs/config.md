@@ -196,6 +196,12 @@ modification time, size or inode changes, or a document's revision changes.
 A document for a plugin that no longer exists is ignored with a warning, so removing a
 plugin from the repository doesn't make the config unloadable.
 
+A stored document that no longer validates, for example after a plugin renames a setting,
+is an error that names the document. `archie serve` still starts, so an admin can save a
+fixed value through the API. Until then, `POST /api/sessions` fails with the error, and the
+rest of the orchestrator uses the last valid config or, right after a restart, the defaults
+for a broken `core` and a broken plugin disabled.
+
 ## Changing the database keys through the API
 
 Until the Settings pages land, an admin changes the `core` and `plugin:<id>` documents

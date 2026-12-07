@@ -1,6 +1,6 @@
 # 125 — Config: move config.yaml into archie.db
 
-Status: reviewing
+Status: done
 Branch: build-it/125-config-in-database (base: main @ 07ce681)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/125-config-in-database
 
@@ -343,6 +343,19 @@ imports once, backfills hints, then loads config as before.
 
 ## Deviations
 
+- Review: a stored document that stops validating (a plugin renames a setting) no longer
+  stops `archie serve`. `ConfigSource.get()` raises `StoredConfigError` naming the
+  documents; before any valid load, `latest()` returns a degraded config (defaults for a
+  broken `core`, a broken plugin disabled), so the admin API comes up to fix it. Session
+  starts keep failing until then. Adds behaviour beyond the plan's "a document that no
+  longer validates is a load error".
+- Review: the import rewrites the target of a symlinked `config.yaml` instead of replacing
+  the link.
+- Review: the TUI picker asks for `kiro.models` once per palette opening, not per keystroke
+  (D18 said "when the picker opens"; the first build asked on every search).
+- Stray-key and CLI messages also name the admin API (`PUT /api/config/...`) while the
+  Settings pages don't exist.
+
 ## Risks
 
 - Tests that start the lifespan and then edit `config.yaml` will hit the stray-key error;
@@ -362,7 +375,29 @@ imports once, backfills hints, then loads config as before.
   covers `test_plugin_credentials.py`, `test_plugin_layout.py` and the full suite; D3
   bases, D16 non-page keys, D17 return type, M5 merge-and-revision and copy updates.
 
+- Code review round 1: `general` and `risk` (risk ran: the change adds an admin API, parses
+  and rewrites the user's file, and touches credentials and CLI/API interfaces). No ❌.
+  Fixed: ⚠️ broken stored document blocked startup (degraded fallback, `StoredConfigError`);
+  ⚠️ symlinked `config.yaml` replaced by a file (now the target is rewritten); ⚠️ TUI
+  fetched Kiro models per keystroke (cached per opening); ℹ️ `load_host_config` missing
+  from `test_host_file_guard.FORBIDDEN`; ℹ️ dead `value or {}`; ℹ️ misleading CLI
+  message for an invalid stored document; ℹ️ unwrapped docstrings; ℹ️ `load_manifests()`
+  per document in `GET /api/config` (loaded once per request now). ❓ both reviewers:
+  messages now also name `PUT /api/config/...` during the freeze window. Not changed:
+  `_document_name` calling `load_manifests()` (~8 ms) on the event loop for plugin
+  GET/PUT; an admin-only cold path, not worth a thread hop. No second round (no ❌).
+- Merge risk: Medium: the first `archie serve` rewrites `config.yaml` and moves config into
+  `archie.db`, so an import bug would change what sessions get; it validates before writing,
+  keeps a timestamped backup, runs once, and a broken stored document degrades instead of
+  blocking startup.
+
 ## Outcome
+
+Delivered M1–M6 as planned, plus the review fixes above. Evidence: full suite 7077 passed
+(`scripts/dev test`), `scripts/dev ruff check .` and `ruff format --check .` clean, the
+docs `rg` finds nothing, `archie --help` lists no `config` command. Not verified: an
+upgrade of a real `~/.nexus` against a live orchestrator and Docker (covered only by
+lifespan tests with a fake runtime); the `/auth` empty-state copy in a browser.
 
 PR: pending
 

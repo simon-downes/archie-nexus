@@ -163,8 +163,12 @@ def _plugin_config(service: str) -> dict | None:
         raise _http_failure(f"Could not read the {service} config", exc) from exc
     except ValueError as exc:
         raise click.ClickException(f"Could not read the {service} config: not JSON") from exc
-    if not isinstance(document, dict) or not isinstance(document.get("effective"), dict):
+    if not isinstance(document, dict) or "effective" not in document:
         raise click.ClickException(f"Could not read the {service} config: unexpected reply")
+    if not isinstance(document["effective"], dict):
+        raise click.ClickException(
+            f"The stored {service} config is invalid; fix it on {_settings_page(service)}"
+        )
     return document
 
 
@@ -192,7 +196,7 @@ def _missing_settings(service: str, effective: dict) -> dict[str, str]:
 
 
 def _settings_page(service: str) -> str:
-    return f"Settings › Plugins › {service} in the web UI"
+    return f"Settings › Plugins › {service} in the web UI (or PUT /api/config/plugins/{service})"
 
 
 def _prompt_settings(service: str) -> None:

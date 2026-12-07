@@ -32,7 +32,7 @@ from typing import Any
 import msgspec
 from archie_shared.config import home_dir
 from archie_shared.config_errors import ConfigValidationError
-from archie_shared.plugins.manifest import load_manifests
+from archie_shared.plugins.manifest import LoadedPlugin, load_manifests
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
@@ -56,12 +56,14 @@ def _json(value: object, status_code: int = 200) -> Response:
     )
 
 
-def _document_json(stored: config_store.StoredDocument) -> dict[str, Any]:
+def _document_json(
+    stored: config_store.StoredDocument, manifests: dict[str, LoadedPlugin] | None = None
+) -> dict[str, Any]:
     return {
         "document": stored.document,
         "revision": stored.revision,
         "value": stored.value,
-        "effective": config_store.effective_value(stored.document, stored.value),
+        "effective": config_store.effective_value(stored.document, stored.value, manifests),
         "updated_at": stored.updated_at,
         "updated_by": stored.updated_by,
     }
@@ -69,11 +71,10 @@ def _document_json(stored: config_store.StoredDocument) -> dict[str, Any]:
 
 def _list() -> list[dict[str, Any]]:
     stored = config_store.read_documents(db_path(home_dir()))
-    names = [config_store.CORE] + [
-        config_store.plugin_document(pid) for pid in sorted(load_manifests())
-    ]
+    manifests = load_manifests()
+    names = [config_store.CORE] + [config_store.plugin_document(pid) for pid in sorted(manifests)]
     return [
-        _document_json(stored.get(name) or config_store.StoredDocument(name, 0, {}))
+        _document_json(stored.get(name) or config_store.StoredDocument(name, 0, {}), manifests)
         for name in names
     ]
 

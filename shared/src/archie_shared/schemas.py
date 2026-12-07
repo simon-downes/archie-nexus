@@ -385,7 +385,8 @@ def _stray_error(path: Path, found: list[tuple[str, str]]) -> ConfigError:
     verb = "is" if len(found) == 1 else "are"
     return ConfigError(
         f"{path}: {listed} {verb} no longer read from config.yaml. The config is stored "
-        "in archie.db: change it on that page of the web UI, and remove it from this file. "
+        "in archie.db: change it on that page of the web UI (until those pages exist, with "
+        "PUT /api/config/core or /api/config/plugins/<id>), and remove it from this file. "
         "config.yaml keeps only global.workspace_root, orchestrator.profiles and mounts."
     )
 

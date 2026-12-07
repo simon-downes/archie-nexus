@@ -15,7 +15,7 @@ from archie_shared.credentials.store import load_store, store_path
 from archie_shared.schemas import NexusConfig, load_nexus_config
 
 REPO = Path(__file__).resolve().parents[1]
-FORBIDDEN = {"load_nexus_config", "load_store", "store_path"}
+FORBIDDEN = {"load_nexus_config", "load_host_config", "load_store", "store_path"}
 HOST_FILES = ("config.yaml", "credentials.yaml")
 
 

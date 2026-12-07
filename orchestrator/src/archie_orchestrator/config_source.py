@@ -11,6 +11,12 @@ Before the import (no database, no ``config`` table or no ``core`` document; see
 :func:`archie_orchestrator.config_store.import_config`) the whole file is the config, as
 it was before plan 125. After it, a database-owned key in the file is a load error that
 names the Settings page where the key now lives.
+
+A stored document can stop validating after an upgrade (a plugin renames a setting).
+:meth:`ConfigSource.get` then raises :class:`StoredConfigError`, and until a valid config
+has been loaded :meth:`ConfigSource.latest` returns a degraded config: defaults for a
+broken ``core`` and a broken plugin disabled. The orchestrator still starts, so an admin can
+save a fixed document through the API; session starts keep failing until then.
 """
 
 from __future__ import annotations
@@ -19,10 +25,14 @@ import logging
 import sqlite3
 import threading
 from pathlib import Path
+from typing import Any
 
+import msgspec
 from archie_shared.config import ConfigError, home_dir
-from archie_shared.plugins.manifest import load_manifests
+from archie_shared.plugins.config import PluginConfig, validate_plugins
+from archie_shared.plugins.manifest import LoadedPlugin, load_manifests
 from archie_shared.schemas import (
+    CoreConfig,
     NexusConfig,
     assemble,
     load_host_raw,
@@ -36,6 +46,44 @@ log = logging.getLogger(__name__)
 
 _FileSignature = tuple[str, int, int, int] | tuple[str, None]
 _Signature = tuple[_FileSignature, tuple[tuple[str, int], ...] | None]
+
+
+class StoredConfigError(ConfigError):
+    """A stored config document doesn't validate; the host file is fine.
+
+    Attributes:
+        documents: The documents that don't validate, such as ``core`` or
+            ``plugin:datadog``.
+    """
+
+    def __init__(self, message: str, documents: list[str]) -> None:
+        super().__init__(message)
+        self.documents = documents
+
+
+def _degraded(
+    host: dict, core: dict, plugins: dict[str, Any], manifests: dict[str, LoadedPlugin]
+) -> tuple[NexusConfig, list[str]]:
+    """The config with each broken document replaced, and the broken documents' names.
+
+    A broken ``core`` becomes ``{}`` (the defaults); a broken plugin document becomes
+    ``{"enabled": false}``, so a plugin an admin had turned off isn't turned back on.
+    """
+    broken: list[str] = []
+    try:
+        msgspec.convert(core, CoreConfig, strict=False)
+    except msgspec.ValidationError:
+        core = {}
+        broken.append(config_store.CORE)
+    kept: dict[str, Any] = {}
+    for pid, value in plugins.items():
+        try:
+            validate_plugins({pid: msgspec.convert(value, PluginConfig, strict=False)}, manifests)
+            kept[pid] = value
+        except (msgspec.ValidationError, ValueError):
+            kept[pid] = {"enabled": False}
+            broken.append(config_store.plugin_document(pid))
+    return assemble(host, core, kept), broken
 
 
 def _file_signature(path: Path) -> _FileSignature:
@@ -62,6 +110,7 @@ class ConfigSource:
         self._last_valid: NexusConfig | None = None
         self._warned: _Signature | None = None
         self._dropped: frozenset[str] = frozenset()
+        self._degraded: NexusConfig | None = None
 
     def _resolve(self) -> tuple[Path, Path]:
         home = self._home if self._home is not None else home_dir()
@@ -121,19 +170,37 @@ class ConfigSource:
         if new:
             log.warning("Ignoring stored config for unknown plugins: %s", ", ".join(sorted(new)))
         self._dropped = frozenset(dropped)
-        return assemble(host, core, plugins)
+        try:
+            return assemble(host, core, plugins)
+        except ConfigError as exc:
+            try:
+                degraded, broken = _degraded(host, core, plugins, known)
+            except ConfigError:
+                raise exc from None
+            with self._lock:
+                self._degraded = degraded
+            names = ", ".join(broken) or "a stored document"
+            raise StoredConfigError(
+                f"{exc}. Until it is fixed, {names} falls back to defaults (a broken plugin is "
+                "disabled); save a fixed value with PUT /api/config/core or "
+                "/api/config/plugins/<id>.",
+                broken,
+            ) from None
 
     def latest(self) -> NexusConfig:
         """Return the current config, or the last valid one if it is invalid.
 
-        Logs one warning per invalid version. Raises ``ConfigError`` only when no valid
-        config has been loaded yet.
+        Logs one warning per invalid version. Before any valid config has been loaded, a
+        broken stored document gives the degraded config (see the module docstring);
+        otherwise raises ``ConfigError`` when no valid config has been loaded yet.
         """
         try:
             return self.get()
         except ConfigError as exc:
             with self._lock:
                 last_valid = self._last_valid
+                if last_valid is None and isinstance(exc, StoredConfigError):
+                    last_valid = self._degraded
             try:
                 signature: _Signature | None = self._current_signature()
             except ConfigError:

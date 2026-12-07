@@ -3,9 +3,10 @@ TOTP secret encryption and the import of the legacy ``credentials.yaml``.
 
 :class:`CredentialStore` keeps one ``credentials`` row per provider: the provider's fields
 as one JSON object encrypted with the loaded key, and a plain ``hints`` object with each
-field's masked hint (plan 125), so pages show a credential without decrypting it. No credential belongs to a user, and every
-session gets the same ones. Every read-modify-write re-reads and writes its row in one
-``BEGIN IMMEDIATE`` transaction, so a concurrent write to the row isn't lost.
+field's masked hint (plan 125), so pages show a credential without decrypting it. No
+credential belongs to a user, and every session gets the same ones. Every
+read-modify-write re-reads and writes its row in one ``BEGIN IMMEDIATE`` transaction, so a
+concurrent write to the row isn't lost.
 
 The key check value is two ``meta`` rows: ``credentials_key_id`` and
 ``credentials_key_check``, the encryption of :data:`KEY_CHECK_PLAINTEXT` with the
@@ -584,7 +585,8 @@ ClientAdoption = Literal["stored", "kept", "same", "dynamic", "static", "unknown
 def adopt_client_ids(db: Path, client_ids: dict[str, str]) -> dict[str, ClientAdoption]:
     """Store client IDs that ``config.yaml`` held as ``oauth_clients`` rows (plan 122).
 
-    The import of ``config.yaml`` (plan 125) calls this for each ``plugins.<id>.auth.client_id`` it drops.
+    The import of ``config.yaml`` (plan 125) calls this for each
+    ``plugins.<id>.auth.client_id`` it drops.
     Only admin-client providers (:func:`uses_admin_client`) read the row, and an existing
     row wins, as it did over the config value. The new row has no secret, and
     ``client_id`` is stored in plain text, so no credentials key is needed. The database is

@@ -541,3 +541,79 @@ def test_import_logs_context_problems_without_failing(caplog):
     _migrated()
     assert config_store.import_config(_home()) is not None
     assert any("global.model" in r.getMessage() for r in caplog.records)
+
+
+# --- Review fixes: a broken stored document, a symlinked config.yaml ---
+
+
+def _store_raw(document: str, value: dict) -> None:
+    """Store a value without validation, as an older release's save would have."""
+    db = db_path(_home())
+    with config_store._transaction(db) as conn:
+        old = config_store.read_documents(db).get(document)
+        config_store._write(conn, document, value, old=old, user_id=None, username=None)
+
+
+def test_a_broken_plugin_document_degrades_instead_of_failing():
+    from archie_orchestrator.config_source import StoredConfigError
+
+    _imported()
+    _store_raw("plugin:datadog", {"settings": {"renamed_away": 1}})
+    source = ConfigSource()
+    with pytest.raises(StoredConfigError) as exc:
+        source.get()
+    assert exc.value.documents == ["plugin:datadog"]
+    assert "PUT /api/config" in str(exc.value)
+    degraded = source.latest()
+    assert degraded.plugins["datadog"].enabled is False
+    assert degraded.plugins["scalr"].enabled is False  # as stored
+    assert degraded.agent.turn_cost_limit == 12.5  # core still applies
+
+
+def test_a_broken_core_document_falls_back_to_defaults():
+    _imported()
+    _store_raw("core", {"agent": {"gone_key": True}, "global": {"region": "x"}})
+    degraded = ConfigSource().latest()
+    assert degraded.global_.region == "eu-west-1"
+    assert degraded.global_.workspace_root == "~/projects"  # the host keys still apply
+
+
+def test_the_last_valid_config_wins_over_the_degraded_one():
+    _imported()
+    source = ConfigSource()
+    good = source.get()
+    _store_raw("plugin:datadog", {"settings": {"renamed_away": 1}})
+    assert source.latest() == good
+
+
+@pytest.mark.asyncio
+async def test_the_orchestrator_starts_with_a_broken_document_and_a_save_fixes_it(caplog):
+    from httpx import ASGITransport, AsyncClient
+
+    _imported()
+    _store_raw("plugin:datadog", {"settings": {"renamed_away": 1}})
+    with use_runtime(app, FakeRuntime()):
+        async with lifespan(app):
+            transport = ASGITransport(app=app)
+            async with AsyncClient(transport=transport, base_url="http://test") as http:
+                start = await http.post("/api/sessions", json={"workspace": "ws"})
+                fixed = await http.put(
+                    "/api/config/plugins/datadog", json={"revision": 2, "value": {}}
+                )
+            assert config_source.get().plugins["datadog"].enabled is True
+    assert start.status_code == 500 and "plugin:datadog" in start.json()["error"]
+    assert fixed.status_code == 200
+    assert any("Invalid stored config" in r.getMessage() for r in caplog.records)
+
+
+def test_import_rewrites_the_target_of_a_symlinked_file(tmp_path):
+    target = tmp_path / "dotfiles-config.yaml"
+    target.write_text(FULL)
+    link = _home() / "config.yaml"
+    link.symlink_to(target)
+    _migrated()
+    result = config_store.import_config(_home())
+    assert link.is_symlink()
+    assert "agent" not in yaml.safe_load(target.read_text())
+    assert result is not None and result.backup is not None
+    assert result.backup.read_text() == FULL
