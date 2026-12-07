@@ -228,7 +228,7 @@ Files:
   ruff check and format clean. A rendered 422 (htmx) showed the summary, both field errors,
   the submitted values and `data-dirty`.
 
-### [ ] M2 — Dirty tracking, leave prompt, focus and failure messages in ui.js
+### [x] M2 — Dirty tracking, leave prompt, focus and failure messages in ui.js
 
 - **Approach:** extend `static/ui/ui.js` per D13–D15, D18 and D19 (event delegation on
   `document`, as the dialog opener does). No inline script.
@@ -245,7 +245,16 @@ Files:
   5. `PREVIEW_FAIL=1` → "Not saved (error 500)…"; `network route '**/design' --abort` →
      "Not saved: Archie didn't respond…";
   6. `agent-browser console` shows no CSP violations.
-- **Outcome:**
+- **Outcome:** `ui.js` gains the save-form block (dirty tracking, leave guard, summary
+  focus, failure messages). `node --check` exits 0. Browser, all observed: (1) typing →
+  "Unsaved changes", `data-dirty="true"`; (2) clicking the brand link while dirty →
+  agent-browser reported "A JavaScript beforeunload dialog is blocking the page"; (3)
+  unknown workspace → URL unchanged, one `#design-example`, focus on the summary, status
+  still "Unsaved changes", typed name kept; (4) valid save → "✓ Saved", then leaving
+  navigated with no prompt; (5) `network route --abort` → "Not saved: Archie didn't
+  respond. Try again."; `PREVIEW_FAIL=1` → "Not saved (error 500). Reload the page and try
+  again."; (6) no CSP messages in the console. D19 needs no code: htmx 2.0.11 follows
+  `HX-Redirect` and returns before its error handling (checked in `htmx.min.js`).
 
 ### [ ] M3 — Secrets and constraint attributes
 
