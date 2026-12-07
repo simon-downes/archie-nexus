@@ -1,6 +1,6 @@
 # 127 — Web UI: plugin configuration pages, replacing Credentials
 
-Status: reviewing
+Status: done
 Branch: build-it/127-plugin-config-pages (base: main @ cca6968)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/127-plugin-config-pages
 
@@ -528,8 +528,35 @@ callback enables (D13).
   - ❓ general (answered): a card shows Disabled for a document that no longer validates,
     as `config_source` gives sessions `{"enabled": false}` for it.
   No second round (no ❌). After the fixes: full suite 7249 passed; ruff clean.
+- Browser walkthrough (harness at `/tmp/preview-127/serve.py`, outside the repo: patched
+  `resolve_user`, test key, stubbed identity lookups and token endpoint, a `start_login`
+  wrapper pointing at the local callback; headless Chromium 1280×1000). Passed: the cards
+  order; jira save → "✓ Saved" → Enable → notice and Enabled pill, the token then shown as
+  `ATATT…Q8vk`; google "Connected as", client ID, `…w2Lm`, Redirect URI; slack Connect
+  through the callback tab turned the page Enabled with "Connected as @sam in Example"
+  without a reload, and a following save gave "✓ Saved" (the revision fix); the member
+  view had no inputs; `/auth` landed on `/settings/plugins`; no console or CSP errors.
+  Found and fixed: `.plugin-status > *` reset the Disable dialog's `margin: auto`, so it
+  sat top-left; the rule now skips `dialog` (re-checked centred).
+- Spec check: every MUST traces to code and a passing test (milestone Outcomes and the
+  review tests); the connect AC's "flow user's name" is checked as the user ID (the
+  username comes from `UserStore`). The Slack README row removal and the review changes
+  are logged above.
+- Merge risk: Medium: a bug in the enabled default or migration 8 could switch plugins off
+  for running installs, and the pages write credentials; migration 8 pins every existing
+  plugin and refuses to run without the manifests, saves validate before writing, only
+  admins write, and History records each change.
 
 ## Outcome
+
+Delivered issue #83: the Plugins tab and a page per plugin generated from new manifest
+metadata (credential, settings, tool policy, Enable/Disable, OAuth client, Connect and
+"Connected as"), credential plugins disabled by default with existing state pinned
+(migration 8), masked OAuth client secrets (migration 9), CLI login that enables, and
+`/auth` removed with a redirect. Evidence: full suite 7249 passed, then the web rows 526
+passed after the CSS fix; ruff check and format clean; `node --check plugin.js`; the
+browser walkthrough above. Not verified: the real Google userinfo and Slack `auth.test`
+calls and a real OAuth round trip (stubbed everywhere); screen-reader behaviour.
 
 PR: pending
 
