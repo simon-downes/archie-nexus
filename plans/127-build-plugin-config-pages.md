@@ -1,6 +1,6 @@
 # 127 — Web UI: plugin configuration pages, replacing Credentials
 
-Status: building
+Status: reviewing
 Branch: build-it/127-plugin-config-pages (base: main @ cca6968)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/127-plugin-config-pages
 
@@ -436,7 +436,7 @@ callback enables (D13).
   the callback, a refused enable); `test_plugin_enabled.py`'s refusal test now checks the
   set-up. `tests/test_cli_auth_*.py`: 41 passed.
 
-### [ ] M6 — Remove `/auth`, and docs
+### [x] M6 — Remove `/auth`, and docs
 
 - **Approach:** D19; docs listed in the requirement; CONTRIBUTING line 82's row gains
   `plugins_web.py` and `oauth_identity.py` and `tests/test_oauth_identity.py`; user-facing
@@ -447,7 +447,20 @@ callback enables (D13).
 - **Test seam:** HTTP for the redirect and the removed routes.
 - **Deliverable:** `/auth` is gone and the docs match.
 - **Verify:** `scripts/dev test tests/test_web_*.py tests/test_orchestrator_routes.py tests/test_plugin_layout.py tests/test_removed_keys.py tests/test_kiro_harness.py` passes; the docs `rg` shows only the allowed lines; the prototype `rg` finds nothing.
-- **Outcome:**
+- **Outcome:** deleted `credentials_web.py`, `templates/auth_status.html`, `static/auth/`,
+  `tests/test_web_auth_status.py` (its `/api/auth/status` case is covered by
+  `test_plugin_enabled.py`); `pages.credentials_moved` (`GET /auth` → 303); the nav link
+  gone and the legacy shell links point at `/settings/plugins`; the strings in
+  `removed_keys.py`, `kiro/harness.py` (now names Settings › Providers), `providers.py`,
+  `auth.py`, `api.py`, `web.py`. Docs: `plugins.md` (metadata keys, `enabled` default and
+  pinning, a Plugin pages section), `auth-credentials.md` (plugin pages replace the
+  Credentials page section; client secret hints; CLI enabling), `web-ui.md`, `config.md`,
+  `login.md`, `architecture.md` (routes, migrations 8 and 9), `README.md`,
+  `CONTRIBUTING.md` (row modules and `tests/test_oauth_identity.py`), and
+  `plugins/slack/README.md` (also its stale `auth.client_id` row, removed in plan 122).
+  Two redirect tests and a removed-form-routes test. Verify: 856 passed (web rows,
+  routes, layout, removed keys, kiro harness, logout, admin key, login); the docs `rg`
+  shows only the allowed lines; the prototype `rg` finds nothing.
 
 ## Deviations
 

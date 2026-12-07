@@ -15,9 +15,7 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET /design[?scheme=light|dark]       — design system style guide (design_web)
   POST /design                          — save the style guide's example form (design_web)
   POST /design/example/reset            — reset the example form (design_web)
-  GET /auth                             — credentials page (credentials_web)
-  POST /auth/credentials/{provider}[/delete] — save or remove a credential (credentials_web)
-  POST /auth/clients/{provider}[/delete]     — save or remove an OAuth client; admins
+  GET /auth                             — 303 to /settings/plugins (the old credentials page)
   GET /auth/callback/{provider}         — OAuth callback (the browser lands here)
   GET|POST /setup, POST /setup/enrol    — first-admin setup (login_web)
   GET|POST /login, POST /login/enrol    — login and TOTP enrolment (login_web)
@@ -40,14 +38,13 @@ from archie_shared.config import home_dir
 from archie_shared.config_errors import ConfigValidationError
 from archie_shared.plugins.manifest import load_manifests
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
 from archie_orchestrator import (
     admin_web,
     brain_web,
     config_store,
-    credentials_web,
     design_web,
     insights_web,
     login_web,
@@ -138,6 +135,11 @@ async def auth_callback(request: Request) -> Response:
     )
 
 
+async def credentials_moved(request: Request) -> Response:
+    """GET /auth — the credentials page moved to each plugin's page (plan 127)."""
+    return RedirectResponse("/settings/plugins", status_code=303)
+
+
 def _enable_connected(flow: AuthFlow) -> None:
     """Enable the plugin whose OAuth login just completed, as the flow's user (plan 127).
 
@@ -180,13 +182,7 @@ routes = [
     Route("/design", design_web.design_page, methods=["GET"]),
     Route("/design", design_web.design_save, methods=["POST"]),
     Route("/design/example/reset", design_web.design_reset, methods=["POST"]),
-    Route("/auth", credentials_web.credentials_page, methods=["GET"]),
-    Route("/auth/credentials/{provider}", credentials_web.credential_save, methods=["POST"]),
-    Route(
-        "/auth/credentials/{provider}/delete", credentials_web.credential_delete, methods=["POST"]
-    ),
-    Route("/auth/clients/{provider}", credentials_web.client_save, methods=["POST"]),
-    Route("/auth/clients/{provider}/delete", credentials_web.client_delete, methods=["POST"]),
+    Route("/auth", credentials_moved, methods=["GET"]),
     Route("/auth/callback/{provider}", auth_callback, methods=["GET"]),
     *login_web.routes,
     *admin_web.routes,

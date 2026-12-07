@@ -120,7 +120,7 @@ Every editing page follows these rules, so pages behave the same. `/design#c-for
 
 ## Settings pages
 
-`/settings` edits the `core` config document. The handlers are in `settings_web.py`, the templates in `templates/settings/` and the styles in `static/settings/settings.css`. The tabs are General, Agents, Providers, Plugins, Host and History; [config.md](config.md#changing-the-database-keys-in-settings) lists each tab's keys.
+`/settings` edits the `core` config document, and the plugin pages under it edit the `plugin:<id>` documents. The handlers are in `settings_web.py` (the Plugins tab and the plugin pages are in `plugins_web.py`), the templates in `templates/settings/` and the styles in `static/settings/settings.css`. The tabs are General, Agents, Providers, Plugins, Host and History; [config.md](config.md#changing-the-database-keys-in-settings) lists each tab's keys.
 
 - **One tab, one form.** General, Agents and Providers are each one `edit_form` inside the `settings-main` `swap_region`. The tab's fields are declared in `settings_web.py` (`GENERAL`, `AGENTS`, `REGION`). A field's `name` is its dotted `core` path, and `forms.form_value` reads the submission with each field's kind.
 - **A hidden `revision`.** The form carries the `core` revision it was rendered from. A save against a newer revision is a 409 page that says the settings changed and asks for a reload; nothing is written.
@@ -128,10 +128,11 @@ Every editing page follows these rules, so pages behave the same. `/design#c-for
 - **Members read, admins write.** Members see every tab read-only, with no form. Every POST needs an admin.
 - **Providers.** Secrets show only their stored hints, and an empty secret keeps the stored value. A provider whose credential changes needs every field, and nothing is saved unless the region and every changed credential are valid. Each stored provider has a status cell that loads itself: `hx-get="/settings/providers/<id>/status"` with `hx-trigger="load"`. The cell sets its own `hx-target` and `hx-select`, because the ones the `swap_region` sets are inherited and would pick the wrong part of the fragment. The check behind it is in `provider_checks.py`; it runs only when the tab loads, never in the background.
 - **Host and History** are read-only for everyone. History lists the latest 200 `config_history` rows, newest first, with one line per changed setting.
+- **Plugins.** The tab is a card per plugin (title, Enabled or Disabled pill, summary, a Configure button, View for a member), and each plugin has its own page at `/settings/plugins/{id}`, with Enable and Disable… beside its status. The routes are registered before `settings_web`'s, so `/settings/plugins` never reaches its tab loop; the templates are `templates/settings/plugin.html` and `_plugin_account.html`, and `static/settings/plugin.js` runs the OAuth Connect flow. A page is one `edit_form` with a Credential row, a Settings row and a Tool access row, and its form names are the `plugin:<id>` document paths (`settings.<field>`, `policy.<read|write>.enabled`, `policy.<read|write>.scope[.<sub>]`), plus `credentials.<id>.<field>` and `oauth_client.*`. Each control is generated from the manifest field's type, and its number limits from the compiled struct through `constraint_attrs`. Enable posts straight to `/settings/plugins/{id}/enable`, and Disable… is a confirmation dialog that posts `/settings/plugins/{id}/disable`; both sit in the swap region, outside the edit form. Members read the same pages with no form, and every POST needs an admin. See [Plugin pages](plugins.md#plugin-pages) for what the page shows and does.
 
 ## Dialog or page
 
-Use a dialog to edit one thing with a few fields, over the list it belongs to, such as configuring a plugin. Use a page when the settings need more room, have several sections, or link to further pages.
+Use a dialog to edit one thing with a few fields, over the list it belongs to. Use a page when the settings need more room, have several sections, or link to further pages, as a plugin's do: Settings › Plugins lists cards, and each plugin has its own page.
 
 - **Opening:** a button with `data-dialog-open="<id>"` opens `<dialog id="<id>">` (`ui.js`). Esc closes it.
 - **Form dialogs:** with `action`, one form wraps the body and footer. Save is the form's first submit button, so Enter saves, and Cancel uses `formmethod="dialog" formnovalidate`. A destructive action, such as Remove, is `danger_action` (its URL). It posts the same form from the footer's far left, so it isn't a second form nested in the first. Don't put submit buttons in the body: one before Save would take over Enter.
@@ -146,7 +147,7 @@ Use a dialog to edit one thing with a few fields, over the list it belongs to, s
 ## Moving a page onto the shell
 
 1. Extend `ui/base.html`, or `ui/minimal.html` before login.
-2. Set `active_nav` (`running`, `logs`, `insights`, `brain`, `settings` or `credentials`) in the child template.
+2. Set `active_nav` (`running`, `logs`, `insights`, `brain` or `settings`) in the child template.
 3. Render with `web._viewer_response`, passing `user`.
 4. Build the page from the macros. Put what is left in the page's stylesheet under `@layer archie.pages`, linked from the `styles` block.
 5. Drop the page's old stylesheet once nothing else uses it.

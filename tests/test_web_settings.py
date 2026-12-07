@@ -882,12 +882,6 @@ def test_read_history_is_newest_first_and_limited():
     assert entries[0].username == "simon"
 
 
-@pytest.mark.asyncio
-async def test_plugins_points_at_the_credentials_page():
-    html = (await _request("GET", "/settings/plugins")).text
-    assert '<a href="/auth">Credentials</a>' in html
-
-
 # --- members -------------------------------------------------------------------
 
 

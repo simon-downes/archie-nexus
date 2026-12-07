@@ -655,3 +655,30 @@ async def test_connecting_enables_the_plugin(act_as, monkeypatch):
     assert _doc("google").value == {"enabled": True, "settings": {"timezone": "UTC"}}
     entry = config_store.read_history(db_path(home_dir()))[0]
     assert (entry.document, entry.user_id) == ("plugin:google", "admin-1")
+
+
+# --- the old Credentials page ------------------------------------------------------
+
+
+async def test_the_credentials_page_redirects_to_the_plugins_tab(act_as):
+    act_as("MEMBER")
+    response = await _request("GET", "/auth")
+    assert (response.status_code, response.headers["location"]) == (303, "/settings/plugins")
+    html = (await _request("GET", "/settings/plugins")).text
+    assert "Credentials" not in html and 'href="/auth"' not in html
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/auth/credentials/jira",
+        "/auth/credentials/jira/delete",
+        "/auth/clients/google",
+        "/auth/clients/google/delete",
+    ],
+)
+async def test_the_credentials_page_forms_are_gone(act_as, path):
+    act_as("ADMIN")
+    response = await _request("POST", path, data={"token": "x"})
+    assert response.status_code in (404, 405)
+    assert credential_store().get("jira") is None

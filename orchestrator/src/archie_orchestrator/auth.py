@@ -691,7 +691,7 @@ class AuthService:
         """Replace ``name``'s OAuth client from a ``{client_id, client_secret?}`` body.
 
         An omitted, null or empty ``client_secret`` stores a public client, or, with
-        ``keep_secret`` (the ``/auth`` page form), keeps the stored secret and changes only
+        ``keep_secret`` (the plugin page's form), keeps the stored secret and changes only
         the client_id.
 
         Raises:
