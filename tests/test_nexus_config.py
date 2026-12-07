@@ -268,15 +268,19 @@ plugins:
     settings:
       work_orgs: [tillo, Tillo-Labs]
   datadog:
+    enabled: true
     settings: {site: us5.datadoghq.com}
   jira:
+    enabled: true
     policy:
       read: {enabled: true, scope: [PLAT]}
       write: {enabled: true, scope: [PLAT]}
   notion:
+    enabled: true
     policy:
       write: {enabled: true, scope: {pages: [abc]}}
   slack:
+    enabled: true
     policy:
       read: {scope: {deny: ["#hr"]}}
   scalr:

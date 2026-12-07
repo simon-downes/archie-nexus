@@ -9,6 +9,8 @@ from archie_orchestrator import access, crypto
 from archie_orchestrator.app import app
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.users import User
+from archie_shared.plugins.config import PluginConfig
+from archie_shared.plugins.manifest import load_manifests
 from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
 
@@ -35,13 +37,15 @@ def _user(user_id: str, role: str) -> User:
 ADMIN = _user("root", "ADMIN")
 MEMBER = _user("alice", "MEMBER")
 ORIGIN = {"Origin": "http://test"}
+# Plugins that declare a credential are off until enabled (plan 127).
+CONFIG = NexusConfig(plugins={pid: PluginConfig(enabled=True) for pid in load_manifests()})
 
 
 @pytest.fixture(autouse=True)
 def _app_state(monkeypatch):
-    monkeypatch.setattr(app.state, "config", NexusConfig(), raising=False)
+    monkeypatch.setattr(app.state, "config", CONFIG, raising=False)
     monkeypatch.setattr(app.state, "start_time", datetime.now(UTC), raising=False)
-    monkeypatch.setattr(app.state, "auth_service", AuthService(NexusConfig()), raising=False)
+    monkeypatch.setattr(app.state, "auth_service", AuthService(CONFIG), raising=False)
 
 
 @pytest.fixture
@@ -86,7 +90,7 @@ async def test_member_sees_every_providers_state_and_no_forms(act_as):
     assert response.headers["cache-control"] == "no-store"
     assert "Your credentials" not in response.text and ">System</h3>" not in response.text
     section = _section(response.text, "Providers")
-    for provider in AuthService(NexusConfig()).provider_names():
+    for provider in AuthService(CONFIG).provider_names():
         assert f'id="credential-{provider}"' in section
     assert ">Set</span>" in _row(section, "credential-jira")
     assert ">Valid</span>" in _row(section, "credential-google")

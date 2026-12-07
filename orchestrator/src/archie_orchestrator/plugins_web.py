@@ -3,6 +3,8 @@
   GET  /settings/plugins              — the Plugins tab: a card per plugin
   GET  /settings/plugins/{plugin}     — one plugin's page
   POST /settings/plugins/{plugin}     — save its credential, settings and tool policy; admins
+  POST /settings/plugins/{plugin}/enable  — enable it (needs its credential); admins
+  POST /settings/plugins/{plugin}/disable — delete its credential and disable it; admins
 
 A plugin page renders from the plugin's manifest (title, summary, labels, hints and
 constraints) and its stored ``plugin:<id>`` document. Its one form saves by the form
@@ -12,6 +14,11 @@ the revision the form carries (a newer one is a 409) and the credential after it
 field's empty value removes its key, so the manifest default applies again; a path that
 wasn't stored and still has its default isn't written (plan 126 D5). Secrets show only
 their stored hints. Members see the same pages read-only, and every POST needs ``ADMIN``.
+
+Enable and Disable are direct POSTs (no Save): Enable only once the credential the
+manifest declares is stored; Disable (confirmed on the page) deletes the stored credential,
+OAuth tokens included, and keeps the settings and the admin-managed OAuth client. Both
+answer htmx with the page and a notice, and a plain POST with a 303 back to the page.
 """
 
 from __future__ import annotations
@@ -30,7 +37,7 @@ from archie_shared.plugins.manifest import CredentialField, LoadedPlugin, load_m
 from archie_shared.plugins.schema import FieldSpec, label_for
 from starlette.datastructures import FormData
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
 from archie_orchestrator import access, config_store, forms, settings_web
@@ -673,8 +680,101 @@ async def plugin_save(request: Request) -> Response:
     )
 
 
+# --- enable and disable ---------------------------------------------------------
+
+
+def _message(exc: Exception) -> str:
+    if isinstance(exc, ConfigValidationError):
+        return " ".join(error.message for error in exc.errors)
+    return str(exc)
+
+
+async def _answer(
+    request: Request, loaded: LoadedPlugin, notice: str, *, tone: str = "ok", status: int = 200
+) -> Response:
+    """The plugin page with ``notice``: for htmx, and for every failure; else a 303."""
+    if status == 200 and not forms.is_htmx(request):
+        return RedirectResponse(f"{BASE}/{loaded.name}", status_code=303)
+    context = await _context(request, loaded)
+    context.update(notice=notice, notice_tone=tone)
+    return _viewer_response(request, TEMPLATE, context, status_code=status)
+
+
+async def plugin_enable(request: Request) -> Response:
+    """POST /settings/plugins/{plugin}/enable — enable it (admins).
+
+    Refused (409) until the credential the manifest declares is stored; the page offers
+    Enable only then.
+    """
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    loaded = _plugin(request)
+    if loaded is None:
+        return await settings_web.not_found(request)
+    title = loaded.title
+    if loaded.manifest.credential is not None:
+        configured, locked = await asyncio.to_thread(_status, request, loaded.name)
+        if not configured:
+            notice = settings_web.LOCKED_NOTICE if locked else f"Save the {title} credential first."
+            return await _answer(request, loaded, notice, tone="err", status=409)
+    try:
+        await asyncio.to_thread(
+            config_store.set_plugin_enabled,
+            _db(),
+            loaded.name,
+            True,
+            **settings_web._user_fields(request),
+        )
+    except (config_store.ConfigConflict, ConfigValidationError) as exc:
+        notice = f"{title} couldn't be enabled: {_message(exc)}"
+        return await _answer(request, loaded, notice, tone="err", status=422)
+    log.info("Enabled the %s plugin", loaded.name)
+    return await _answer(request, loaded, f"{title} is enabled. New sessions get it.")
+
+
+async def plugin_disable(request: Request) -> Response:
+    """POST /settings/plugins/{plugin}/disable — delete the credential, then disable (admins).
+
+    The credential goes first, so a locked store (503) changes nothing. If disabling then
+    fails, the page says the credential is gone and asks to try again (422).
+    """
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    loaded = _plugin(request)
+    if loaded is None:
+        return await settings_web.not_found(request)
+    title = loaded.title
+    has_credential = loaded.manifest.credential is not None
+    if has_credential:
+        try:
+            await asyncio.to_thread(request.app.state.auth_service.delete, loaded.name)
+        except CredentialsLocked:
+            return await _answer(
+                request, loaded, settings_web.LOCKED_NOTICE, tone="err", status=503
+            )
+    try:
+        await asyncio.to_thread(
+            config_store.set_plugin_enabled,
+            _db(),
+            loaded.name,
+            False,
+            **settings_web._user_fields(request),
+        )
+    except (config_store.ConfigConflict, ConfigValidationError) as exc:
+        notice = (
+            f"The credential was deleted, but {title} couldn't be disabled: {_message(exc)} "
+            "Try again."
+        )
+        return await _answer(request, loaded, notice, tone="err", status=422)
+    log.info("Disabled the %s plugin and deleted its credential", loaded.name)
+    deleted = " and its credential deleted" if has_credential else ""
+    return await _answer(request, loaded, f"{title} is disabled{deleted}. Its settings are kept.")
+
+
 routes = [
     Route(BASE, plugins_tab, methods=["GET"]),
     Route(BASE + "/{plugin}", plugin_page, methods=["GET"]),
     Route(BASE + "/{plugin}", plugin_save, methods=["POST"]),
+    Route(BASE + "/{plugin}/enable", plugin_enable, methods=["POST"]),
+    Route(BASE + "/{plugin}/disable", plugin_disable, methods=["POST"]),
 ]

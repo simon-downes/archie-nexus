@@ -10,6 +10,7 @@ from archie_orchestrator.auth import AuthService
 from archie_orchestrator.store import db_path
 from archie_orchestrator.users import User
 from archie_shared.config import home_dir
+from archie_shared.plugins.config import PluginConfig
 from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
 
@@ -38,8 +39,9 @@ MEMBER = _user("alice", "MEMBER")
 @pytest.fixture(autouse=True)
 def _app_state(monkeypatch, tmp_path):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
-    monkeypatch.setattr(app.state, "config", NexusConfig(), raising=False)
-    monkeypatch.setattr(app.state, "auth_service", AuthService(NexusConfig()), raising=False)
+    config = NexusConfig(plugins={"google": PluginConfig(enabled=True)})
+    monkeypatch.setattr(app.state, "config", config, raising=False)
+    monkeypatch.setattr(app.state, "auth_service", AuthService(config), raising=False)
 
 
 @pytest.fixture

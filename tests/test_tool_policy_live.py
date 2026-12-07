@@ -14,6 +14,7 @@ from tests.host_config_helpers import write_host_config as _write
 NOTION_WRITE_ON = """\
 plugins:
   notion:
+    enabled: true
     policy:
       write:
         enabled: true
@@ -32,9 +33,22 @@ def test_load_policy_snapshot_reads_config(home):
     assert snapshot["notion"]["write"]["enabled"] is True
 
 
+POLICY_PLUGINS = {"datadog", "google", "incident_io", "jira", "notion", "slack"}
+
+
 def test_missing_config_yields_manifest_defaults(home):
+    """Plugins that declare a credential are off until enabled (plan 127)."""
     snapshot = load_policy_snapshot()
-    assert set(snapshot) == {"datadog", "google", "incident_io", "jira", "notion", "slack"}
+    assert set(snapshot) == POLICY_PLUGINS
+    off = {"enabled": False, "scope": None}
+    for entry in snapshot.values():
+        assert entry == {"read": off, "write": off}
+
+
+def test_enabled_plugins_yield_manifest_defaults(home):
+    _write(home, "plugins:\n" + "".join(f"  {pid}: {{enabled: true}}\n" for pid in POLICY_PLUGINS))
+    snapshot = load_policy_snapshot()
+    assert set(snapshot) == POLICY_PLUGINS
     for entry in snapshot.values():
         assert entry == {
             "read": {"enabled": True, "scope": None},
@@ -131,7 +145,11 @@ def test_runner_context_settings_are_startup_only_policy_is_live(home):
     from archie_shared.plugins import load_manifests
     from archie_shared.schemas import load_nexus_config
 
-    _write(home, "plugins:\n  datadog:\n    settings: {site: datadoghq.com}\n")
+    _write(
+        home,
+        "plugins:\n  datadog:\n    enabled: true\n    settings: {site: datadoghq.com}\n"
+        "  jira: {enabled: true}\n",
+    )
     settings, enabled = startup_runner_state(load_nexus_config(), load_manifests())
     live = LiveToolPolicy(load_policy_snapshot(), settings=settings, enabled=enabled)
     before = live.runner_context()

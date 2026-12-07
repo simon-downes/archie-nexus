@@ -24,7 +24,9 @@ def test_runtime_environment_projects_scalr_but_not_github(monkeypatch, tmp_path
     seed_credential("github", {"personal_token": "personal", "work_token": "work"})
     seed_credential("scalr", {"token": "scalr"})
     config = NexusConfig(
-        plugins={"scalr": PluginConfig(settings={"hostname": "host", "account": "acct"})}
+        plugins={
+            "scalr": PluginConfig(enabled=True, settings={"hostname": "host", "account": "acct"})
+        }
     )
     assert runtime_environment(config, _lookup) == {
         "SCALR_TOKEN": "scalr",
@@ -36,7 +38,9 @@ def test_runtime_environment_projects_scalr_but_not_github(monkeypatch, tmp_path
 def test_runtime_environment_skips_unset_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     seed_credential("scalr", {"token": "scalr"})
-    config = NexusConfig(plugins={"scalr": PluginConfig(settings={"hostname": "host"})})
+    config = NexusConfig(
+        plugins={"scalr": PluginConfig(enabled=True, settings={"hostname": "host"})}
+    )
     assert runtime_environment(config, _lookup) == {
         "SCALR_TOKEN": "scalr",
         "SCALR_HOSTNAME": "host",
@@ -46,7 +50,9 @@ def test_runtime_environment_skips_unset_settings(monkeypatch, tmp_path):
 def test_runtime_environment_projects_cloudflare_token_and_account(monkeypatch, tmp_path):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     seed_credential("cloudflare", {"api_token": "cf-token"})
-    config = NexusConfig(plugins={"cloudflare": PluginConfig(settings={"account_id": "acct"})})
+    config = NexusConfig(
+        plugins={"cloudflare": PluginConfig(enabled=True, settings={"account_id": "acct"})}
+    )
     assert runtime_environment(config, _lookup) == {
         "CLOUDFLARE_API_TOKEN": "cf-token",
         "CLOUDFLARE_ACCOUNT_ID": "acct",
@@ -56,7 +62,8 @@ def test_runtime_environment_projects_cloudflare_token_and_account(monkeypatch, 
 def test_runtime_environment_projects_cloudflare_token_without_account(monkeypatch, tmp_path):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
     seed_credential("cloudflare", {"api_token": "cf-token"})
-    assert runtime_environment(NexusConfig(), _lookup) == {"CLOUDFLARE_API_TOKEN": "cf-token"}
+    config = NexusConfig(plugins={"cloudflare": PluginConfig(enabled=True)})
+    assert runtime_environment(config, _lookup) == {"CLOUDFLARE_API_TOKEN": "cf-token"}
 
 
 def test_old_scalr_entry_with_hostname_fails_only_scalr(monkeypatch, tmp_path):
@@ -65,5 +72,6 @@ def test_old_scalr_entry_with_hostname_fails_only_scalr(monkeypatch, tmp_path):
     seed_credential("scalr", {"token": "t", "hostname": "h", "account": "a"})
     seed_credential("github", {"personal_token": "p"})
     assert _lookup("github", None).personal_token == "p"
+    config = NexusConfig(plugins={"scalr": PluginConfig(enabled=True)})
     with pytest.raises(ValueError, match="'scalr'"):
-        runtime_environment(NexusConfig(), _lookup)
+        runtime_environment(config, _lookup)

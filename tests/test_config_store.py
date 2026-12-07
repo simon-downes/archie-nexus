@@ -13,6 +13,7 @@ from archie_orchestrator.app import app, lifespan
 from archie_orchestrator.config_source import ConfigSource, config_source
 from archie_orchestrator.store import db_path, migrate
 from archie_shared.config import ConfigError, home_dir
+from archie_shared.plugins.manifest import load_manifests
 from archie_shared.schemas import load_host_config, load_nexus_config
 
 from tests.session_fakes import FakeRuntime, use_runtime
@@ -60,6 +61,17 @@ def _migrated():
     return db
 
 
+def _plugins_enabled_by_default(text: str):
+    """The config an old file meant: every plugin on unless it says otherwise (plan 127)."""
+    raw = yaml.safe_load(text) or {}
+    plugins = raw.setdefault("plugins", {})
+    for pid in load_manifests():
+        plugins.setdefault(pid, {}).setdefault("enabled", True)
+    path = _home() / "expected.yaml"
+    path.write_text(yaml.safe_dump(raw))
+    return load_nexus_config(path)
+
+
 def _rows(sql: str):
     with closing(sqlite3.connect(db_path(_home()))) as conn:
         return conn.execute(sql).fetchall()
@@ -93,14 +105,14 @@ def test_migration_7_adds_config_tables_and_hints_column():
 
 def test_import_moves_database_keys_and_keeps_host_keys():
     _write(FULL)
-    before = load_nexus_config()
+    before = _plugins_enabled_by_default(FULL)
     original = (_home() / "config.yaml").read_text()
     _migrated()
 
     result = config_store.import_config(_home())
 
     assert result is not None
-    assert result.documents == ("core", "plugin:datadog", "plugin:scalr")
+    assert result.documents == ("core", *(f"plugin:{pid}" for pid in sorted(load_manifests())))
     assert result.backup is not None and result.backup.read_text() == original
     host = yaml.safe_load((_home() / "config.yaml").read_text())
     assert host == {
@@ -121,6 +133,11 @@ def test_import_moves_database_keys_and_keeps_host_keys():
         "kiro": {"default_model": "claude-sonnet-5.5"},
     }
     assert documents["plugin:scalr"].value == {"enabled": False}
+    assert documents["plugin:datadog"].value == {
+        "enabled": True,
+        "settings": {"site": "us5.datadoghq.com"},
+    }
+    assert documents["plugin:jira"].value == {"enabled": True}
     assert {d.revision for d in documents.values()} == {1}
     assert {d.updated_by for d in documents.values()} == {None}
     assert ConfigSource().get() == before
@@ -135,11 +152,11 @@ def test_import_records_history_without_a_user():
         "FROM config_history ORDER BY document"
     )
     assert [(r[0], r[1], r[2], r[4], r[5]) for r in rows] == [
-        ("core", 1, None, None, None),
-        ("plugin:datadog", 1, None, None, None),
-        ("plugin:scalr", 1, None, None, None),
+        (document, 1, None, None, None)
+        for document in ("core", *(f"plugin:{pid}" for pid in sorted(load_manifests())))
     ]
-    assert json.loads(rows[1][3]) == {"settings": {"site": "us5.datadoghq.com"}}
+    datadog = next(r for r in rows if r[0] == "plugin:datadog")
+    assert json.loads(datadog[3]) == {"enabled": True, "settings": {"site": "us5.datadoghq.com"}}
 
 
 def test_import_runs_once():
@@ -164,7 +181,8 @@ def test_import_of_an_empty_file():
     _write("")
     _migrated()
     result = config_store.import_config(_home())
-    assert result is not None and result.documents == ("core",)
+    assert result is not None
+    assert result.documents == ("core", *(f"plugin:{pid}" for pid in sorted(load_manifests())))
     assert yaml.safe_load((_home() / "config.yaml").read_text()) is None
 
 
@@ -302,7 +320,7 @@ def test_the_cli_reads_only_host_keys_before_and_after_the_import():
 @pytest.mark.asyncio
 async def test_lifespan_imports_and_sessions_see_the_same_config():
     _write(FULL)
-    before = load_nexus_config()
+    before = _plugins_enabled_by_default(FULL)
     with use_runtime(app, FakeRuntime()):
         async with lifespan(app):
             assert config_source.get() == before
@@ -491,15 +509,16 @@ def test_an_invalid_value_saves_nothing():
 
 def test_saving_the_stored_value_again_changes_nothing():
     _imported()
-    first = _save("plugin:jira", {"settings": {}}, revision=0)
-    assert first.revision == 1
-    again = _save("plugin:jira", {"settings": {}}, revision=1)
+    first = _save("plugin:jira", {"settings": {}}, revision=1)
+    assert first.revision == 2
+    again = _save("plugin:jira", {"settings": {}}, revision=2)
     assert again == first
-    assert len(_rows("SELECT * FROM config_history WHERE document = 'plugin:jira'")) == 1
+    assert len(_rows("SELECT * FROM config_history WHERE document = 'plugin:jira'")) == 2
 
 
 def test_a_new_plugin_document_needs_revision_0():
-    _imported()
+    _migrated()
+    config_store.import_config(_home())  # no file: only core, so no plugin has a document
     with pytest.raises(config_store.ConfigConflict) as exc:
         _save("plugin:jira", {"enabled": False}, revision=1)
     assert exc.value.revision == 0
@@ -513,10 +532,12 @@ def test_effective_values_fill_defaults():
     assert effective["kiro"]["models"][0] == "claude-opus-5.5"
     plugin = config_store.effective_value("plugin:datadog", {})
     assert plugin == {
-        "enabled": True,
+        "enabled": False,  # datadog declares a credential, so it is off until enabled
         "policy": {"read": None, "write": None},
         "settings": {"site": "app.datadoghq.eu"},
     }
+    enabled = config_store.effective_value("plugin:datadog", {"enabled": True})
+    assert enabled is not None and enabled["enabled"] is True
     assert config_store.effective_value("plugin:datadog", {"settings": {"x": 1}}) is None
 
 
@@ -598,7 +619,8 @@ async def test_the_orchestrator_starts_with_a_broken_document_and_a_save_fixes_i
             async with AsyncClient(transport=transport, base_url="http://test") as http:
                 start = await http.post("/api/sessions", json={"workspace": "ws"})
                 fixed = await http.put(
-                    "/api/config/plugins/datadog", json={"revision": 2, "value": {}}
+                    "/api/config/plugins/datadog",
+                    json={"revision": 2, "value": {"enabled": True}},
                 )
             assert config_source.get().plugins["datadog"].enabled is True
     assert start.status_code == 500 and "plugin:datadog" in start.json()["error"]
@@ -617,3 +639,111 @@ def test_import_rewrites_the_target_of_a_symlinked_file(tmp_path):
     assert "agent" not in yaml.safe_load(target.read_text())
     assert result is not None and result.backup is not None
     assert result.backup.read_text() == FULL
+
+
+# --- Migration 8 and the import: each plugin's enabled state is pinned (plan 127) ---
+
+
+def test_import_writes_every_plugins_enabled_state():
+    _write(
+        "plugins:\n  jira:\n    enabled: false\n  datadog:\n    settings: {site: x.datadoghq.com}\n"
+    )
+    _migrated()
+    config_store.import_config(_home())
+    documents = config_store.read_documents(db_path(_home()))
+    for pid in load_manifests():
+        assert documents[config_store.plugin_document(pid)].value["enabled"] is (pid != "jira")
+    assert documents["plugin:datadog"].value == {
+        "enabled": True,
+        "settings": {"site": "x.datadoghq.com"},
+    }
+
+
+def test_a_fresh_install_without_a_file_leaves_credential_plugins_disabled():
+    _migrated()
+    config_store.import_config(_home())
+    assert set(config_store.read_documents(db_path(_home()))) == {"core"}
+    assert config_source.get().plugins == {}
+    from archie_shared.plugins.config import enabled_plugins
+
+    assert enabled_plugins(config_source.get().plugins, load_manifests()) == set()
+
+
+def _unpin(*pids: str) -> None:
+    """Make the stored documents look as #100's import left them: no ``enabled``."""
+    with closing(sqlite3.connect(db_path(_home()))) as conn:
+        conn.execute("DELETE FROM config WHERE document LIKE 'plugin:%'")
+        conn.execute("DELETE FROM config_history")
+        for pid in pids:
+            conn.execute(
+                "INSERT INTO config VALUES (?, ?, 1, '2026-01-01T00:00:00+00:00', NULL)",
+                (
+                    f"plugin:{pid}",
+                    json.dumps({"settings": {}} if pid != "scalr" else {"enabled": False}),
+                ),
+            )
+        conn.commit()
+
+
+def test_migration_8_pins_enabled_where_it_isnt_stored():
+    from archie_orchestrator import settings_web, store
+
+    _write("global:\n  workspace_root: ~/w\n")
+    _migrated()
+    config_store.import_config(_home())
+    _unpin("datadog", "scalr")
+    with closing(store.connect(db_path(_home()))) as conn:
+        store._migration_8(conn, _home())
+        conn.commit()
+    documents = config_store.read_documents(db_path(_home()))
+    assert documents["plugin:datadog"].value == {"enabled": True, "settings": {}}
+    assert documents["plugin:datadog"].revision == 2
+    assert documents["plugin:scalr"].value == {"enabled": False}  # kept
+    assert documents["plugin:jira"].value == {"enabled": True}
+    assert documents["plugin:jira"].revision == 1
+    history = {e.document: e for e in config_store.read_history(db_path(_home()))}
+    assert "plugin:scalr" not in history
+    jira = history["plugin:jira"]
+    assert (jira.user_id, jira.username, jira.old_value) == (None, "Upgrade", None)
+    assert settings_web.history_changes(jira) == ["enabled: default → true"]
+    assert settings_web.history_changes(history["plugin:datadog"]) == ["enabled: default → true"]
+
+
+def test_migration_8_before_the_import_pins_nothing():
+    from archie_orchestrator import store
+
+    db = _migrated()
+    with closing(store.connect(db)) as conn:
+        store._migration_8(conn, _home())
+    assert config_store.read_documents(db) == {}
+
+
+def test_set_plugin_enabled_keeps_the_rest_and_records_who():
+    _migrated()
+    config_store.import_config(_home())
+    db = db_path(_home())
+    config_store.save_document(
+        db, "plugin:datadog", {"settings": {"site": "a"}}, revision=0, user_id=None, username=None
+    )
+    saved = config_store.set_plugin_enabled(db, "datadog", True, user_id="u1", username="sam")
+    assert saved.value == {"enabled": True, "settings": {"site": "a"}}
+    assert config_store.read_history(db)[0].username == "sam"
+
+
+def test_set_plugin_enabled_retries_a_lost_race(monkeypatch):
+    _migrated()
+    config_store.import_config(_home())
+    db = db_path(_home())
+    real = config_store.save_document
+    calls = []
+
+    def racing(*args, **kwargs):
+        calls.append(kwargs["revision"])
+        if len(calls) == 1:
+            raise config_store.ConfigConflict("plugin:datadog", 1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(config_store, "save_document", racing)
+    config_store.set_plugin_enabled(db, "datadog", False, user_id=None, username=None)
+    assert len(calls) == 2
+    assert config_store.read_document(db, "plugin:datadog").value == {"enabled": False}

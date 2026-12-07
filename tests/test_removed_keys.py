@@ -14,6 +14,7 @@ from archie_orchestrator.config_source import ConfigSource
 from archie_orchestrator.credential_store import adopt_client_ids
 from archie_orchestrator.store import db_path, migrate
 from archie_shared.config import ConfigError, home_dir
+from archie_shared.plugins.manifest import load_manifests
 from archie_shared.removed_keys import find_removed, strip_removed
 from archie_shared.schemas import load_nexus_config
 
@@ -165,7 +166,7 @@ def test_import_moves_client_ids_into_oauth_clients(tmp_path):
     assert "moved plugins.slack.auth.client_id into archie.db" in notes
     documents = config_store.read_documents(db_path(tmp_path))
     assert documents["plugin:google"].value == {"enabled": True}
-    assert documents["plugin:slack"].value == {}
+    assert documents["plugin:slack"].value == {"enabled": True}
     assert yaml.safe_load(path.read_text()) is None  # only the header comment is left
 
 
@@ -209,7 +210,7 @@ def test_import_moves_a_070_era_auth_provider_client_id(tmp_path):
     path = _write(tmp_path, "auth:\n  providers:\n    slack: {client_id: '111.222'}\n")
     _import(path)
     assert _clients(tmp_path) == {"slack": ("111.222", None)}
-    assert config_store.read_documents(db_path(tmp_path))["plugin:slack"].value == {}
+    assert config_store.read_documents(db_path(tmp_path))["plugin:slack"].value == {"enabled": True}
 
 
 def test_a_client_id_failure_stores_no_documents(tmp_path, monkeypatch):
@@ -267,7 +268,8 @@ def test_import_drops_the_kiro_and_openai_plugins_with_a_note(tmp_path):
     notes = _notes(result)
     assert "removed plugins.openai: it is a core provider now, set on Settings › Providers" in notes
     assert "removed plugins.kiro: it is a core provider now" in notes
-    assert result.documents == ("core", "plugin:datadog")
+    assert result.documents == ("core", *(f"plugin:{pid}" for pid in sorted(load_manifests())))
+    assert "plugin:kiro" not in result.documents and "plugin:openai" not in result.documents
     assert ConfigSource(tmp_path).get().plugins["datadog"].settings == {"site": "us5.datadoghq.com"}
 
 

@@ -351,6 +351,55 @@ def _migration_7(conn: sqlite3.Connection, sessions_dir: Path) -> None:
     conn.execute("ALTER TABLE credentials ADD COLUMN hints TEXT")
 
 
+UPGRADE_USERNAME = "Upgrade"
+"""The ``config_history`` username of the changes a migration makes (plan 127)."""
+
+
+def _migration_8(conn: sqlite3.Connection, sessions_dir: Path) -> None:
+    """Pin every plugin's ``enabled`` state in an imported config (plan 127).
+
+    A plugin with no stored ``enabled`` used to be enabled; now it is enabled only when it
+    declares no credential, so plugins added later start disabled. For a database whose
+    config was already imported (it has a ``core`` row), every manifest plugin whose
+    ``plugin:<id>`` document has no ``enabled`` gets ``enabled: true``, so nothing that
+    worked stops. Before the import there is nothing to pin: ``import_config`` writes
+    every plugin's state itself.
+
+    It writes as ``config_store._write`` does (that module imports this one): the next
+    revision, ``updated_at`` now, sorted compact JSON, and a ``config_history`` row with no
+    user and the username :data:`UPGRADE_USERNAME`.
+    """
+    del sessions_dir
+    if conn.execute("SELECT 1 FROM config WHERE document = 'core'").fetchone() is None:
+        return
+    from archie_shared.plugins.manifest import load_manifests
+
+    now = now_iso()
+    for pid in sorted(load_manifests()):
+        document = f"plugin:{pid}"
+        row = conn.execute(
+            "SELECT value, revision FROM config WHERE document = ?", (document,)
+        ).fetchone()
+        old = json.loads(row[0]) if row is not None else None
+        if old is not None and (not isinstance(old, dict) or old.get("enabled") is not None):
+            continue
+        new = json.dumps({**(old or {}), "enabled": True}, sort_keys=True, separators=(",", ":"))
+        revision = (row[1] if row is not None else 0) + 1
+        conn.execute(
+            "INSERT INTO config (document, value, revision, updated_at, updated_by) "
+            "VALUES (?, ?, ?, ?, NULL) ON CONFLICT (document) DO UPDATE SET "
+            "value = excluded.value, revision = excluded.revision, "
+            "updated_at = excluded.updated_at, updated_by = NULL",
+            (document, new, revision, now),
+        )
+        conn.execute(
+            "INSERT INTO config_history "
+            "(document, revision, old_value, new_value, user_id, username, changed_at) "
+            "VALUES (?, ?, ?, ?, NULL, ?, ?)",
+            (document, revision, row[0] if row is not None else None, new, UPGRADE_USERNAME, now),
+        )
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_1,
     _migration_2,
@@ -359,6 +408,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_5,
     _migration_6,
     _migration_7,
+    _migration_8,
 )
 """Canonical schema migrations; migration N brings ``user_version`` to N."""
 

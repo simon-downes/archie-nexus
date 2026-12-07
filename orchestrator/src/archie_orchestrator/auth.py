@@ -525,12 +525,17 @@ class AuthService:
         return flow
 
     def provider(self, name: str):
-        if name not in PROVIDERS or not is_enabled(name, self.config):
+        """The provider ``name``, enabled or not (plan 127).
+
+        A disabled plugin's credential can still be saved, connected, shown and deleted:
+        an admin sets it up before enabling the plugin, and connecting OAuth enables it.
+        """
+        if name not in PROVIDERS:
             raise UnknownProviderError(f"Unknown auth provider '{name}'")
         return PROVIDERS[name]
 
     def provider_names(self):
-        """Provider ids, omitting plugins disabled in config (startup-only)."""
+        """Provider ids, omitting disabled plugins (the CLI's status and provider lists)."""
         return [name for name in PROVIDERS if is_enabled(name, self.config)]
 
     def providers(self, redirect_uri: str | None = None):
@@ -659,7 +664,7 @@ class AuthService:
         """The provider ``name`` if it takes an admin-managed OAuth client.
 
         Raises:
-            UnknownProviderError: Unknown or disabled provider (404).
+            UnknownProviderError: Unknown provider (404).
             AuthError: A static provider, or one with ``server_url`` whose client is
                 registered dynamically (400).
         """

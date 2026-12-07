@@ -8,6 +8,7 @@ import pytest
 from archie_orchestrator import access, config_store, crypto, plugins_web
 from archie_orchestrator.app import app
 from archie_orchestrator.auth import AuthService
+from archie_orchestrator.credential_store import CredentialsLocked
 from archie_orchestrator.store import db_path, migrate
 from archie_orchestrator.users import User
 from archie_orchestrator.web import VIEWER_CSP
@@ -212,7 +213,7 @@ async def test_settings_save_and_clearing_restores_the_default(act_as):
     form = {"revision": str(_doc("datadog").revision), "settings.site": "app.datadoghq.com"}
     form["policy.read.enabled"] = "on"
     assert (await _request("POST", "/settings/plugins/datadog", data=form)).status_code == 303
-    assert _doc("datadog").value == {"settings": {"site": "app.datadoghq.com"}}
+    assert _doc("datadog").value == {"enabled": True, "settings": {"site": "app.datadoghq.com"}}
     form = {"revision": str(_doc("datadog").revision), "settings.site": " "}
     form["policy.read.enabled"] = "on"
     assert (await _request("POST", "/settings/plugins/datadog", data=form)).status_code == 303
@@ -320,9 +321,17 @@ async def test_members_see_the_page_read_only(act_as):
 
 async def test_member_posts_are_refused(act_as):
     act_as("MEMBER")
-    response = await _request("POST", "/settings/plugins/jira", data=_jira_form())
-    assert response.status_code == 403
-    assert _doc("jira").revision == 0 and credential_store().get("jira") is None
+    seed_credential("jira", {"email": "sam@example.com", "token": JIRA_TOKEN, "cloud_id": "c1"})
+    before = _doc("jira")
+    for path in (
+        "/settings/plugins/jira",
+        "/settings/plugins/jira/enable",
+        "/settings/plugins/jira/disable",
+    ):
+        response = await _request("POST", path, data=_jira_form(**{"credentials.jira.token": "x"}))
+        assert response.status_code == 403, path
+    assert _doc("jira") == before
+    assert credential_store().get("jira")["token"] == JIRA_TOKEN
 
 
 # --- parsing ---------------------------------------------------------------------
@@ -371,3 +380,113 @@ def test_choices_render_as_a_select_with_unlisted_values_kept():
         ("fast", "Fast"),
         ("odd", "odd (not a listed choice)"),
     ]
+
+
+# --- enable and disable ----------------------------------------------------------
+
+DATADOG = {"api_key": "dd-api-key-0000000000", "app_key": "dd-app-key-0000000000"}
+
+
+async def test_enable_waits_for_the_credential(act_as):
+    act_as("ADMIN")
+    _store("datadog", {"enabled": False})
+    html = (await _request("GET", "/settings/plugins/datadog")).text
+    assert "Save the credential to enable it." in html
+    assert "/settings/plugins/datadog/enable" not in html
+    response = await _request("POST", "/settings/plugins/datadog/enable")
+    assert response.status_code == 409
+    assert "Save the Datadog credential first." in response.text
+    assert _doc("datadog").value == {"enabled": False}
+
+
+async def test_a_credential_saved_while_disabled_makes_enable_available(act_as):
+    act_as("ADMIN")
+    _store("datadog", {"enabled": False})
+    form = {"revision": str(_doc("datadog").revision), "policy.read.enabled": "on"}
+    form |= {f"credentials.datadog.{k}": v for k, v in DATADOG.items()}
+    assert (await _request("POST", "/settings/plugins/datadog", data=form)).status_code == 303
+    assert credential_store().get("datadog") == DATADOG
+    assert _doc("datadog").value == {"enabled": False}  # saving never enables
+    html = (await _request("GET", "/settings/plugins/datadog")).text
+    assert 'hx-post="/settings/plugins/datadog/enable"' in html
+
+
+async def test_enable_with_the_credential(act_as):
+    act_as("ADMIN")
+    _store("datadog", {"enabled": False, "settings": {"site": "app.datadoghq.com"}})
+    seed_credential("datadog", DATADOG)
+    response = await _request("POST", "/settings/plugins/datadog/enable")
+    assert response.status_code == 303
+    assert response.headers["location"] == "/settings/plugins/datadog"
+    assert _doc("datadog").value == {"enabled": True, "settings": {"site": "app.datadoghq.com"}}
+    history = config_store.read_history(db_path(home_dir()))[0]
+    assert (history.document, history.username) == ("plugin:datadog", "admin")
+
+
+async def test_htmx_enable_answers_with_the_notice(act_as):
+    act_as("ADMIN")
+    _store("datadog", {"enabled": False})
+    seed_credential("datadog", DATADOG)
+    response = await _request("POST", "/settings/plugins/datadog/enable", headers=HTMX)
+    assert response.status_code == 200
+    assert "Datadog is enabled. New sessions get it." in response.text
+    assert 'tone-ok">Enabled' in response.text
+
+
+async def test_disable_is_confirmed_in_a_dialog(act_as):
+    act_as("ADMIN")
+    html = (await _request("GET", "/settings/plugins/jira")).text
+    assert 'data-dialog-open="disable-jira"' in html
+    dialog = html[html.index('<dialog id="disable-jira"') :]
+    dialog = dialog[: dialog.index("</dialog>")]
+    assert 'class="ui-dialog"' in dialog
+    assert "This deletes the stored credential. Its settings are kept." in dialog
+    assert "Running sessions lose access within 5 minutes." in dialog
+    assert 'hx-post="/settings/plugins/jira/disable"' in dialog
+
+
+async def test_disable_deletes_the_credential_and_keeps_the_settings(act_as):
+    act_as("ADMIN")
+    _store("datadog", {"enabled": True, "settings": {"site": "app.datadoghq.com"}})
+    seed_credential("datadog", DATADOG)
+    response = await _request("POST", "/settings/plugins/datadog/disable", headers=HTMX)
+    assert response.status_code == 200
+    assert "Datadog is disabled and its credential deleted. Its settings are kept." in response.text
+    assert credential_store().get("datadog") is None
+    assert _doc("datadog").value == {"enabled": False, "settings": {"site": "app.datadoghq.com"}}
+
+
+async def test_disable_keeps_the_admin_oauth_client(act_as):
+    act_as("ADMIN")
+    credential_store().put_oauth_client("google", "client-1", "secret-1")
+    seed_credential("google", {"access_token": "tok", "refresh_token": "ref"})
+    html = (await _request("GET", "/settings/plugins/google")).text
+    assert "This disconnects the account and deletes its tokens." in html
+    response = await _request("POST", "/settings/plugins/google/disable")
+    assert response.status_code == 303
+    assert credential_store().get("google") is None
+    assert credential_store().oauth_client("google").client_id == "client-1"
+    assert _doc("google").value["enabled"] is False
+
+
+async def test_disable_with_the_store_locked_changes_nothing(act_as, monkeypatch):
+    act_as("ADMIN")
+    seed_credential("datadog", DATADOG)
+    before = _doc("datadog")
+
+    def locked(self, name):
+        raise CredentialsLocked()
+
+    monkeypatch.setattr(AuthService, "delete", locked)
+    response = await _request("POST", "/settings/plugins/datadog/disable")
+    assert response.status_code == 503
+    assert "credentials key" in response.text
+    assert _doc("datadog") == before
+    assert credential_store().get("datadog") == DATADOG
+
+
+async def test_oauth_plugins_wait_for_a_connection(act_as):
+    act_as("ADMIN")
+    _store("slack", {"enabled": False})
+    html = (await _request("GET", "/settings/plugins/slack")).text
+    assert "Connect an account to enable it." in html

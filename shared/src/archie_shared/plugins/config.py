@@ -3,6 +3,10 @@
 ``plugins: {<id>: {enabled, policy: {read?, write?}, settings: {...}}}``
 is validated against each plugin's manifest (D7, D15). This module must not import
 ``archie_shared.schemas`` (schemas imports it).
+
+A plugin with no stored ``enabled`` is enabled only when its manifest declares no
+credential (plan 127): a credential plugin can't work until its credential is saved, so a
+newly added one starts disabled. :func:`plugin_enabled` is the one place that decides.
 """
 
 from __future__ import annotations
@@ -29,9 +33,12 @@ class PluginPolicyConfig(msgspec.Struct, forbid_unknown_fields=True):
 
 
 class PluginConfig(msgspec.Struct, forbid_unknown_fields=True):
-    """One plugin's config. Credential behaviour is the manifest's alone (plan 122)."""
+    """One plugin's config. Credential behaviour is the manifest's alone (plan 122).
 
-    enabled: bool = True
+    ``enabled`` None means the default (:func:`default_enabled`).
+    """
+
+    enabled: bool | None = None
     policy: PluginPolicyConfig = msgspec.field(default_factory=PluginPolicyConfig)
     settings: dict[str, Any] = msgspec.field(default_factory=dict)
 
@@ -128,21 +135,43 @@ def resolved_settings(
     return to_builtins(msgspec.convert(values, loaded.settings_type))
 
 
+def default_enabled(loaded: LoadedPlugin) -> bool:
+    """Whether a plugin with no stored ``enabled`` is enabled: when it needs no credential."""
+    return loaded.manifest.credential is None
+
+
+def plugin_enabled(
+    plugin_id: str, plugins: dict[str, PluginConfig], manifests: dict[str, LoadedPlugin]
+) -> bool:
+    """Whether ``plugin_id`` is enabled: its stored ``enabled``, else the default."""
+    config = plugins.get(plugin_id)
+    if config is not None and config.enabled is not None:
+        return config.enabled
+    loaded = manifests.get(plugin_id)
+    return True if loaded is None else default_enabled(loaded)
+
+
 def enabled_plugins(
     plugins: dict[str, PluginConfig], manifests: dict[str, LoadedPlugin]
 ) -> set[str]:
-    """Ids of manifests whose ``plugins.<id>.enabled`` is not false (startup-only)."""
-    return {pid for pid in manifests if (plugins.get(pid) or PluginConfig()).enabled}
+    """Ids of the enabled manifests (:func:`plugin_enabled`; startup-only in the agent)."""
+    return {pid for pid in manifests if plugin_enabled(pid, plugins, manifests)}
 
 
 def is_enabled(name: str, config: Any) -> bool:
-    """Whether ``name`` is enabled in ``config`` (a ``NexusConfig``).
+    """Whether provider ``name`` is enabled in ``config`` (a ``NexusConfig``).
 
-    A name that is not configured as a plugin (e.g. the core ``bedrock``
-    provider) counts as enabled.
+    A core provider (``bedrock``, ``kiro``, ``openai``) always is. Every other provider is
+    a plugin's credential, so without a stored ``enabled`` it is disabled
+    (:func:`default_enabled`); a name that is no provider at all counts as enabled.
     """
     plugin = config.plugins.get(name)
-    return plugin is None or plugin.enabled
+    if plugin is not None and plugin.enabled is not None:
+        return plugin.enabled
+    # Imported here: credentials.providers loads the manifests through this package.
+    from archie_shared.credentials.providers import CORE_PROVIDERS, PROVIDERS
+
+    return name in CORE_PROVIDERS or name not in PROVIDERS
 
 
 def _block(override: PolicyBlockConfig | None, default_enabled: bool) -> dict[str, Any]:
@@ -167,7 +196,7 @@ def policy_snapshot(
         config = plugins.get(pid) or PluginConfig()
         if spec is None:
             continue
-        if not config.enabled:
+        if not plugin_enabled(pid, plugins, manifests):
             off = {"enabled": False, "scope": None}
             snapshot[pid] = {"read": dict(off), "write": dict(off)}
             continue

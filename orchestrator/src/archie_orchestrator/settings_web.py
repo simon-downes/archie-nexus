@@ -745,10 +745,11 @@ def _shown(value: Any) -> str:
 def history_changes(entry: config_store.HistoryEntry) -> list[str]:
     """What one save changed, one line per changed setting (D16).
 
-    A side with no stored value reads ``default``. The import's rows (no user and no
-    earlier value) read as the import instead.
+    A side with no stored value reads ``default``. The import's rows (no user, no username
+    and no earlier value) read as the import instead; a migration's rows (username
+    ``Upgrade``, plan 127) read as their change.
     """
-    if entry.old_value is None and entry.user_id is None:
+    if entry.old_value is None and entry.user_id is None and entry.username is None:
         if not entry.new_value:
             return ["Started with the default settings"]
         return ["Imported from config.yaml"]

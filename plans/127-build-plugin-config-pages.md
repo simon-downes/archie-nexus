@@ -364,7 +364,7 @@ callback enables (D13).
   `tests/test_web_plugins.py`. Verify: 170 passed; web/config rows 622 passed; ruff
   clean.
 
-### [ ] M3 — Default state, Enable and Disable
+### [x] M3 — Default state, Enable and Disable
 
 - **Approach:** D2, D3, D11, D12, D17; `set_plugin_enabled`; migration 8; import pin;
   `effective_value`; routes and dialog; `history_changes` wording for "Upgrade" rows.
@@ -381,7 +381,18 @@ callback enables (D13).
   plugins disabled.
 - **Deliverable:** plugins enable and disable from their pages; existing state is kept.
 - **Verify:** `scripts/dev test tests/test_web_plugins.py tests/test_plugin_enabled.py tests/test_config_store.py tests/test_session_store.py tests/test_orchestrator_auth_*.py tests/test_credentials_runtime.py`, then the full suite (a `shared/` change), pass.
-- **Outcome:**
+- **Outcome:** `plugins/config.py`: `enabled: bool | None`, `default_enabled`,
+  `plugin_enabled` (used by `enabled_plugins`, `policy_snapshot`), `is_enabled` resolving
+  core providers and non-providers to enabled; `config_store.effective_value` resolves
+  `enabled`, `import_config` pins every manifest plugin, `set_plugin_enabled` (3 tries);
+  `store._migration_8` (username "Upgrade"); `history_changes` import test includes
+  `username`; `AuthService.provider()` accepts disabled plugins; `plugin_enable`,
+  `plugin_disable` and the dialog. The D2 fallout (85 tests across 24 files that assumed
+  plugins enabled with no config, or schema version 7) was updated to explicit
+  `enabled: true` or the new behaviour; no product workaround. New: 9 enable/disable tests
+  in `test_web_plugins.py`, 6 in `test_config_store.py` (import pin, fresh install,
+  migration 8 before/after the import, `set_plugin_enabled` and its retry), one default
+  test in `test_plugin_enabled.py`. Full suite 7236 passed; ruff check and format clean.
 
 ### [ ] M4 — OAuth: client, Connect and "Connected as"
 
@@ -396,7 +407,7 @@ callback enables (D13).
 - **Verify:** `scripts/dev test tests/test_web_plugins.py tests/test_oauth_identity.py tests/test_orchestrator_auth_*.py tests/test_orchestrator_oauth_clients.py tests/test_credential*.py` passes; `node --check orchestrator/src/archie_orchestrator/static/settings/plugin.js`.
 - **Outcome:**
 
-### [ ] M5 — CLI login saves and enables
+### [x] M5 — CLI login saves and enables
 
 - **Approach:** D1 in `cli/auth.py` `login`: drop the refusal; note the effective
   `enabled` before; after the credential step, re-read the document and PUT
@@ -404,7 +415,13 @@ callback enables (D13).
 - **Test seam:** `tests/test_cli_auth_login.py` (its fake orchestrator).
 - **Deliverable:** `archie auth login jira` sets up a disabled jira end to end.
 - **Verify:** `scripts/dev test tests/test_cli_auth_*.py` passes.
-- **Outcome:**
+- **Outcome:** landed in M3's commit (see Deviations). `cli/auth.py`: the refusal is gone;
+  `_put_document` (shared with `_save_settings`) and `_enable` (re-reads the document,
+  PUTs `enabled: true` when it isn't, prints "✓ Enabled <id>." when it was off). The
+  autouse fixture in `test_cli_auth_login.py` now stores every plugin enabled; 5 new
+  tests (disabled static, never stored at revision 0, already enabled, OAuth enabled by
+  the callback, a refused enable); `test_plugin_enabled.py`'s refusal test now checks the
+  set-up. `tests/test_cli_auth_*.py`: 41 passed.
 
 ### [ ] M6 — Remove `/auth`, and docs
 
@@ -420,6 +437,10 @@ callback enables (D13).
 - **Outcome:**
 
 ## Deviations
+
+- M3: M5's CLI change landed in M3's commit. D2 turns every credential plugin with no
+  document off, so the CLI's old refusal would have broken `archie auth login` (and its
+  tests) between the two commits. No scope change.
 
 ## Risks
 

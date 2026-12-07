@@ -6,6 +6,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import yaml
 from archie_agent.exec.envelope import Envelope
 from archie_agent.exec.runner import _build_namespace, run
 from archie_agent.exec.tool import run_exec
@@ -28,14 +29,32 @@ from tests.host_config_helpers import write_host_config
 DATADOG_OFF = "plugins:\n  datadog: {enabled: false}\n"
 
 
+def _plugins_yaml(off=(), settings=None) -> str:
+    """A config with every plugin explicitly enabled except ``off`` (plan 127: off by default)."""
+    plugins = {pid: {"enabled": pid not in off} for pid in load_manifests()}
+    for pid, values in (settings or {}).items():
+        plugins[pid]["settings"] = values
+    return yaml.safe_dump({"plugins": plugins})
+
+
 def _config(text: str):
     """Write the host config, sync the agent's copy (plan 090), and return it parsed."""
     write_host_config(home_dir(), text)
     return load_nexus_config()
 
 
+def test_plugins_that_declare_a_credential_are_off_until_enabled():
+    config = _config("")
+    manifests = load_manifests()
+    assert enabled_plugins(config.plugins, manifests) == set()
+    assert is_enabled("jira", config) is False
+    assert is_enabled("bedrock", config) is True  # core provider, not a plugin
+    assert is_enabled("not-a-provider", config) is True
+    assert is_enabled("jira", _config(_plugins_yaml())) is True
+
+
 def test_enabled_helpers():
-    config = _config(DATADOG_OFF)
+    config = _config(_plugins_yaml(off={"datadog"}))
     manifests = load_manifests()
     enabled = enabled_plugins(config.plugins, manifests)
     assert "datadog" not in enabled
@@ -46,7 +65,7 @@ def test_enabled_helpers():
 
 
 def test_startup_runner_state_covers_enabled_plugins_only():
-    config = _config(DATADOG_OFF + "  github:\n    settings: {work_orgs: [acme]}\n")
+    config = _config(_plugins_yaml(off={"datadog"}, settings={"github": {"work_orgs": ["acme"]}}))
     settings, enabled = startup_runner_state(config, load_manifests())
     assert enabled == sorted(set(load_manifests()) - {"datadog"})
     assert set(settings) == set(enabled)
@@ -55,7 +74,7 @@ def test_startup_runner_state_covers_enabled_plugins_only():
 
 @pytest.mark.asyncio
 async def test_auth_providers_and_status_omit_disabled(monkeypatch):
-    config = _config(DATADOG_OFF)
+    config = _config(_plugins_yaml(off={"datadog"}))
     monkeypatch.setattr(app.state, "config", config, raising=False)
     monkeypatch.setattr(app.state, "auth_service", AuthService(config), raising=False)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
@@ -65,20 +84,24 @@ async def test_auth_providers_and_status_omit_disabled(monkeypatch):
     names = {item["name"] for item in providers}
     assert "datadog" not in names and "jira" in names and "bedrock" in names
     assert "datadog" not in {item["provider"] for item in statuses}
-    assert put.status_code == 404
+    # A disabled plugin's credential can still be saved: an admin sets it up before enabling.
+    assert put.status_code == 200
 
 
 def test_provider_lookup_rejects_disabled():
-    service = AuthService(_config(DATADOG_OFF))
-    with pytest.raises(UnknownProviderError):
-        service.provider("datadog")
+    """``provider()`` no longer rejects a disabled plugin (its settings page needs it); only
+    an unknown name raises. ``provider_names()`` still omits the disabled one."""
+    service = AuthService(_config(_plugins_yaml(off={"datadog"})))
+    assert service.provider("datadog").name == "datadog"
     assert "datadog" not in service.provider_names()
     assert service.provider("jira").name == "jira"
+    with pytest.raises(UnknownProviderError):
+        service.provider("nope")
 
 
 @pytest.mark.asyncio
 async def test_credential_refresh_skips_disabled_oauth_plugin(monkeypatch):
-    config = _config("plugins:\n  slack: {enabled: false}\n")
+    config = _config(_plugins_yaml(off={"slack"}))
     now = datetime(2026, 1, 1, tzinfo=UTC)
     expiring = {"access_token": "old", "refresh_token": "r"}
     expiring["expires_at"] = (now + timedelta(minutes=1)).isoformat()
@@ -106,7 +129,9 @@ def test_runtime_environment_skips_disabled_scalr():
 
 def test_runtime_environment_projects_scalr_settings_when_enabled():
     seed_credential("scalr", {"token": "tok"})
-    config = _config("plugins:\n  scalr:\n    settings: {hostname: h.example, account: acct}\n")
+    config = _config(
+        "plugins:\n  scalr:\n    enabled: true\n    settings: {hostname: h.example, account: acct}\n"
+    )
     env = runtime_environment(config, typed_lookup)
     assert env["SCALR_TOKEN"] == "tok"
     assert env["SCALR_HOSTNAME"] == "h.example"
@@ -120,15 +145,24 @@ def test_runtime_environment_skips_disabled_cloudflare():
     assert not {"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"} & set(env)
 
 
-def test_cli_login_refuses_disabled_plugin(monkeypatch):
+def test_cli_login_sets_up_a_disabled_plugin(monkeypatch):
+    """Plan 127 D1: login no longer refuses a disabled plugin; it saves, then enables."""
+    from unittest.mock import MagicMock, patch
+
     from archie_cli import auth
 
     from tests.config_fakes import plugin_documents
 
     monkeypatch.setattr(auth, "_plugin_config", plugin_documents({"datadog": {"enabled": False}}))
-    result = CliRunner().invoke(login, ["datadog"])
-    assert result.exit_code != 0
-    assert "datadog is disabled; enable it on Settings › Plugins › datadog" in result.output
+    with (
+        patch("archie_cli.auth._set_static_from_login") as static,
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch("archie_cli.auth.httpx.put", return_value=MagicMock()) as put,
+    ):
+        result = CliRunner().invoke(login, ["datadog"])
+    assert result.exit_code == 0, result.output
+    static.assert_called_once_with("datadog")
+    assert put.call_args.kwargs["json"]["value"] == {"enabled": True}
 
 
 @pytest.fixture
@@ -141,8 +175,10 @@ def no_user_skills(tmp_path, monkeypatch):
 
 
 def test_discover_skills_omits_disabled_plugin_skill(no_user_skills):
+    assert "datadog" not in discover_skills()  # off until enabled
+    _config(_plugins_yaml())
     assert "datadog" in discover_skills()
-    _config(DATADOG_OFF)
+    _config(_plugins_yaml(off={"datadog"}))
     catalog = discover_skills()
     assert "datadog" not in catalog
     assert "jira" in catalog
@@ -247,3 +283,18 @@ async def test_run_exec_writes_runner_context(tmp_path):
         "enabled": ["jira"],
     }
     assert json.loads(json.dumps(context)) == envelope.return_value
+
+
+def test_a_plugin_without_a_credential_is_enabled_by_default(tmp_path):
+    from archie_shared.plugins.config import PluginConfig, plugin_enabled
+
+    for name, body in (
+        ("hooky", "name: hooky\n"),
+        ("keyed", "name: keyed\ncredential: {kind: static, fields: [k]}\n"),
+    ):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "plugin.yaml").write_text(body)
+    manifests = load_manifests(tmp_path)
+    assert enabled_plugins({}, manifests) == {"hooky"}
+    assert plugin_enabled("keyed", {"keyed": PluginConfig(enabled=True)}, manifests) is True
+    assert plugin_enabled("hooky", {"hooky": PluginConfig(enabled=False)}, manifests) is False
