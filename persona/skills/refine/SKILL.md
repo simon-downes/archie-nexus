@@ -105,7 +105,7 @@ Resolution entry unless the user changes it, and add the outcome as a new entry 
    uncertainty, then re-rank after every answer.
    - Ask when a wrong guess would be costly to reverse, or when the user is likely to answer
      differently from your default. Otherwise assume.
-   - One question at a time, labelled `Q<n>/10`. Lead with your recommendation, then the
+   - One question at a time, showing the count (`2/10`). Lead with your recommendation, then the
      realistic alternatives with a one-line reason each, so "yes" is a complete answer. Use a
      structured question tool if you have one.
    - Most work needs zero to four questions. "You decide" ends the interview.
@@ -119,7 +119,7 @@ Resolution entry unless the user changes it, and add the outcome as a new entry 
 Write the Brief in the format below to the output file. Check it is ready first:
 
 - the Outcome says what exists or has changed, where, and in what state;
-- each `R` is a fact someone could confirm by looking;
+- each Done when item is a fact someone could confirm by looking;
 - the Ask makes sense without the source;
 - no question remains that the user would likely answer differently from your assumption.
 
@@ -159,7 +159,7 @@ in the source matters (acceptance criteria, constraints, comments that changed t
 
 Done when:
 
-- R1: <a fact about the end state that someone could confirm by looking>
+- <short name>: <a fact about the end state that someone could confirm by looking>
 
 ## Scope
 
@@ -168,11 +168,11 @@ Out: <explicit exclusions>
 
 ## Decisions
 
-- Q1: <question> → <answer> — <the user's reason, if they gave one>
+- <question> → <answer> — <the user's reason, if they gave one>
 
 ## Assumptions
 
-- A1: <what refine assumed instead of asking> — <why it is the likely answer>
+- <what refine assumed instead of asking> — <why it is the likely answer>
 
 ## Context
 
@@ -180,7 +180,7 @@ Out: <explicit exclusions>
 
 ## Open decisions
 
-- O1: <the question> — <why it can't be settled now> — <what it blocks> (a decomposition
+- <the question> — <why it can't be settled now> — <what it blocks> (a decomposition
   only; each becomes a decision issue)
 
 ## Resolution
@@ -189,14 +189,17 @@ Out: <explicit exclusions>
   (revising only; one entry per revision, oldest first)
 ```
 
-- Each `R` says what is true at the end, not how it is achieved. Use a number or a named thing
-  instead of an unmeasured adjective (fast, secure, robust). If you can't picture someone
-  confirming it, it isn't decided yet.
+- No ids (`R1`, `Q2`, `A1`): copied into a PR, a journal or a chat, an id means nothing. Give
+  each Done when item a short name of a few words, and refer to an item by its name or its
+  text, never by position.
+- Each Done when item says what is true at the end, not how it is achieved. Use a number or a
+  named thing instead of an unmeasured adjective (fast, secure, robust). If you can't picture
+  someone confirming it, it isn't decided yet.
 - Context records what you found and where you looked, including searches that found nothing,
   so nobody repeats them. Point precisely (`cli/output.py:12-40`), and record facts, not plans.
-- For a decomposition, the `R`s are what the set of issues must cover. Each delivery issue must
-  have a problem, an outcome, a way to tell it's done and its out of scope; each open decision
-  becomes a decision issue.
+- For a decomposition, the Done when items are what the set of issues must cover. Each
+  delivery issue must have a problem, an outcome, a way to tell it's done and its out of
+  scope; each open decision becomes a decision issue.
 
 ---
 
@@ -206,9 +209,9 @@ Out: <explicit exclusions>
 ps` already prints JSON through `cli/output.py`. The open questions are the schema, hidden
 entries, error output and how the change lands. Error output follows the CLI's existing
 convention, which planning can read, so refine drops it. Two questions settle the rest: match
-`ps`'s schema, and include hidden entries. refine assumes the change lands as a PR for review
-(A1: every change to the repo does). The Outcome is `archie ls --json` in an open PR, done when
-R1 (it prints one JSON array with `ps`'s fields) and R2 (hidden entries carry `"hidden":
-true`). Context records `cli/output.py`'s `emit_json`, and that a search of issues and the
-brain found nothing earlier. refine writes `/tmp/brief-k2P9xq.md` and ends with `Output:
-/tmp/brief-k2P9xq.md`.
+`ps`'s schema, and include hidden entries. refine assumes the change lands as a PR for review,
+because every change to the repo does. The Outcome is `archie ls --json` in an open PR, done
+when "same fields as ps" (it prints one JSON array with `ps`'s fields) and "hidden entries
+flagged" (each carries `"hidden": true`). Context records `cli/output.py`'s `emit_json`, and
+that a search of issues and the brain found nothing earlier. refine writes
+`/tmp/brief-k2P9xq.md` and ends with `Output: /tmp/brief-k2P9xq.md`.
