@@ -1,6 +1,6 @@
 # 125 — Config: move config.yaml into archie.db
 
-Status: planning
+Status: building
 Branch: build-it/125-config-in-database (base: main @ 07ce681)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/125-config-in-database
 
@@ -58,7 +58,7 @@ revision conflicts. The CLI and TUI stop reading database-owned keys from the fi
 |----|----------|--------|----------|-----|--------|
 | D1 | What happens to `archie config migrate` | The import runs its conversions (`migrate_config`, `strip_removed`, `adopt_client_ids`) before copying; the `archie config` group goes | Keep the command; drop legacy support | Old-format files upgrade with no manual step, and no CLI command edits the file | user Q1 |
 | D2 | Documents | `core` (global minus `workspace_root`, `agent`, `orchestrator.user_session_days`, `kiro`) and `plugin:<id>` (a `PluginConfig`) | One document per section | Matches the brain doc; one plugin page saves one document | self |
-| D3 | Struct split | New `CoreConfig`/`HostConfig` (+ `CoreGlobalConfig`, `HostGlobalConfig`, `CoreOrchestratorConfig`, `HostOrchestratorConfig`); `GlobalConfig` and `OrchestratorConfig` subclass the core parts and add the host field; `NexusConfig` keeps its shape | Change `NexusConfig`'s shape | `NexusConfig` is the agent sync wire value and is used everywhere; inheritance keeps one definition per field | self |
+| D3 | Struct split | New `CoreConfig`/`HostConfig` (+ `CoreGlobalConfig`, `HostGlobalConfig`, `CoreOrchestratorConfig`, `HostOrchestratorConfig`). `GlobalConfig(CoreGlobalConfig)` adds `workspace_root` and `OrchestratorConfig(CoreOrchestratorConfig)` adds `profiles`; the host structs declare the same two fields with shared default constants. `NexusConfig` keeps its shape | Change `NexusConfig`'s shape | `NexusConfig` is the agent sync wire value and is used everywhere; inheritance keeps one definition of each core field | self |
 | D4 | What a document stores | The submitted value after validation, typed by the struct but only the keys that were given (sparse) | Full value with every default filled | Defaults that change in code keep applying to keys the user never set, as with the file today | self |
 | D5 | ConfigSource before the import (no `core` row, no table, or no database) | Load the whole file as today | Defaults; an error | Import runs once at `archie serve` start; tests and tools that use `ConfigSource` without the lifespan keep working | self |
 | D6 | Detecting database changes | `ConfigSource(home=None)` resolves `<home>/config.yaml` and `<home>/archie.db` per call; each `get()` reads `SELECT document, revision FROM config`; the assembled config is cached on (file signature, revisions). The query runs synchronously where `api.py` calls `get()` today (a WAL read, about a millisecond) | In-process invalidation only; `asyncio.to_thread` at every call site | Correct for any writer; WAL readers never wait for writers | self |
@@ -68,11 +68,11 @@ revision conflicts. The CLI and TUI stop reading database-owned keys from the fi
 | D10 | Context checks at import | Not enforced; logged as warnings. The checks read `archie_shared.models.load_models()` and `ModelEntry.context` | Fail the import | A config that loads today must still upgrade; the checks apply to saves | self |
 | D11 | A save equal to the stored value | No-op: no revision bump, no history row | Always bump | History shows real changes only | self |
 | D12 | Admin API shape | `GET /api/config` → `{"documents": [...]}` for `core` and every manifest plugin; `GET\|PUT /api/config/core`, `GET\|PUT /api/config/plugins/{plugin_id}`. A document object is `{document, revision, value, effective, updated_at, updated_by}`: `value` is the stored sparse value (D4), `effective` the full value with defaults (`to_builtins` of the struct; plugin settings via `resolved_settings`). A missing document is revision 0, `value: {}`. PUT body `{"revision", "value"}` → 200 document object; 422 `{"error", "errors": [{path, message}]}`; 409 `{"error", "revision"}`; 404 unknown plugin | `/api/config/{document}` with `plugin:<id>` in the path; value only | Readable paths; clients such as the TUI need effective values without reimplementing defaults | self |
-| D13 | Credential field spec | `credential.fields` entries are a name or `{name, secret: true, prefix: null}`; a bare name is secret. `CredentialSpec` keeps the list as given and adds `field_names()`/`field_specs()`; its env check uses the names. `plugins/credentials.provider_from_manifest` builds `StaticProvider(fields=<names>, field_specs=...)`, so `auth._static_fields` and `_set_aws_from_chain` keep iterating names. `is_secret_field(provider, field)` reads `field_specs` | Keep the name heuristic; separate `public`/`prefixes` lists | One source of truth for secrecy; the mapping form can grow labels for #83 | self |
+| D13 | Credential field spec | `credential.fields` entries are a name or `{name, secret: true, prefix: null}`; a bare name is secret. `CredentialSpec` keeps the list as given and adds `field_names()`/`field_specs()`; its env check uses the names. `plugins/credentials.provider_from_manifest` and `credential_type_from_manifest`, and `tests/test_plugin_layout.py`'s README check, use `field_names()`; `StaticProvider(fields=<names>, field_specs=...)`, so `auth._static_fields` and `_set_aws_from_chain` keep iterating names. `is_secret_field(provider, field)` reads `field_specs` | Keep the name heuristic; separate `public`/`prefixes` lists | One source of truth for secrecy; the mapping form can grow labels for #83 | self |
 | D14 | Hint format | Secret: `<prefix>…<last 4>` when the value starts with the declared prefix, else `…<last 4>`; only `…` (plus prefix) when fewer than 8 characters follow the prefix. Non-secret: the full value. OAuth rows: `{}` | Show first 5 | Brain doc masking rule; short values don't leak half their characters | self |
 | D15 | Where hints live | New nullable `credentials.hints` JSON column, written by `_write_row` (every write path, including a key loaded after startup); NULL means not computed. The lifespan backfills NULL rows when a key is loaded, which covers rows written before migration 7 | A separate table | Rows already carry plain metadata (`expires_at`, `has_refresh`) the same way | self |
-| D16 | Stray-key page names | `global.backend`, `global.model`, `agent.*` → Settings › Agents; `global.region`, `kiro.*` → Settings › Providers; `global.scratch_workspace`, `orchestrator.user_session_days` → Settings › General; `plugins.<id>` → Settings › Plugins › <id> | URLs | The pages don't exist until #102; tab names follow the mock | self |
-| D17 | CLI host loader | `load_host_config()` takes only the host keys from the file and validates them; everything else is ignored | Error on other keys in the CLI | Before the import the file legitimately holds them; the orchestrator owns the stray-key error | self |
+| D16 | Stray-key page names | `global.backend`, `global.model`, `agent.*` → Settings › Agents; `global.region`, `kiro.*` → Settings › Providers; `global.scratch_workspace`, `orchestrator.user_session_days` → Settings › General; `plugins.<id>` → Settings › Plugins › <id>. After the import, other keys (070 `tools`/`auth`, 122 removed keys, typos) are `HostConfig` unknown-field errors | URLs | The pages don't exist until #102; tab names follow the mock | self |
+| D17 | CLI host loader | `load_host_config(path=None) -> HostConfig` keeps `guard_host_files`, takes only the host keys from the file and validates them; everything else is ignored. `expand_workspace_root` and `get_profile` accept it | Error on other keys in the CLI | Before the import the file legitimately holds them; the orchestrator owns the stray-key error | self |
 | D18 | TUI `kiro.models` | New `OrchestratorClient.kiro_models()` (`GET /api/config/core`, `effective.kiro.models`), awaited when the picker opens; defaults on any error | Read once at TUI start | Follows saves without restarting the TUI; the picker must always open | self |
 | D21 | `archie auth login` for a provider with no plugin manifest (bedrock) | No config call; counts as enabled and has no settings | Call the API and treat 404 as enabled | Matches `plugins.config.is_enabled` today (`tests/test_plugin_enabled.py`) | self |
 | D22 | Manifest settings `min`/`max`/`choices` (brain doc contract) | Out of scope here; #83 adds them with the plugin pages | Build them now | Issue #100's scope doesn't list them, no manifest needs them yet, and the save path enforces whatever the compiled settings struct declares, so adding them later needs no change here | self |
@@ -157,8 +157,9 @@ imports once, backfills hints, then loads config as before.
 - `orchestrator/src/archie_orchestrator/store.py`: `_migration_7`.
 - `orchestrator/src/archie_orchestrator/config_store.py` (new): `read_documents(db)`,
   `save_document(db, document, value, *, revision, user)`, `ConfigConflict`,
-  `validate_document(document, value)`, context checks, `import_config(home)` (moves
-  `_backup_path`/adoption from `cli/config_cmd.py`).
+  `validate_document(document, value)`, context checks, `import_config(home)` (takes
+  `_backup_path`, `_adopt_client_ids` and `_ADOPTION_NOTES` from `cli/config_cmd.py`; the
+  adoption itself stays `credential_store.adopt_client_ids`).
 - `orchestrator/src/archie_orchestrator/config_source.py`: D5, D6, D8.
 - `orchestrator/src/archie_orchestrator/config_api.py` (new): the routes, mounted from
   `api.py` as `Mount("/config", routes=config_api.routes)`, following `agent_api.py`.
@@ -192,7 +193,8 @@ imports once, backfills hints, then loads config as before.
   as `NexusConfig` (error → `ConfigError`, startup fails, nothing written) → backup → adopt
   client IDs → insert documents and history in one transaction (re-checking `core` inside
   it) → atomic rewrite of the file (mode kept) → log notes.
-- **Load:** `get()` → revisions query (no table/database → whole-file path) → host file
+- **Load:** `get()` → revisions query (no database, no table or no `core` row → whole-file
+  path) → host file
   with `strays="error"` → merge → `NexusConfig` → `validate_plugins` (unknown plugin
   documents dropped with a warning).
 
@@ -230,7 +232,7 @@ imports once, backfills hints, then loads config as before.
 - **Edge cases:** no file → empty `core`; empty file; invalid file → error, nothing
   written; second start → no-op; stray key → error with page; database at version 6.
 - **Deliverable:** an existing home upgrades and sessions get the same config.
-- **Verify:** `scripts/dev test tests/test_config_store.py` (new) `tests/test_orchestrator_config_reload.py tests/test_nexus_config.py tests/test_session_store.py tests/test_agent_sync_api.py` passes, then `scripts/dev test` (M1 changes `shared/`).
+- **Verify:** `scripts/dev test tests/test_config_store.py tests/test_orchestrator_config_reload.py tests/test_nexus_config.py tests/test_session_store.py tests/test_agent_sync_api.py` passes (`test_config_store.py` is new), then `scripts/dev test` (M1 changes `shared/`).
 - **Outcome:**
 
 ### [ ] M2 — Save path and admin API
@@ -260,25 +262,31 @@ imports once, backfills hints, then loads config as before.
 - **Test seam:** `CredentialStore` with the test key (`tests/credential_fakes.py`), the
   manifest loader, the lifespan for backfill.
 - **Deliverable:** every saved credential row has hints.
-- **Verify:** `scripts/dev test tests/test_credential*.py tests/test_plugin_manifest.py tests/test_orchestrator_credentials.py tests/test_providers.py tests/test_web_auth_status.py tests/test_cli_auth_*.py` passes.
+- **Verify:** `scripts/dev test tests/test_credential*.py tests/test_plugin_credentials.py tests/test_plugin_layout.py tests/test_plugin_manifest.py tests/test_orchestrator_credentials.py tests/test_providers.py tests/test_web_auth_status.py tests/test_cli_auth_*.py` passes, then `scripts/dev test` (M3 changes `shared/`).
 - **Outcome:**
 
 ### [ ] M4 — Legacy conversions in the import; `archie config` removed
 
 - **Approach:** `import_config` runs `migrate_config`, `strip_removed` and
-  `adopt_client_ids` before validating, and logs their notes. Delete `config_cmd.py` and
-  its registration. `removed_keys`/`schemas` messages stop naming the command.
+  `adopt_client_ids` before validating, and logs their notes. `archie serve` reads the
+  file with `load_host_config()` (otherwise its `load_nexus_config()` rejects a legacy file
+  before the lifespan can import it). Delete `config_cmd.py` and its registration.
+  `removed_keys`/`schemas` messages stop naming the command.
   `tests/test_config_migrate.py` becomes import tests.
-- **Test seam:** `import_config`.
+- **Test seam:** `import_config`; `archie serve`'s config read through `CliRunner`.
 - **Deliverable:** a 070/122-format file upgrades on first start.
-- **Verify:** `scripts/dev test tests/test_config_store.py tests/test_removed_keys.py tests/test_cli_*.py` passes; `archie config` is gone (`archie --help`).
+- **Verify:** `scripts/dev test tests/test_config_store.py tests/test_removed_keys.py tests/test_cli_*.py` passes; `scripts/dev run archie --help` lists no `config` command.
 - **Outcome:**
 
 ### [ ] M5 — CLI and TUI read only host keys
 
-- **Approach:** `load_host_config()` in `cli.py`, `login.py`, `auth.py`. `auth.py`: `GET`/`PUT
-  /api/config/plugins/<id>` for `is_enabled`, missing settings and saving them; a provider
-  with no manifest skips the call (D21). TUI: `kiro_models()` on
+- **Approach:** `load_host_config()` in the rest of `cli.py`, `login.py`, `auth.py`.
+  `auth.py`: `GET /api/config/plugins/<id>` for `is_enabled` and missing settings; saving
+  merges the prompted values into the stored `value.settings` (not `effective`) and PUTs
+  with that `revision`, and a 409 is a CLI error asking to run it again; a provider with no
+  manifest skips the calls (D21). Copy that tells users to edit `config.yaml` for
+  database-owned keys changes (`auth.py` settings messages,
+  `templates/auth_status.html` "Enable a plugin in config.yaml"). TUI: `kiro_models()` on
   `OrchestratorClient`/`HttpOrchestrator` and the app, picker awaits it. Delete
   `config_edit.py` and `ruamel-yaml` (`uv lock`).
 - **Test seam:** CLI commands through `CliRunner` with `httpx` mocked (follow
@@ -314,6 +322,10 @@ imports once, backfills hints, then loads config as before.
   Verify commands, `test_providers.py`, the 070 import AC, the database next to the home
   (D6), bedrock in `auth login` (D21), prefix fields and name normalisation (D13), the
   adoption transaction, the M1/M5 window (`archie start` moved to M1).
+- Plan review pass 2: no ❌; 3 ⚠️, 8 ℹ️, all fixed: `archie serve`'s loader moved to M4
+  so a legacy file reaches the import; every `spec.fields` reader named (D13); M3 Verify
+  covers `test_plugin_credentials.py`, `test_plugin_layout.py` and the full suite; D3
+  bases, D16 non-page keys, D17 return type, M5 merge-and-revision and copy updates.
 
 ## Outcome
 
