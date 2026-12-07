@@ -1,6 +1,6 @@
 // Plugin pages (plugins_web.py): Connect starts an OAuth login in a new tab, waits for it
-// to finish, then refreshes the plugin's status and credential row from the page (the
-// other rows keep any unsaved edits). Loaded (deferred) by templates/settings/plugin.html
+// to finish, then refreshes the plugin's status, credential row and form revision from the
+// page (the other rows keep any unsaved edits; connecting saved enabled: true). Loaded (deferred) by templates/settings/plugin.html
 // for admins on an OAuth plugin's page, so the page needs no inline script under the CSP.
 (function () {
     "use strict";
@@ -29,9 +29,9 @@
     const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
     // Each region from the re-rendered page, so the plugin's new state (connecting
-    // enables it) shows without a reload.
+    // enables it) shows without a reload, and the next save carries the new revision.
     const refresh = async (page) => {
-        for (const id of ["#plugin-status", "#section-credential"]) {
+        for (const id of ["#plugin-status", "#section-credential", "#plugin-revision"]) {
             await htmx.ajax("GET", page, { target: id, select: id, swap: "outerHTML" });
         }
     };

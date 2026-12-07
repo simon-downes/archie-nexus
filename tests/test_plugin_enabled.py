@@ -298,3 +298,16 @@ def test_a_plugin_without_a_credential_is_enabled_by_default(tmp_path):
     assert enabled_plugins({}, manifests) == {"hooky"}
     assert plugin_enabled("keyed", {"keyed": PluginConfig(enabled=True)}, manifests) is True
     assert plugin_enabled("hooky", {"hooky": PluginConfig(enabled=False)}, manifests) is False
+
+
+def test_is_enabled_agrees_with_plugin_enabled_for_every_provider():
+    """is_enabled applies plugin_enabled's rule without loading manifests (review)."""
+    from archie_shared.credentials.providers import PROVIDERS
+    from archie_shared.plugins.config import PluginConfig, plugin_enabled
+    from archie_shared.schemas import NexusConfig
+
+    manifests = load_manifests()
+    for plugins in ({}, {pid: PluginConfig(enabled=True) for pid in manifests}):
+        config = NexusConfig(plugins=plugins)
+        for name in PROVIDERS:
+            assert is_enabled(name, config) is plugin_enabled(name, plugins, manifests), name

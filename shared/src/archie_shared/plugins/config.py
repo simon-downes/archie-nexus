@@ -6,7 +6,9 @@ is validated against each plugin's manifest (D7, D15). This module must not impo
 
 A plugin with no stored ``enabled`` is enabled only when its manifest declares no
 credential (plan 127): a credential plugin can't work until its credential is saved, so a
-newly added one starts disabled. :func:`plugin_enabled` is the one place that decides.
+newly added one starts disabled. :func:`plugin_enabled` decides for a plugin;
+:func:`is_enabled` applies the same rule to a provider name without loading manifests
+(every provider but the core ones is a plugin's declared credential).
 """
 
 from __future__ import annotations

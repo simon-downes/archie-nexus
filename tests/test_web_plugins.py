@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import httpx
 import pytest
@@ -602,24 +603,30 @@ async def test_a_refused_token_asks_to_reconnect(act_as, monkeypatch):
     assert "Reconnect to restore access." in text
 
 
-async def test_an_expired_token_is_refreshed_before_the_lookup(act_as, monkeypatch):
-    from archie_orchestrator.oauth_identity import Identity
-
-    act_as("ADMIN")
+async def test_an_expired_token_is_left_to_the_refresh_loop(act_as, monkeypatch):
+    """A page load never refreshes: racing credential_refresh could spend a rotating
+    refresh token twice (review)."""
+    act_as("MEMBER")
     seed_credential(
         "google",
         {"access_token": "old", "refresh_token": "ref", "expires_at": "2020-01-01T00:00:00+00:00"},
     )
-    refreshed = []
 
     async def refresh(self, name):
-        refreshed.append(name)
-        credential_store().put("google", {"access_token": "tok", "refresh_token": "ref"})
+        raise AssertionError("the page must not refresh")
+
+    async def lookup(token):
+        raise AssertionError("an expired token isn't looked up")
+
+    from archie_orchestrator import oauth_identity
 
     monkeypatch.setattr(AuthService, "refresh", refresh)
-    _lookup_answers(monkeypatch, Identity(account="a@example.com"))
+    monkeypatch.setitem(oauth_identity.LOOKUPS, "google", lookup)
     text = (await _request("GET", "/settings/plugins/google/account")).text
-    assert refreshed == ["google"] and "Connected as <strong>a@example.com</strong>" in text
+    assert "<p>Connected</p>" in text
+    assert (
+        "The access token has expired. It renews automatically while the plugin is enabled." in text
+    )
 
 
 async def test_notion_has_no_lookup_and_reads_connected(act_as):
@@ -682,3 +689,119 @@ async def test_the_credentials_page_forms_are_gone(act_as, path):
     response = await _request("POST", path, data={"token": "x"})
     assert response.status_code in (404, 405)
     assert credential_store().get("jira") is None
+
+
+# --- review fixes ---------------------------------------------------------------
+
+
+async def test_connect_refreshes_the_forms_revision(act_as):
+    """Connecting saves enabled: true, so plugin.js swaps the revision in with the status."""
+    act_as("ADMIN")
+    html = (await _request("GET", "/settings/plugins/google")).text
+    assert re.search(
+        r'<input type="hidden" id="plugin-revision" name="revision" value="\d+">', html
+    )
+    script = (Path(plugins_web.__file__).parent / "static" / "settings" / "plugin.js").read_text()
+    assert '"#plugin-revision"' in script
+
+
+async def test_a_locked_store_blocks_only_a_client_change(act_as, monkeypatch):
+    act_as("ADMIN")
+
+    def locked(request, name):
+        raise CredentialsLocked()
+
+    monkeypatch.setattr(plugins_web, "_stored_client", locked)
+    form = {
+        "revision": str(_doc("google").revision),
+        "settings.timezone": "UTC",
+        "policy.read.enabled": "on",
+        "oauth_client.client_id": "",
+        "oauth_client.client_secret": "",
+    }
+    assert (await _request("POST", "/settings/plugins/google", data=form)).status_code == 303
+    assert _doc("google").value["settings"] == {"timezone": "UTC"}
+    form |= {"revision": str(_doc("google").revision), "oauth_client.client_secret": "s3cret-value"}
+    response = await _request("POST", "/settings/plugins/google", data=form)
+    assert response.status_code == 422 and "credentials key" in response.text
+
+
+async def test_a_failed_enable_after_connecting_still_completes_the_login(act_as, monkeypatch):
+    act_as("ADMIN")
+    _store("google", {"enabled": False})
+    credential_store().put_oauth_client("google", "client", None)
+
+    class Tokens:
+        async def request(self, method, url, **kwargs):
+            return httpx.Response(200, json={"access_token": "access"})
+
+    def conflict(*args, **kwargs):
+        raise config_store.ConfigConflict("plugin:google", 9)
+
+    service = AuthService(NexusConfig(), transport=Tokens())
+    monkeypatch.setattr(app.state, "auth_service", service, raising=False)
+    monkeypatch.setattr(config_store, "set_plugin_enabled", conflict)
+    login = await _request("POST", "/api/auth/login/google")
+    flow = service.flows.flows[login.json()["flow_id"]]
+    callback = await _request(
+        "GET", "/auth/callback/google", params={"state": flow.state, "code": "abc"}
+    )
+    assert callback.status_code == 200 and flow.status == "succeeded"
+    assert credential_store().get("google")["access_token"] == "access"
+    assert _doc("google").value == {"enabled": False}
+
+
+NUMERIC = """\
+name: demo
+title: Demo
+summary: A plugin with numbers.
+settings:
+  limit: {type: int, min: 1, max: 10, default: 5, label: Limit}
+  ratio: {type: float, label: Ratio}
+  mode:
+    type: str
+    label: Mode
+    choices: [fast, {value: slow, label: Slow and careful}]
+"""
+
+
+@pytest.fixture
+def demo_plugin(monkeypatch, tmp_path):
+    """Only a credential-free plugin with constrained settings (manifests load per call)."""
+    (tmp_path / "demo").mkdir()
+    (tmp_path / "demo" / "plugin.yaml").write_text(NUMERIC)
+    monkeypatch.setenv("ARCHIE_PLUGINS_DIR", str(tmp_path))
+
+
+async def test_constrained_settings_render_and_validate(act_as, demo_plugin):
+    act_as("ADMIN")
+    html = (await _request("GET", "/settings/plugins/demo")).text
+    limit = _input(html, "settings.limit")
+    assert 'min="1"' in limit and 'max="10"' in limit and 'step="1"' in limit
+    assert 'step="any"' in _input(html, "settings.ratio")
+    assert '<option value="slow">Slow and careful</option>' in html
+    assert 'tone-ok">Enabled' in html  # no credential: enabled by default
+    form = {"revision": "0", "settings.limit": "11", "settings.ratio": "", "settings.mode": ""}
+    response = await _request("POST", "/settings/plugins/demo", data=form)
+    assert response.status_code == 422
+    assert 'href="#field-settings.limit">Limit</a>' in response.text
+    form = {
+        "revision": "0",
+        "settings.limit": "x",
+        "settings.ratio": "0.5",
+        "settings.mode": "slow",
+    }
+    response = await _request("POST", "/settings/plugins/demo", data=form)
+    assert response.status_code == 422 and "Enter a whole number." in response.text
+    form["settings.limit"] = "7"
+    assert (await _request("POST", "/settings/plugins/demo", data=form)).status_code == 303
+    assert _doc("demo").value == {"settings": {"limit": 7, "ratio": 0.5, "mode": "slow"}}
+
+
+async def test_a_plugin_without_a_credential_enables_and_disables_directly(act_as, demo_plugin):
+    act_as("ADMIN")
+    response = await _request("POST", "/settings/plugins/demo/disable", headers=HTMX)
+    assert "Demo is disabled. Its settings are kept." in response.text
+    assert 'hx-post="/settings/plugins/demo/enable"' in response.text
+    assert (await _request("POST", "/settings/plugins/demo/enable")).status_code == 303
+    assert _doc("demo").value == {"enabled": True}

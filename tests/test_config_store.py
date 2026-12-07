@@ -747,3 +747,21 @@ def test_set_plugin_enabled_retries_a_lost_race(monkeypatch):
     config_store.set_plugin_enabled(db, "datadog", False, user_id=None, username=None)
     assert len(calls) == 2
     assert config_store.read_document(db, "plugin:datadog").value == {"enabled": False}
+
+
+@pytest.mark.parametrize("broken", ["missing", "bad manifest"])
+def test_migration_8_refuses_without_readable_manifests(monkeypatch, tmp_path, broken):
+    """Pinning runs once, so it must not commit without the plugins (review)."""
+    from archie_orchestrator import store
+
+    _write("global:\n  workspace_root: ~/w\n")
+    _migrated()
+    config_store.import_config(_home())
+    root = tmp_path / "plugins"
+    if broken == "bad manifest":
+        (root / "demo").mkdir(parents=True)
+        (root / "demo" / "plugin.yaml").write_text("name: other\n")
+    monkeypatch.setenv("ARCHIE_PLUGINS_DIR", str(root))
+    with closing(store.connect(db_path(_home()))) as conn:
+        with pytest.raises(RuntimeError, match="Can't upgrade archie.db"):
+            store._migration_8(conn, _home())

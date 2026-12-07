@@ -25,6 +25,8 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET /settings[/{tab}], POST /settings/{general|agents|providers} — Settings (settings_web)
   POST /settings/providers/{provider}/remove — remove a provider credential (settings_web)
   GET /settings/plugins, GET|POST /settings/plugins/{plugin} — plugin pages (plugins_web)
+  POST /settings/plugins/{plugin}/{enable|disable} — enable or disable a plugin (plugins_web)
+  GET /settings/plugins/{plugin}/account — an OAuth plugin's connected account (plugins_web)
 """
 
 import asyncio

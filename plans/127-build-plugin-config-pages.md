@@ -464,6 +464,11 @@ callback enables (D13).
 
 ## Deviations
 
+- Review: D15 no longer refreshes an expired token on page load (see Review); the account
+  line says the token renews automatically while the plugin is enabled.
+- Review: migration 8 refuses to run without a readable plugins directory (D3a), so a
+  missing `ARCHIE_PLUGINS_DIR` can't turn every credential plugin off.
+
 - M3: M5's CLI change landed in M3's commit. D2 turns every credential plugin with no
   document off, so the CLI's old refusal would have broken `archie auth login` (and its
   tests) between the two commits. No scope change.
@@ -496,6 +501,33 @@ callback enables (D13).
   2 ⚠️ (`row` already takes an `id`: render it on the section; the docs `rg` allows API-relative
   routes and `API_PREFIX` calls), 2 ℹ️ (the exact `history_changes` condition; the
   migration-count asserts). All fixed; no third pass (two-pass limit).
+- Code review round 1: `general` and `risk` in parallel (`risk` ran: the change handles
+  credentials and OAuth tokens, adds admin POST routes, a migration and a CLI behaviour).
+  No ❌. Fixed:
+  - ⚠️ both: after Connect the form kept its old revision, so the next save was a 409;
+    the hidden input is `#plugin-revision` and `plugin.js` refreshes it with the status
+    and credential row (test).
+  - ⚠️ general: a locked store blocked every save of google/slack; now only a typed
+    client needs the store (test).
+  - ❓ risk (answered by a change): the account fragment refreshed an expired token on
+    GET for any user, unserialised against `credential_refresh`, which could spend a
+    rotating refresh token twice; it now shows "Connected" with "The access token has
+    expired. It renews automatically while the plugin is enabled." (D15 deviation; test).
+  - ❓ risk (answered by a change): migration 8 with no plugins directory would pin
+    nothing for good; it now raises `RuntimeError` (rolled back) for a missing directory
+    or a broken manifest, which `archie stats` reports cleanly (ℹ️ risk; 2 tests).
+  - ℹ️ general: `is_enabled` keeps its manifest-free rule; the module docstring says so
+    and a test checks it agrees with `plugin_enabled` for every provider. `pages.py`'s
+    route list names the new routes. New HTTP tests: a credential-free plugin with
+    `min`/`max`/`choices` (render, 422 paths, number parse error, save) and its direct
+    enable/disable; a failed enable after Connect still completes the login.
+  - Rejected (ℹ️ general): the locked-Disable test patches `AuthService.delete`, because
+    the access middleware sends admins to `/admin/key` while no key is loaded, so a real
+    locked store never reaches the handler (plan 126 tested it the same way); the
+    `parse_form`/`_REMOVE` unit tests stay, since `parse_form` is the parsing seam.
+  - ❓ general (answered): a card shows Disabled for a document that no longer validates,
+    as `config_source` gives sessions `{"enabled": false}` for it.
+  No second round (no ❌). After the fixes: full suite 7249 passed; ruff clean.
 
 ## Outcome
 

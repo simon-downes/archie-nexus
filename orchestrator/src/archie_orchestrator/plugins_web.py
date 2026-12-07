@@ -748,7 +748,11 @@ async def plugin_save(request: Request) -> Response:
         try:
             stored_client = await asyncio.to_thread(_stored_client, request, loaded.name)
         except CredentialsLocked:
-            errors.append(FieldError("", settings_web.LOCKED_NOTICE))
+            # The page showed no client while locked; only typing one needs the store.
+            if settings_web._submitted(form, CLIENT_ID) or settings_web._submitted(
+                form, CLIENT_SECRET
+            ):
+                errors.append(FieldError("", settings_web.LOCKED_NOTICE))
         else:
             client, client_errors = client_change(form, stored_client)
             errors += client_errors
@@ -811,6 +815,9 @@ async def plugin_save(request: Request) -> Response:
 
 ACCOUNT_TEMPLATE: Final = "settings/_plugin_account.html"
 RECONNECT: Final = "Reconnect to restore access."
+EXPIRED_NOTE: Final = (
+    "The access token has expired. It renews automatically while the plugin is enabled."
+)
 
 
 async def _account(request: Request, name: str) -> dict[str, Any]:
@@ -825,11 +832,9 @@ async def _account(request: Request, name: str) -> dict[str, Any]:
     if not status.configured:
         return {"connected": False}
     if status.state == "expired":
-        try:  # what credential_refresh would do; a refused refresh needs a new login
-            await service.refresh(name)
-        except (AuthError, CredentialsLocked) as exc:
-            log.info("Refreshing the %s token for its page failed: %s", name, exc)
-            return {"connected": True, "problem": RECONNECT}
+        # Not refreshed here: a page load racing credential_refresh could spend a rotating
+        # refresh token twice. The loop renews it while the plugin is enabled.
+        return {"connected": True, "note": EXPIRED_NOTE}
     try:
         credential = await asyncio.to_thread(_credentials(request).typed, name)
     except (CredentialsLocked, DecryptError, ValueError, TypeError):

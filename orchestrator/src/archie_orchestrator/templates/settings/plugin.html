@@ -19,7 +19,7 @@
 {{ sf.plugin_status(p, editable) }}
 {%- if editable %}
 {% call ui.edit_form(action, errors=errors, labels=labels, saved=saved, back=("Back to plugins", "/settings/plugins")) %}
-<input type="hidden" name="revision" value="{{ revision }}">
+<input type="hidden" id="plugin-revision" name="revision" value="{{ revision }}">
 <div class="settings-rows">{{ sf.plugin_rows(p, true, errors, read_when, policy_when) }}</div>
 {% endcall %}
 {%- else %}

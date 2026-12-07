@@ -363,7 +363,8 @@ def _migration_8(conn: sqlite3.Connection, sessions_dir: Path) -> None:
     config was already imported (it has a ``core`` row), every manifest plugin whose
     ``plugin:<id>`` document has no ``enabled`` gets ``enabled: true``, so nothing that
     worked stops. Before the import there is nothing to pin: ``import_config`` writes
-    every plugin's state itself.
+    every plugin's state itself. A missing plugins directory or a broken manifest stops
+    the migration (``RuntimeError``), so it runs again once that is fixed.
 
     It writes as ``config_store._write`` does (that module imports this one): the next
     revision, ``updated_at`` now, sorted compact JSON, and a ``config_history`` row with no
@@ -372,10 +373,24 @@ def _migration_8(conn: sqlite3.Connection, sessions_dir: Path) -> None:
     del sessions_dir
     if conn.execute("SELECT 1 FROM config WHERE document = 'core'").fetchone() is None:
         return
+    from archie_shared.config import plugins_dir
+    from archie_shared.plugins.errors import PluginManifestError
     from archie_shared.plugins.manifest import load_manifests
 
+    # Pinning runs once, so it must see the plugins: a missing directory would turn every
+    # credential plugin off for good. RuntimeError rolls the migration back with a message.
+    root = plugins_dir()
+    if not root.is_dir():
+        raise RuntimeError(
+            f"Can't upgrade {DB_NAME}: the plugins directory {root} doesn't exist "
+            "(set ARCHIE_PLUGINS_DIR to it)"
+        )
+    try:
+        manifests = load_manifests(root)
+    except PluginManifestError as exc:
+        raise RuntimeError(f"Can't upgrade {DB_NAME}: {exc}") from exc
     now = now_iso()
-    for pid in sorted(load_manifests()):
+    for pid in sorted(manifests):
         document = f"plugin:{pid}"
         row = conn.execute(
             "SELECT value, revision FROM config WHERE document = ?", (document,)
@@ -448,7 +463,8 @@ def migrate(db: Path, sessions_dir: Path | None = None) -> int:
         The schema version after migrating.
 
     Raises:
-        RuntimeError: If the database is newer than this code supports.
+        RuntimeError: If the database is newer than this code supports, or migration 8
+            can't read the plugin manifests (it is rolled back).
         sqlite3.Error: If a migration fails (it is rolled back).
     """
     db = Path(db)
