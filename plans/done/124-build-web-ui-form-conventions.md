@@ -1,6 +1,6 @@
 # 124 — Web UI: form and save conventions for editing pages
 
-Status: reviewing
+Status: done
 Branch: build-it/124-web-ui-form-conventions (base: main @ 8f4327f)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/124-web-ui-form-conventions
 
@@ -73,7 +73,7 @@ unsaved changes the same way. Nothing real is configured here: a working example
 | D10 | Masked-secret placeholder | `field(..., mask="<stored hint>")` renders the hint verbatim as the placeholder and implies `is_set` (Set badge, "Leave it empty…" hint) | Formatting the hint in the macro; dropping the Set badge | #83 owns the stored hint format; the badge keeps the state readable where placeholders aren't announced | self |
 | D11 | Constraint helper shape | `forms.constraint_attrs(struct_type, path) -> dict[str, str]` (min/max/step for numbers, minlength/maxlength for strings), passed as `attrs`; also a Jinja global. `field` also gains `min`/`max`/`step` params for limits that don't come from a struct | Only named params | Manifest settings fields (#83) carry plain min/max values, not structs; struct-backed fields get every constraint from one call | self |
 | D12 | Server response helper | `forms.save_response(request, template, context, *, errors, redirect)`: errors → 422 page; htmx → 200 page with `saved=True`; else 303 to `redirect` with `saved=1`. Pages render through `web._viewer_response`, so both carry `VIEWER_CSP` | Each handler branching itself | One place for the 303/422/200 rule that #102 and #83 both need | self |
-| D13 | Failed htmx requests (other 4xx/5xx, network) | `ui.js` writes "Not saved …" into the save status of the request's save form, or, for a request from elsewhere in a swap region (the reset confirmation), the region's save status, closing the open dialog it came from | Silent failure (htmx default) | "Results show inline and never block" (brain doc) | self |
+| D13 | Failed htmx requests (other 4xx/5xx, network) | `ui.js` writes "Not saved …" into the save status of the request's save form, or, for a request from elsewhere in a swap region (the reset confirmation), "That didn't work …" into the region's save status, closing the open dialog it came from (a failed reset isn't a failed save) | Silent failure (htmx default) | "Results show inline and never block" (brain doc) | self |
 | D14 | Focus after a 422 | `ui.js` focuses the error summary (`tabindex="-1"`) on load and after an htmx swap | Leave focus | After an htmx swap the user is at the save bar, below the summary | self |
 | D15 | Telling a plain submit from an htmx one in the leave guard | A save-form `submit` event that isn't `defaultPrevented` (htmx prevents its own) is a real navigation and skips the prompt; reset on `pageshow` | A flag cleared on `htmx:afterRequest` (mock) | Works whether or not htmx loaded, with no reliance on htmx event ordering | self |
 | D16 | Example validation | A msgspec struct in `design_web.py` (`msgspec.convert`, path from the `ValidationError`) plus server-only rules: `workspace` is a text input checked against a fixed sample list (`archie`, `website`) in `design_web.py`; `api_token` must start with `demo_`. The server-only rules always run, so a 422 can list a struct error and rule errors together; msgspec reports one struct error at a time. Struct errors are rewritten as one sentence per field ("Enter a whole number from 1 to 10.", "Enter a display name."), never msgspec's text | Hand-written checks only | Shows the browser and the server enforcing the same struct limits, and a multi-error summary | self |
@@ -99,7 +99,7 @@ Macros
 
 - MUST (M1): `swap_region(id)` emits an element with `id`, `hx-target="this"`, `hx-select="#<id>"` and `hx-swap="outerHTML"`.
   - AC: render test.
-- MUST (M1): `edit_form` emits one `<form method="post">` with `action` and `hx-post` set to the URL, `data-save-form`, `hx-disabled-elt` on its submit buttons, then the error summary, the call block and the save bar; with errors it renders `data-dirty="true"` and "Unsaved changes".
+- MUST (M1): `edit_form` emits one `<form method="post">` with `action` and `hx-post` set to the URL, `data-save-form`, `hx-disabled-elt` on the save bar's button, then the error summary, the call block and the save bar; with errors it renders `data-dirty="true"` and "Unsaved changes".
   - AC: render tests for clean, saved and error states.
 - MUST (M1): `save_bar` shows Save, an optional back link, and a `role="status"` element reading "✓ Saved" when saved, "Unsaved changes" when dirty, empty otherwise.
   - AC: render tests.
@@ -337,8 +337,36 @@ Files:
   `error_summary` writes its own notice markup; `design_web.py` docstring; D9 no-htmx
   behaviour documented; msgspec-wording AC; summary item shape; D3 mask format; every MUST
   tagged with its milestone. Stopped after two passes.
+- Code review: 1 round, `general` and `risk` in parallel (`risk` ran because the change
+  takes form input, handles a secret's mask, and adds macro and `forms.py` interfaces
+  that #102 and #83 build on). `risk`: no findings (checked the htmx config against the
+  vendored default, the Origin and auth rules for the new POSTs, escaping, the token
+  never rendered, `saved_url` fed only server constants). `general`: three ℹ️ and one ❓,
+  all agreed and fixed: four tests asserted on `design_web._example` and now check a
+  follow-up `GET /design`; `hx-disabled-elt="find button[type=submit]"` disabled only the
+  first submit button (htmx `find` uses `querySelector`), now `find .save-bar button`;
+  the "That didn't work …" wording for a failed non-save request was deliberate (a failed
+  reset isn't a failed save) and is now in D13 and `docs/web-ui.md`. No ❌, so no second
+  round. After the fixes: `scripts/dev test tests/test_web_design.py
+  tests/test_web_forms.py` 104 passed; ruff clean.
+- Spec check: every MUST traces to code and a passing test or a recorded browser
+  observation (milestone Outcomes); no change lacks a requirement.
+- Merge risk: Low: the only behaviour change outside the new example is that htmx now
+  swaps 422 responses, and no existing handler returns 422; the `field` and `dialog`
+  changes are additive (new parameters with old defaults) and the full suite passes.
 
 ## Outcome
+
+Delivered #101's shared form conventions: `forms.py` (`save_response`, `saved_url`,
+`just_saved`, `is_htmx`, `constraint_attrs`), the `swap_region`, `edit_form`, `save_bar`
+and `error_summary` macros, `field` errors/mask/limits/`hx-preserve`, `dialog`
+`submit_attrs`, htmx `responseHandling`, the dialog centring fix, `ui.js` save-form
+behaviour, a working example at `/design#c-form` with a reset confirmation, and the
+"Forms and saving" docs. Evidence: `scripts/dev test` 6990 passed (baseline 6940); `ruff
+check` and `ruff format --check` clean; `node --check ui.js` clean; browser walkthroughs
+with and without htmx recorded in M2–M4. Not verified: screen-reader announcement of the
+save status after a swap (see Risks); behaviour in browsers other than headless Chromium
+156.
 
 PR: pending
 

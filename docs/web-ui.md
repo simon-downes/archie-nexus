@@ -114,7 +114,7 @@ Every editing page follows these rules, so pages behave the same. `/design#c-for
 - **Limits match the server.** `constraint_attrs(Struct, path)` (a template global) turns the struct field's `msgspec.Meta` limits into `min`, `max`, `step`, `minlength` and `maxlength`; pass it as the field's `attrs`. Rules that depend on context stay server-only.
 - **Secrets** are never rendered. After a 422 a secret input carries `hx-preserve`, so htmx keeps what the user typed; without htmx the 422 page clears it. A saved secret shows its stored hint through `mask`.
 - **Unsaved changes.** `ui.js` marks a save form dirty on the first edit and shows "Unsaved changes". Leaving the page while a save form is dirty brings up the browser's prompt. The form's own plain submit, and a confirmed action submitted from a dialog, don't. A form re-rendered with errors starts dirty, because nothing was saved. There is no Discard button.
-- **Results show inline.** "✓ Saved" appears in the save bar. After a 422 the error summary takes focus. If htmx gets another error status or no response, the save bar says the change wasn't saved. Dialogs are only for destructive confirmations; nothing opens a dialog or navigates after a save.
+- **Results show inline.** "✓ Saved" appears in the save bar. After a 422 the error summary takes focus. If htmx gets another error status or no response, the save bar says so: "Not saved …" for the form's own Save, and "That didn't work …" for another request from its region, such as a confirmation, whose dialog closes. Save is disabled while htmx sends the form. Dialogs are only for destructive confirmations; nothing opens a dialog or navigates after a save.
 
 ## Dialog or page
 

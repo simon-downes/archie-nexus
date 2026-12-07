@@ -701,7 +701,7 @@ def test_edit_form_wires_htmx_summary_fields_and_save_bar():
 
     assert form == (
         '<form class="edit-form" method="post" action="/settings/general"'
-        ' hx-post="/settings/general" hx-disabled-elt="find button[type=submit]"'
+        ' hx-post="/settings/general" hx-disabled-elt="find .save-bar button"'
         ' autocomplete="off" data-save-form>'
     )
     assert html.count("<form") == 1

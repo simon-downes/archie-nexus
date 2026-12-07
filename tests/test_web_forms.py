@@ -45,6 +45,10 @@ def _region(html: str) -> str:
     return html[start : html.index("</form>", form)]
 
 
+def _token(html: str) -> str:
+    return re.search(r'<input\b[^>]*name="api_token"[^>]*>', html).group(0)
+
+
 def _value(html: str, name: str) -> str | None:
     tag = re.search(rf'<input\b[^>]*\bname="{re.escape(name)}"[^>]*>', html).group(0)
     match = re.search(r'\bvalue="([^"]*)"', tag)
@@ -128,7 +132,9 @@ async def test_invalid_save_answers_422_and_saves_nothing(headers):
     assert _value(region, "workspace") == "nowhere"  # the submitted value, shown again
     assert 'data-dirty="true"' in region
     assert "Expected `" not in resp.text
-    assert design_web._example["settings"] == design_web.ExampleSettings()
+    stored = _region((await _request("GET", "/design")).text)
+    assert _value(stored, "display_name") == "Archie"
+    assert _value(stored, "workspace") == "archie"
 
 
 @pytest.mark.asyncio
@@ -255,7 +261,7 @@ async def test_bad_token_is_a_422_that_keeps_the_mask_and_preserves_the_input():
 
     assert resp.status_code == 422
     assert "Enter a token that starts with demo_, then 4 or more characters." in resp.text
-    assert design_web._example["token_mask"] == "demo_••••1234"
+    assert 'placeholder="demo_••••1234"' in token  # the stored mask, unchanged
     assert "nope" not in resp.text
     assert "hx-preserve" in token
 
@@ -266,7 +272,8 @@ async def test_valid_token_is_not_stored_when_another_field_fails():
     resp = await _request("POST", "/design", data=data)
 
     assert resp.status_code == 422
-    assert design_web._example["token_mask"] is None
+    stored = _region((await _request("GET", "/design")).text)
+    assert "placeholder=" not in _token(stored)
 
 
 # --- the reset confirmation ------------------------------------------------
@@ -278,13 +285,14 @@ async def test_reset_puts_the_example_back_to_its_defaults(headers):
     await _request("POST", "/design", data={**VALID, "api_token": "demo_good1234"})
     resp = await _request("POST", "/design/example/reset", headers=headers)
 
-    assert design_web._example == {"settings": design_web.ExampleSettings(), "token_mask": None}
     if headers:
         assert resp.status_code == 200
         assert resp.headers["content-security-policy"] == VIEWER_CSP
-        region = _region(resp.text)
-        assert _value(region, "display_name") == "Archie"
-        assert "data-state" not in region
+        assert "data-state" not in _region(resp.text)
     else:
         assert resp.status_code == 303
         assert resp.headers["location"] == "/design#c-form"
+    region = _region((await _request("GET", "/design")).text)
+    assert _value(region, "display_name") == "Archie"
+    assert _value(region, "limits.sessions") == "4"
+    assert "placeholder=" not in _token(region)

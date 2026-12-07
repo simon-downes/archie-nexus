@@ -304,10 +304,10 @@
 
 {#- An editing page's form: the error summary, the fields (the call block) and the save
     bar. It must sit inside a swap_region, whose hx-target and hx-select it inherits.
-    Pass the same errors to each field. After a failed save the form starts dirty, so
-    leaving still asks. -#}
+    Pass the same errors to each field. Save is disabled while htmx sends the form.
+    After a failed save the form starts dirty, so leaving still asks. -#}
 {%- macro edit_form(action, errors=[], labels={}, saved=false, back=none, submit_label="Save changes") -%}
-<form class="edit-form" method="post" action="{{ action }}" hx-post="{{ action }}" hx-disabled-elt="find button[type=submit]" autocomplete="off" data-save-form{% if errors %} data-dirty="true"{% endif %}>
+<form class="edit-form" method="post" action="{{ action }}" hx-post="{{ action }}" hx-disabled-elt="find .save-bar button" autocomplete="off" data-save-form{% if errors %} data-dirty="true"{% endif %}>
     {{ error_summary(errors, labels) }}
     {{ caller() }}
     {{ save_bar(saved=saved and not errors, dirty=errors | length > 0, back=back, submit_label=submit_label) }}
