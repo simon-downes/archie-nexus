@@ -160,8 +160,8 @@ The Plan's `Kind` decides where implement works and how the work is delivered af
 | code or infra | a worktree on `work/<slug>` (`scripts/worktree.py`) | raise-pr, then CI |
 | research | the brain or Notion, as the Plan says | implement already wrote it |
 | ops (mail, Slack, todos) | plugin tools | implement already made the writes |
-| decompose | nothing to change | work creates the issues in `issues.md` in the tracker and writes the epic's index |
-| decision | the brain, if the question needs research first | work posts `decision.md` on the source issue, closes it, and updates the epic's index |
+| decompose | nothing to change | work creates the epic if needed, the issues in `issues.md` and their links, and writes the epic's index |
+| decision | the brain, if the question needs research first | work has the user confirm a recommendation, then posts `decision.md` on the source issue, closes it and updates the epic's index; with no source, `decision.md` is the deliverable |
 
 Follow-ups from any kind become tracker issues or a list in Result, never queued work.
 
@@ -173,9 +173,11 @@ otherwise implement investigates and recommends, and the user confirms at delive
 
 ### Epic index
 
-A decomposition's issues go under the Brief's epic, or under a new epic it creates. Keep one
-comment on the epic as its index, so a fresh session can orient without reading every issue.
-Never rewrite the epic's description.
+A decomposition's issues go under the Brief's epic, or under a new epic it creates. On Jira an
+epic is an Epic issue; on GitHub it is a tracking issue whose sub-issues are the decomposition's
+issues. Before creating one, search for an epic with the same title so a re-run doesn't make
+two. Keep one comment on the epic as its index, so a fresh session can orient without reading
+every issue; if the epic already has one, edit it. Never rewrite the epic's description.
 
 ```markdown
 ## Index
@@ -227,8 +229,8 @@ posting. For a decision, the posted `decision.md` is that comment; don't post a 
 - **Hard stops.** Ask the user, or block the work, before anything destructive, irreversible or
   visible to others that the Brief doesn't authorise. These are authorised by the work itself:
   claiming the source issue and releasing the claim on cancel, pushing the work branch and
-  opening its PR, creating a decomposition's approved issues and its epic index, posting a
-  decision on its issue and closing it, updating the epic index, and posting the Result to the
-  source issue.
+  opening its PR, creating a decomposition's approved issues, its epic and its epic index,
+  posting a decision on its issue and closing it, updating the epic index, and posting the
+  Result to the source issue.
 - **Never review in-session.** plan and review spawn fresh-context reviewers. If they can't,
   the stage is pending, not done.

@@ -43,15 +43,16 @@ output, run mode, fix rounds, kinds of work and the Result.
 1. **Trivial?** Skip the pipeline only for a one-line change with nothing to decide, and say
    so. When in doubt, run it.
 2. **Source.** A prompt has none. For an issue, the source is `jira:FOO-123` or
-   `github:org/repo#12`. For an epic, search its issues for ones that aren't done, aren't
-   assigned to someone else, and aren't blocked (every issue blocking them is done), pick the
+   `github:org/repo#12`. To break up an epic, the epic itself is the source. To work on the
+   next issue in an epic, search its issues for ones that aren't done, aren't in progress,
+   aren't assigned to anyone, and aren't blocked (every issue blocking them is done), pick the
    one that fits best, and confirm it with the user.
 3. **Claim** the issue, whichever way it came, before any other work: assign it to the
    current user (or move it to in progress where assigning isn't possible) and re-read it, so
    a parallel session skips it. If it is already assigned to someone else, ask before taking
    it.
 4. **Existing work.** If an active `item.md` has the same source, or a matching title, continue
-   that instead (step 3).
+   that instead (see Continue, resolve or cancel).
 5. **Create** the work directory with `item.md` (ARTEFACTS, item.md), then run the stages.
 
 ## 2. Run the stages
@@ -93,18 +94,18 @@ otherwise apply the limit.
 ## 3. Continue, resolve or cancel
 
 - **`continue <slug>`:** find `item.md` and run from its status (step 2). `status_reason:
-  delivering` resumes delivery (step 4). A `pending` reason needs a session that can spawn
+  delivering` resumes delivery (see Deliver). A `pending` reason needs a session that can spawn
   subagents: if this one can't, say so and stop. `blocked` goes to resolve. `done` or
   `cancelled`: report the Result.
-- **`resolve <slug>`** (blocked work): for `decision awaiting confirmation`, go straight back
-  to the Decision delivery (step 4). Otherwise run refine with `brief.md` and the problem (the
-  `status_reason`, the latest round, the end of the Journal). If the revised Brief comes back
-  blocked (the work is no longer valid), keep the old Brief and ask whether to cancel.
-  Otherwise store it, write a Journal `decision` entry `resolved: <the new Resolution, in one
-  line>`, and set the stage it calls for with `status_reason: resolved: <one line>`, telling the
-  user which: `plan` when requirements or scope changed or the Plan is at fault, `implement`
-  when a finding is to be fixed or accepted, `review` when only the review must run again. Run
-  the stages (step 2).
+- **`resolve <slug>`** (blocked work): for `decision awaiting confirmation`, set `status:
+  review` and `status_reason: delivering`, and go back to the Decision delivery. Otherwise run
+  refine with `brief.md` and the problem (the `status_reason`, the latest round, the end of the
+  Journal). If the revised Brief comes back blocked (the work is no longer valid), keep the old
+  Brief and ask whether to cancel. Otherwise store it, write a Journal `decision` entry
+  `resolved: <the new Resolution, in one line>`, and set the stage it calls for with
+  `status_reason: resolved: <one line>`, telling the user which: `plan` when requirements or
+  scope changed or the Plan is at fault, `implement` when a finding is to be fixed or accepted,
+  `review` when only the review must run again. Run the stages (step 2).
 - **`cancel <slug>`:** say what exists (the branch, a worktree, an open PR, tracker writes). If a
   worktree exists, remove it with `scripts/worktree.py remove`, passing the setup leftovers the
   Journal records with `--leftover`. Keep the branch. Release the claim on the source issue
@@ -113,7 +114,9 @@ otherwise apply the limit.
 
 ## 4. Deliver
 
-By the Plan's `Kind` (ARTEFACTS, Kinds of work):
+Delivery may be re-entered after an interruption, so before each write check whether it
+already happened (re-read the target, and the Journal's `done` entries), and record each write
+in a `done` entry as soon as it succeeds. By the Plan's `Kind` (ARTEFACTS, Kinds of work):
 
 - **Code or infra:**
   1. Run `scripts/worktree.py resume --repo <workspace> --branch work/<slug>` for the worktree
@@ -130,9 +133,9 @@ By the Plan's `Kind` (ARTEFACTS, Kinds of work):
      `still running` (`timeout`), a failure outside the change, or `unknown` (exit 1).
   4. Remove the worktree with `scripts/worktree.py remove`, passing every setup leftover the
      Journal records. If it refuses, keep it and say why in the Result.
-- **Decompose:** create the epic first if `issues.md` says `new`, then each issue in order
-  (decision issues first), linking each delivery issue to the issues it's blocked by. Re-read
-  each. Then write the epic's index (ARTEFACTS, Epic index).
+- **Decompose:** create the epic first if `issues.md` says `new` (ARTEFACTS, Epic index), then
+  every issue, then the blocked-by links between them, re-reading each. Then write or update
+  the epic's index.
 - **Decision:** if `decision.md` says `recommendation, awaiting the user`, show it to the user
   and ask them to confirm or change it. If they confirm, set its `Decided by:` to the user. If
   they change it, record their answer and reasons in it, keep the options weighed, and set

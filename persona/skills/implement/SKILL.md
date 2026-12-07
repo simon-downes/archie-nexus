@@ -151,7 +151,8 @@ Epic: <the Brief's epic, or "new: <title>" to create one>
 Question: <the decision to make>
 Why now: <what it blocks, and why it couldn't be settled earlier>
 Known options: <with what's known for and against each>
-Decides: <the user (decided) | investigation, then the user confirms>
+Decides: <the user | investigation, then the user confirms>
+Blocked by: <titles of the issues whose outcome it needs, or none>
 
 ## <title> (delivery)
 
@@ -170,8 +171,8 @@ Options weighed: <each, and why it lost>
 Unblocks: <what can go ahead now>
 ```
 
-- `# Issues` is for a decomposition only: decision issues first, then delivery issues, each a
-  `##` section. Issues wait days or weeks while the code moves, so describe behaviour,
+- `# Issues` is for a decomposition only: decision issues, then delivery issues, each a `##`
+  section. Issues wait days or weeks while the code moves, so describe behaviour,
   interfaces and contracts, never file paths or line numbers. Name blockers by title; the
   tracker links are made when the issues are created.
 - `# Decision` is for a decision only. With `Decides: the user (decided)`, record the Brief's

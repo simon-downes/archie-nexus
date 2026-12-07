@@ -365,6 +365,15 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   cleanup, decompose issues) and the Result. implement marks steps with a `Step: M<n>` commit
   trailer, so reconciling after a crash needs only git. Plan review and lens reviewers stay
   inside plan and review.
+- After comparing mattpocock/skills (b2fb441) with the owner: decomposed issues state their out of
+  scope and avoid file paths; work claims the source issue at intake (and releases it on
+  cancel); plans may sequence wide mechanical changes expand–contract; the Brief keeps the
+  user's reasons; refine checks for existing implementations and earlier decisions. From
+  wayfinder: a decomposition may write decision issues for the Brief's Open decisions, linked
+  as blockers; a new `decision` kind delivers the recorded answer (the user decides in refine,
+  or confirms implement's recommendation at delivery) and closes the decision issue; the epic
+  keeps one index comment. Roadmaps live wherever the project keeps them, not only in the
+  brain. A `diagnose` skill adapted from `diagnosing-bugs` is a separate issue.
 
 - M4: D6 gains a fallback for sessions that can't spawn subagents (Kiro workers): a review
   session that didn't implement the work reviews each lens inline and marks it
@@ -483,6 +492,11 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   follow-ups and Not verified sources; the stages still named the work skill in their
   triggers. CI rounds are now counted from a work-only `ci` Journal tag, and outputs are copied
   with `shell` rather than re-sent through `write`.
+- mattpocock-inspired changes: code review (`general`), two rounds. Round 1: 1 ❌ (the
+  "investigation, then the user confirms" decision path had no step that could ask the user),
+  6 ⚠️, 4 ℹ️, 2 ❓; all fixed. Round 2: 3 ⚠️ (the epic search didn't skip claimed issues;
+  decision issues couldn't be blocked; delivery wasn't safe to re-enter), 5 ℹ️, 2 ❓ (GitHub
+  epics; decomposing an epic itself); all fixed. Not dry-run.
 
 ## Outcome
 
