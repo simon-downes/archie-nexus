@@ -125,7 +125,7 @@ def _static_fields(service: str, provider: StaticProvider) -> dict[str, str]:
     for field in missing:
         fields[field] = click.prompt(
             f"{service} {field}",
-            hide_input=is_secret_field(field),
+            hide_input=is_secret_field(provider, field),
             err=True,
         )
     return fields

@@ -220,7 +220,7 @@ def test_plugin_has_readme_covering_its_manifest(pid):
         if f"`{ns}`" not in text and f"{ns}." not in text
     ]
     missing += [f"setting {key}" for key in manifest.settings if not _names(key, text)]
-    fields = manifest.credential.fields if manifest.credential is not None else []
+    fields = manifest.credential.field_names() if manifest.credential is not None else []
     missing += [f"credential field {field}" for field in fields if not _names(field, text)]
     if "](../../docs/plugins.md)" not in text:
         missing.append("link to docs/plugins.md")

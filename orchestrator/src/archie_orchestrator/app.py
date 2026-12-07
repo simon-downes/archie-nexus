@@ -28,7 +28,12 @@ from archie_orchestrator import access, api, config_store, configure_logging, pa
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_refresh import credential_refresh_loop
-from archie_orchestrator.credential_store import CredentialStore, key_state, legacy_file
+from archie_orchestrator.credential_store import (
+    CredentialsLocked,
+    CredentialStore,
+    key_state,
+    legacy_file,
+)
 from archie_orchestrator.login_state import LoginState, login_state
 from archie_orchestrator.metrics import MetricsIndex, default_index
 from archie_orchestrator.proxy import get_active_ws_connections
@@ -103,6 +108,22 @@ def _warn_legacy_credentials(db: Path) -> None:
         )
 
 
+async def _backfill_hints(credentials: CredentialStore) -> None:
+    """Give rows from before migration 7 their field hints, when a key is loaded (plan 125).
+
+    Rows written later get hints as they are written, so this only matters once.
+    """
+    try:
+        filled = await asyncio.to_thread(credentials.backfill_hints)
+    except CredentialsLocked:
+        return
+    except Exception as exc:  # noqa: BLE001 — hints are cosmetic; startup must go on
+        log.warning("Computing credential hints failed: %s", type(exc).__name__)
+        return
+    if filled:
+        log.info("Computed field hints for %d stored credentials", filled)
+
+
 # ---------------------------------------------------------------------------
 # Lifespan — import and validate config at startup; it is re-read on use afterwards
 # ---------------------------------------------------------------------------
@@ -139,6 +160,7 @@ async def lifespan(app: Starlette):
     app.state.tracker = tracker
     log.info("Discovered %d running sessions", len(tracker.live_ids()))
     await asyncio.to_thread(_warn_legacy_credentials, db)
+    await _backfill_hints(credentials)
 
     # With no active admin, print the setup URL to the console, never to a log (D27).
     state = login_state(app)

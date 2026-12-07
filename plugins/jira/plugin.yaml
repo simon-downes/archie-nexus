@@ -3,7 +3,10 @@ namespaces: [jira]
 entry: archie_plugins.jira
 credential:
   kind: static
-  fields: [email, token, cloud_id]
+  fields:
+    - {name: email, secret: false}
+    - {name: token, prefix: ATATT}
+    - {name: cloud_id, secret: false}
 policy:
   read: {enabled: true}
   write: {enabled: false}

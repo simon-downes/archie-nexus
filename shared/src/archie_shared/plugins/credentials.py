@@ -36,7 +36,8 @@ def provider_from_manifest(loaded: LoadedPlugin) -> StaticProvider | OAuthProvid
     if spec.kind == "static":
         return StaticProvider(
             name=loaded.name,
-            fields=list(spec.fields),
+            fields=spec.field_names(),
+            field_specs={f.name: f for f in spec.fields if not isinstance(f, str)},
             env=dict(spec.env),
             set_env=spec.set_env,
             login=spec.login,
@@ -68,7 +69,7 @@ def credential_type_from_manifest(loaded: LoadedPlugin) -> type:
         return OAuthCredential
     return msgspec.defstruct(
         f"{_camel(loaded.name)}Credential",
-        [(field, str | None, None) for field in spec.fields],
+        [(field, str | None, None) for field in spec.field_names()],
         forbid_unknown_fields=True,
     )
 

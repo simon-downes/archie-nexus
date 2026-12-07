@@ -4,7 +4,10 @@ name: aws
 # container: bin/credential-process reads them from the store on every AWS call.
 credential:
   kind: static
-  fields: [access_key_id, secret_access_key, session_token]
+  fields:
+    - {name: access_key_id, secret: false}
+    - secret_access_key
+    - session_token
   env:
     access_key_id: AWS_ACCESS_KEY_ID
     secret_access_key: AWS_SECRET_ACCESS_KEY

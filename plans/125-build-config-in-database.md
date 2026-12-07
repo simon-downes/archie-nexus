@@ -263,7 +263,7 @@ imports once, backfills hints, then loads config as before.
   for `GET /api/config`); `forms.FieldError` is the shared type. Import logs context
   problems. Verify plus `test_orchestrator_routes.py` and `test_access.py`: 350 passed.
 
-### [ ] M3 — Credential hints
+### [x] M3 — Credential hints
 
 - **Approach:** `CredentialField` in the manifest (D13); `field_specs` on
   `StaticProvider` (bedrock: `aws_access_key_id` non-secret); manifests: jira `email`,
@@ -276,7 +276,12 @@ imports once, backfills hints, then loads config as before.
   manifest loader, the lifespan for backfill.
 - **Deliverable:** every saved credential row has hints.
 - **Verify:** `scripts/dev test tests/test_credential*.py tests/test_plugin_credentials.py tests/test_plugin_layout.py tests/test_plugin_manifest.py tests/test_orchestrator_credentials.py tests/test_providers.py tests/test_web_auth_status.py tests/test_cli_auth_*.py` passes, then `scripts/dev test` (M3 changes `shared/`).
-- **Outcome:**
+- **Outcome:** `CredentialField` and `field_names()`/`field_specs()` on `CredentialSpec`;
+  `StaticProvider.field_specs` holds only the mapping entries a manifest declares;
+  `is_secret_field(provider, field)`, `field_hint`, `credential_hints` in `providers.py`;
+  hints written by `_write_row`, `CredentialStore.hints()`/`backfill_hints()`, lifespan
+  backfill. Manifests: jira, aws, github, kiro, openai. New `tests/test_credential_hints.py`
+  (15 tests). Verify: 304 passed; full suite: 7073 passed.
 
 ### [ ] M4 — Legacy conversions in the import; `archie config` removed
 

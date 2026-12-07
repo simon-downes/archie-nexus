@@ -11,7 +11,7 @@ from typing import Final
 import msgspec
 
 from archie_shared.plugins.credentials import credential_plugins, provider_from_manifest
-from archie_shared.plugins.manifest import load_manifests
+from archie_shared.plugins.manifest import CredentialField, load_manifests
 
 
 class StaticProvider(msgspec.Struct, forbid_unknown_fields=True):
@@ -20,6 +20,8 @@ class StaticProvider(msgspec.Struct, forbid_unknown_fields=True):
     Attributes:
         name: Service name (matches CREDENTIAL_TYPES key).
         fields: List of credential field names the user must provide.
+        field_specs: Each field's secrecy and type prefix, by name; a field without an
+            entry is a secret with no prefix.
         login: Login method; ``"aws_chain"`` reads fields from the standard AWS
             credential chain (in ``fields`` order: access key, secret, session token).
         can_refresh_noninteractive: Whether credentials can be refreshed
@@ -28,6 +30,7 @@ class StaticProvider(msgspec.Struct, forbid_unknown_fields=True):
 
     name: str
     fields: list[str]
+    field_specs: dict[str, CredentialField] = msgspec.field(default_factory=dict)
     env: dict[str, str] = msgspec.field(default_factory=dict)
     set_env: bool = False
     login: str | None = None
@@ -64,16 +67,51 @@ class OAuthProvider(msgspec.Struct, forbid_unknown_fields=True):
     can_refresh_noninteractive: bool = True
 
 
-_SECRET_PARTS: Final = ("token", "secret", "password", "key")
+HINT_MIN_TAIL: Final = 8
+"""A secret shows its last 4 characters only when at least this many follow its prefix."""
 
 
-def is_secret_field(name: str) -> bool:
+def _field_spec(provider: StaticProvider, field: str) -> CredentialField:
+    return provider.field_specs.get(field) or CredentialField(field)
+
+
+def is_secret_field(provider: StaticProvider, field: str) -> bool:
     """Whether a static credential field holds a secret, so it is never shown as typed.
 
-    The CLI prompts for it with hidden input and the ``/auth`` page renders it as a
-    password input.
+    The CLI prompts for it with hidden input, the ``/auth`` page renders it as a password
+    input, and its hint is masked. Declared per field in the credential spec; a field
+    without a declaration is a secret.
     """
-    return any(part in name.lower() for part in _SECRET_PARTS)
+    return _field_spec(provider, field).secret
+
+
+def field_hint(spec: CredentialField, value: str) -> str:
+    """The hint a page shows for one stored value, so it never needs to decrypt it.
+
+    A non-secret value is shown in full. A secret shows ``…`` and its last 4 characters,
+    after the declared prefix when the value starts with it (``github_pat_…abcd``); when
+    fewer than :data:`HINT_MIN_TAIL` characters follow the prefix, no characters are shown.
+    """
+    if not spec.secret:
+        return value
+    prefix = spec.prefix if spec.prefix and value.startswith(spec.prefix) else ""
+    tail = value[len(prefix) :]
+    return f"{prefix}…{tail[-4:]}" if len(tail) >= HINT_MIN_TAIL else f"{prefix}…"
+
+
+def credential_hints(provider: str, fields: dict[str, object]) -> dict[str, str]:
+    """``{field: hint}`` for a static provider's non-empty string fields; ``{}`` otherwise.
+
+    OAuth tokens get no hints: their pages show the connected account instead.
+    """
+    spec = PROVIDERS.get(provider)
+    if not isinstance(spec, StaticProvider):
+        return {}
+    return {
+        field: field_hint(_field_spec(spec, field), value)
+        for field, value in fields.items()
+        if field in spec.fields and isinstance(value, str) and value
+    }
 
 
 # --- Provider registry ---
@@ -90,6 +128,7 @@ PROVIDERS: dict[str, StaticProvider | OAuthProvider] = {
     "bedrock": StaticProvider(
         name="bedrock",
         fields=["aws_access_key_id", "aws_secret_access_key", "aws_session_token"],
+        field_specs={"aws_access_key_id": CredentialField("aws_access_key_id", secret=False)},
         env={
             "aws_access_key_id": "AWS_ACCESS_KEY_ID",
             "aws_secret_access_key": "AWS_SECRET_ACCESS_KEY",
