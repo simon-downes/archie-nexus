@@ -90,7 +90,7 @@ A browser request for a retired URL reaches the existing static mount and receiv
 
 The legacy shells and stylesheets were removed, current shared/page asset documentation was aligned, and retained auth/settings coverage was made explicit. Focused web tests passed 607 times before review fixes and 119 times after them; the final full suite passed 7,173 tests with one pre-existing Starlette deprecation warning; Ruff check and formatting passed.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/110
 
 ## Follow-ups
 
