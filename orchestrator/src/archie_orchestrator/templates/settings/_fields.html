@@ -81,10 +81,11 @@
 
 {#- A provider's status. Without stored values it is Disabled, with no check; a stored
     one shows Checking… and asks for its check when the page loads (it overrides the
-    swap region's target and select, which it would otherwise inherit). -#}
+    swap region's target and select and the form's hx-disabled-elt, which it would
+    otherwise inherit). -#}
 {%- macro provider_status(p) -%}
 {%- if p.stored %}
-<span class="provider-status muted text-sm" hx-get="/settings/providers/{{ p.id }}/status" hx-trigger="load" hx-target="this" hx-select=".provider-status" hx-swap="outerHTML">Checking…</span>
+<span class="provider-status muted text-sm" hx-get="/settings/providers/{{ p.id }}/status" hx-trigger="load" hx-target="this" hx-select=".provider-status" hx-swap="outerHTML" hx-disabled-elt="this">Checking…</span>
 {%- else %}
 <span class="provider-status">{{ ui.badge("Disabled") }}</span>
 {%- endif %}

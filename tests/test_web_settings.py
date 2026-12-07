@@ -695,6 +695,7 @@ async def test_a_stored_provider_is_checked_when_the_tab_loads():
         html,
     )
     assert cell and 'hx-trigger="load"' in cell[0] and 'hx-select=".provider-status"' in cell[0]
+    assert 'hx-disabled-elt="this"' in cell[0]
     assert "/settings/providers/openai/status" not in html
 
 
