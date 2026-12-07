@@ -11,7 +11,7 @@ from archie_shared.config import home_dir
 
 from tests.credential_fakes import credential_store, seed_credential
 
-SCALR = "plugins:\n  scalr:\n    settings: {hostname: %s, account: acct}\n"
+SCALR = "plugins:\n  scalr:\n    enabled: true\n    settings: {hostname: %s, account: acct}\n"
 
 
 @pytest.fixture(autouse=True)

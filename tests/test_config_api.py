@@ -80,8 +80,11 @@ async def test_a_member_reads_every_document(act_as):
     assert body["value"] == {"agent": {"turn_cost_limit": 12.5}}
     assert body["effective"]["agent"]["compaction"]["percent"] == 80
     assert "workspace_root" not in body["effective"]["global"]
-    assert datadog.json()["value"] == {"settings": {"site": "us5.datadoghq.com"}}
-    assert jira.json()["revision"] == 0 and jira.json()["value"] == {}
+    assert datadog.json()["value"] == {
+        "enabled": True,
+        "settings": {"site": "us5.datadoghq.com"},
+    }
+    assert jira.json()["revision"] == 1 and jira.json()["value"] == {"enabled": True}
     assert jira.json()["effective"]["enabled"] is True
 
 
@@ -114,9 +117,9 @@ async def test_an_admin_saves_a_new_plugin_document(act_as):
     act_as("ADMIN")
     async with _client() as http:
         response = await http.put(
-            "/api/config/plugins/jira", json={"revision": 0, "value": {"enabled": False}}
+            "/api/config/plugins/jira", json={"revision": 1, "value": {"enabled": False}}
         )
-    assert response.status_code == 200 and response.json()["revision"] == 1
+    assert response.status_code == 200 and response.json()["revision"] == 2
     assert config_source.get().plugins["jira"].enabled is False
 
 

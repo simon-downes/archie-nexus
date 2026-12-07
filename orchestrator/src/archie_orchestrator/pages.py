@@ -15,9 +15,7 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET /design[?scheme=light|dark]       — design system style guide (design_web)
   POST /design                          — save the style guide's example form (design_web)
   POST /design/example/reset            — reset the example form (design_web)
-  GET /auth                             — credentials page (credentials_web)
-  POST /auth/credentials/{provider}[/delete] — save or remove a credential (credentials_web)
-  POST /auth/clients/{provider}[/delete]     — save or remove an OAuth client; admins
+  GET /auth                             — 303 to /settings/plugins (the old credentials page)
   GET /auth/callback/{provider}         — OAuth callback (the browser lands here)
   GET|POST /setup, POST /setup/enrol    — first-admin setup (login_web)
   GET|POST /login, POST /login/enrol    — login and TOTP enrolment (login_web)
@@ -26,33 +24,47 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET|POST /admin/key                   — set up the credentials key; admins (admin_web)
   GET /settings[/{tab}], POST /settings/{general|agents|providers} — Settings (settings_web)
   POST /settings/providers/{provider}/remove — remove a provider credential (settings_web)
+  GET /settings/plugins, GET|POST /settings/plugins/{plugin} — plugin pages (plugins_web)
+  POST /settings/plugins/{plugin}/{enable|disable} — enable or disable a plugin (plugins_web)
+  GET /settings/plugins/{plugin}/account — an OAuth plugin's connected account (plugins_web)
 """
 
+import asyncio
 import html
+import logging
+import sqlite3
 from datetime import UTC, datetime
 
 import httpx
+from archie_shared.config import home_dir
+from archie_shared.config_errors import ConfigValidationError
+from archie_shared.plugins.manifest import load_manifests
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
 from archie_orchestrator import (
     admin_web,
     brain_web,
-    credentials_web,
+    config_store,
     design_web,
     insights_web,
     login_web,
+    plugins_web,
     settings_web,
 )
-from archie_orchestrator.auth import AuthError
+from archie_orchestrator.auth import AuthError, AuthFlow
 from archie_orchestrator.credential_store import CredentialsLocked
+from archie_orchestrator.store import db_path
+from archie_orchestrator.users import UserStore
 from archie_orchestrator.web import (
     session_detail_page,
     session_list_page,
     session_live,
     sessions_page,
 )
+
+log = logging.getLogger(__name__)
 
 
 async def auth_callback(request: Request) -> Response:
@@ -116,12 +128,43 @@ async def auth_callback(request: Request) -> Response:
             status_code=502,
             media_type="text/html",
         )
+    await asyncio.to_thread(_enable_connected, flow)
     flow.status = "succeeded"
     flow.expires_at = datetime.now(UTC) + service.flows.retention
     return Response(
         "<h1>Authentication successful</h1><p>You can close this window.</p>",
         media_type="text/html",
     )
+
+
+async def credentials_moved(request: Request) -> Response:
+    """GET /auth — the credentials page moved to each plugin's page (plan 127)."""
+    return RedirectResponse("/settings/plugins", status_code=303)
+
+
+def _enable_connected(flow: AuthFlow) -> None:
+    """Enable the plugin whose OAuth login just completed, as the flow's user (plan 127).
+
+    Connecting is how an OAuth plugin is set up, from its page or ``archie auth login``.
+    A failure is logged and the login still succeeds: the tokens are stored, and the page
+    then offers Enable.
+    """
+    if flow.provider not in load_manifests():
+        return
+    db = db_path(home_dir())
+    username = None
+    if flow.user_id is not None:
+        try:
+            user = UserStore(db).get(flow.user_id)
+        except (sqlite3.Error, CredentialsLocked, ValueError):
+            user = None
+        username = user.username if user is not None else None
+    try:
+        config_store.set_plugin_enabled(
+            db, flow.provider, True, user_id=flow.user_id, username=username
+        )
+    except (config_store.ConfigConflict, ConfigValidationError, sqlite3.Error, KeyError) as exc:
+        log.error("Enabling %s after its OAuth login failed: %s", flow.provider, exc)
 
 
 routes = [
@@ -141,15 +184,10 @@ routes = [
     Route("/design", design_web.design_page, methods=["GET"]),
     Route("/design", design_web.design_save, methods=["POST"]),
     Route("/design/example/reset", design_web.design_reset, methods=["POST"]),
-    Route("/auth", credentials_web.credentials_page, methods=["GET"]),
-    Route("/auth/credentials/{provider}", credentials_web.credential_save, methods=["POST"]),
-    Route(
-        "/auth/credentials/{provider}/delete", credentials_web.credential_delete, methods=["POST"]
-    ),
-    Route("/auth/clients/{provider}", credentials_web.client_save, methods=["POST"]),
-    Route("/auth/clients/{provider}/delete", credentials_web.client_delete, methods=["POST"]),
+    Route("/auth", credentials_moved, methods=["GET"]),
     Route("/auth/callback/{provider}", auth_callback, methods=["GET"]),
     *login_web.routes,
     *admin_web.routes,
+    *plugins_web.routes,  # before settings_web's catch-all 404
     *settings_web.routes,
 ]

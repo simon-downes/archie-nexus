@@ -316,3 +316,88 @@ def test_fields_only_for_object():
     spec = msgspec.convert({"x": {"type": "str", "fields": {}}}, dict[str, FieldSpec])
     with pytest.raises(PluginManifestError, match="only allowed for type 'object'"):
         compile_struct("S", spec)
+
+
+# --- page metadata and constraints (plan 127) ---
+
+METADATA = """\
+name: demo
+title: Demo Service
+summary: Does demo things.
+entry: archie_plugins.demo
+namespaces: [demo]
+credential:
+  kind: static
+  fields:
+    - {name: api_key, label: API key, hint: From the demo console.}
+    - plain
+policy:
+  read: {enabled: true, hint: Reads things.}
+  write: {enabled: false, hint: Writes things.}
+  scope: {type: "list[str]", label: Projects, hint: One per line.}
+settings:
+  limit: {type: int, min: 1, max: 10, label: Limit, hint: How many.}
+  mode:
+    type: str
+    label: Mode
+    choices: [fast, {value: slow, label: Slow and careful}]
+  site: {type: str}
+"""
+
+
+def test_manifest_page_metadata(tmp_path):
+    loaded = load_manifest(_plugin(tmp_path, "demo", METADATA))
+    m = loaded.manifest
+    assert loaded.title == "Demo Service" and m.summary == "Does demo things."
+    api_key, plain = m.credential.field_specs()
+    assert (api_key.title, api_key.hint) == ("API key", "From the demo console.")
+    assert (plain.title, plain.hint) == ("Plain", None)  # the name, capitalised
+    assert m.policy.read.hint == "Reads things." and m.policy.write.hint == "Writes things."
+    assert (m.policy.scope.label, m.policy.scope.hint) == ("Projects", "One per line.")
+    assert m.settings["mode"].choice_items() == [("fast", "fast"), ("slow", "Slow and careful")]
+    assert m.settings["site"].choice_items() == []
+
+
+def test_title_falls_back_to_the_name(tmp_path):
+    assert load_manifest(_plugin(tmp_path, "incident_io")).title == "Incident io"
+
+
+def test_min_max_and_choices_constrain_settings(tmp_path):
+    settings = load_manifest(_plugin(tmp_path, "demo", METADATA)).settings_type
+    assert validate_value(settings, {"limit": 1, "mode": "slow"}).limit == 1
+    for bad in ({"limit": 0}, {"limit": 11}, {"mode": "medium"}):
+        with pytest.raises(msgspec.ValidationError):
+            validate_value(settings, bad)
+
+
+def test_constraints_reach_constraint_attrs(tmp_path):
+    from archie_orchestrator.forms import constraint_attrs
+
+    settings = load_manifest(_plugin(tmp_path, "demo", METADATA)).settings_type
+    assert constraint_attrs(settings, "limit") == {"min": "1", "max": "10", "step": "1"}
+
+
+@pytest.mark.parametrize(
+    "field, match",
+    [
+        ("{type: str, min: 1}", "'min'/'max' need type int or float"),
+        ("{type: int, min: 5, max: 1}", "'min' is greater than 'max'"),
+        ("{type: int, min: 1, choices: [1, 2]}", "not both"),
+        ("{type: bool, choices: [1]}", "'choices' need type str or int"),
+        ("{type: float, choices: [1]}", "'choices' need type str or int"),
+        ("{type: int, choices: [one]}", "choice 'one' isn't a int"),
+        ("{type: int, choices: []}", "'choices' is empty"),
+        ("{type: int, min: 1, default: 0}", "invalid default"),
+        (
+            "{type: object, fields: {a: {type: int}}, min: 1}",
+            "can't have 'min', 'max' or 'choices'",
+        ),
+    ],
+)
+def test_constraint_rejections(tmp_path, field, match):
+    _rejects(_plugin(tmp_path, "demo", f"name: demo\nsettings:\n  x: {field}\n"), match)
+
+
+def test_client_hint_is_oauth_only(tmp_path):
+    body = "name: demo\ncredential: {kind: static, fields: [k], client_hint: nope}\n"
+    _rejects(_plugin(tmp_path, "demo", body), "cannot set client_hint")

@@ -29,7 +29,13 @@ from pathlib import Path
 from typing import Any, Final, Literal, NamedTuple
 
 from archie_shared.credentials.models import to_credential
-from archie_shared.credentials.providers import PROVIDERS, OAuthProvider, credential_hints
+from archie_shared.credentials.providers import (
+    PROVIDERS,
+    OAuthProvider,
+    credential_hints,
+    field_hint,
+)
+from archie_shared.plugins.manifest import CredentialField
 
 from archie_orchestrator import crypto
 from archie_orchestrator.crypto import DecryptError, SecretBox
@@ -400,7 +406,8 @@ class CredentialStore:
         return result
 
     def backfill_hints(self) -> int:
-        """Compute the hints of every row that has none (rows from before migration 7).
+        """Compute the hints of every row that has none (rows from before migration 7, and
+        OAuth client secrets from before migration 9).
 
         A row that can't be decrypted keeps no hints, and its provider is logged.
 
@@ -425,6 +432,24 @@ class CredentialStore:
                 conn.execute(
                     "UPDATE credentials SET hints = ? WHERE provider = ?",
                     (_hints_json(provider, fields or {}), provider),
+                )
+                filled += 1
+            clients = conn.execute(
+                "SELECT provider, secret FROM oauth_clients "
+                "WHERE secret IS NOT NULL AND secret_hint IS NULL"
+            ).fetchall()
+            for provider, secret in clients:
+                try:
+                    plain = box.decrypt(secret, crypto.oauth_client_aad(provider))
+                except DecryptError:
+                    log.warning(
+                        "Cannot compute the hint of the %s OAuth client secret: it doesn't decrypt",
+                        provider,
+                    )
+                    continue
+                conn.execute(
+                    "UPDATE oauth_clients SET secret_hint = ? WHERE provider = ?",
+                    (client_secret_hint(plain), provider),
                 )
                 filled += 1
         return filled
@@ -489,11 +514,12 @@ class CredentialStore:
         self.box()
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT provider, client_id, secret IS NOT NULL FROM oauth_clients "
+                "SELECT provider, client_id, secret IS NOT NULL, secret_hint FROM oauth_clients "
                 "ORDER BY provider"
             ).fetchall()
         return [
-            OAuthClientInfo(provider, client_id, bool(has)) for provider, client_id, has in rows
+            OAuthClientInfo(provider, client_id, bool(has), hint)
+            for provider, client_id, has, hint in rows
         ]
 
     def put_oauth_client(self, provider: str, client_id: str, client_secret: str | None) -> None:
@@ -508,8 +534,9 @@ class CredentialStore:
             if client_secret is None
             else box.encrypt(client_secret, crypto.oauth_client_aad(provider))
         )
+        hint = None if client_secret is None else client_secret_hint(client_secret)
         with self._transaction() as conn:
-            _write_client(conn, provider, client_id, secret)
+            _write_client(conn, provider, client_id, secret, hint)
 
     def set_oauth_client_id(self, provider: str, client_id: str) -> bool:
         """Set ``provider``'s client_id and keep its stored secret (a new client is public).
@@ -557,25 +584,40 @@ class OAuthClient(NamedTuple):
 
 
 class OAuthClientInfo(NamedTuple):
-    """An OAuth client as listed to admins: never the secret, only whether there is one."""
+    """An OAuth client as listed to admins: never the secret, only whether there is one
+    and its masked hint (None for a public client or one not yet backfilled)."""
 
     provider: str
     client_id: str
     has_secret: bool
+    secret_hint: str | None = None
+
+
+def client_secret_hint(secret: str) -> str:
+    """The masked hint of an OAuth client secret (its last 4 characters, plan 127)."""
+    return field_hint(CredentialField("client_secret"), secret)
 
 
 _CLIENT_UPSERT_SQL: Final = (
-    "INSERT INTO oauth_clients (provider, client_id, secret, updated_at) VALUES (?, ?, ?, ?) "
-    "ON CONFLICT (provider) DO UPDATE SET client_id = excluded.client_id, "
-    "secret = excluded.secret, updated_at = excluded.updated_at"
+    "INSERT INTO oauth_clients (provider, client_id, secret, secret_hint, updated_at) "
+    "VALUES (?, ?, ?, ?, ?) ON CONFLICT (provider) DO UPDATE SET "
+    "client_id = excluded.client_id, secret = excluded.secret, "
+    "secret_hint = excluded.secret_hint, updated_at = excluded.updated_at"
 )
 
 
 def _write_client(
-    conn: sqlite3.Connection, provider: str, client_id: str, secret: str | None
+    conn: sqlite3.Connection,
+    provider: str,
+    client_id: str,
+    secret: str | None,
+    hint: str | None = None,
 ) -> None:
-    """Insert or replace one ``oauth_clients`` row; ``secret`` is already encrypted."""
-    conn.execute(_CLIENT_UPSERT_SQL, (provider, client_id, secret, datetime.now(UTC).isoformat()))
+    """Insert or replace one ``oauth_clients`` row; ``secret`` is already encrypted and
+    ``hint`` is its plain secret's :func:`client_secret_hint`."""
+    conn.execute(
+        _CLIENT_UPSERT_SQL, (provider, client_id, secret, hint, datetime.now(UTC).isoformat())
+    )
 
 
 ClientAdoption = Literal["stored", "kept", "same", "dynamic", "static", "unknown"]
@@ -736,12 +778,10 @@ def _import_client(
     client_id = fields.get("client_id")
     client_secret = fields.get("client_secret")
     if isinstance(client_id, str) and client_id:
-        secret = (
-            box.encrypt(client_secret, crypto.oauth_client_aad(provider))
-            if isinstance(client_secret, str) and client_secret
-            else None
-        )
-        _write_client(conn, provider, client_id, secret)
+        plain = client_secret if isinstance(client_secret, str) and client_secret else None
+        secret = None if plain is None else box.encrypt(plain, crypto.oauth_client_aad(provider))
+        hint = None if plain is None else client_secret_hint(plain)
+        _write_client(conn, provider, client_id, secret, hint)
     return {key: fields[key] for key in TOKEN_FIELDS if fields.get(key) is not None}
 
 

@@ -1,4 +1,6 @@
 name: google
+title: Google Workspace
+summary: Gmail, Calendar, Drive and Meet.
 namespaces: [mail, calendar, drive, meet, google]
 entry: archie_plugins.google
 credential:
@@ -16,8 +18,15 @@ credential:
   extra_params:
     access_type: offline
     prompt: consent
+  client_hint: >-
+    A Web application OAuth client from Google Cloud → APIs & Services → Credentials,
+    with the redirect URI below.
 policy:
-  read: {enabled: true}
-  write: {enabled: false}
+  read: {enabled: true, hint: "Read mail, calendars, Drive files and Meet artifacts."}
+  write: {enabled: false, hint: Change Gmail labels and archive messages.}
 settings:
-  timezone: {type: str, default: Europe/London}
+  timezone:
+    type: str
+    default: Europe/London
+    label: Time zone
+    hint: An IANA time zone, such as Europe/London, for calendar day boundaries.

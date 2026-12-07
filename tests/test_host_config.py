@@ -386,7 +386,7 @@ def test_runtime_environment_reads_through_the_lookup():
     source = CountingSource({"scalr": {"token": "from-the-orchestrator"}})
     host = _started(source)
     config = NexusConfig(
-        plugins={"scalr": PluginConfig(settings={"hostname": "h", "account": "a"})}
+        plugins={"scalr": PluginConfig(enabled=True, settings={"hostname": "h", "account": "a"})}
     )
     env = runtime_environment(config, lookup=host.get_credential)
     assert env["SCALR_TOKEN"] == "from-the-orchestrator"

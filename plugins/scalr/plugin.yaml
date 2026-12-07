@@ -1,10 +1,17 @@
 name: scalr
+title: Scalr
+summary: The scalr CLI in every session.
 credential:
   kind: static
-  fields: [token]
+  fields:
+    - {name: token, label: API token}
   env:
     token: SCALR_TOKEN
   set_env: true
 settings:
-  hostname: {type: str, env: SCALR_HOSTNAME}
-  account: {type: str, env: SCALR_ACCOUNT}
+  hostname:
+    type: str
+    env: SCALR_HOSTNAME
+    label: Hostname
+    hint: Your Scalr host, such as example.scalr.io.
+  account: {type: str, env: SCALR_ACCOUNT, label: Account}

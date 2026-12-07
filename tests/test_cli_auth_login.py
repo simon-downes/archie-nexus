@@ -5,6 +5,7 @@ import httpx
 import pytest
 from archie_cli import auth
 from archie_cli.auth import _oauth_login, _response_error, _set_static_from_login, login, refresh
+from archie_shared.plugins.manifest import load_manifests
 from click.testing import CliRunner
 
 from tests.config_fakes import plugin_documents
@@ -12,8 +13,9 @@ from tests.config_fakes import plugin_documents
 
 @pytest.fixture(autouse=True)
 def _no_plugin_config(monkeypatch):
-    """Every plugin enabled with nothing stored, without asking an orchestrator."""
-    monkeypatch.setattr(auth, "_plugin_config", plugin_documents())
+    """Every plugin stored as enabled, without asking an orchestrator."""
+    enabled = {pid: {"enabled": True} for pid in load_manifests()}
+    monkeypatch.setattr(auth, "_plugin_config", plugin_documents(enabled))
 
 
 def _response():
@@ -326,3 +328,75 @@ def test_refresh_connection_error_keeps_generic_message():
         result = CliRunner().invoke(refresh, ["slack"])
     assert result.exit_code != 0
     assert "Could not refresh credentials through orchestrator\n" in result.output
+
+
+# --- a disabled plugin (plan 127 D1) ---------------------------------------------
+
+
+def test_login_of_a_disabled_plugin_saves_the_credential_then_enables_it(monkeypatch):
+    monkeypatch.setattr(
+        auth, "_plugin_config", plugin_documents({"jira": {"settings": {}, "enabled": False}})
+    )
+    piped = json.dumps({"email": "e", "token": "t", "cloud_id": "c"})
+    with (
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch("archie_cli.auth.httpx.put", return_value=_response()) as put,
+    ):
+        result = CliRunner().invoke(login, ["jira"], input=piped)
+    assert result.exit_code == 0, result.output
+    credential, enable = put.call_args_list
+    assert credential.args == ("http://test/api/auth/credential/jira",)
+    assert enable.args == ("http://test/api/config/plugins/jira",)
+    assert enable.kwargs["json"] == {"revision": 1, "value": {"settings": {}, "enabled": True}}
+    assert "✓ Enabled jira." in result.output
+
+
+def test_login_of_a_never_stored_plugin_enables_it_at_revision_0(monkeypatch):
+    monkeypatch.setattr(auth, "_plugin_config", plugin_documents())
+    with (
+        patch("archie_cli.auth._set_static_from_login"),
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch("archie_cli.auth.httpx.put", return_value=_response()) as put,
+    ):
+        result = CliRunner().invoke(login, ["datadog"])
+    assert result.exit_code == 0, result.output
+    assert put.call_args.kwargs["json"] == {"revision": 0, "value": {"enabled": True}}
+
+
+def test_login_of_an_enabled_plugin_does_not_enable_it_again():
+    with (
+        patch("archie_cli.auth._set_static_from_login"),
+        patch("archie_cli.auth.httpx.put") as put,
+    ):
+        result = CliRunner().invoke(login, ["datadog"])
+    assert result.exit_code == 0, result.output
+    put.assert_not_called()
+    assert "Enabled" not in result.output
+
+
+def test_an_oauth_login_the_callback_enabled_is_reported_without_a_put(monkeypatch):
+    before = plugin_documents({"slack": {"enabled": False}})
+    after = plugin_documents({"slack": {"enabled": True}})
+    reads = iter([before, after, after])
+    monkeypatch.setattr(auth, "_plugin_config", lambda service: next(reads)(service))
+    with (
+        patch("archie_cli.auth._oauth_login"),
+        patch("archie_cli.auth.httpx.put") as put,
+    ):
+        result = CliRunner().invoke(login, ["slack"])
+    assert result.exit_code == 0, result.output
+    put.assert_not_called()
+    assert "✓ Enabled slack." in result.output
+
+
+def test_a_refused_enable_says_the_credential_was_saved(monkeypatch):
+    monkeypatch.setattr(auth, "_plugin_config", plugin_documents({"datadog": {}}))
+    conflict = MagicMock(status_code=409)
+    with (
+        patch("archie_cli.auth._set_static_from_login"),
+        patch("archie_cli.auth._orchestrator_url", return_value="http://test"),
+        patch("archie_cli.auth.httpx.put", return_value=conflict),
+    ):
+        result = CliRunner().invoke(login, ["datadog"])
+    assert result.exit_code != 0
+    assert "The datadog credential is saved, but datadog couldn't be enabled" in result.output

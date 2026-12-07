@@ -1,8 +1,11 @@
 name: incident_io
+title: incident.io
+summary: Read incidents, alerts, follow-ups and on-call.
 namespaces: [incident_io]
 entry: archie_plugins.incident_io
 credential:
   kind: static
-  fields: [api_key]
+  fields:
+    - {name: api_key, label: API key, hint: From Settings → API keys in incident.io.}
 policy:
-  read: {enabled: true}
+  read: {enabled: true, hint: "Incidents, timelines, alerts, schedules and the catalog."}

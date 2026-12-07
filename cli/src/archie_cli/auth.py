@@ -252,18 +252,7 @@ def _save_settings(service: str, document: dict, values: dict) -> None:
     """
     stored = dict(document.get("value") or {})
     stored["settings"] = {**(stored.get("settings") or {}), **values}
-    url = _orchestrator_url()
-    headers = user_login.auth_headers(url)
-    try:
-        response = httpx.put(
-            f"{url}{API_PREFIX}/config/plugins/{service}",
-            json={"revision": document.get("revision", 0), "value": stored},
-            headers=headers,
-            timeout=10,
-        )
-        user_login.check_unauthorized(response, url)
-    except httpx.HTTPError as exc:
-        raise _http_failure(f"Could not save the {service} settings", exc) from exc
+    response = _put_document(service, document, stored, f"Could not save the {service} settings")
     if response.status_code == 409:
         raise click.ClickException(
             f"The {service} config changed while you were typing; nothing was saved. "
@@ -276,6 +265,57 @@ def _save_settings(service: str, document: dict, values: dict) -> None:
         response.raise_for_status()
     except httpx.HTTPError as exc:
         raise _http_failure(f"Could not save the {service} settings", exc) from exc
+
+
+def _put_document(service: str, document: dict, value: dict, failure: str) -> httpx.Response:
+    """``PUT /api/config/plugins/<id>`` with ``value`` at the document's revision.
+
+    Raises:
+        click.ClickException: ``failure``, when the request itself failed.
+    """
+    url = _orchestrator_url()
+    headers = user_login.auth_headers(url)
+    try:
+        response = httpx.put(
+            f"{url}{API_PREFIX}/config/plugins/{service}",
+            json={"revision": document.get("revision", 0), "value": value},
+            headers=headers,
+            timeout=10,
+        )
+        user_login.check_unauthorized(response, url)
+    except httpx.HTTPError as exc:
+        raise _http_failure(failure, exc) from exc
+    return response
+
+
+def _enable(service: str, *, was_enabled: bool) -> None:
+    """Enable the plugin once its credential is saved (plan 127 D1).
+
+    Its document is read again first: an OAuth login's callback has already enabled it.
+
+    Raises:
+        click.ClickException: The save was refused or failed.
+    """
+    document = _plugin_config(service)
+    if document is None:
+        return
+    if document["effective"].get("enabled") is not True:
+        value = {**(document.get("value") or {}), "enabled": True}
+        failure = f"The {service} credential is saved, but {service} couldn't be enabled"
+        response = _put_document(service, document, value, failure)
+        if response.status_code == 409:
+            raise click.ClickException(
+                f"{failure}: its config changed meanwhile. Run `archie auth login {service}` "
+                "again, or enable it on " + _settings_page(service) + "."
+            )
+        if response.status_code == 422:
+            raise click.ClickException(f"{failure}: {_validation_errors(response)}")
+        try:
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise _http_failure(failure, exc) from exc
+    if not was_enabled:
+        click.echo(f"✓ Enabled {service}.")
 
 
 def _validation_errors(response: httpx.Response) -> str:
@@ -340,14 +380,17 @@ def _set_aws_from_chain(service: str, provider: StaticProvider) -> None:
 @auth.command(name="login")
 @click.argument("service")
 def login(service: str):
-    """Authenticate an OAuth or static provider through the local orchestrator."""
+    """Authenticate an OAuth or static provider through the local orchestrator.
+
+    A disabled plugin is enabled once its credential is saved.
+    """
     document = _plugin_config(service)
-    if document is not None and document["effective"].get("enabled") is False:
-        raise click.ClickException(f"{service} is disabled; enable it on {_settings_page(service)}")
     if isinstance(PROVIDERS.get(service), StaticProvider):
         _set_static_from_login(service)
     else:
         _oauth_login(service)
+    if document is not None:
+        _enable(service, was_enabled=document["effective"].get("enabled") is True)
     _prompt_settings(service)
 
 

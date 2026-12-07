@@ -61,6 +61,8 @@ errors, and every error names the plugin directory.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `name` | str | required | Plugin id; must equal the directory name |
+| `title` | str | the name, spaces for `_`, capitalised | The plugin's name on its Settings card and page |
+| `summary` | str | none | One line on what the plugin does, shown under its title on the card and its page |
 | `namespaces` | list[str] | `[]` | Exec namespaces the plugin's tools register under. Unique across all plugins; must not equal a core tool name or a runner builtin (`asyncio`, `os`, `json`, `re`, `Path`) |
 | `entry` | str | none | Module imported to register tools; must be `archie_plugins.<id>` or start with `archie_plugins.<id>.`. Absent means no tools |
 | `hooks.startup` | str | none | `module:function` run once at agent startup; module must be under `archie_plugins.<id>` |
@@ -98,15 +100,17 @@ OAuth fields:
 | `refresh_token_path` | `refresh_token` | Path to the refresh token |
 | `expires_in_path` | `expires_in` | Path to the expiry |
 | `extra_params` | none | Extra authorization parameters (Slack's `user_scope`, Google's `access_type`) |
+| `client_hint` | none | Where to create the admin-managed OAuth client; shown beside its fields on the plugin's page. OAuth only |
 
-A static credential may not set OAuth fields, and an OAuth credential may not set `fields`,
-`env`, `set_env` or `login`. See [Authentication and credentials](auth-credentials.md) for
+A static credential may not set OAuth fields (`client_hint` included), and an OAuth
+credential may not set `fields`, `env`, `set_env` or `login`. See
+[Authentication and credentials](auth-credentials.md) for
 the login flows and the encrypted storage in `archie.db`.
 
 #### Credential fields
 
 Each entry of a static `fields` list is a field name or a mapping `{name, secret: true,
-prefix: null}`:
+prefix: null, label: null, hint: null}`:
 
 ```yaml
 credential:
@@ -122,10 +126,14 @@ errors:
 
 - `name` (required): the field name.
 - `secret` (default `true`): a secret is prompted with hidden input, written to a password
-  input on the `/auth` page, and shown masked. A non-secret value, such as an account email,
-  is prompted with visible input, and its stored hint is the full value.
+  input on the plugin's page in Settings, and shown masked. A non-secret value, such as an
+  account email, is prompted with visible input, shown in full on the page, and its stored
+  hint is the full value.
 - `prefix` (default none): a fixed type prefix the value starts with (`github_pat_`). A
   masked hint shows it before the last 4 characters.
+- `label` (default none): the field's label on the plugin's page. Without one, the name with
+  spaces, capitalised (`cloud_id` → "Cloud id").
+- `hint` (default none): a line under the field saying what the value is and where to get it.
 
 The shared helper `is_secret_field(provider, field)` reads this declaration. See
 [Field hints](auth-credentials.md#field-hints) for how hints are formed. The manifests
@@ -144,13 +152,15 @@ policy:
 ```
 
 `scope` is a field spec (below, without `env`) describing the value accepted in
-`plugins.<id>.policy.<read|write>.scope`. A plugin with an `entry` but no `policy` key gets
+`plugins.<id>.policy.<read|write>.scope`. Each block also takes an optional `hint`
+(`policy.read.hint`, `policy.write.hint`): a line saying what that block's tools do, shown
+under its toggle on the plugin's page. A plugin with an `entry` but no `policy` key gets
 `read: {enabled: true}` and no writes. A plugin without an `entry` and without `policy` has
 no tool policy.
 
 ### Field specs (`settings`, `policy.scope`)
 
-Each field is `{type, default?, fields?, env?}`:
+Each field is `{type, default?, fields?, env?, label?, hint?, min?, max?, choices?}`:
 
 - `type`: `str`, `int`, `float`, `bool`, `list[str]`, `dict[str,str]` or `object`.
 - `default`: checked against `type`; absent means `None`.
@@ -161,6 +171,14 @@ Each field is `{type, default?, fields?, env?}`:
   `SCALR_HOSTNAME`). `archie auth login <id>` prompts for a scalar setting that has no
   default and no configured value, and saves the answer to the plugin's config document
   through the admin API.
+- `label` and `hint` (settings and scope fields): the control's label and the line under it
+  on the plugin's page. A missing label is the name with spaces, capitalised.
+- `min` and `max` (`int` and `float` only): limits on the value. They are compiled into the
+  struct, so the host refuses a value outside them, and the page's number input carries
+  them as `min` and `max` attributes. `min` may not exceed `max`.
+- `choices` (`str` and `int` only): the allowed values, each a value or `{value, label}`.
+  The struct accepts only these values, and the page shows a select. Use `choices` or
+  `min`/`max`, not both. `object` takes none of these three.
 
 Field names follow `[a-z][a-z0-9_]*` and may not be Python keywords. The field map is
 compiled to a msgspec struct with unknown fields forbidden, so the host validates config
@@ -170,27 +188,40 @@ without importing plugin code.
 
 ```yaml
 name: datadog
+title: Datadog
+summary: Query metrics, logs, spans and monitors.
 namespaces: [datadog]
 entry: archie_plugins.datadog
 credential:
   kind: static
-  fields: [api_key, app_key]
+  fields:
+    - {name: api_key, label: API key, hint: From Organization Settings → API Keys.}
+    - {name: app_key, label: Application key}
 policy:
-  read: {enabled: true}
-  write: {enabled: false}
+  read:
+    enabled: true
+    hint: Metrics, logs, spans, events, monitors, dashboards and the catalog.
+  write: {enabled: false, hint: Create and update monitors tagged managedby:archie.}
 settings:
-  site: {type: str, default: app.datadoghq.eu}
+  site: {type: str, default: app.datadoghq.eu, label: Site}
 ```
 
 ## Plugin config: `plugins.<id>`
 
 Each plugin's config is stored in its own `plugin:<id>` document in `archie.db`, not in
-`config.yaml`. It is set on the plugin's page in Settings; until those pages exist (issue
-#83), through `GET`/`PUT /api/config/plugins/<id>` (see
+`config.yaml`. It is set on the plugin's page in Settings (see [Plugin pages](#plugin-pages)),
+or through `GET`/`PUT /api/config/plugins/<id>` (see
 [Configuration](config.md#changing-the-database-keys-through-the-api)). The keys are:
 
-- `enabled` (default `true`): `false` removes the plugin's tools and skills and stops its
-  credentials and settings being exported into agent commands.
+- `enabled` (optional): `false` removes the plugin's tools and skills and stops its
+  credentials and settings being exported into agent commands. With no stored value, a
+  plugin is enabled only when its manifest declares no credential, so a newly added plugin
+  that needs a credential starts disabled until an admin enables it (see
+  [Plugin pages](#plugin-pages)).
+  An existing install keeps its state: a database upgrade writes `enabled: true` into every
+  plugin document that has none (history user "Upgrade"), and the import of `config.yaml`
+  writes every plugin's `enabled` (`true` unless the file said `false`). A fresh install with
+  no `config.yaml` stores nothing.
 - `policy`: `read` and `write` blocks, each `{enabled, scope}`, validated against the
   manifest's `policy`.
 - `settings`: values validated against the manifest's `settings`.
@@ -205,6 +236,54 @@ field error for each problem, for unknown fields, wrong types, a `write` block f
 without writes and a `scope` for a plugin without one. A plugin id with no manifest has no
 document: the API answers 404, and a stored document for a plugin that was removed is
 ignored with a warning. See [Configuration](config.md#plugins) for examples.
+
+## Plugin pages
+
+Settings › Plugins (`/settings/plugins`, `orchestrator/src/archie_orchestrator/plugins_web.py`)
+lists one card per plugin: its title, a status pill (green Enabled, grey Disabled), its
+summary and a Configure button (View for a member). Enabled plugins come first by title, then
+disabled ones by title. Each plugin has a page at `/settings/plugins/{id}`, built from its
+manifest: the titles, labels, hints, limits and choices come from the metadata described
+above, and the controls from each field's type.
+
+The page shows the status first (the pill, the summary, then Enable, or a red Disable…), then
+three rows:
+
+- **Credential**: the plugin's credential (see [Authentication and
+  credentials](auth-credentials.md#plugin-pages)).
+- **Settings** (when the manifest has any): the `settings` values, with the note "Read when a
+  session starts."
+- **Tool access** (when the manifest has a `policy`): a read toggle and, when the plugin has
+  writes, a write toggle, each with its own scope fields under it, with the note "Running
+  sessions pick up changes within 5 minutes."
+
+The rows share one form with a save bar and a "Back to plugins" link. It saves by the
+[form conventions](web-ui.md#forms-and-saving): a POST to the page's own URL, then a 303 to
+`?saved=1` or, with htmx, a 200 page; a 422 with the errors; a 409 when the document changed
+since the page loaded. The form names are the document paths: `settings.<field>`,
+`policy.<read|write>.enabled`, `policy.<read|write>.scope[.<sub>]`,
+`credentials.<id>.<field>`, `oauth_client.client_id` and `oauth_client.client_secret`.
+
+A control follows the field's type: `str` is a text input (a select with `choices`), `int` and
+`float` a number input (with the manifest's `min` and `max`), `bool` a toggle, `list[str]` a
+textarea with one item per line, `dict[str,str]` a textarea with `name = value` per line, and an
+`object` is flattened into its fields. An empty value removes its key, so the manifest default
+applies again. A path that wasn't stored and still equals its default isn't written. Saving never
+enables the plugin.
+
+Enable is its own POST, `/settings/plugins/{id}/enable`, offered only once the credential the
+manifest declares is stored (a static credential with every field, or a connected OAuth
+account). Until then the page says "Save the credential to enable it." or "Connect an account to
+enable it.", and a POST without the credential is a 409. A plugin that declares no credential can
+always be enabled. Disable… opens a confirmation dialog, and `/settings/plugins/{id}/disable`
+then deletes the stored credential (OAuth tokens included), keeps the settings and the
+admin-managed OAuth client, and sets `enabled: false`. If the credentials store is locked, the
+answer is 503 and nothing changes.
+
+Enabling or disabling and `settings` take effect in new sessions. A running session loses a
+disabled plugin's access, because its policy is off and its credential is gone, within 5
+minutes (the agent's sync interval). Members see the same pages read-only, with no form or
+buttons, and every POST needs an admin.
 
 ## The plugin SDK
 
@@ -319,6 +398,8 @@ Generic contract tests in `tests/test_plugin_layout.py` check every plugin:
 - a plugin with code has at least one skill;
 - every plugin has a `README.md` that names each of its namespaces, settings keys and
   credential fields and links to this document;
+- every manifest has a `title` and a `summary`, and every credential, settings and scope
+  field has a `label`;
 - every skill has a `SKILL.md` with `name` and `description` frontmatter;
 - no skill mentions `ARCHIE_HOME_DIR`, `credentials.yaml` or `archie_agent.`;
 - plugin code reads nothing directly.
@@ -328,7 +409,8 @@ details.
 
 ## Adding a plugin
 
-1. Create `plugins/<id>/plugin.yaml` with `name` and whatever else applies.
+1. Create `plugins/<id>/plugin.yaml` with `name`, a `title`, a `summary`, a `label` on every
+   credential, settings and scope field, and whatever else applies.
 2. Add `__init__.py` and modules; register tools with `@tool(namespace=...)` and list
    the namespaces and `entry` in the manifest.
 3. Gate every call with `require_read`/`require_write`; take credentials, settings and

@@ -1,4 +1,6 @@
 name: slack
+title: Slack
+summary: Search, read and send Slack messages as you.
 namespaces: [slack]
 entry: archie_plugins.slack
 credential:
@@ -33,11 +35,15 @@ credential:
       search:read.files search:read.users
       reactions:read reactions:write
       chat:write
+  client_hint: From your Slack app's Basic Information page, with the redirect URI below.
 policy:
-  read: {enabled: true}
-  write: {enabled: false}
+  read: {enabled: true, hint: "Search and read conversations, threads and users."}
+  write: {enabled: false, hint: "Send messages and add or remove reactions."}
   scope:
     type: object
     fields:
-      deny: {type: "list[str]"}
+      deny:
+        type: "list[str]"
+        label: Excluded conversations
+        hint: Conversation IDs or #channel names, one per line.
 cache: {max_bytes: 1048576}

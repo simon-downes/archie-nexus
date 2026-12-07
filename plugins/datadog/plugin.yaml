@@ -1,11 +1,25 @@
 name: datadog
+title: Datadog
+summary: Query metrics, logs, spans and monitors.
 namespaces: [datadog]
 entry: archie_plugins.datadog
 credential:
   kind: static
-  fields: [api_key, app_key]
+  fields:
+    - {name: api_key, label: API key, hint: From Organization Settings → API Keys.}
+    - name: app_key
+      label: Application key
+      hint: >-
+        From Organization Settings → Application Keys. Scope it to read access unless
+        you allow writes.
 policy:
-  read: {enabled: true}
-  write: {enabled: false}
+  read:
+    enabled: true
+    hint: Metrics, logs, spans, events, monitors, dashboards and the catalog.
+  write: {enabled: false, hint: Create and update monitors tagged managedby:archie.}
 settings:
-  site: {type: str, default: app.datadoghq.eu}
+  site:
+    type: str
+    default: app.datadoghq.eu
+    label: Site
+    hint: The site in your Datadog URL, such as app.datadoghq.eu or app.datadoghq.com.

@@ -1,6 +1,6 @@
 # User login
 
-The orchestrator needs a logged-in user for every page and API route except a short public list. This document covers users, the setup and login flows, cookies and bearer tokens, the device flow the CLI and TUI use, the Host and Origin checks, and HTTPS deployment. Plugin credentials (`archie auth ...`, the `/auth` credentials page) and the credentials key are a separate subject: see [Authentication and credentials](auth-credentials.md).
+The orchestrator needs a logged-in user for every page and API route except a short public list. This document covers users, the setup and login flows, cookies and bearer tokens, the device flow the CLI and TUI use, the Host and Origin checks, and HTTPS deployment. Plugin credentials (`archie auth ...`, the credential row of each plugin's page in Settings › Plugins) and the credentials key are a separate subject: see [Authentication and credentials](auth-credentials.md).
 
 Code: `orchestrator/src/archie_orchestrator/` `access.py` (middleware, policy, `require_admin`), `users.py` (users, passwords, TOTP), `login_state.py` (short-lived state), `login_web.py` (pages), `admin_web.py` (`/admin/key`), `device.py` (device and logout API); `cli/src/archie_cli/login.py` (client side).
 
@@ -104,7 +104,7 @@ An orchestrator acts on behalf of one principal: a person, a team, or an Archie 
 - `ADMIN` administers the orchestrator: the credentials key (`/admin/key`), credentials and OAuth clients.
 - `MEMBER` operates sessions.
 
-Admin-only routes answer members with 403 (`{"error": "admin required"}` on the API, a 403 page otherwise): `/admin/key`, every credential write (static set and remove, OAuth login, refresh and removal) and the OAuth client routes. Members see credential status on `/auth` and `GET /api/auth/status` (see [Authentication and credentials](auth-credentials.md)).
+Admin-only routes answer members with 403 (`{"error": "admin required"}` on the API, a 403 page otherwise): `/admin/key`, every credential write (static set and remove, OAuth login, refresh and removal), the OAuth client routes and every POST on the plugin pages (save, enable, disable). Members see credential status on the plugin pages under `/settings/plugins` and `GET /api/auth/status` (see [Authentication and credentials](auth-credentials.md)).
 
 Every logged-in user, member or admin, has the same access to every session:
 

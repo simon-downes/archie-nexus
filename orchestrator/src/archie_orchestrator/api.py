@@ -708,7 +708,7 @@ async def auth_credential_delete(request: Request) -> Response:
 
 
 # Admin-managed OAuth clients. Only providers that take one (OAuth without
-# server_url: google, slack) have a client: an unknown or disabled provider is 404; a static
+# server_url: google, slack) have a client: an unknown provider is 404; a static
 # provider, or one with server_url that registers dynamically (notion), is 400. No response
 # ever holds a client_secret, only has_secret.
 

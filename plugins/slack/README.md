@@ -16,7 +16,7 @@ One namespace, `slack`. The model learns the functions from `skills/slack/SKILL.
 ## Credential
 
 OAuth with a user token. `archie auth login slack` runs the browser flow through the
-orchestrator; it needs an admin-managed Slack OAuth client, set on the credentials page (Slack has no dynamic registration).
+orchestrator; it needs an admin-managed Slack OAuth client, set on the plugin's page in Settings › Plugins (Slack has no dynamic registration).
 The manifest requests every `user_scope` the tools use; Slack grants are additive, so
 re-running login adds new scopes to the existing token. The token is read from
 `authed_user.access_token` and refreshed by the orchestrator when it has a refresh token. Not
@@ -40,7 +40,6 @@ policy:
 
 | Key | Type | Default | Read | Meaning |
 | --- | --- | --- | --- | --- |
-| `auth.client_id` | str | none | startup (orchestrator) | Slack app client ID |
 | `policy.read.enabled` | bool | `true` | every exec call | Read functions |
 | `policy.read.scope.deny` | list[str] | `[]` | every exec call | Conversations hidden from reads |
 | `policy.write.enabled` | bool | `false` | every exec call | Write functions |

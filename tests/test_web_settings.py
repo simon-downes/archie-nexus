@@ -22,6 +22,7 @@ from archie_orchestrator.store import db_path, migrate
 from archie_orchestrator.users import User
 from archie_orchestrator.web import VIEWER_CSP
 from archie_shared.config import home_dir
+from archie_shared.plugins.manifest import load_manifests
 from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
 from starlette.datastructures import FormData
@@ -831,13 +832,14 @@ async def test_history_lists_saves_newest_first():
     rows = re.findall(
         r"<tr>\s*<td>([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td>\s*<td>(.*?)</td>", html, re.S
     )
-    assert [(who, document) for _, who, document, _ in rows] == [
-        ("test-admin", "Core"),
-        ("—", "Core"),
-    ]
+    assert [(who, document) for _, who, document, _ in rows[:1]] == [("test-admin", "Core")]
     assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d UTC", rows[0][0])
     assert "agent.turn_cost_limit: 12.5 → 20.0" in rows[0][3]
-    assert "Imported from config.yaml" in rows[1][3]
+    # The import stored core and one document per plugin, each recorded with no user (plan 127).
+    imported = rows[1:]
+    assert {who for _, who, _, _ in imported} == {"—"}
+    assert sorted(document for _, _, document, _ in imported) == sorted(["Core", *load_manifests()])
+    assert all("Imported from config.yaml" in changes for *_, changes in imported)
 
 
 def test_history_changes_describe_each_leaf():
@@ -878,12 +880,6 @@ def test_read_history_is_newest_first_and_limited():
     assert [e.revision for e in entries] == [4, 3]
     assert entries[0].old_value == {"orchestrator": {"user_session_days": 2}}
     assert entries[0].username == "simon"
-
-
-@pytest.mark.asyncio
-async def test_plugins_points_at_the_credentials_page():
-    html = (await _request("GET", "/settings/plugins")).text
-    assert '<a href="/auth">Credentials</a>' in html
 
 
 # --- members -------------------------------------------------------------------

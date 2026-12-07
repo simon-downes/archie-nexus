@@ -6,6 +6,7 @@ import pytest
 from archie_orchestrator import crypto
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.credential_refresh import refresh_expiring_credentials
+from archie_shared.plugins.config import PluginConfig
 from archie_shared.schemas import NexusConfig
 
 from tests.credential_fakes import credential_store, seed_credential, stored_credential
@@ -13,7 +14,9 @@ from tests.credential_fakes import credential_store, seed_credential, stored_cre
 NOW = datetime.now(UTC)
 SOON = (NOW + timedelta(minutes=2)).isoformat()
 LATER = (NOW + timedelta(hours=2)).isoformat()
-CONFIG = NexusConfig()
+CONFIG = NexusConfig(
+    plugins={name: PluginConfig(enabled=True) for name in ("google", "slack", "notion")}
+)
 
 
 class Response:
@@ -107,9 +110,7 @@ async def test_the_sweep_uses_the_admin_client_and_keeps_only_token_fields():
     seed_credential("google", {**_row("google-r"), "client_secret": "stale"})
     endpoint = TokenEndpoint()
 
-    result = await refresh_expiring_credentials(
-        AuthService(NexusConfig(), transport=endpoint), now=NOW
-    )
+    result = await refresh_expiring_credentials(AuthService(CONFIG, transport=endpoint), now=NOW)
 
     assert result == ["google"]
     assert [(form["client_id"], form.get("client_secret")) for form in endpoint.forms] == [

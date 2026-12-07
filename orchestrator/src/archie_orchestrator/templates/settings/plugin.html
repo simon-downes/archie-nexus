@@ -1,0 +1,30 @@
+{#- One plugin's page (plugins_web.py): its status, then the Credential, Settings and
+    Tool access rows as one ui.edit_form in the plugin-main swap region, with Enable or
+    Disable… beside it. Members get the same values read-only. -#}
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "settings/_fields.html" as sf %}
+{% set active_nav = "settings" %}
+{% set p = plugin %}
+{% block title %}{{ p.title }} — Plugins — Settings{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/settings/settings.css">{% endblock %}
+{% block scripts %}{% if editable and p.kind == "oauth" %}<script src="/static/settings/plugin.js" defer></script>{% endif %}{% endblock %}
+{% block content %}
+{{ ui.crumbs([("Settings", "/settings"), ("Plugins", "/settings/plugins"), (p.title, none)]) }}
+{{ ui.page_header(p.title) }}
+{% call ui.swap_region("plugin-main") %}
+{%- if notice %}
+{{ ui.notice(notice, tone=notice_tone, role="alert" if notice_tone == "err" else "status") }}
+{%- endif %}
+{{ sf.plugin_status(p, editable) }}
+{%- if editable %}
+{% call ui.edit_form(action, errors=errors, labels=labels, saved=saved, back=("Back to plugins", "/settings/plugins")) %}
+<input type="hidden" id="plugin-revision" name="revision" value="{{ revision }}">
+<div class="settings-rows">{{ sf.plugin_rows(p, true, errors, read_when, policy_when) }}</div>
+{% endcall %}
+{%- else %}
+<div class="settings-rows">{{ sf.plugin_rows(p, false, [], read_when, policy_when) }}</div>
+<p class="back-link"><a href="/settings/plugins">Back to plugins</a></p>
+{%- endif %}
+{% endcall %}
+{% endblock %}
