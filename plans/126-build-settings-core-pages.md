@@ -346,7 +346,7 @@ and an on-load status fragment backed by `provider_checks.py`.
   key unloaded mid-request; they are tested at `credential_changes` and with a patched
   `delete`. 14 new tests. Verify (plus `test_web_design.py`): 170 passed; ruff clean.
 
-### [ ] M5 — Provider status checks
+### [x] M5 — Provider status checks
 
 - **Approach:** `provider_checks.py` (D13), status endpoint and fragment (D12),
   `hx-get`/`hx-trigger="load"` cells.
@@ -356,7 +356,13 @@ and an on-load status fragment backed by `provider_checks.py`.
   Unavailable; unknown provider → 404.
 - **Deliverable:** the Providers tab shows Enabled, Expired or Disabled.
 - **Verify:** `scripts/dev test tests/test_provider_checks.py tests/test_web_settings.py` passes.
-- **Outcome:**
+- **Outcome:** `provider_checks.py` (`check_bedrock` via `_sts_client`, `check_openai` via
+  `HTTP_TRANSPORT`, `check_kiro` via `_run_docker`/`_remove`, `CHECKS`, single-flight
+  `run_check`); `settings_web.provider_status` and its route; `_provider_status.html`;
+  stored providers' cells carry `hx-get`/`hx-trigger="load"` with their own `hx-target`
+  and `hx-select` (the swap region's would otherwise be inherited). New
+  `tests/test_provider_checks.py` (16 tests) and 7 endpoint tests. Verify: 82 passed;
+  ruff clean.
 
 ### [ ] M6 — Host and History tabs
 

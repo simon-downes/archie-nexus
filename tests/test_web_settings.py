@@ -5,7 +5,14 @@ from __future__ import annotations
 import re
 
 import pytest
-from archie_orchestrator import access, config_store, crypto, forms, settings_web
+from archie_orchestrator import (
+    access,
+    config_store,
+    crypto,
+    forms,
+    provider_checks,
+    settings_web,
+)
 from archie_orchestrator.app import app
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.config_source import config_source
@@ -653,6 +660,90 @@ async def test_a_member_cannot_remove(act_as):
     response = await _request("POST", "/settings/providers/openai/remove")
     assert response.status_code == 403
     assert credential_store().get("openai") is not None
+
+
+@pytest.fixture
+def checks(monkeypatch):
+    """Stub the provider checks: ``checks[name] = CheckResult(...)`` sets the outcome."""
+    results: dict[str, provider_checks.CheckResult] = {}
+    seen: list[tuple[str, object]] = []
+
+    def stub(name):
+        async def check(credential, config):
+            seen.append((name, credential))
+            return results.get(name, provider_checks.CheckResult(True))
+
+        return check
+
+    for name in ("bedrock", "kiro", "openai"):
+        monkeypatch.setitem(provider_checks.CHECKS, name, stub(name))
+    results["seen"] = seen  # type: ignore[assignment]
+    return results
+
+
+@pytest.mark.asyncio
+async def test_a_stored_provider_is_checked_when_the_tab_loads():
+    seed_credential("kiro", {"api_key": KIRO_KEY})
+    html = (await _request("GET", "/settings/providers")).text
+    cell = re.search(
+        r'<span class="provider-status[^"]*"[^>]*hx-get="/settings/providers/kiro/status"[^>]*>',
+        html,
+    )
+    assert cell and 'hx-trigger="load"' in cell[0] and 'hx-select=".provider-status"' in cell[0]
+    assert "/settings/providers/openai/status" not in html
+
+
+@pytest.mark.asyncio
+async def test_the_status_is_enabled_when_the_check_passes(checks):
+    seed_credential("kiro", {"api_key": KIRO_KEY})
+    response = await _request("GET", "/settings/providers/kiro/status")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert 'data-state="enabled"' in response.text and "Enabled" in response.text
+    assert "<html" not in response.text
+    assert checks["seen"][0][1].api_key == KIRO_KEY
+
+
+@pytest.mark.asyncio
+async def test_the_status_is_expired_with_the_reason_when_the_check_fails(checks):
+    seed_credential("openai", {"api_key": "sk-" + "o" * 30})
+    checks["openai"] = provider_checks.CheckResult(False, "OpenAI refused the API key (HTTP 401).")
+    html = (await _request("GET", "/settings/providers/openai/status")).text
+    assert 'data-state="expired"' in html and "Expired" in html
+    assert "OpenAI refused the API key (HTTP 401)." in html
+
+
+@pytest.mark.asyncio
+async def test_the_status_is_disabled_without_values(checks):
+    html = (await _request("GET", "/settings/providers/bedrock/status")).text
+    assert 'data-state="disabled"' in html
+    assert checks["seen"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_status_is_unavailable_with_a_locked_store(checks, monkeypatch):
+    seed_credential("kiro", {"api_key": KIRO_KEY})
+
+    def locked(provider):
+        raise CredentialsLocked()
+
+    monkeypatch.setattr(app.state.auth_service.credentials, "typed", locked)
+    html = (await _request("GET", "/settings/providers/kiro/status")).text
+    assert 'data-state="unavailable"' in html and checks["seen"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_member_sees_the_status(checks, act_as):
+    seed_credential("kiro", {"api_key": KIRO_KEY})
+    act_as("MEMBER")
+    response = await _request("GET", "/settings/providers/kiro/status")
+    assert response.status_code == 200 and "Enabled" in response.text
+
+
+@pytest.mark.asyncio
+async def test_the_status_of_an_unknown_provider_is_not_found():
+    response = await _request("GET", "/settings/providers/jira/status")
+    assert response.status_code == 404
 
 
 # --- members -------------------------------------------------------------------

@@ -4,6 +4,7 @@
   GET  /settings/{tab}              — one tab: general, agents, providers, plugins, host,
                                       history
   POST /settings/{general|agents|providers} — save that tab's form; admins
+  GET  /settings/providers/{provider}/status — run its credential check (a fragment)
   POST /settings/providers/{provider}/remove — delete a provider's credential; admins
 
 General, Agents and Providers are each one form (``templates/settings/settings.html``)
@@ -39,8 +40,9 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
-from archie_orchestrator import access, config_store, forms
+from archie_orchestrator import access, config_store, forms, provider_checks
 from archie_orchestrator.auth import AuthError
+from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
 from archie_orchestrator.crypto import DecryptError
 from archie_orchestrator.store import db_path
@@ -847,6 +849,36 @@ def _save(tab: str):
     return save
 
 
+STATUS_TEMPLATE: Final = "settings/_provider_status.html"
+UNREADABLE: Final = "The stored credential can't be read. Enter it again."
+
+
+async def provider_status(request: Request) -> Response:
+    """GET /settings/providers/{provider}/status — run its check; an HTML fragment.
+
+    The Providers tab asks for it when it loads (``hx-trigger="load"``). The state is
+    Enabled (the check passed), Expired (it failed, with the reason), Disabled (nothing
+    stored) or Unavailable (the credentials store is locked). Always 200, so htmx swaps
+    it; never cached.
+    """
+    name = request.path_params["provider"]
+    if name not in CORE_PROVIDERS:
+        return await not_found(request)
+    state, reason = "disabled", None
+    try:
+        credential = await asyncio.to_thread(_credentials(request).typed, name)
+    except CredentialsLocked:
+        state, reason, credential = "unavailable", LOCKED_NOTICE, None
+    except (DecryptError, ValueError, TypeError):
+        state, reason, credential = "expired", UNREADABLE, None
+    if credential is not None:
+        result = await provider_checks.run_check(name, credential, config_source.latest())
+        state, reason = ("enabled", None) if result.ok else ("expired", result.reason)
+    response = _viewer_response(request, STATUS_TEMPLATE, {"state": state, "reason": reason})
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 async def provider_remove(request: Request) -> Response:
     """POST /settings/providers/{provider}/remove — delete its stored credential (admins).
 
@@ -875,6 +907,7 @@ routes = [
     Route(BASE, settings_root, methods=["GET"]),
     *(Route(f"{BASE}/{tab}", _page(tab), methods=["GET"]) for tab, _ in TABS),
     *(Route(f"{BASE}/{tab}", _save(tab), methods=["POST"]) for tab in FORM_TABS),
+    Route(BASE + "/providers/{provider}/status", provider_status, methods=["GET"]),
     Route(BASE + "/providers/{provider}/remove", provider_remove, methods=["POST"]),
     Route(BASE + "/{rest:path}", not_found, methods=["GET"]),
 ]

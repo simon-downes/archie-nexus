@@ -99,8 +99,11 @@
         margin: 0 0 var(--ui-space-2);
     }
 
-    .provider-status > p {
-        margin: var(--ui-space-1) 0 0;
+    .provider-status {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-2);
     }
 
     button.link-button {

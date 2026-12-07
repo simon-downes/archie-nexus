@@ -1,0 +1,6 @@
+{#- One provider's status from its check (settings_web.provider_status), swapped into
+    the Providers tab after the page loads. Context: state (enabled, expired, disabled
+    or unavailable) and reason (why the check failed, or none). -#}
+{% import "ui/components.html" as ui %}
+{%- set badges = {"enabled": ("Enabled", "ok"), "expired": ("Expired", "warn"), "disabled": ("Disabled", "neutral"), "unavailable": ("Unavailable", "err")} -%}
+<span class="provider-status" data-state="{{ state }}">{{ ui.badge(*badges[state]) }}{% if reason %} <span class="provider-reason muted text-sm">{{ reason }}</span>{% endif %}</span>
