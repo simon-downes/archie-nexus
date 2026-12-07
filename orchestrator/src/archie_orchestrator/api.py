@@ -28,6 +28,11 @@ are relative to the mount:
   PUT    /auth/clients/{provider}         — set an OAuth client {client_id, client_secret?}
                                             (admin)
   DELETE /auth/clients/{provider}         — remove an OAuth client (admin)
+  GET    /config                          — every config document (:mod:`.config_api`)
+  GET    /config/core                     — the core config document
+  PUT    /config/core                     — save it (admin)
+  GET    /config/plugins/{plugin_id}      — one plugin's config document
+  PUT    /config/plugins/{plugin_id}      — save it (admin)
   POST   /device/code                     — start a device login (public; :mod:`.device`)
   POST   /device/token                    — poll a device login for its token (public)
   POST   /logout                          — log out: delete the caller's user session
@@ -54,7 +59,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route, WebSocketRoute
 
-from archie_orchestrator import access, agent_api, device, stopping, store, workspaces
+from archie_orchestrator import access, agent_api, config_api, device, stopping, store, workspaces
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import LOCKED_MESSAGE, CredentialsLocked
@@ -773,6 +778,7 @@ routes = [
     Route("/auth/clients", auth_clients_get, methods=["GET"]),
     Route("/auth/clients/{provider}", auth_client_put, methods=["PUT"]),
     Route("/auth/clients/{provider}", auth_client_delete, methods=["DELETE"]),
+    *config_api.routes,
     *device.routes,
     Mount("/agent", routes=agent_api.routes),
 ]

@@ -124,7 +124,7 @@ def _item(service, name: str, editable: bool) -> dict:
     }
     if static:
         item["fields"] = [
-            {"name": field, "id": f"{name}-{field}", "secret": is_secret_field(field)}
+            {"name": field, "id": f"{name}-{field}", "secret": is_secret_field(provider, field)}
             for field in provider.fields
         ]
     else:

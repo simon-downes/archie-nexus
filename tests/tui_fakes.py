@@ -146,6 +146,8 @@ class FakeOrchestrator:
         self.workspaces_error: Exception | None = None
         self.default_backend: str = "native"
         self.defaults_error: Exception | None = None
+        self.kiro_model_ids: tuple[str, ...] = ("gpt-5.6-luna", "claude-opus-5.5")
+        self.kiro_models_error: Exception | None = None
         self.patches: list[tuple[str, dict]] = []
         self.patch_gate: asyncio.Event | None = None  # set: PATCHes wait for it
         self.events_gate: asyncio.Event | None = None  # set: /events waits after reading
@@ -329,6 +331,12 @@ class FakeOrchestrator:
         if self.defaults_error is not None:
             raise self.defaults_error
         return SessionDefaults(backend=self.default_backend)
+
+    async def kiro_models(self) -> tuple[str, ...]:
+        await asyncio.sleep(0)
+        if self.kiro_models_error is not None:
+            raise self.kiro_models_error
+        return self.kiro_model_ids
 
 
 class RecordingListener:

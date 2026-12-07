@@ -4,6 +4,7 @@ Provides:
 - home_dir(): resolve ARCHIE_HOME_DIR (default ~/.nexus)
 - persona_dir(): resolve ARCHIE_PERSONA_DIR (repo-tracked skills + prompts)
 - plugins_dir(): resolve ARCHIE_PLUGINS_DIR (repo-tracked plugins)
+- read_yaml(): parse a YAML file (empty is ``{}``)
 - load_config(): load YAML file and validate against a msgspec Struct schema
 - ConfigError: custom exception for all config-related failures
 - guard_host_files(): fail loudly when an agent container reads the host's config or
@@ -107,6 +108,29 @@ def plugins_dir() -> Path:
     return _REPO_ROOT / "plugins"
 
 
+def read_yaml(path: str | Path) -> Any:
+    """Parse a YAML file; an empty file is ``{}``.
+
+    Raises:
+        ConfigError: On a missing or unreadable file, or malformed YAML.
+    """
+    path = Path(path)
+    try:
+        raw_text = path.read_text()
+    except FileNotFoundError:
+        raise ConfigError(f"Config file not found: {path}") from None
+    except OSError as e:
+        raise ConfigError(f"Cannot read config file {path}: {e}") from None
+
+    try:
+        data = yaml.safe_load(raw_text)
+    except yaml.YAMLError as e:
+        raise ConfigError(f"Invalid YAML in {path}: {e}") from None
+
+    # Empty file (YAML loads as None) → treat as empty mapping
+    return {} if data is None else data
+
+
 def load_config[T](
     path: str | Path, schema: type[T], *, raw_check: Callable[[Any], None] | None = None
 ) -> T:
@@ -125,22 +149,7 @@ def load_config[T](
         ConfigError: On missing file, malformed YAML, or validation failure.
     """
     path = Path(path)
-
-    try:
-        raw_text = path.read_text()
-    except FileNotFoundError:
-        raise ConfigError(f"Config file not found: {path}") from None
-    except OSError as e:
-        raise ConfigError(f"Cannot read config file {path}: {e}") from None
-
-    try:
-        data = yaml.safe_load(raw_text)
-    except yaml.YAMLError as e:
-        raise ConfigError(f"Invalid YAML in {path}: {e}") from None
-
-    # Empty file (YAML loads as None) → treat as empty mapping
-    if data is None:
-        data = {}
+    data = read_yaml(path)
 
     if raw_check is not None:
         raw_check(data)

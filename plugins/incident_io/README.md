@@ -26,12 +26,13 @@ sent as a Bearer token. Not projected into the container environment.
 
 ## Configuration
 
+Set on the plugin's page in Settings; the keys below are the `plugin:incident_io` config
+document (see [docs/config.md](../../docs/config.md#plugins)).
+
 ```yaml
-plugins:
-  incident_io:
-    enabled: true
-    policy:
-      read: {enabled: false}   # default true
+enabled: true
+policy:
+  read: {enabled: false}   # default true
 ```
 
 | Key | Type | Default | Read | Meaning |

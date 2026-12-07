@@ -1,8 +1,8 @@
 """Convert the old ``tools:``/``auth:`` config sections into ``plugins:`` (070 D1).
 
 ``migrate_config()`` is pure: it takes the parsed YAML mapping and returns the new
-mapping. It does not validate against manifests; ``archie config migrate`` does
-that by loading the result with ``load_nexus_config()`` before writing.
+mapping. It does not validate against manifests; the import of ``config.yaml`` into
+``archie.db`` (``archie_orchestrator.config_store.import_config``) validates the result.
 """
 
 from __future__ import annotations

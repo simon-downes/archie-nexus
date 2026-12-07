@@ -3,8 +3,17 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
+from archie_cli import auth
 from archie_cli.auth import _oauth_login, _response_error, _set_static_from_login, login, refresh
 from click.testing import CliRunner
+
+from tests.config_fakes import plugin_documents
+
+
+@pytest.fixture(autouse=True)
+def _no_plugin_config(monkeypatch):
+    """Every plugin enabled with nothing stored, without asking an orchestrator."""
+    monkeypatch.setattr(auth, "_plugin_config", plugin_documents())
 
 
 def _response():

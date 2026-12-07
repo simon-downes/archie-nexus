@@ -2,9 +2,11 @@
 TOTP secret encryption and the import of the legacy ``credentials.yaml``.
 
 :class:`CredentialStore` keeps one ``credentials`` row per provider: the provider's fields
-as one JSON object encrypted with the loaded key. No credential belongs to a user, and every
-session gets the same ones. Every read-modify-write re-reads and writes its row in one
-``BEGIN IMMEDIATE`` transaction, so a concurrent write to the row isn't lost.
+as one JSON object encrypted with the loaded key, and a plain ``hints`` object with each
+field's masked hint (plan 125), so pages show a credential without decrypting it. No
+credential belongs to a user, and every session gets the same ones. Every
+read-modify-write re-reads and writes its row in one ``BEGIN IMMEDIATE`` transaction, so a
+concurrent write to the row isn't lost.
 
 The key check value is two ``meta`` rows: ``credentials_key_id`` and
 ``credentials_key_check``, the encryption of :data:`KEY_CHECK_PLAINTEXT` with the
@@ -27,7 +29,7 @@ from pathlib import Path
 from typing import Any, Final, Literal, NamedTuple
 
 from archie_shared.credentials.models import to_credential
-from archie_shared.credentials.providers import PROVIDERS, OAuthProvider
+from archie_shared.credentials.providers import PROVIDERS, OAuthProvider, credential_hints
 
 from archie_orchestrator import crypto
 from archie_orchestrator.crypto import DecryptError, SecretBox
@@ -191,11 +193,12 @@ def parse_expiry(value: object) -> datetime | None:
 
 _UPSERT_SQL: Final = (
     "INSERT INTO credentials "
-    "(provider, kind, secret, expires_at, has_refresh, updated_at) "
-    "VALUES (?, ?, ?, ?, ?, ?) "
+    "(provider, kind, secret, expires_at, has_refresh, updated_at, hints) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?) "
     "ON CONFLICT (provider) DO UPDATE SET kind = excluded.kind, "
     "secret = excluded.secret, expires_at = excluded.expires_at, "
-    "has_refresh = excluded.has_refresh, updated_at = excluded.updated_at"
+    "has_refresh = excluded.has_refresh, updated_at = excluded.updated_at, "
+    "hints = excluded.hints"
 )
 
 
@@ -207,7 +210,8 @@ def _write_row(
     kind: Kind | None = None,
 ) -> None:
     """Insert or replace one row: the fields encrypted, ``expires_at`` and ``has_refresh``
-    copied out of OAuth fields so the refresh loop and status needn't decrypt."""
+    copied out of OAuth fields so the refresh loop and status needn't decrypt, and each
+    field's hint (``{}`` for OAuth)."""
     kind = kind or _kind(provider)
     expires = fields.get("expires_at") if kind == "oauth" else None
     plaintext = json.dumps(fields, sort_keys=True)
@@ -220,8 +224,13 @@ def _write_row(
             expires if isinstance(expires, str) and expires else None,
             int(kind == "oauth" and bool(fields.get("refresh_token"))),
             datetime.now(UTC).isoformat(),
+            _hints_json(provider, fields),
         ),
     )
+
+
+def _hints_json(provider: str, fields: dict[str, Any]) -> str:
+    return json.dumps(credential_hints(provider, fields), sort_keys=True)
 
 
 def _read_row(conn: sqlite3.Connection, box: SecretBox, provider: str) -> dict[str, Any] | None:
@@ -372,6 +381,53 @@ class CredentialStore:
         self.box()
         with self._transaction() as conn:
             conn.execute("DELETE FROM credentials WHERE provider = ?", (provider,))
+
+    def hints(self) -> dict[str, dict[str, str]]:
+        """Each stored provider's field hints, read without decrypting (plan 125).
+
+        Works without a loaded key. A row whose hints were never computed (written before
+        migration 7 and not yet backfilled) is ``{}``.
+        """
+        with self._conn() as conn:
+            rows = conn.execute("SELECT provider, hints FROM credentials").fetchall()
+        result: dict[str, dict[str, str]] = {}
+        for provider, raw in rows:
+            try:
+                value = json.loads(raw) if raw else {}
+            except ValueError:
+                value = {}
+            result[provider] = value if isinstance(value, dict) else {}
+        return result
+
+    def backfill_hints(self) -> int:
+        """Compute the hints of every row that has none (rows from before migration 7).
+
+        A row that can't be decrypted keeps no hints, and its provider is logged.
+
+        Returns:
+            How many rows got hints.
+
+        Raises:
+            CredentialsLocked: No key is loaded.
+        """
+        box = self.box()
+        filled = 0
+        with self._transaction() as conn:
+            rows = conn.execute("SELECT provider FROM credentials WHERE hints IS NULL").fetchall()
+            for (provider,) in rows:
+                try:
+                    fields = _read_row(conn, box, provider)
+                except DecryptError:
+                    log.warning(
+                        "Cannot compute hints for the %s credential: it doesn't decrypt", provider
+                    )
+                    continue
+                conn.execute(
+                    "UPDATE credentials SET hints = ? WHERE provider = ?",
+                    (_hints_json(provider, fields or {}), provider),
+                )
+                filled += 1
+        return filled
 
     def refreshable(self, before: datetime) -> list[str]:
         """OAuth rows with a refresh token that expire at or before ``before``.
@@ -529,7 +585,8 @@ ClientAdoption = Literal["stored", "kept", "same", "dynamic", "static", "unknown
 def adopt_client_ids(db: Path, client_ids: dict[str, str]) -> dict[str, ClientAdoption]:
     """Store client IDs that ``config.yaml`` held as ``oauth_clients`` rows (plan 122).
 
-    ``archie config migrate`` calls this for each ``plugins.<id>.auth.client_id`` it drops.
+    The import of ``config.yaml`` (plan 125) calls this for each
+    ``plugins.<id>.auth.client_id`` it drops.
     Only admin-client providers (:func:`uses_admin_client`) read the row, and an existing
     row wins, as it did over the config value. The new row has no secret, and
     ``client_id`` is stored in plain text, so no credentials key is needed. The database is

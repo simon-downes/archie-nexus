@@ -47,7 +47,7 @@ def test_old_tools_section_fails_reload_and_keeps_last_valid(home):
     _write(home, "tools:\n  notion:\n    write: {enabled: false}\n")
     snapshot, notice = live.refresh()
     assert snapshot == {"notion": {"write": {"enabled": True}}}
-    assert notice is not None and "archie config migrate" in notice.message
+    assert notice is not None and "importing the file into archie.db converts it" in notice.message
 
 
 def test_refresh_picks_up_file_change(home):

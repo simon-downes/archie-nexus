@@ -20,8 +20,9 @@ the session log, the TUI and accounting. The backend is chosen per session: `--k
   credentials page (`/auth`) or with `KIRO_API_KEY=... archie auth login kiro` (see
   `plugins/kiro/README.md`). An admin sets it, and every session uses it. The agent passes the
   key only to the `kiro-cli` process, never into the agent environment, tool commands or logs.
-- The `kiro:` section of `config.yaml` (see [config.md](config.md#kiro-backend)), which
-  holds the model allowlist, the default model, effort and credit pricing.
+- The `kiro` section of the config (Settings › Providers; see [config.md](config.md#kiro-backend)), which
+  holds the model allowlist, the default model, effort and credit pricing. It is stored in
+  `archie.db`, not in `config.yaml`.
 
 ## How a session starts
 

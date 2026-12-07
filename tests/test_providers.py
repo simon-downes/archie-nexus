@@ -7,6 +7,7 @@ from archie_shared.credentials.providers import (
     StaticProvider,
     is_secret_field,
 )
+from archie_shared.plugins.manifest import CredentialField
 
 
 def test_all_services_present():
@@ -178,6 +179,7 @@ EXPECTED_PROVIDERS = {
     "bedrock": StaticProvider(
         name="bedrock",
         fields=["aws_access_key_id", "aws_secret_access_key", "aws_session_token"],
+        field_specs={"aws_access_key_id": CredentialField("aws_access_key_id", secret=False)},
         env={
             "aws_access_key_id": "AWS_ACCESS_KEY_ID",
             "aws_secret_access_key": "AWS_SECRET_ACCESS_KEY",
@@ -189,6 +191,7 @@ EXPECTED_PROVIDERS = {
     "aws": StaticProvider(
         name="aws",
         fields=["access_key_id", "secret_access_key", "session_token"],
+        field_specs={"access_key_id": CredentialField("access_key_id", secret=False)},
         env={
             "access_key_id": "AWS_ACCESS_KEY_ID",
             "secret_access_key": "AWS_SECRET_ACCESS_KEY",
@@ -204,7 +207,14 @@ EXPECTED_PROVIDERS = {
         set_env=True,
     ),
     "datadog": StaticProvider(name="datadog", fields=["api_key", "app_key"]),
-    "github": StaticProvider(name="github", fields=["personal_token", "work_token"]),
+    "github": StaticProvider(
+        name="github",
+        fields=["personal_token", "work_token"],
+        field_specs={
+            "personal_token": CredentialField("personal_token", prefix="github_pat_"),
+            "work_token": CredentialField("work_token", prefix="github_pat_"),
+        },
+    ),
     "google": OAuthProvider(
         name="google",
         authorization_endpoint="https://accounts.google.com/o/oauth2/v2/auth",
@@ -221,12 +231,30 @@ EXPECTED_PROVIDERS = {
         extra_params={"access_type": "offline", "prompt": "consent"},
     ),
     "incident_io": StaticProvider(name="incident_io", fields=["api_key"]),
-    "jira": StaticProvider(name="jira", fields=["email", "token", "cloud_id"]),
+    "jira": StaticProvider(
+        name="jira",
+        fields=["email", "token", "cloud_id"],
+        field_specs={
+            "email": CredentialField("email", secret=False),
+            "token": CredentialField("token", prefix="ATATT"),
+            "cloud_id": CredentialField("cloud_id", secret=False),
+        },
+    ),
     # Plan 077: API key for the Kiro ACP backend; passed only to kiro-cli.
-    "kiro": StaticProvider(name="kiro", fields=["api_key"], env={"api_key": "KIRO_API_KEY"}),
+    "kiro": StaticProvider(
+        name="kiro",
+        fields=["api_key"],
+        field_specs={"api_key": CredentialField("api_key", prefix="ksk_")},
+        env={"api_key": "KIRO_API_KEY"},
+    ),
     "notion": OAuthProvider(name="notion", server_url="https://mcp.notion.com"),
     # Plan 071: API key for the direct OpenAI backend; not exported into containers.
-    "openai": StaticProvider(name="openai", fields=["api_key"], env={"api_key": "OPENAI_API_KEY"}),
+    "openai": StaticProvider(
+        name="openai",
+        fields=["api_key"],
+        field_specs={"api_key": CredentialField("api_key", prefix="sk-")},
+        env={"api_key": "OPENAI_API_KEY"},
+    ),
     # D9: hostname/account moved to plugins.scalr.settings (env-projected).
     "scalr": StaticProvider(
         name="scalr", fields=["token"], env={"token": "SCALR_TOKEN"}, set_env=True
@@ -279,15 +307,17 @@ def test_aws_chain_login_providers():
 
 
 @pytest.mark.parametrize(
-    ("name", "secret"),
+    ("provider", "name", "secret"),
     [
-        ("api_token", True),
-        ("client_secret", True),
-        ("Password", True),
-        ("aws_access_key_id", True),
-        ("email", False),
-        ("cloud_id", False),
+        ("cloudflare", "api_token", True),
+        ("bedrock", "aws_secret_access_key", True),
+        ("bedrock", "aws_access_key_id", False),
+        ("aws", "access_key_id", False),
+        ("jira", "token", True),
+        ("jira", "email", False),
+        ("jira", "cloud_id", False),
+        ("jira", "undeclared", True),
     ],
 )
-def test_is_secret_field(name, secret):
-    assert is_secret_field(name) is secret
+def test_is_secret_field(provider, name, secret):
+    assert is_secret_field(PROVIDERS[provider], name) is secret

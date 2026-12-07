@@ -35,15 +35,16 @@ projected into the container environment.
 
 ## Configuration
 
+Set on the plugin's page in Settings; the keys below are the `plugin:google` config
+document (see [docs/config.md](../../docs/config.md#plugins)).
+
 ```yaml
-plugins:
-  google:
-    enabled: true
-    settings:
-      timezone: Europe/London   # default
-    policy:
-      read: {enabled: true}     # default
-      write: {enabled: true}    # default false; needed for mail label/archive/read/star changes
+enabled: true
+settings:
+  timezone: Europe/London   # default
+policy:
+  read: {enabled: true}     # default
+  write: {enabled: true}    # default false; needed for mail label/archive/read/star changes
 ```
 
 | Key | Type | Default | Read | Meaning |

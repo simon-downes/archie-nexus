@@ -18,6 +18,7 @@ from typing import Literal, Protocol
 import httpx
 import msgspec
 from archie_shared.protocol import API_PREFIX
+from archie_shared.schemas import CoreConfig
 from archie_shared.session import SessionBackend, SessionDefaults, SessionDescriptor
 from archie_shared.workspaces import Workspace
 
@@ -81,6 +82,12 @@ type FeedEvent = (
 
 class _Snapshot(msgspec.Struct):
     sessions: list[SessionDescriptor]
+
+
+class _ConfigDocument(msgspec.Struct):
+    """The part of a ``GET /api/config/core`` reply the TUI reads."""
+
+    effective: CoreConfig | None = None
 
 
 class OrchestratorError(Exception):
@@ -168,6 +175,14 @@ class OrchestratorClient(Protocol):
 
     async def defaults(self) -> SessionDefaults:
         """Return what a session started without options gets (``global.backend``).
+
+        Raises:
+            OrchestratorError: The request failed.
+        """
+        ...
+
+    async def kiro_models(self) -> tuple[str, ...]:
+        """Return the Kiro models a session may switch to (``kiro.models``, plan 125).
 
         Raises:
             OrchestratorError: The request failed.
@@ -320,6 +335,23 @@ class HttpOrchestrator:
             return msgspec.json.decode(response.content, type=SessionDefaults)
         except (msgspec.DecodeError, msgspec.ValidationError) as exc:
             raise OrchestratorError(f"unexpected session defaults: {exc}") from exc
+
+    async def kiro_models(self) -> tuple[str, ...]:
+        """Send ``GET /api/config/core`` and return its effective ``kiro.models``."""
+        url = f"{self.base_url}{API_PREFIX}/config/core"
+        try:
+            async with self._client() as client:
+                response = await client.get(url, timeout=WORKSPACES_TIMEOUT)
+        except httpx.HTTPError as exc:
+            raise OrchestratorError(str(exc)) from exc
+        _check(response, "reading the Kiro models", self.base_url)
+        try:
+            document = msgspec.json.decode(response.content, type=_ConfigDocument)
+        except (msgspec.DecodeError, msgspec.ValidationError) as exc:
+            raise OrchestratorError(f"unexpected core config: {exc}") from exc
+        if document.effective is None:
+            raise OrchestratorError("the stored core config doesn't validate")
+        return document.effective.kiro.models
 
     async def patch(self, session_id: str, body: dict[str, object]) -> SessionDescriptor:
         """Send ``PATCH /api/sessions/{id}`` and return the updated record."""

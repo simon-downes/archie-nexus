@@ -1,6 +1,6 @@
 """Tests for keys removed when the config schema was settled (plan 122, GitHub #99).
 
-The load error names each removed key and its replacement; ``archie config migrate`` drops
+The load error names each removed key and its replacement; the import into archie.db drops
 them with a note and leaves a file that loads.
 """
 
@@ -9,13 +9,13 @@ from pathlib import Path
 
 import pytest
 import yaml
-from archie_cli.cli import main
+from archie_orchestrator import config_store
+from archie_orchestrator.config_source import ConfigSource
 from archie_orchestrator.credential_store import adopt_client_ids
-from archie_orchestrator.store import db_path
+from archie_orchestrator.store import db_path, migrate
 from archie_shared.config import ConfigError, home_dir
 from archie_shared.removed_keys import find_removed, strip_removed
 from archie_shared.schemas import load_nexus_config
-from click.testing import CliRunner
 
 
 def _write(tmp_path: Path, text: str) -> Path:
@@ -24,8 +24,16 @@ def _write(tmp_path: Path, text: str) -> Path:
     return path
 
 
-def _migrate(path: Path):
-    return CliRunner().invoke(main, ["config", "migrate", "--path", str(path)])
+def _import(path: Path) -> config_store.ImportResult:
+    """Import ``path`` into the ``archie.db`` next to it, as ``archie serve`` does."""
+    migrate(db_path(path.parent))
+    result = config_store.import_config(path.parent)
+    assert result is not None
+    return result
+
+
+def _notes(result: config_store.ImportResult) -> str:
+    return "\n".join(result.notes)
 
 
 # --- find_removed and strip_removed -----------------------------------------------
@@ -60,7 +68,7 @@ def test_title_model_fails_to_load_naming_the_light_tiers(tmp_path):
     message = str(exc.value)
     assert message.startswith(f"{path}: removed key: 'orchestrator.title_model' (")
     assert "agent.subagents.native.light or agent.subagents.kiro.light" in message
-    assert message.endswith("Run `archie config migrate` to convert this file.")
+    assert message.endswith("Start `archie serve`: importing the file into archie.db converts it.")
 
 
 @pytest.mark.parametrize(
@@ -70,20 +78,17 @@ def test_title_model_fails_to_load_naming_the_light_tiers(tmp_path):
         (None, "removed orchestrator.title_model (null): titles are always on now"),
     ],
 )
-def test_migrate_drops_title_model_with_a_note(tmp_path, value, note):
+def test_import_drops_title_model_with_a_note(tmp_path, value, note):
     path = _write(
         tmp_path,
         yaml.safe_dump({"orchestrator": {"title_model": value, "user_session_days": 7}}),
     )
 
-    result = _migrate(path)
+    result = _import(path)
 
-    assert result.exit_code == 0, result.output
-    assert note in result.output
-    assert yaml.safe_load(path.read_text()) == {"orchestrator": {"user_session_days": 7}}
-    assert load_nexus_config(path).orchestrator.user_session_days == 7
-    again = _migrate(path)
-    assert f"{path} is already migrated." in again.output
+    assert note in _notes(result)
+    assert ConfigSource(tmp_path).get().orchestrator.user_session_days == 7
+    assert config_store.import_config(tmp_path) is None
 
 
 # --- agent.compaction.model ---------------------------------------------------------
@@ -98,16 +103,15 @@ def test_compaction_model_fails_to_load(tmp_path):
         load_nexus_config(path)
 
 
-def test_migrate_drops_compaction_model_and_keeps_its_section(tmp_path):
+def test_import_drops_compaction_model_and_keeps_its_section(tmp_path):
     path = _write(tmp_path, "agent:\n  compaction:\n    model: m\n    percent: 70\n")
 
-    result = _migrate(path)
+    result = _import(path)
 
-    assert result.exit_code == 0, result.output
     assert "removed agent.compaction.model (m): compaction uses agent.subagents.native.light" in (
-        result.output
+        _notes(result)
     )
-    assert load_nexus_config(path).agent.compaction.percent == 70
+    assert ConfigSource(tmp_path).get().agent.compaction.percent == 70
 
 
 def test_several_removed_keys_are_listed_in_one_error(tmp_path):
@@ -143,7 +147,7 @@ def test_plugin_auth_fails_to_load(tmp_path):
     )
 
 
-def test_migrate_moves_client_ids_into_oauth_clients(tmp_path):
+def test_import_moves_client_ids_into_oauth_clients(tmp_path):
     path = _write(
         tmp_path,
         "plugins:\n"
@@ -151,26 +155,21 @@ def test_migrate_moves_client_ids_into_oauth_clients(tmp_path):
         "  slack:\n    auth: {client_id: s-client}\n",
     )
 
-    result = _migrate(path)
+    result = _import(path)
 
-    assert result.exit_code == 0, result.output
     assert _clients(tmp_path) == {"google": ("g-client", None), "slack": ("s-client", None)}
-    assert not db_path(home_dir()).exists()  # the db next to the file, not ARCHIE_HOME_DIR's
-    assert "removed plugins.google.auth (scopes): credential settings come from" in result.output
-    db = db_path(tmp_path)
-    assert f"moved plugins.google.auth.client_id into {db} as the google OAuth client" in (
-        result.output
-    )
-    assert f"moved plugins.slack.auth.client_id into {db}" in result.output
-    assert yaml.safe_load(path.read_text()) == {
-        "plugins": {"google": {"enabled": True}, "slack": {}}
-    }
-    load_nexus_config(path)
-    again = _migrate(path)
-    assert f"{path} is already migrated." in again.output
+    assert not db_path(home_dir()).exists()  # the given home's db, not ARCHIE_HOME_DIR's
+    notes = _notes(result)
+    assert "removed plugins.google.auth (scopes): credential settings come from" in notes
+    assert "moved plugins.google.auth.client_id into archie.db as the google OAuth client" in notes
+    assert "moved plugins.slack.auth.client_id into archie.db" in notes
+    documents = config_store.read_documents(db_path(tmp_path))
+    assert documents["plugin:google"].value == {"enabled": True}
+    assert documents["plugin:slack"].value == {}
+    assert yaml.safe_load(path.read_text()) is None  # only the header comment is left
 
 
-def test_migrate_keeps_an_existing_oauth_client(tmp_path):
+def test_import_keeps_an_existing_oauth_client(tmp_path):
     from tests.credential_fakes import credential_store
 
     credential_store(tmp_path).put_oauth_client("google", "admin-client", "admin-secret")
@@ -181,16 +180,12 @@ def test_migrate_keeps_an_existing_oauth_client(tmp_path):
         "  slack:\n    auth: {client_id: s-client}\n",
     )
 
-    result = _migrate(path)
+    result = _import(path)
 
-    assert result.exit_code == 0, result.output
     clients = _clients(tmp_path)
     assert clients["google"][0] == "admin-client" and clients["google"][1] is not None
-    assert (
-        f"kept the google OAuth client in {db_path(tmp_path)}, whose client ID differs"
-        in result.output
-    )
-    assert f"the slack OAuth client in {db_path(tmp_path)} already has it" in result.output
+    assert "kept the google OAuth client in archie.db, whose client ID differs" in _notes(result)
+    assert "the slack OAuth client in archie.db already has it" in _notes(result)
 
 
 def test_adopt_client_ids_skips_dynamic_and_unknown_providers():
@@ -200,55 +195,49 @@ def test_adopt_client_ids_skips_dynamic_and_unknown_providers():
     assert not db.exists()  # nothing to store, so the database isn't created
 
 
-def test_migrate_drops_a_dynamic_providers_client_id_with_a_note(tmp_path):
+def test_import_drops_a_dynamic_providers_client_id_with_a_note(tmp_path):
     path = _write(tmp_path, "plugins:\n  notion:\n    auth: {client_id: n}\n")
-    result = _migrate(path)
-    assert result.exit_code == 0, result.output
+    result = _import(path)
     assert "removed plugins.notion.auth.client_id: notion registers its OAuth client itself" in (
-        result.output
+        _notes(result)
     )
     assert _clients(tmp_path) == {}
 
 
-def test_migrate_moves_a_070_era_auth_provider_client_id(tmp_path):
+def test_import_moves_a_070_era_auth_provider_client_id(tmp_path):
     """The 070 step writes plugins.<id>.auth; the 122 step then moves its client_id."""
     path = _write(tmp_path, "auth:\n  providers:\n    slack: {client_id: '111.222'}\n")
-    result = _migrate(path)
-    assert result.exit_code == 0, result.output
+    _import(path)
     assert _clients(tmp_path) == {"slack": ("111.222", None)}
-    assert yaml.safe_load(path.read_text()) == {"plugins": {"slack": {}}}
+    assert config_store.read_documents(db_path(tmp_path))["plugin:slack"].value == {}
 
 
-def test_a_database_failure_writes_nothing(tmp_path, monkeypatch):
-    import archie_orchestrator.credential_store as credential_store_module
-
+def test_a_client_id_failure_stores_no_documents(tmp_path, monkeypatch):
     def broken(db, client_ids):
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(credential_store_module, "adopt_client_ids", broken)
+    monkeypatch.setattr(config_store, "adopt_client_ids", broken)
     path = _write(tmp_path, "plugins:\n  slack:\n    auth: {client_id: s}\n")
     original = path.read_bytes()
+    migrate(db_path(tmp_path))
 
-    result = _migrate(path)
+    with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+        config_store.import_config(tmp_path)
 
-    assert result.exit_code == 1
-    assert "Cannot store the OAuth client IDs in" in result.output
-    assert "database is locked" in result.output
     assert path.read_bytes() == original
-    assert list(tmp_path.iterdir()) == [path]
+    assert config_store.read_documents(db_path(tmp_path)) == {}
 
 
 # --- cli and web --------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("section", ["cli", "web"])
-def test_empty_sections_fail_to_load_and_migrate_removes_them(tmp_path, section):
+def test_empty_sections_fail_to_load_and_the_import_removes_them(tmp_path, section):
     path = _write(tmp_path, f"{section}: {{}}\nglobal:\n  region: eu-west-2\n")
     with pytest.raises(ConfigError, match=rf"removed key: '{section}' \(it had no settings\)"):
         load_nexus_config(path)
 
-    result = _migrate(path)
+    result = _import(path)
 
-    assert result.exit_code == 0, result.output
-    assert f"removed {section}" in result.output
-    assert load_nexus_config(path).global_.region == "eu-west-2"
+    assert f"removed {section}" in _notes(result)
+    assert ConfigSource(tmp_path).get().global_.region == "eu-west-2"

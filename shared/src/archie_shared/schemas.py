@@ -1,36 +1,50 @@
-"""Application config schema — NexusConfig with sectioned YAML format.
+"""Application config schema: ``NexusConfig`` and the two documents it is assembled from.
 
-Defines the typed configuration schema for archie-nexus. All sections are
-optional; a missing or empty config file yields all defaults.
+Since plan 125 the config lives in two places:
 
-Config file location: <ARCHIE_HOME_DIR>/config.yaml
+- ``<ARCHIE_HOME_DIR>/config.yaml`` keeps the host bootstrap keys only
+  (:class:`HostConfig`: ``global.workspace_root``, ``orchestrator.profiles``, ``mounts``).
+- ``archie.db`` keeps everything else as JSON documents: ``core`` (:class:`CoreConfig`)
+  and one ``plugin:<id>`` per plugin (``PluginConfig``).
+
+:func:`assemble` merges them into the one :class:`NexusConfig` the rest of the code (and
+the agent sync) uses. Before the first ``archie serve`` imports the file,
+:func:`load_nexus_config` reads the whole file in the old format. All sections are
+optional; a missing section yields its defaults.
 """
 
 import ipaddress
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import msgspec
 
-from archie_shared.config import ConfigError, guard_host_files, home_dir, load_config
+from archie_shared.config import (
+    ConfigError,
+    guard_host_files,
+    home_dir,
+    read_yaml,
+)
+from archie_shared.config_errors import FieldValueError
 from archie_shared.plugins.config import PluginConfig, validate_plugins
 from archie_shared.plugins.errors import PluginManifestError
 from archie_shared.plugins.manifest import load_manifests
 from archie_shared.removed_keys import find_removed
 from archie_shared.workspaces import is_single_name
 
-# Sections replaced by ``plugins:`` (070 M4); ``archie config migrate`` converts them.
+# Sections replaced by ``plugins:`` (070 M4); the import converts them (plan 125).
 _REMOVED_SECTIONS = ("tools", "auth")
 
+DEFAULT_WORKSPACE_ROOT = "~/dev"
 
-class GlobalConfig(msgspec.Struct, forbid_unknown_fields=True):
-    """Global settings shared across all modes.
+
+class CoreGlobalConfig(msgspec.Struct, forbid_unknown_fields=True):
+    """The ``global`` keys of the ``core`` document.
 
     Attributes:
         backend: The backend of a session started without one: ``native`` (Archie's own
             loop, on ``model``) or ``kiro`` (on ``kiro.default_model``).
         model: The native backend's default model, a key from the catalog.
-        workspace_root: Base directory containing workspace projects.
         region: Session default AWS region (fallback for geo-inference models).
         scratch_workspace: Workspace whose sessions each get a fresh directory,
             ``<workspace>/<session_id>``, as ``/workspace``; None turns this off.
@@ -39,14 +53,33 @@ class GlobalConfig(msgspec.Struct, forbid_unknown_fields=True):
 
     backend: Literal["native", "kiro"] = "native"
     model: str = "bedrock-openai-gpt-5-6-luna"
-    workspace_root: str = "~/dev"
     region: str = "eu-west-1"
     scratch_workspace: str | None = "chat"
 
     def __post_init__(self) -> None:
         name = self.scratch_workspace
         if name is not None and not is_single_name(name):
-            raise ValueError(f"global.scratch_workspace '{name}' must be a single directory name")
+            raise FieldValueError("scratch_workspace", f"'{name}' isn't a single directory name.")
+
+
+class HostGlobalConfig(msgspec.Struct, forbid_unknown_fields=True):
+    """The ``global`` keys kept in ``config.yaml``.
+
+    Attributes:
+        workspace_root: Base directory containing workspace projects.
+    """
+
+    workspace_root: str = DEFAULT_WORKSPACE_ROOT
+
+
+class GlobalConfig(CoreGlobalConfig):
+    """Global settings shared across all modes: the core ``global`` keys and the host one.
+
+    Attributes:
+        workspace_root: Base directory containing workspace projects (``config.yaml``).
+    """
+
+    workspace_root: str = DEFAULT_WORKSPACE_ROOT
 
 
 SUBAGENT_TIERS = ("light", "standard", "deep")
@@ -56,7 +89,7 @@ def _check_tiers(section: str, tiers: msgspec.Struct) -> None:
     for tier in SUBAGENT_TIERS:
         value = getattr(tiers, tier)
         if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"agent.subagents.{section}.{tier} must be a non-empty string")
+            raise FieldValueError(tier, f"Enter a model for the {tier} tier.")
 
 
 class NativeSubagentTiers(msgspec.Struct, forbid_unknown_fields=True):
@@ -113,7 +146,28 @@ class OrchestratorProfile(msgspec.Struct, frozen=True, forbid_unknown_fields=Tru
     public_url: str | None = None
 
 
-class OrchestratorConfig(msgspec.Struct, forbid_unknown_fields=True):
+class CoreOrchestratorConfig(msgspec.Struct, forbid_unknown_fields=True):
+    """The ``orchestrator`` keys of the ``core`` document.
+
+    Attributes:
+        user_session_days: Days a login (browser or CLI/TUI user session) lasts before
+            the user must log in again (plan 100 D6); fixed at login, not sliding.
+    """
+
+    user_session_days: Annotated[int, msgspec.Meta(ge=1)] = 30
+
+
+class HostOrchestratorConfig(msgspec.Struct, forbid_unknown_fields=True):
+    """The ``orchestrator`` keys kept in ``config.yaml``.
+
+    Attributes:
+        profiles: Orchestrator addresses keyed by profile name.
+    """
+
+    profiles: dict[str, OrchestratorProfile] = msgspec.field(default_factory=dict)
+
+
+class OrchestratorConfig(CoreOrchestratorConfig):
     """Orchestrator configuration — profiles keyed by name, and login lifetime.
 
     Named profiles are resolved by the CLI for multi-host addressing.
@@ -121,13 +175,10 @@ class OrchestratorConfig(msgspec.Struct, forbid_unknown_fields=True):
     for commands that don't specify a profile.
 
     Attributes:
-        profiles: Orchestrator addresses keyed by profile name.
-        user_session_days: Days a login (browser or CLI/TUI user session) lasts before
-            the user must log in again (plan 100 D6); fixed at login, not sliding.
+        profiles: Orchestrator addresses keyed by profile name (``config.yaml``).
     """
 
     profiles: dict[str, OrchestratorProfile] = msgspec.field(default_factory=dict)
-    user_session_days: Annotated[int, msgspec.Meta(ge=1)] = 30
 
 
 def is_loopback_host(host: str) -> bool:
@@ -149,7 +200,9 @@ def is_loopback_host(host: str) -> bool:
     return address == ipaddress.IPv6Address("::1")
 
 
-def get_profile(config: OrchestratorConfig, name: str = "default") -> OrchestratorProfile:
+def get_profile(
+    config: OrchestratorConfig | HostOrchestratorConfig, name: str = "default"
+) -> OrchestratorProfile:
     """Get a named profile.
 
     The implicit ``default`` profile falls back to hardcoded localhost defaults
@@ -195,14 +248,16 @@ class KiroConfig(msgspec.Struct, forbid_unknown_fields=True):
 
     def __post_init__(self) -> None:
         if not self.models:
-            raise ValueError("kiro.models must not be empty")
+            raise FieldValueError("models", "List at least one Kiro model.")
         if any(not isinstance(m, str) or not m.strip() for m in self.models):
-            raise ValueError("kiro.models entries must be non-empty strings")
+            raise FieldValueError("models", "Every Kiro model must be a non-empty name.")
         if self.default_model not in self.models:
-            raise ValueError(f"kiro.default_model '{self.default_model}' is not in kiro.models")
+            raise FieldValueError(
+                "default_model", f"'{self.default_model}' isn't one of the Kiro models."
+            )
         if self.effort is not None and self.effort not in KIRO_EFFORT_LEVELS:
-            raise ValueError(
-                f"kiro.effort '{self.effort}' must be one of {', '.join(KIRO_EFFORT_LEVELS)}"
+            raise FieldValueError(
+                "effort", f"Choose one of {', '.join(KIRO_EFFORT_LEVELS)}, or leave it empty."
             )
 
 
@@ -210,10 +265,12 @@ MountConfig = str | tuple[str, str]
 
 
 class NexusConfig(msgspec.Struct, forbid_unknown_fields=True):
-    """Top-level application configuration.
+    """Top-level application configuration, as the rest of the code and the agent see it.
 
-    Maps to config.yaml with sections: global, agent, orchestrator, plugins, mounts, kiro.
-    The `global` key is renamed to `global_` in Python (reserved keyword).
+    Sections: global, agent, orchestrator, plugins, mounts, kiro. Assembled from
+    ``config.yaml`` (:class:`HostConfig`) and the ``archie.db`` documents
+    (:class:`CoreConfig`, ``plugin:<id>``) by :func:`assemble`. The `global` key is renamed
+    to `global_` in Python (reserved keyword).
     """
 
     global_: GlobalConfig = msgspec.field(default_factory=GlobalConfig, name="global")
@@ -222,6 +279,197 @@ class NexusConfig(msgspec.Struct, forbid_unknown_fields=True):
     plugins: dict[str, PluginConfig] = msgspec.field(default_factory=dict)
     mounts: tuple[MountConfig, ...] = ()
     kiro: KiroConfig = msgspec.field(default_factory=KiroConfig)
+
+
+class CoreConfig(msgspec.Struct, forbid_unknown_fields=True):
+    """The ``core`` document in ``archie.db``: every non-plugin key except the host ones."""
+
+    global_: CoreGlobalConfig = msgspec.field(default_factory=CoreGlobalConfig, name="global")
+    agent: AgentConfig = msgspec.field(default_factory=AgentConfig)
+    orchestrator: CoreOrchestratorConfig = msgspec.field(default_factory=CoreOrchestratorConfig)
+    kiro: KiroConfig = msgspec.field(default_factory=KiroConfig)
+
+
+class HostConfig(msgspec.Struct, forbid_unknown_fields=True):
+    """What ``config.yaml`` holds: the host bootstrap keys.
+
+    A web admin must not be able to bind-mount host paths or move the orchestrator, so
+    these stay in a file only the host user edits.
+    """
+
+    global_: HostGlobalConfig = msgspec.field(default_factory=HostGlobalConfig, name="global")
+    orchestrator: HostOrchestratorConfig = msgspec.field(default_factory=HostOrchestratorConfig)
+    mounts: tuple[MountConfig, ...] = ()
+
+
+HOST_KEYS: tuple[tuple[str, ...], ...] = (
+    ("global", "workspace_root"),
+    ("orchestrator", "profiles"),
+    ("mounts",),
+)
+"""The keys ``config.yaml`` keeps; every other key is in ``archie.db``."""
+
+_SPLIT_SECTIONS = ("global", "orchestrator")
+"""Sections with both host and core keys."""
+
+_AGENTS = "Settings › Agents"
+_PROVIDERS = "Settings › Providers"
+_GENERAL = "Settings › General"
+_SETTINGS_PAGES: dict[tuple[str, ...], str] = {
+    ("global", "backend"): _AGENTS,
+    ("global", "model"): _AGENTS,
+    ("global", "region"): _PROVIDERS,
+    ("global", "scratch_workspace"): _GENERAL,
+    ("orchestrator", "user_session_days"): _GENERAL,
+    ("agent",): _AGENTS,
+    ("kiro",): _PROVIDERS,
+}
+"""The web UI page that sets each database-owned key (plan 125 D16)."""
+
+
+def split_raw(raw: dict) -> tuple[dict, dict, dict]:
+    """Split a parsed whole-file mapping into ``(host, core, plugins)`` mappings.
+
+    Values are kept as given. Keys that belong to neither the host nor ``plugins`` go to
+    ``core``, where :class:`CoreConfig` validation reports any unknown one. Empty parts
+    of ``global`` and ``orchestrator`` are left out.
+    """
+    host: dict[str, Any] = {}
+    core: dict[str, Any] = {}
+    plugins: dict[str, Any] = {}
+    for key, value in raw.items():
+        if key == "mounts":
+            host[key] = value
+        elif key == "plugins":
+            plugins = dict(value) if isinstance(value, dict) else {}
+        elif key in _SPLIT_SECTIONS and isinstance(value, dict):
+            host_part = {k: v for k, v in value.items() if (key, k) in HOST_KEYS}
+            core_part = {k: v for k, v in value.items() if (key, k) not in HOST_KEYS}
+            if host_part:
+                host[key] = host_part
+            if core_part:
+                core[key] = core_part
+        else:
+            core[key] = value
+    return host, core, plugins
+
+
+def stray_keys(raw: object) -> list[tuple[str, str]]:
+    """``(dotted key, settings page)`` for each database-owned key in ``config.yaml``.
+
+    Keys that are neither host nor database keys aren't listed; :class:`HostConfig`
+    validation reports them as unknown.
+    """
+    if not isinstance(raw, dict):
+        return []
+    found: list[tuple[str, str]] = []
+    for key, value in raw.items():
+        if key == "plugins":
+            ids = [pid for pid in value if isinstance(pid, str)] if isinstance(value, dict) else []
+            found += [(f"plugins.{pid}", f"Settings › Plugins › {pid}") for pid in ids]
+            if not ids:
+                found.append(("plugins", "Settings › Plugins"))
+        elif (key,) in _SETTINGS_PAGES:
+            found.append((key, _SETTINGS_PAGES[(key,)]))
+        elif key in _SPLIT_SECTIONS and isinstance(value, dict):
+            found += [
+                (f"{key}.{sub}", _SETTINGS_PAGES[(key, sub)])
+                for sub in value
+                if (key, sub) in _SETTINGS_PAGES
+            ]
+    return found
+
+
+def _stray_error(path: Path, found: list[tuple[str, str]]) -> ConfigError:
+    listed = ", ".join(f"'{key}' ({page})" for key, page in found)
+    verb = "is" if len(found) == 1 else "are"
+    return ConfigError(
+        f"{path}: {listed} {verb} no longer read from config.yaml. The config is stored "
+        "in archie.db: change it on that page of the web UI (until those pages exist, with "
+        "PUT /api/config/core or /api/config/plugins/<id>), and remove it from this file. "
+        "config.yaml keeps only global.workspace_root, orchestrator.profiles and mounts."
+    )
+
+
+def load_host_raw(path: Path, *, strays: Literal["ignore", "error"]) -> dict:
+    """The host keys of ``path`` as a validated mapping; a missing file is ``{}``.
+
+    Args:
+        path: The ``config.yaml`` path.
+        strays: ``ignore`` takes only the host keys and skips the rest, as the CLI does
+            whether or not the import has run. ``error`` (the orchestrator, after the
+            import) rejects any database-owned key with the page that sets it, and any
+            other key as unknown.
+
+    Raises:
+        ConfigError: Unreadable or malformed file, a stray key, or invalid host keys.
+    """
+    if not path.exists():
+        return {}
+    raw = read_yaml(path)
+    if not isinstance(raw, dict):
+        raise ConfigError(f"Validation error in {path}: the top level must be a mapping")
+    if strays == "error":
+        found = stray_keys(raw)
+        if found:
+            raise _stray_error(path, found)
+        host = raw
+    else:
+        host = split_raw(raw)[0]
+    try:
+        msgspec.convert(host, HostConfig, strict=False)
+    except msgspec.ValidationError as e:
+        raise ConfigError(f"Validation error in {path}: {e}") from None
+    return host
+
+
+def load_host_config(path: Path | None = None) -> HostConfig:
+    """Load the host keys of ``config.yaml``, ignoring every other key (plan 125 D17).
+
+    Args:
+        path: Explicit file; None resolves ``<ARCHIE_HOME_DIR>/config.yaml``. A missing
+            file yields the defaults.
+
+    Raises:
+        ConfigError: Unreadable or malformed file, or invalid host keys.
+    """
+    if path is None:
+        guard_host_files("load_host_config")
+        path = home_dir() / "config.yaml"
+    return msgspec.convert(load_host_raw(Path(path), strays="ignore"), HostConfig, strict=False)
+
+
+def assemble(host: dict, core: dict, plugins: dict[str, Any]) -> NexusConfig:
+    """Merge the host mapping, the ``core`` document and the plugin documents.
+
+    The host and core keys are disjoint, so ``global`` and ``orchestrator`` merge key by
+    key. Plugin documents are checked against their manifests too.
+
+    Args:
+        host: The validated host keys from ``config.yaml``.
+        core: The ``core`` document's value.
+        plugins: Plugin id to its document's value.
+
+    Raises:
+        ConfigError: The merged config doesn't validate.
+    """
+    merged: dict[str, Any] = dict(core)
+    for key, value in host.items():
+        current = merged.get(key)
+        if isinstance(current, dict) and isinstance(value, dict):
+            merged[key] = {**current, **value}
+        else:
+            merged[key] = value
+    if plugins:
+        merged["plugins"] = plugins
+    try:
+        config = msgspec.convert(merged, NexusConfig, strict=False)
+        validate_plugins(config.plugins, load_manifests())
+    except msgspec.ValidationError as e:
+        raise ConfigError(f"Validation error in the stored config: {e}") from None
+    except (ValueError, PluginManifestError) as e:
+        raise ConfigError(f"Validation error in the stored config: {e}") from None
+    return config
 
 
 def _reject_removed_sections(path: Path, data: object) -> None:
@@ -234,26 +482,38 @@ def _reject_removed_sections(path: Path, data: object) -> None:
         noun = "sections were" if len(present) > 1 else "section was"
         raise ConfigError(
             f"{path}: the {names} {noun} replaced by 'plugins'. "
-            "Run `archie config migrate` to convert this file."
+            "Start `archie serve`: importing the file into archie.db converts it."
         )
     removed = find_removed(data)
     if removed:
         noun = "removed keys" if len(removed) > 1 else "removed key"
         listed = "; ".join(f"'{key}' ({replacement})" for key, replacement in removed)
         raise ConfigError(
-            f"{path}: {noun}: {listed}. Run `archie config migrate` to convert this file."
+            f"{path}: {noun}: {listed}. Start `archie serve`: importing the file into "
+            "archie.db converts it."
         )
 
 
-def _load(path: Path) -> NexusConfig:
-    config = load_config(
-        path, NexusConfig, raw_check=lambda data: _reject_removed_sections(path, data)
-    )
+def parse_nexus_config(raw: object, path: Path) -> NexusConfig:
+    """Validate a parsed whole-file mapping (the pre-import format) as ``NexusConfig``.
+
+    Raises:
+        ConfigError: A removed section or key, or a validation error, naming ``path``.
+    """
+    _reject_removed_sections(path, raw)
+    try:
+        config = msgspec.convert(raw, NexusConfig, strict=False)
+    except msgspec.ValidationError as e:
+        raise ConfigError(f"Validation error in {path}: {e}") from None
     try:
         validate_plugins(config.plugins, load_manifests())
     except (ValueError, PluginManifestError) as e:
         raise ConfigError(f"Validation error in {path}: {e}") from None
     return config
+
+
+def _load(path: Path) -> NexusConfig:
+    return parse_nexus_config(read_yaml(path), path)
 
 
 def load_nexus_config(path: Path | None = None) -> NexusConfig:
@@ -282,6 +542,6 @@ def load_nexus_config(path: Path | None = None) -> NexusConfig:
     return _load(default_path)
 
 
-def expand_workspace_root(config: NexusConfig) -> Path:
+def expand_workspace_root(config: NexusConfig | HostConfig) -> Path:
     """Expand the workspace_root path (tilde expansion)."""
     return Path(config.global_.workspace_root).expanduser()

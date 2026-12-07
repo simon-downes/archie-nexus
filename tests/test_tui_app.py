@@ -981,6 +981,49 @@ async def test_http_defaults_reads_the_session_defaults(monkeypatch):
     assert paths == ["/api/sessions/defaults"] * 2
 
 
+async def test_http_kiro_models_reads_the_effective_core_config(monkeypatch):
+    import httpx
+    import msgspec
+    from archie_cli.tui.client import HttpOrchestrator
+    from archie_shared.schemas import CoreConfig, KiroConfig
+
+    effective = msgspec.to_builtins(
+        CoreConfig(kiro=KiroConfig(models=("m1", "m2"), default_model="m1"))
+    )
+    replies = iter(
+        [
+            httpx.Response(200, json={"document": "core", "revision": 3, "effective": effective}),
+            httpx.Response(200, json={"document": "core", "effective": None}),
+            httpx.Response(200, json=[]),
+        ]
+    )
+    paths = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return next(replies)
+
+    _mock_httpx(monkeypatch, handler)
+    client = HttpOrchestrator("http://orch:7600")
+    assert await client.kiro_models() == ("m1", "m2")
+    with pytest.raises(OrchestratorError, match="doesn't validate"):
+        await client.kiro_models()
+    with pytest.raises(OrchestratorError, match="unexpected core config"):
+        await client.kiro_models()
+    assert paths == ["/api/config/core"] * 3
+
+
+async def test_app_kiro_models_falls_back_to_the_defaults():
+    from archie_shared.schemas import KiroConfig
+
+    client = FakeOrchestrator()
+    app = make_app(client, focus=None)
+    client.kiro_model_ids = ("only-this",)
+    assert await app.kiro_models() == ("only-this",)
+    client.kiro_models_error = OrchestratorError("down")
+    assert await app.kiro_models() == KiroConfig().models
+
+
 async def test_http_create_workspaces_and_delete_carry_the_servers_error_text(monkeypatch):
     import httpx
     from archie_cli.tui.client import HttpOrchestrator, RequestRefused

@@ -38,9 +38,9 @@ START_TIMEOUT_S = 60.0
 def main(ctx: click.Context):
     """Archie — personal AI platform."""
     if ctx.invoked_subcommand is None:
-        from archie_shared.schemas import get_profile, load_nexus_config
+        from archie_shared.schemas import get_profile, load_host_config
 
-        config = load_nexus_config()
+        config = load_host_config()
         profile = (
             _parse_archie_host(os.environ["ARCHIE_HOST"])
             if os.environ.get("ARCHIE_HOST")
@@ -67,13 +67,11 @@ main.invoke = _main_invoke
 
 # Register subcommand groups
 from archie_cli.auth import auth  # noqa: E402
-from archie_cli.config_cmd import config  # noqa: E402
 from archie_cli.stats import stats  # noqa: E402
 
 main.add_command(auth)
 main.add_command(login.login_cmd)
 main.add_command(login.logout_cmd)
-main.add_command(config)
 main.add_command(stats)
 
 
@@ -156,9 +154,9 @@ def start(detach: bool, kiro: bool, native: bool, workspace: str | None):
     if kiro and native:
         raise click.UsageError("--kiro and --native can't be used together")
     backend = "kiro" if kiro else "native" if native else None
-    from archie_shared.schemas import expand_workspace_root, get_profile, load_nexus_config
+    from archie_shared.schemas import expand_workspace_root, get_profile, load_host_config
 
-    config = load_nexus_config()
+    config = load_host_config()
 
     if workspace is None:
         ws_name = detect_project_dir(workspace_root=expand_workspace_root(config)).name
@@ -173,11 +171,8 @@ def start(detach: bool, kiro: bool, native: bool, workspace: str | None):
     nexus_home.mkdir(parents=True, exist_ok=True)
     config_file = nexus_home / "config.yaml"
     if not config_file.exists():
-        config_file.write_text(
-            'global:\n  model: "bedrock-openai-gpt-5-6-luna"\n'
-            '  region: "eu-west-1"\n'
-            '  workspace_root: "~/dev"\n'
-        )
+        # Host keys only: everything else is in archie.db (plan 125).
+        config_file.write_text('global:\n  workspace_root: "~/dev"\n')
 
     url = login.base_url(profile)
     if not detach:
@@ -753,9 +748,10 @@ def serve(reset_key: bool):
     lost key by deleting it and every secret encrypted with it, then starts with no key.
     """
     from archie_orchestrator.agent_gateway import gateway_port
-    from archie_shared.schemas import get_profile, load_nexus_config
+    from archie_shared.schemas import get_profile, load_host_config
 
-    cfg = load_nexus_config()
+    # Host keys only: the lifespan imports an old-format file before anything else reads it.
+    cfg = load_host_config()
     profile = get_profile(cfg.orchestrator)
     host = profile.host
     port = profile.port
@@ -849,9 +845,9 @@ def ls_cmd(profile: str | None):
     implicit default); a profile this machine isn't logged in to is reported and
     skipped. With a profile name, lists sessions for that profile only.
     """
-    from archie_shared.schemas import get_profile, load_nexus_config
+    from archie_shared.schemas import get_profile, load_host_config
 
-    config = load_nexus_config()
+    config = load_host_config()
 
     # ARCHIE_HOST env override: query that single address regardless of profiles
     env_host = os.environ.get("ARCHIE_HOST", "")
@@ -942,9 +938,9 @@ def shell(session_id: str | None):
     and runs docker exec locally. Profile-prefixed session IDs are not supported
     because docker exec requires local container access.
     """
-    from archie_shared.schemas import get_profile, load_nexus_config
+    from archie_shared.schemas import get_profile, load_host_config
 
-    config = load_nexus_config()
+    config = load_host_config()
     profile = get_profile(config.orchestrator)
     url = login.base_url(profile)
     sessions = _fetch_sessions(url)

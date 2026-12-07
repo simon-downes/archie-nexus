@@ -24,13 +24,11 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import msgspec
 import msgspec.inspect as mi
+from archie_shared.config_errors import FieldError
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 from archie_orchestrator.web import _viewer_response, templates
-
-FieldError = tuple[str, str]
-"""One validation error: the field's dotted path and a plain sentence."""
 
 
 def is_htmx(request: Request) -> bool:

@@ -31,15 +31,16 @@ again on the host; running sessions use the new credentials at their next role r
 
 ## Configuration
 
+Set on the plugin's page in Settings; the keys below are the `plugin:aws` config document
+(see [docs/config.md](../../docs/config.md#plugins)).
+
 ```yaml
-plugins:
-  aws:
-    enabled: true
-    settings:
-      region: eu-west-1          # default
-      profiles:                  # profile name -> role ARN; default none
-        agent-staging: arn:aws:iam::111111111111:role/agent-access
-        agent-production: arn:aws:iam::222222222222:role/agent-access
+enabled: true
+settings:
+  region: eu-west-1          # default
+  profiles:                  # profile name -> role ARN; default none
+    agent-staging: arn:aws:iam::111111111111:role/agent-access
+    agent-production: arn:aws:iam::222222222222:role/agent-access
 ```
 
 | Key | Type | Default | Read | Meaning |

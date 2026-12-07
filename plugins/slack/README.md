@@ -24,17 +24,18 @@ projected into the container environment.
 
 ## Configuration
 
+Set on the plugin's page in Settings; the keys below are the `plugin:slack` config document
+(see [docs/config.md](../../docs/config.md#plugins)).
+
 ```yaml
-plugins:
-  slack:
+enabled: true
+policy:
+  read:                         # default: enabled, deny nothing
     enabled: true
-    policy:
-      read:                         # default: enabled, deny nothing
-        enabled: true
-        scope: {deny: [C0123456789, "#hr-private"]}
-      write:                        # default: disabled
-        enabled: true
-        scope: {deny: ["#general"]}
+    scope: {deny: [C0123456789, "#hr-private"]}
+  write:                        # default: disabled
+    enabled: true
+    scope: {deny: ["#general"]}
 ```
 
 | Key | Type | Default | Read | Meaning |

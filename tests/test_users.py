@@ -83,7 +83,7 @@ def _query(db, sql, params=()):
 
 def test_migration_5_on_a_fresh_database_creates_the_tables(tmp_path):
     db = db_path(tmp_path)
-    assert migrate(db) == 6
+    assert migrate(db) == 7
     users = [(r[1], r[2], r[3], r[5]) for r in _query(db, "PRAGMA table_info(users)")]
     assert users == [
         ("user_id", "TEXT", 0, 1),
@@ -116,7 +116,7 @@ def test_migration_5_upgrades_a_version_4_database(tmp_path, monkeypatch):
     SessionStore(db).save(record(SID))
     monkeypatch.undo()
 
-    assert migrate(db) == 6
+    assert migrate(db) == 7
 
     assert _query(db, "SELECT owner_id FROM sessions") == [(None,)]
     assert SessionStore(db).get(SID) == record(SID)

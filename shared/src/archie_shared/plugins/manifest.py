@@ -33,12 +33,33 @@ _OAUTH_PATH_DEFAULTS = {
 }
 
 
+class CredentialField(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
+    """One static credential field (plan 125).
+
+    Attributes:
+        name: The field name.
+        secret: Whether the value is a secret: prompted with hidden input, shown masked
+            (its last 4 characters). A non-secret value, such as an account email, is shown
+            in full.
+        prefix: A fixed type prefix the value starts with (``github_pat_``); a masked hint
+            shows it, since it reveals nothing.
+    """
+
+    name: str
+    secret: bool = True
+    prefix: str | None = None
+
+
 class CredentialSpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
-    """Credential provider declaration (provider id == plugin name)."""
+    """Credential provider declaration (provider id == plugin name).
+
+    A static ``fields`` entry is a field name (a secret with no prefix) or a
+    :class:`CredentialField` mapping; :meth:`field_names` and :meth:`field_specs` read both.
+    """
 
     kind: Literal["static", "oauth"]
     # static
-    fields: list[str] = []
+    fields: list[str | CredentialField] = []
     env: dict[str, str] = {}
     set_env: bool = False
     login: Literal["aws_chain"] | None = None
@@ -53,6 +74,14 @@ class CredentialSpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
     expires_in_path: str = "expires_in"
     extra_params: dict[str, str] | None = None
 
+    def field_specs(self) -> list[CredentialField]:
+        """Every static field as a :class:`CredentialField`, in order."""
+        return [CredentialField(f) if isinstance(f, str) else f for f in self.fields]
+
+    def field_names(self) -> list[str]:
+        """Every static field's name, in order."""
+        return [spec.name for spec in self.field_specs()]
+
     def __post_init__(self) -> None:
         if self.kind == "static":
             set_oauth = [f for f in _OAUTH_FIELDS if getattr(self, f) is not None]
@@ -61,7 +90,10 @@ class CredentialSpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
                 raise ValueError(f"static credential cannot set {', '.join(set_oauth)}")
             if not self.fields:
                 raise ValueError("static credential needs at least one field")
-            unknown = sorted(set(self.env) - set(self.fields))
+            names = self.field_names()
+            if len(set(names)) != len(names):
+                raise ValueError("credential fields must have unique names")
+            unknown = sorted(set(self.env) - set(names))
             if unknown:
                 raise ValueError(f"credential env keys not in fields: {', '.join(unknown)}")
         else:

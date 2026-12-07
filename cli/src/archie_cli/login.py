@@ -313,14 +313,14 @@ def _command_url(profile: str | None) -> str:
     Raises:
         click.ClickException: The profile is unknown or ``ARCHIE_HOST`` is malformed.
     """
-    from archie_shared.schemas import get_profile, load_nexus_config
+    from archie_shared.schemas import get_profile, load_host_config
 
     from archie_cli.cli import _parse_archie_host
 
     env_host = os.environ.get("ARCHIE_HOST", "")
     if env_host:
         return base_url(_parse_archie_host(env_host))
-    config = load_nexus_config()
+    config = load_host_config()
     if profile is None:
         return base_url(get_profile(config.orchestrator))
     prof = config.orchestrator.profiles.get(profile)

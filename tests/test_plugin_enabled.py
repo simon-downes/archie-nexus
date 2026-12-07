@@ -120,11 +120,15 @@ def test_runtime_environment_skips_disabled_cloudflare():
     assert not {"CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"} & set(env)
 
 
-def test_cli_login_refuses_disabled_plugin():
-    _config(DATADOG_OFF)
+def test_cli_login_refuses_disabled_plugin(monkeypatch):
+    from archie_cli import auth
+
+    from tests.config_fakes import plugin_documents
+
+    monkeypatch.setattr(auth, "_plugin_config", plugin_documents({"datadog": {"enabled": False}}))
     result = CliRunner().invoke(login, ["datadog"])
     assert result.exit_code != 0
-    assert "datadog is disabled in config (plugins.datadog.enabled: false)" in result.output
+    assert "datadog is disabled; enable it on Settings › Plugins › datadog" in result.output
 
 
 @pytest.fixture

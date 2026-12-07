@@ -25,14 +25,16 @@ backend gets the stored `kiro.api_key` from the orchestrator (falling back to a
 
 ## Configuration
 
+Set on the plugin's page in Settings; the only key of the `plugin:kiro` config document is
+`enabled` (see [docs/config.md](../../docs/config.md#plugins)).
+
 ```yaml
-plugins:
-  kiro:
-    enabled: true
+enabled: true
 ```
 
-No settings and no tool policy. Kiro models, effort and credit pricing live in the top-level
-`kiro:` section of `config.yaml` (see [docs/config.md](../../docs/config.md)).
+No settings and no tool policy. Kiro models, effort and credit pricing are in the `kiro`
+section of the `core` config document (Settings › Providers), not in this plugin's document
+and not in `config.yaml` (see [docs/config.md](../../docs/config.md#kiro-backend)).
 
 ## Tests
 

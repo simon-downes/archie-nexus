@@ -354,6 +354,9 @@ class TestModelCommands:
             def switch_model(self, key):
                 switched.append(key)
 
+            async def kiro_models(self):
+                raise AssertionError("a native session needs no Kiro models")
+
         provider = self._provider(FakeApp(), FakeMatcher())
         hits = [h async for h in provider.search("haiku")]
         assert len(hits) == 1
@@ -387,6 +390,9 @@ class TestModelCommands:
 
             def switch_model(self, key):
                 raise AssertionError("nothing to pick")
+
+            async def kiro_models(self):
+                raise AssertionError("a native session needs no Kiro models")
 
         provider = self._provider(FakeApp(), FakeMatcher())
         hits = [h async for h in provider.search("xyz")]

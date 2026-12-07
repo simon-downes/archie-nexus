@@ -40,16 +40,14 @@ def _entry(*rates: Rate) -> ModelEntry:
 
 def test_kiro_session_lists_allowlisted_kiro_models_only(monkeypatch):
     monkeypatch.setattr(commands, "_get_catalog", lambda: CATALOG)
-    monkeypatch.setattr(commands, "_kiro_models", lambda: ("gpt-5.6-luna", "claude-opus-5.5"))
-    choices = model_choices("kiro/gpt-5.6-luna")
+    choices = model_choices("kiro/gpt-5.6-luna", ("gpt-5.6-luna", "claude-opus-5.5"))
     assert [c.key for c in choices] == ["kiro/gpt-5.6-luna", "kiro/claude-opus-5.5"]
     assert choices[0] == ModelChoice("kiro/gpt-5.6-luna", "gpt-5.6-luna (Kiro)", KIRO_PRICE)
 
 
 def test_native_session_lists_catalog(monkeypatch):
     monkeypatch.setattr(commands, "_get_catalog", lambda: CATALOG)
-    monkeypatch.setattr(commands, "_kiro_models", lambda: ("gpt-5.6-luna",))
-    assert model_choices("model-sonnet") == [
+    assert model_choices("model-sonnet", ("gpt-5.6-luna",)) == [
         ModelChoice("model-sonnet", "Claude Sonnet 4.6", " $3.00 / $15.00")
     ]
 
@@ -77,14 +75,18 @@ def test_prices_are_aligned_and_free_and_tiered_are_named():
 
 async def test_provider_discover_uses_session_key(monkeypatch):
     monkeypatch.setattr(commands, "_get_catalog", lambda: CATALOG)
-    monkeypatch.setattr(commands, "_kiro_models", lambda: ("gpt-5.6-luna",))
     switched = []
+    asked = []
 
     class FakeApp:
         session_model_key = "kiro/gpt-5.6-luna"
 
         def switch_model(self, key):
             switched.append(key)
+
+        async def kiro_models(self):
+            asked.append(1)
+            return ("gpt-5.6-luna",)
 
     provider = ModelCommands.__new__(ModelCommands)
     provider._Provider__screen = MagicMock(app=FakeApp())
@@ -93,6 +95,12 @@ async def test_provider_discover_uses_session_key(monkeypatch):
     assert hits[0].prompt.plain == f"✓ gpt-5.6-luna (Kiro)   {KIRO_PRICE}"
     hits[0].command()
     assert switched == ["kiro/gpt-5.6-luna"]
+    from textual.content import Content
+
+    provider.matcher = lambda query: MagicMock(match=lambda text: 1.0, highlight=Content)
+    assert len([h async for h in provider.search("g")]) == 1
+    assert len([h async for h in provider.search("gp")]) == 1
+    assert asked == [1]  # once per opening, not per keystroke
 
 
 async def _status_name(model_key: str) -> str:

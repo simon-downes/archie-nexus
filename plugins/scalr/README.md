@@ -21,18 +21,19 @@ SCALR_TOKEN=... archie auth login scalr
 `set_env: true`: new containers get `SCALR_TOKEN`.
 
 A stored entry from before hostname/account became settings (with `hostname`/`account`
-fields) fails validation as unknown fields. Move the values to `plugins.scalr.settings` and
-log in again.
+fields) fails validation as unknown fields. Set the values as the plugin's `settings` (Settings ›
+Plugins › scalr) and log in again.
 
 ## Configuration
 
+Set on the plugin's page in Settings; the keys below are the `plugin:scalr` config document
+(see [docs/config.md](../../docs/config.md#plugins)).
+
 ```yaml
-plugins:
-  scalr:
-    enabled: true
-    settings:
-      hostname: scalr.example.com   # default none -> SCALR_HOSTNAME
-      account: account-name         # default none -> SCALR_ACCOUNT
+enabled: true
+settings:
+  hostname: scalr.example.com   # default none -> SCALR_HOSTNAME
+  account: account-name         # default none -> SCALR_ACCOUNT
 ```
 
 | Key | Type | Default | Read | Meaning |
@@ -51,7 +52,8 @@ environment for each shell command and exec run: the stored `token` as `SCALR_TO
 manifest, when its value is set. The agent recomputes it when a sync from the orchestrator
 changes its config or credentials (every 5 minutes), so a new login or settings edit reaches
 running sessions within that time. `archie auth login scalr` prompts for the token when `SCALR_TOKEN` is unset,
-and for `hostname` and `account` when they aren't in `config.yaml`. If two plugins claim the
+and for `hostname` and `account` when they aren't set in the plugin's settings, which it saves through the
+config API. If two plugins claim the
 same variable, the agent keeps the last good variables, or shows a warning if it has none.
 
 ## Tests

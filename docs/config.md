@@ -1,17 +1,53 @@
 # Configuration
 
-Nexus reads configuration from `~/.nexus/config.yaml`. Set `ARCHIE_HOME_DIR` to use a
- different Nexus home directory. An absent config file uses the defaults described by the
- application schema.
+Nexus keeps its configuration in two places:
 
-## Application settings
+- `~/.nexus/config.yaml` holds the host keys: `global.workspace_root`, `orchestrator.profiles`
+  and `mounts`. Set `ARCHIE_HOME_DIR` to use a different Nexus home directory. An absent
+  file uses the defaults.
+- `archie.db` in the same directory holds everything else, as JSON documents: the `core`
+  document and one `plugin:<id>` document per plugin. You set these in Settings in the web
+  UI. Those pages don't exist yet (issues #102 and #83), so until they do, change them
+  through [the admin API](#changing-the-database-keys-through-the-api).
+
+The split is deliberate. Host keys decide which host paths a container can mount and where
+the orchestrator listens, so they stay in a file that only the host user edits. A web admin
+can change everything else. Credentials are separate again: they stay on the `/auth` page
+and in the encrypted credential store (see [Authentication and
+credentials](auth-credentials.md)).
+
+## The config file
+
+`config.yaml` has three keys:
+
+```yaml
+global:
+  workspace_root: ~/dev        # the directory whose subdirectories are workspaces
+orchestrator:
+  profiles:
+    default:
+      host: 127.0.0.1
+      port: 7600
+mounts: []                     # host bind mounts; see Host mounts
+```
+
+`archie start` writes a `config.yaml` with only `global.workspace_root` when none exists.
+Any other key in the file is an error (see [Stray keys](#stray-keys)). The CLI reads only
+these three keys from the file and ignores the rest.
+
+## Keys in the core and plugin documents
+
+This is the shape of the documents, shown as YAML. They are stored as JSON, and the values
+below are the defaults. A stored document holds only the keys that were set, so a default
+that changes in a later release still applies to a key nobody set.
+
+The `core` document:
 
 ```yaml
 global:
   backend: native                 # or kiro: the backend of a session started without one
   model: bedrock-openai-gpt-5-6-luna  # the native backend's default model
   region: eu-west-1
-  workspace_root: ~/dev
   scratch_workspace: chat
 agent:
   subagents:
@@ -28,32 +64,112 @@ agent:
   compaction:                     # runs on agent.subagents.native.light
     percent: 80
     cold_cost_threshold: 0.5
+    tokens: null                  # at least 64000; at most the Light model's context
 orchestrator:
-  profiles:
-    default:
-      host: 127.0.0.1
-      port: 7600
   user_session_days: 30
-plugins: {}
+kiro: {}                          # see Kiro backend
 ```
 
-The agent gets the config from the orchestrator (it never reads the file itself) and uses each section as it was when the session started, except `plugins.<id>.policy`, which it takes from its latest copy at each exec call (see below). It syncs that copy every 5 minutes.
+`global.workspace_root`, `orchestrator.profiles` and `mounts` are file-only. A `core`
+document that contains one is rejected with "This is a host setting: set it in
+config.yaml."
 
-The orchestrator re-reads `config.yaml` when it uses it, so most edits apply without
-restarting it:
+A `plugin:<id>` document holds the keys described under [Plugins](#plugins): `enabled`,
+`policy` and `settings`.
 
-- Starting a session reads the file as it is at that moment: `mounts`,
+The settings pages group the keys like this, and the stray-key errors name the same pages:
+
+| Page | Keys |
+| --- | --- |
+| Settings › Agents | `global.backend`, `global.model`, `agent.*` |
+| Settings › Providers | `global.region`, `kiro.*` |
+| Settings › General | `global.scratch_workspace`, `orchestrator.user_session_days` |
+| Settings › Plugins › `<id>` | the `plugin:<id>` document |
+
+## First start after upgrading
+
+The first `archie serve` after upgrading imports an existing `config.yaml` into `archie.db`.
+It runs once, while no `core` document exists. In order, it:
+
+1. Reads the file and converts an old format (see below).
+2. Validates the result as a whole config. If that fails, `archie serve` stops with the
+   validation error and writes nothing.
+3. Copies the file to `config.yaml.bak-<UTC timestamp>` in the same directory.
+4. Stores the `core` document and one `plugin:<id>` document for each plugin in the file,
+   at revision 1, in one transaction. The history records them with no user.
+5. Rewrites `config.yaml` atomically with only the host keys.
+
+Comments in `config.yaml` are lost in the rewrite. The backup keeps them. With no file,
+the import stores an empty `core` document and makes no backup. A second start changes
+nothing.
+
+The import doesn't enforce the checks that need the model catalogue, such as a model key
+that isn't in it or `agent.compaction.tokens` above the Light model's context. It logs a
+warning for each, so a config that loaded before still upgrades. A save does enforce them.
+
+Running containers bind-mount the host `agent/` directory, so stop all sessions and the
+orchestrator before pulling this change, then run `archie serve`.
+
+### Old formats
+
+Older configs used a `tools:` section for tool policy and `auth.providers` for provider
+overrides, and some keys are no longer config at all. The import converts them, so there is
+no command to run. It moves `tools.<id>` to `plugins.<id>.policy`,
+`auth.providers.github.work_orgs` to `plugins.github.settings.work_orgs`,
+`auth.providers.datadog.site` to `plugins.datadog.settings.site`, and every other
+`auth.providers.<id>.<field>` to `plugins.<id>.auth.<field>`, which the next step removes.
+`linear` entries are dropped with a note. An existing `plugins` section is merged. The
+import fails naming the key if a value conflicts, or if a key has no new location (for
+example `auth.providers.bedrock`).
+
+It then removes the keys that are no longer config, and logs a note for each:
+
+- `orchestrator.title_model`: titles are always on and use the session backend's light
+  tier (`agent.subagents.native.light` or `agent.subagents.kiro.light`).
+- `agent.compaction.model`: compaction uses `agent.subagents.native.light`.
+- `cli` and `web`: removed; they had no settings.
+- `plugins.<id>.auth`: credential settings come from the plugin's manifest. A Google or
+  Slack `client_id` is stored in `archie.db` as that provider's OAuth client (with no
+  secret) unless one is already there, in which case the stored client is kept.
+
+The notes appear in the orchestrator's log (the terminal and `logs/orchestrator.error.log`).
+
+### Stray keys
+
+After the import, a database-owned key in `config.yaml` is a load error. The error names the
+key and the Settings page where it lives now, for example `'agent' (Settings › Agents)`.
+Remove the key from the file and set it on that page. Any other key that isn't a host key,
+such as an old-format `tools` section or a typo, is a validation error.
+
+While the error stands, `archie serve` fails at startup and `POST /api/sessions` fails with
+the error. A running orchestrator's other uses keep the last valid config.
+
+## How changes apply
+
+The agent gets the config from the orchestrator (it never reads the file or the database
+itself) and uses each section as it was when the session started, except
+`plugins.<id>.policy`, which it takes from its latest copy at each exec call (see below). It
+syncs that copy every 5 minutes.
+
+The orchestrator assembles the config from the file's host keys and the stored documents when
+it uses it, so most changes apply without restarting it. A saved document applies on the
+next use, and so does an edit to `config.yaml`. The result is cached until the file's
+modification time, size or inode changes, or a document's revision changes.
+
+- Starting a session reads the config as it is at that moment: `mounts`,
   `workspace_root` and `scratch_workspace`. Stopping one, and session locations, read
-  `workspace_root` and `scratch_workspace` from the last valid config. An invalid file makes `POST /api/sessions` fail with the validation
-  error; no session starts with a stale config.
+  `workspace_root` and `scratch_workspace` from the last valid config. An invalid config
+  makes `POST /api/sessions` fail with the validation error; no session starts with a stale
+  config.
 - Plugin `settings` that declare `env` (Scalr's `SCALR_HOSTNAME`) and credential
-  environment variables are not part of session start. The agent reads them from the
-  current file for each shell command and exec run, and keeps the last good values if
-  the file becomes invalid (see
+  environment variables are not part of session start. The agent computes them from the
+  config it last synced for each shell command and exec run, and keeps the last good values
+  if the config becomes invalid (see
   [Command environment projection](auth-credentials.md#command-environment-projection)).
 - Authentication (`archie auth ...`, the auth web page and the background OAuth refresh)
-  reads `plugins.<id>.enabled` and the `default` profile's `public_url` on each use. If the file becomes invalid, these keep using the
-  last valid config and the orchestrator logs one warning per invalid version.
+  reads `plugins.<id>.enabled` and the `default` profile's `public_url` on each use. If the
+  config becomes invalid, these keep using the last valid config and the orchestrator logs
+  one warning per invalid version.
 - `orchestrator.profiles` host and port are read once by `archie serve` when it binds;
   changing them needs an orchestrator restart. The default profile's `public_url` and the
   allowed Host and Origin values built from it are also fixed until a restart (see
@@ -66,21 +182,81 @@ restarting it:
   use the session backend's light tier (see [Subagent tiers](#subagent-tiers)): the
   catalogue model `agent.subagents.native.light` for native sessions, with `global.region`
   for models whose catalogue entry has no region, and Kiro on `agent.subagents.kiro.light`
-  for Kiro sessions. Each title call reads them; if the file becomes invalid, titles keep
+  for Kiro sessions. Each title call reads them; if the config becomes invalid, titles keep
   using the last valid config. A Kiro title runs `kiro-cli` in a one-shot `archie:latest`
   container, so it needs the image (`archie build`) and a Kiro key
   (`archie auth login kiro`, or `KIRO_API_KEY` in the orchestrator's environment). See
   [kiro.md](kiro.md#session-titles).
-
 - `global.backend` (`native` or `kiro`, default `native`) is the backend of a session
   started without one: `archie start` with neither `--native` nor `--kiro`, a
   `POST /api/sessions` without `backend`, and the TUI's New session dialog when no session
   is on screen (it reads `GET /api/sessions/defaults`). A native session starts on
   `global.model`, a Kiro session on `kiro.default_model`. Each start reads it.
 
-The file is parsed again only when its modification time, size or inode changes.
+A document for a plugin that no longer exists is ignored with a warning, so removing a
+plugin from the repository doesn't make the config unloadable.
 
-### Orchestrator profiles and the client base URL
+A stored document that no longer validates, for example after a plugin renames a setting,
+is an error that names the document. `archie serve` still starts, so an admin can save a
+fixed value through the API. Until then, `POST /api/sessions` fails with the error, and the
+rest of the orchestrator uses the last valid config or, right after a restart, the defaults
+for a broken `core` and a broken plugin disabled.
+
+## Changing the database keys through the API
+
+Until the Settings pages land, an admin changes the `core` and `plugin:<id>` documents
+through the admin API. Any logged-in user can read; only an admin can write. Requests
+need a login like every other `/api` route: a browser session, or the bearer token that
+`archie login` stores.
+
+| Request | Answer |
+| --- | --- |
+| `GET /api/config` | `{"documents": [...]}`: `core`, then one document per plugin with a manifest, saved or not |
+| `GET /api/config/core` | the `core` document |
+| `PUT /api/config/core` | save the `core` document |
+| `GET /api/config/plugins/<id>` | one plugin's document; 404 for an id with no plugin |
+| `PUT /api/config/plugins/<id>` | save one plugin's document |
+
+A document object has these fields:
+
+- `document`: `core` or `plugin:<id>`.
+- `revision`: 0 for a document that was never saved, otherwise the number of saves that
+  changed it, starting at 1.
+- `value`: what is stored, only the keys that were set.
+- `effective`: the full value with the defaults filled in.
+- `updated_at` and `updated_by`: when, and by which user ID; `updated_by` is `null` for the
+  import.
+
+A `PUT` body is a JSON object with the `revision` you read and the whole new `value`:
+
+```json
+{"revision": 3, "value": {"enabled": true, "settings": {"work_orgs": ["tillo"]}}}
+```
+
+The value replaces the whole document, so read it, change it and send it back. A key you
+leave out goes back to its default. Possible answers:
+
+- 200: the saved document, with the new revision. A value equal to the stored one saves
+  nothing and keeps the revision.
+- 400: the body isn't `{revision, value}`.
+- 403: the caller isn't an admin.
+- 404: no plugin has that id.
+- 409: the document changed since you read it. The body is `{error, revision}` with the
+  current revision; read it again and retry.
+- 422: the value is invalid. The body is `{error, errors}`, where `errors` lists
+  `{path, message}` objects. A path is dotted, such as `agent.compaction.percent` or
+  `kiro.default_model`, and a message is one plain sentence. Nothing is saved.
+
+A save checks the whole document against the same rules as a load. It also checks that
+`global.model` and each `agent.subagents.native` tier are catalogue keys, that
+`kiro.default_model` is in `kiro.models`, and that `agent.compaction.tokens` is at most the
+context of the native Light tier's model. Every save is recorded in the `config_history`
+table with the old and new value and the user.
+
+The `archie auth login` command uses this API for a plugin's `enabled` flag and its
+settings (see [Authentication and credentials](auth-credentials.md)).
+
+## Orchestrator profiles and the client base URL
 
 A profile has `host`, `port` and an optional `public_url`. Clients reach an orchestrator at
 the profile's `public_url` (a trailing `/` is dropped) when it is set, and at
@@ -115,11 +291,11 @@ reach a remote orchestrator. Other URL schemes, such as `http://`, are refused.
 
 ## Scratch workspace
 
-`global.scratch_workspace` names one workspace (a directory under `workspace_root`) whose
-sessions each start in a fresh directory, for general questions that shouldn't see files
-from earlier sessions. It defaults to `chat`, which does nothing until
+`global.scratch_workspace` (Settings › General) names one workspace (a directory under
+`workspace_root`) whose sessions each start in a fresh directory, for general questions that
+shouldn't see files from earlier sessions. It defaults to `chat`, which does nothing until
 `<workspace_root>/chat/` exists. Set another name to use a different workspace, or `null`
-to turn it off.
+to turn it off:
 
 ```yaml
 global:
@@ -142,10 +318,11 @@ changing it while a scratch session runs can leave that session's directory behi
 ## Subagent tiers
 
 Each delegated task runs on a tier, `light`, `standard` or `deep`, and
-`agent.subagents.native` and `agent.subagents.kiro` map each tier to a model for that
-backend. The calling agent picks the tier by the work, so a premium session can hand
-simple lookups to a cheap model and a cheap session can still get a strong model for a
-review. You can override one tier and keep the defaults for the others:
+`agent.subagents.native` and `agent.subagents.kiro` (Settings › Agents) map each tier to a
+model for that backend. The calling agent picks the tier by the work, so a premium session
+can hand simple lookups to a cheap model and a cheap session can still get a strong model
+for a review. You can override one tier and keep the defaults for the others, because a
+stored document holds only the keys you set:
 
 ```yaml
 agent:
@@ -177,8 +354,9 @@ which only limits model switching.
 
 ## Plugins
 
-The `plugins` section configures each plugin under `plugins/<id>/` by its id. Every key is
-optional, and an unknown plugin id or field is a load error:
+Each plugin under `plugins/<id>/` has a `plugin:<id>` document, set on its page in Settings
+(Settings › Plugins › `<id>`). Every key is optional, and an unknown field is a validation
+error:
 
 - `enabled` (default `true`): `false` hides the plugin everywhere: its namespaces, skills,
   credential login and refresh, environment variables and startup hook.
@@ -189,33 +367,38 @@ optional, and an unknown plugin id or field is a load error:
 The manifest keys behind each of these are described in [Plugins](plugins.md).
 
 At each exec call the agent takes `policy` from the config it last synced from the
-orchestrator (every 5 minutes), so policy edits apply to running sessions within that time;
-if the file was invalid at the last sync, the last valid policy stays in force and the TUI
-shows a warning. `enabled` and `settings` are read when a session starts, by both the
+orchestrator (every 5 minutes), so policy changes apply to running sessions within that
+time; if the config was invalid at the last sync, the last valid policy stays in force and
+the TUI shows a warning. `enabled` and `settings` are read when a session starts, by both the
 orchestrator (container environment) and the agent (tools and skills), so a new session
-picks up edits without an orchestrator restart. Setting
+picks up changes without an orchestrator restart. Setting
 `enabled: false` in a running session also turns both policy blocks off from the first exec
 call after the next sync; the rest takes effect in the next session.
 
+These are the values of some plugin documents, as the `value` of a `PUT`:
+
 ```yaml
-plugins:
-  datadog:
-    settings:
-      site: datadoghq.com      # default app.datadoghq.eu
-  github:
-    settings:
-      work_orgs: [tillo]       # owners whose repos use github.work_token
-  slack:
-    policy:
-      read: {enabled: true, scope: {deny: [C0123456789, "#hr-private"]}}
-  jira:
-    policy:
-      write: {enabled: true, scope: [OPS, PLAT]}
-  notion:
-    policy:
-      write:
-        enabled: true
-        scope: {pages: [page-id], databases: [database-id]}
+# plugin:datadog
+settings:
+  site: datadoghq.com      # default app.datadoghq.eu
+
+# plugin:github
+settings:
+  work_orgs: [tillo]       # owners whose repos use github.work_token
+
+# plugin:slack
+policy:
+  read: {enabled: true, scope: {deny: [C0123456789, "#hr-private"]}}
+
+# plugin:jira
+policy:
+  write: {enabled: true, scope: [OPS, PLAT]}
+
+# plugin:notion
+policy:
+  write:
+    enabled: true
+    scope: {pages: [page-id], databases: [database-id]}
 ```
 
 Per-plugin notes (each plugin's full settings, policy and scope rules are in its
@@ -237,50 +420,11 @@ Per-plugin notes (each plugin's full settings, policy and scope rules are in its
 - `cloudflare` has no tool policy. `settings.account_id` (default none) is exported into new
   containers as `CLOUDFLARE_ACCOUNT_ID` for the `cf` CLI.
 
-## Migrating an old config
-
-Older configs used a `tools:` section for tool policy and `auth.providers` for provider
-overrides, and some keys are no longer config at all. Nexus doesn't load a file that has
-any of them; the error names each key, what replaced it, and `archie config migrate`, which
-rewrites the file in place:
-
-```bash
-archie config migrate            # <ARCHIE_HOME_DIR>/config.yaml
-archie config migrate --path ./config.yaml
-```
-
-It moves `tools.<id>` to `plugins.<id>.policy`, `auth.providers.github.work_orgs` to
-`plugins.github.settings.work_orgs`, `auth.providers.datadog.site` to
-`plugins.datadog.settings.site`, and every other `auth.providers.<id>.<field>` to
-`plugins.<id>.auth.<field>`, which the next step removes. `linear` entries are dropped with a note. An existing
-`plugins` section is merged; the command exits 1 naming the key if a value conflicts, or if
-a key has no new location (for example `auth.providers.bedrock`).
-
-It then removes the keys that are no longer config, printing a note for each:
-
-- `orchestrator.title_model`: titles are always on and use the session backend's light
-  tier (`agent.subagents.native.light` or `agent.subagents.kiro.light`).
-- `agent.compaction.model`: compaction uses `agent.subagents.native.light`.
-- `cli` and `web`: removed; they had no settings.
-- `plugins.<id>.auth`: credential settings come from the plugin's manifest. A Google or
-  Slack `client_id` is stored in the `archie.db` next to the config file as that
-  provider's OAuth client (with no secret) unless one is already there, in which case the stored client is kept. The
-  database write happens before the file is replaced; if it fails, nothing is written.
-
-The result is validated before anything is written. The original is copied to
-`config.yaml.bak-<UTC timestamp>` and the file is replaced atomically with the same mode.
-Comments are not kept; the backup has them. Running it again prints "already migrated" and
-changes nothing.
-
-To deploy this change: running containers bind-mount the host `agent/` directory, so stop
-all sessions and the orchestrator **before** merging or pulling. Then run
-`archie config migrate`, then `archie serve`.
-
 ## Kiro backend
 
-The `kiro` section configures Kiro sessions: those started with `archie start --kiro`, or
-without a backend when `global.backend` is `kiro` (see
-[kiro.md](kiro.md)). These are the defaults:
+The `kiro` section of the `core` document (Settings › Providers) configures Kiro sessions:
+those started with `archie start --kiro`, or without a backend when `global.backend` is
+`kiro` (see [kiro.md](kiro.md)). These are the defaults:
 
 ```yaml
 kiro:
@@ -298,12 +442,14 @@ kiro:
 `models` is the allowlist of Kiro model ids the session may switch to; `default_model`
 must be one of them. Archie model keys for these are `kiro/<id>`. Each Kiro turn's credits are
 priced at `rate_usd` until the period's total reaches `included`, and at `overage_rate_usd`
-after that. The agent reads this section when a Kiro session starts.
+after that. The agent reads this section when a Kiro session starts. The TUI's model picker
+reads `kiro.models` from `GET /api/config/core` each time it opens, and falls back to the
+defaults if that fails.
 
 ## Host mounts
 
-Use the top-level `mounts` list to add host bind mounts to every agent container. Each
-entry is either a source string or a two-item source/destination pair:
+Use the top-level `mounts` list in `config.yaml` to add host bind mounts to every agent
+container. Each entry is either a source string or a two-item source/destination pair:
 
 ```yaml
 mounts:
