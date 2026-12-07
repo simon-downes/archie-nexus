@@ -422,7 +422,7 @@ def test_a_websocket_with_an_allowed_origin_and_cookie_gets_past_the_middleware(
 async def test_public_paths_need_no_user(admin, monkeypatch):
     monkeypatch.setattr(app.state, "auth_service", AuthService(NexusConfig()), raising=False)
     health = await _request("GET", "/health")
-    static = await _request("GET", "/static/viewer/viewer.css")
+    static = await _request("GET", "/static/ui/ui.css")
     callback = await _request("GET", "/auth/callback/x?state=s&code=c")
     assert health.status_code == 200
     assert static.status_code == 200

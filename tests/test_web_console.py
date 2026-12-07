@@ -38,44 +38,23 @@ def _make_session(
 
 
 @pytest.mark.asyncio
-async def test_static_css_served():
-    """GET /static/style.css returns 200 with CSS content."""
+@pytest.mark.parametrize("path", ["/static/style.css", "/static/viewer/viewer.css"])
+async def test_retired_css_is_not_served(path):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        resp = await client.get("/static/style.css")
+        resp = await client.get(path)
 
-    assert resp.status_code == 200
-    assert "text/css" in resp.headers.get("content-type", "")
-    body = resp.text
-    assert "--color-primary" in body
-    assert "--color-bg" in body
-    assert "--font-family" in body
+    assert resp.status_code == 404
 
 
 @pytest.mark.asyncio
-async def test_static_css_contains_design_tokens():
-    """style.css defines all required design token variables."""
+async def test_shared_css_is_served():
+    """GET /static/ui/ui.css returns the current shared stylesheet."""
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        resp = await client.get("/static/style.css")
+        resp = await client.get("/static/ui/ui.css")
 
-    css = resp.text
-    required_tokens = [
-        "--color-primary",
-        "--color-secondary",
-        "--color-muted",
-        "--color-text",
-        "--color-bg",
-        "--color-border",
-        "--space-xs",
-        "--space-sm",
-        "--space-md",
-        "--font-family",
-        "--font-mono",
-        "--radius",
-        "--max-width",
-        "--font-size-lg",
-    ]
-    for token in required_tokens:
-        assert token in css, f"Missing CSS token: {token}"
+    assert resp.status_code == 200
+    assert "text/css" in resp.headers.get("content-type", "")
+    assert "--ui-" in resp.text
 
 
 # ---------------------------------------------------------------------------

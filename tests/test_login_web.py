@@ -1098,7 +1098,7 @@ def test_a_websocket_with_a_valid_cookie_gets_past_the_middleware(admin, users):
 async def test_public_paths_need_no_user(admin, monkeypatch):
     monkeypatch.setattr(app.state, "auth_service", AuthService(NexusConfig()), raising=False)
     health = await _get("/health")
-    static = await _get("/static/viewer/viewer.css")
+    static = await _get("/static/ui/ui.css")
     callback = await _get("/auth/callback/x?state=s&code=c")
     agent = await _post("/api/agent/sync", {})
     assert health.status_code == 200

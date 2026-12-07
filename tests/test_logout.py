@@ -150,7 +150,7 @@ async def test_api_logout_needs_a_login(admin):
 # ---------------------------------------------------------------------------
 
 PAGES = [
-    "/",  # templates/base.html
+    "/",  # templates/ui/base.html
     "/sessions",
     "/insights",
     "/brain",
