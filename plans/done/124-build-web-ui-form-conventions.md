@@ -368,7 +368,7 @@ with and without htmx recorded in M2–M4. Not verified: screen-reader announcem
 save status after a swap (see Risks); behaviour in browsers other than headless Chromium
 156.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/105
 
 ## Follow-ups
 
