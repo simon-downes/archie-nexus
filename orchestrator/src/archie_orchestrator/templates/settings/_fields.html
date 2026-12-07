@@ -1,0 +1,59 @@
+{#- Settings rows and their fields (settings_web.py builds the field views).
+
+    A field view is a dict: name (the dotted path), label, type, value, hint, attrs,
+    options, groups and display (the read-only text members see). -#}
+{% import "ui/components.html" as ui %}
+
+{#- One settings row: heading and description on the left, the call block on the right.
+    aside renders under the description (a provider's status). -#}
+{%- macro row(id, title, description=none, aside=none) -%}
+<section class="settings-row" aria-labelledby="{{ id }}-heading">
+    <div class="settings-row-text">
+        <h2 id="{{ id }}-heading">{{ title }}</h2>
+        {%- if description %}
+        <p class="muted">{{ description }}</p>
+        {%- endif %}
+        {%- if aside %}{{ aside }}{% endif %}
+    </div>
+    <div class="settings-row-body">{{ caller() }}</div>
+</section>
+{%- endmacro %}
+
+{#- One field as a control, wired to the form's errors. -#}
+{%- macro control(f, errors) -%}
+{{ ui.field(f.name, f.label, type=f.type, value=f.value, hint=f.hint, options=f.options, attrs=f.attrs, errors=errors, mask=f.mask) }}
+{%- endmacro %}
+
+{#- Fields as read-only values, for members. -#}
+{%- macro facts(fields) -%}
+<dl class="facts">
+    {%- for f in fields %}
+    <dt>{{ f.label }}</dt><dd{% if f.code %} class="mono"{% endif %}>{{ f.display }}</dd>
+    {%- endfor %}
+</dl>
+{%- endmacro %}
+
+{#- A section's fields: controls for admins, values for members. -#}
+{%- macro section_body(s, editable, errors) -%}
+{%- if editable %}
+<div class="field-{{ s.layout }}">
+    {%- for f in s.fields %}
+    {{ control(f, errors) }}
+    {%- endfor %}
+</div>
+{%- if s.hint %}
+<p class="field-hint">{{ s.hint }}</p>
+{%- endif %}
+{%- else %}
+{{ facts(s.fields) }}
+{%- endif %}
+{%- endmacro %}
+
+{#- Every section of a tab, each as a row. -#}
+{%- macro sections(items, editable, errors) -%}
+{%- for s in items %}
+{%- call row("section-" ~ s.key, s.title, s.description) %}
+{{ section_body(s, editable, errors) }}
+{%- endcall %}
+{%- endfor %}
+{%- endmacro %}

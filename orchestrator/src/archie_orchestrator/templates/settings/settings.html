@@ -1,0 +1,31 @@
+{#- Settings (settings_web.py): one tab per page load. General, Agents and Providers are
+    one form each (ui.edit_form in the settings-main swap region), saved into the core
+    document; members get the same values read-only. Plugins, Host and History are
+    read-only for everyone. -#}
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "settings/_fields.html" as sf %}
+{% set active_nav = "settings" %}
+{% block title %}{{ tab_label }} — Settings{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/settings/settings.css">{% endblock %}
+{% block content %}
+{{ ui.page_header("Settings") }}
+{{ ui.subnav(tabs, current, "Settings sections") }}
+{% call ui.swap_region("settings-main") %}
+{%- if notice %}
+{{ ui.notice(notice, tone="err", role="alert") }}
+{%- endif %}
+{%- if sections %}
+{%- if editable %}
+{% call ui.edit_form(action, errors=errors, labels=labels, saved=saved) %}
+<input type="hidden" name="revision" value="{{ revision }}">
+<div class="settings-rows">{{ sf.sections(sections, true, errors) }}</div>
+{% endcall %}
+{%- else %}
+<div class="settings-rows">{{ sf.sections(sections, false, []) }}</div>
+{%- endif %}
+{%- else %}
+<p class="muted tab-intro">This tab is still being built.</p>
+{%- endif %}
+{% endcall %}
+{% endblock %}

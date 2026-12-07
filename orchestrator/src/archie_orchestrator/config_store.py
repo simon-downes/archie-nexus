@@ -320,6 +320,11 @@ def effective_value(
         return None
 
 
+def core_defaults() -> dict[str, Any]:
+    """The ``core`` document's full value when nothing is stored: every code default."""
+    return msgspec.to_builtins(CoreConfig())
+
+
 # ---------------------------------------------------------------------------
 # Writes
 # ---------------------------------------------------------------------------

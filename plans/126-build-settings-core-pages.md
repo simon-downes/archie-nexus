@@ -261,7 +261,7 @@ and an on-load status fragment backed by `provider_checks.py`.
 
 ## Milestones
 
-### [ ] M1 — Settings shell and the General tab, saved end to end
+### [x] M1 — Settings shell and the General tab, saved end to end
 
 - **Approach:** `settings_web.py` with the tab table and General's two fields;
   `forms.form_value`; D5 pruning (`config_store.core_defaults`); routes in `pages.py`;
@@ -276,7 +276,14 @@ and an on-load status fragment backed by `provider_checks.py`.
   stale revision → 409; member POST → 403; `/settings/nope` → 404.
 - **Deliverable:** an admin changes General and sees it apply; a member sees it read-only.
 - **Verify:** `scripts/dev test tests/test_web_settings.py tests/test_web_forms.py tests/test_web_design.py` passes.
-- **Outcome:**
+- **Outcome:** `settings_web.py` (tab table, `Field`/`Section` specs, `tab_value` pruning,
+  `_place_errors`, page/save/404 handlers, `routes` added to `pages.py`),
+  `forms.form_value` and `forms.set_path`, `config_store.core_defaults`, templates
+  `settings/{settings,_fields,not_found}.html`, `static/settings/settings.css`, the Settings
+  nav link. New `tests/test_web_settings.py` (29 tests); `test_web_design.py` nav lists and
+  the inline-style check now cover `settings/`. The web/config rows
+  (`tests/test_web_*.py`, sessions API, routes, app, config store and API): 641 passed;
+  ruff check and format clean.
 
 ### [ ] M2 — Agents tab
 

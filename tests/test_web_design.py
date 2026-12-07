@@ -25,6 +25,7 @@ NAV = [
     ("/sessions", "Logs"),
     ("/insights", "Insights"),
     ("/brain", "Brain"),
+    ("/settings", "Settings"),
     ("/auth", "Credentials"),
 ]
 
@@ -131,7 +132,7 @@ async def test_design_page_needs_login_like_other_pages():
 def test_active_nav_marks_only_that_link_current():
     html = _render('{% extends "ui/base.html" %}{% set active_nav = "insights" %}')
 
-    assert [current for _, _, current in _primary_nav(html)] == [False, False, True, False, False]
+    assert [current for _, _, current in _primary_nav(html)] == [False, False, True, False, False, False]
     assert '<a href="/insights" aria-current="page">Insights</a>' in html
 
 
@@ -169,6 +170,7 @@ def test_shell_templates_have_no_inline_styles_or_scripts():
     templates_dir = UI_TEMPLATES.parent
     paths = [*UI_TEMPLATES.glob("*.html"), templates_dir / "sessions.html"]
     paths += (templates_dir / "login").glob("*.html")
+    paths += (templates_dir / "settings").glob("*.html")
     for path in paths:
         text = path.read_text()
         assert "style=" not in text, path.name

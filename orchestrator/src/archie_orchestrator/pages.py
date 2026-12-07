@@ -24,6 +24,7 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   POST /logout                          — log out (login_web)
   GET|POST /device[?code=]              — approve or deny a device login (login_web)
   GET|POST /admin/key                   — set up the credentials key; admins (admin_web)
+  GET /settings[/{tab}], POST /settings/{general|agents|providers} — Settings (settings_web)
 """
 
 import html
@@ -41,6 +42,7 @@ from archie_orchestrator import (
     design_web,
     insights_web,
     login_web,
+    settings_web,
 )
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.credential_store import CredentialsLocked
@@ -148,4 +150,5 @@ routes = [
     Route("/auth/callback/{provider}", auth_callback, methods=["GET"]),
     *login_web.routes,
     *admin_web.routes,
+    *settings_web.routes,
 ]

@@ -1,0 +1,59 @@
+/* Settings pages (settings_web.py). Components (sub-nav, fields, save bar, badges,
+   dialogs, tables) come from ui.css; these are the pages' own layout rules
+   (docs/web-ui.md). */
+
+@layer archie.pages {
+    .tab-intro {
+        margin-block: var(--ui-space-4);
+        max-inline-size: var(--ui-reading-width);
+    }
+
+    /* Settings rows: heading and description on the left, fields on the right,
+       separated by a rule instead of boxed. */
+    .settings-rows {
+        max-inline-size: 64rem;
+    }
+
+    .settings-row {
+        display: grid;
+        grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr);
+        gap: var(--ui-space-3) var(--ui-space-7);
+        padding-block: var(--ui-space-5);
+        border-block-end: 1px solid var(--ui-border);
+    }
+
+    .settings-row-text h2 {
+        margin: 0 0 var(--ui-space-1);
+        font-size: var(--ui-text-md);
+    }
+
+    .settings-row-text p {
+        margin: 0 0 var(--ui-space-2);
+        font-size: var(--ui-text-sm);
+    }
+
+    .settings-row-body {
+        max-inline-size: 40rem;
+    }
+
+    .settings-row-body > * + * {
+        margin-block-start: var(--ui-space-3);
+    }
+
+    @media (width < 48rem) {
+        .settings-row {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    .field-stack > * + * {
+        margin-block-start: var(--ui-space-3);
+    }
+
+    .field-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--ui-space-3);
+        align-items: start;
+    }
+}

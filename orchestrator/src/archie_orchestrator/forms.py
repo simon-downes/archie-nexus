@@ -14,12 +14,14 @@ Errors are ``(path, message)`` pairs: ``path`` is the dotted field path within t
 document, the same string as the form field's ``name``.
 
 :func:`constraint_attrs` gives a field the browser-side form of a struct field's
-constraints, so the browser and the server enforce the same limits.
+constraints, so the browser and the server enforce the same limits. :func:`form_value`
+turns the submitted fields into the document value they name.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import msgspec
@@ -77,6 +79,58 @@ def save_response(
     if is_htmx(request):
         return _viewer_response(request, template, {**context, "errors": [], "saved": True})
     return RedirectResponse(saved_url(redirect), status_code=303)
+
+
+FieldKind = Literal["text", "optional", "lines", "toggle"]
+"""How :func:`form_value` reads one submitted field:
+
+- ``text``: the stripped string (numbers too: the document's struct converts them);
+- ``optional``: the stripped string, or None when it is empty;
+- ``lines``: one item per non-empty line, each stripped;
+- ``toggle``: True when the field was submitted (a checked checkbox), else False.
+"""
+
+
+def set_path(value: dict[str, Any], path: str, item: Any) -> None:
+    """Write ``item`` at a dotted ``path`` in ``value``, creating the mappings above it."""
+    *parents, leaf = path.split(".")
+    for part in parents:
+        value = value.setdefault(part, {})
+    value[leaf] = item
+
+
+def form_value(form: Mapping[str, Any], fields: Iterable[tuple[str, FieldKind]]) -> dict[str, Any]:
+    """The submitted fields as a nested document value: dotted names nest.
+
+    ``{"agent.compaction.percent": "80"}`` becomes ``{"agent": {"compaction":
+    {"percent": "80"}}}``. Validating and converting the value is the document's job
+    (``config_store.validate_document``), so type errors carry the field's path.
+
+    Args:
+        form: The submitted form.
+        fields: Each field's dotted path (its ``name``) and :data:`FieldKind`. A field
+            missing from ``form`` is left out of the value, except a toggle, which reads
+            False; an uploaded file reads as empty.
+
+    Returns:
+        The value, with only the fields that were given.
+    """
+    value: dict[str, Any] = {}
+    for path, kind in fields:
+        if kind == "toggle":
+            set_path(value, path, path in form)
+            continue
+        if path not in form:
+            continue
+        raw = form.get(path)
+        text = raw.strip() if isinstance(raw, str) else ""
+        if kind == "optional":
+            set_path(value, path, text or None)
+        elif kind == "lines":
+            set_path(value, path, [line.strip() for line in text.splitlines() if line.strip()])
+        else:
+            set_path(value, path, text)
+    return value
 
 
 def _unwrap_optional(info: mi.Type) -> mi.Type:
