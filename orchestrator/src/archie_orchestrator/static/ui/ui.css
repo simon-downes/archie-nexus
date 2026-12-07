@@ -807,6 +807,13 @@
         border-radius: calc(var(--ui-radius) * 2);
     }
 
+    /* nimble centres an open dialog with margin: auto, but its last-child rule
+       (margin-bottom: 0 on main's last child) is more specific and wins when a dialog
+       ends the page, which pins it to the bottom of the viewport. */
+    .ui-dialog[open] {
+        margin: auto;
+    }
+
     .ui-dialog::backdrop {
         background: color-mix(in oklab, black 45%, transparent);
     }
@@ -857,5 +864,53 @@
     /* The extra (destructive) action sits at the far left of the footer. */
     .dialog-footer .dialog-extra {
         margin-inline-end: auto;
+    }
+
+    /* Forms and saving. A field with several errors lists them. */
+    ul.field-error {
+        margin: 0;
+        padding-inline-start: var(--ui-space-5);
+    }
+
+    .error-summary ul {
+        margin: var(--ui-space-1) 0 0;
+        padding-inline-start: var(--ui-space-5);
+    }
+
+    .error-summary:focus-visible {
+        outline: 2px solid var(--ui-err);
+        outline-offset: 2px;
+    }
+
+    /* The save bar stays in view at the bottom of the window while the form scrolls. */
+    .save-bar {
+        position: sticky;
+        inset-block-end: 0;
+        z-index: 1;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-3);
+        margin-block: var(--ui-space-5) 0;
+        padding-block: var(--ui-space-3);
+        border-block-start: 1px solid var(--ui-border);
+        background: var(--ui-surface);
+    }
+
+    .save-bar > * {
+        margin: 0;
+    }
+
+    .save-status {
+        font-size: var(--ui-text-sm);
+        color: var(--ui-muted);
+    }
+
+    .save-status[data-state="saved"] {
+        color: var(--ui-ok);
+    }
+
+    .save-status[data-state="error"] {
+        color: var(--ui-err);
     }
 }

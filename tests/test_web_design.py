@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -244,7 +245,7 @@ def test_dash_filter_marks_only_unknown_values(value, shown):
 # --- display components -------------------------------------------------
 
 COMPONENTS = ["button", "page-header", "subnav", "crumbs", "table", "badge", "tag"]
-COMPONENTS += ["notice", "empty", "stat", "field", "filter-bar", "dialog", "prose"]
+COMPONENTS += ["notice", "empty", "stat", "field", "filter-bar", "dialog", "form", "prose"]
 
 
 def _ui(call: str, **context) -> str:
@@ -587,3 +588,207 @@ async def test_static_assets_must_be_revalidated():
     assert first.headers["cache-control"] == "no-cache"
     assert again.status_code == 304
     assert again.headers["cache-control"] == "no-cache"
+
+
+# --- forms and saving -----------------------------------------------------
+
+
+def test_shell_htmx_config_swaps_2xx_and_422_only():
+    html = _render('{% extends "ui/base.html" %}')
+    meta = re.search(r"<meta name=\"htmx-config\" content='([^']*)'>", html).group(1)
+    config = json.loads(meta)
+
+    assert config["allowEval"] is False
+    assert config["responseHandling"] == [
+        {"code": "204", "swap": False},
+        {"code": "[23]..", "swap": True},
+        {"code": "422", "swap": True},
+        {"code": "[45]..", "swap": False, "error": True},
+        {"code": "...", "swap": False},
+    ]
+
+
+FORM_ERRORS = [("limits.sessions", "Enter a whole number from 1 to 10."), ("", "Reload the page.")]
+
+
+def test_field_shows_only_its_own_errors_from_the_form():
+    mine = _ui('{{ ui.field("limits.sessions", "Sessions", errors=errors) }}', errors=FORM_ERRORS)
+    other = _ui('{{ ui.field("workspace", "Workspace", errors=errors) }}', errors=FORM_ERRORS)
+    control = _attrs(mine, "input")
+
+    assert (
+        '<p class="field-error" id="field-limits.sessions-error">'
+        "Enter a whole number from 1 to 10.</p>" in mine
+    )
+    assert 'aria-describedby="field-limits.sessions-error"' in control
+    assert 'aria-invalid="true"' in control
+    assert "has-error" in mine
+    assert "field-error" not in other
+    assert "aria-invalid" not in other
+    assert "has-error" not in other
+
+
+def test_field_lists_several_errors_after_its_own_error():
+    html = _ui(
+        '{{ ui.field("n", "N", error="First.", errors=[("n", "Second."), ("n", "Third.")]) }}'
+    )
+
+    assert re.search(
+        r'<ul class="field-error" id="field-n-error">\s*<li>First\.</li>\s*<li>Second\.</li>'
+        r"\s*<li>Third\.</li>\s*</ul>",
+        html,
+    )
+    assert html.count("field-n-error") == 2  # the list's id and aria-describedby
+
+
+def test_swap_region_swaps_itself_from_the_response():
+    html = _ui('{% call ui.swap_region("settings") %}<p>Body</p>{% endcall %}')
+
+    assert _attrs(html, "div") == (
+        '<div id="settings" class="swap-region" hx-target="this" hx-select="#settings"'
+        ' hx-swap="outerHTML">'
+    )
+    assert "<p>Body</p>" in html
+
+
+def test_error_summary_links_labelled_errors_to_their_fields():
+    none = _ui("{{ ui.error_summary([]) }}")
+    html = _ui(
+        "{{ ui.error_summary(errors, labels) }}",
+        errors=FORM_ERRORS,
+        labels={"limits.sessions": "Session limit"},
+    )
+    one = _ui('{{ ui.error_summary([("a", "Wrong.")]) }}')
+
+    assert none == ""
+    assert _attrs(html, "div") == (
+        '<div class="notice tone-err error-summary" role="alert" tabindex="-1" data-error-summary>'
+    )
+    assert "<p>Nothing was saved. Fix these and save again:</p>" in html
+    assert (
+        '<li><a href="#field-limits.sessions">Session limit</a>: '
+        "Enter a whole number from 1 to 10.</li>" in html
+    )
+    assert "<li>Reload the page.</li>" in html
+    assert "Fix this and save again:" in one
+    assert "<li>Wrong.</li>" in one  # no label, so no link
+
+
+def _status(html: str) -> str:
+    return re.search(r'<span class="save-status"[^>]*>.*?</span>\s*</div>', html, re.S).group(0)
+
+
+def test_save_bar_states():
+    clean = _ui("{{ ui.save_bar() }}")
+    saved = _ui("{{ ui.save_bar(saved=true) }}")
+    dirty = _ui("{{ ui.save_bar(saved=true, dirty=true) }}")
+    back = _ui('{{ ui.save_bar(back=("Back to plugins", "/plugins"), submit_label="Save") }}')
+
+    assert '<button type="submit">Save changes</button>' in clean
+    assert re.search(r'role="status" data-save-status>\s*</span>', clean)
+    assert 'data-state="saved"><span aria-hidden="true">✓</span> Saved</span>' in _status(saved)
+    assert 'data-state="dirty">Unsaved changes</span>' in _status(dirty)
+    assert '<button type="submit">Save</button>' in back
+    assert '<a href="/plugins">Back to plugins</a>' in back
+
+
+def test_edit_form_wires_htmx_summary_fields_and_save_bar():
+    html = _ui(
+        '{% call ui.edit_form("/settings/general", saved=true) %}'
+        '{{ ui.field("name", "Name") }}{% endcall %}'
+    )
+    form = _attrs(html, "form")
+
+    assert form == (
+        '<form class="edit-form" method="post" action="/settings/general"'
+        ' hx-post="/settings/general" hx-disabled-elt="find .save-bar button"'
+        ' autocomplete="off" data-save-form>'
+    )
+    assert html.count("<form") == 1
+    assert "data-error-summary" not in html
+    assert html.index('name="name"') < html.index('class="save-bar"') < html.index("</form>")
+    assert "✓</span> Saved" in html
+
+
+def test_edit_form_with_errors_starts_dirty_and_shows_the_summary_first():
+    html = _ui(
+        '{% call ui.edit_form("/s", errors=errors, labels={"a": "A"}, saved=true) %}'
+        '{{ ui.field("a", "A", errors=errors) }}{% endcall %}',
+        errors=[("a", "Wrong.")],
+    )
+
+    assert 'data-save-form data-dirty="true">' in _attrs(html, "form")
+    assert html.index("data-error-summary") < html.index('name="a"')
+    assert 'data-state="dirty">Unsaved changes' in html
+    assert "✓" not in html
+
+
+def test_field_limits_go_on_the_control_over_attrs():
+    control = _attrs(
+        _ui(
+            '{{ ui.field("n", "N", type="number", min=1, max=10, step="any",'
+            ' attrs={"min": "0", "max": "99", "class": "x"}) }}'
+        ),
+        "input",
+    )
+    plain = _attrs(_ui('{{ ui.field("n", "N", type="number") }}'), "input")
+
+    assert 'min="1"' in control
+    assert 'max="10"' in control
+    assert 'step="any"' in control
+    assert 'class="x"' in control
+    assert not re.search(r"\b(min|max|step)=", plain)
+
+
+def test_secret_mask_is_the_placeholder_and_means_set():
+    html = _ui(
+        '{{ ui.field("token", "Token", type="secret", mask="ATATT••••Q8vk", required=true) }}'
+    )
+    control = _attrs(html, "input")
+
+    assert 'placeholder="ATATT••••Q8vk"' in control
+    assert "value=" not in control
+    assert "required" not in control
+    assert '<span class="badge tone-ok">Set</span>' in html
+    assert "Leave it empty to keep the current value." in html
+
+
+def test_secret_is_preserved_by_htmx_only_when_the_form_has_errors():
+    call = '{{ ui.field("token", "Token", type="secret", errors=errors) }}'
+    failed = _attrs(_ui(call, errors=[("workspace", "Wrong.")]), "input")
+    clean = _attrs(_ui(call, errors=[]), "input")
+    text = _attrs(_ui('{{ ui.field("w", "W", errors=errors) }}', errors=[("w", "x")]), "input")
+
+    assert "hx-preserve" in failed
+    assert "hx-preserve" not in clean
+    assert "hx-preserve" not in text
+
+
+def test_dialog_submit_attrs_go_on_save_only():
+    html = _ui(
+        '{% call ui.dialog("d", "Disable?", action="/x/disable", submit_variant="danger",'
+        ' submit_attrs={"hx-post": "/x/disable"}) %}{% endcall %}'
+    )
+
+    assert '<button type="submit" class="danger" hx-post="/x/disable">Save</button>' in html
+    assert html.count("hx-post") == 1
+
+
+def test_ui_css_centres_open_dialogs():
+    css = re.sub(r"/\*.*?\*/", "", UI_CSS.read_text(), flags=re.S)
+    components = css[css.index("@layer archie.components {") :]
+
+    assert re.search(r"\.ui-dialog\[open\] \{\s*margin: auto;\s*\}", components)
+
+
+@pytest.mark.asyncio
+async def test_design_example_reset_dialog_sits_in_the_region_outside_the_form():
+    html = (await _get("/design")).text
+    region = html[html.index('<div id="design-example"') :]
+    dialog = region.index('<dialog id="design-reset"')
+    form = region.index('<form class="edit-form"')
+
+    assert 'data-dialog-open="design-reset"' in region[:dialog]
+    assert dialog < region.index("</dialog>") < form
+    assert '<form method="post" action="/design/example/reset" autocomplete="off">' in region
+    assert 'class="danger" hx-post="/design/example/reset">Reset example</button>' in region

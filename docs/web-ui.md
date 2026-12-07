@@ -7,7 +7,8 @@ The orchestrator's web pages share one shell, one stylesheet and one set of Jinj
 | Shell | `orchestrator/src/archie_orchestrator/templates/ui/base.html`; `ui/minimal.html` for pages shown before login |
 | Macros | `templates/ui/components.html`, imported as `{% import "ui/components.html" as ui %}` |
 | Styles | `static/ui/ui.css`, loaded after the vendored `static/vendor/nimble.min.css` |
-| Behaviour | `static/ui/ui.js` (opens dialogs) |
+| Behaviour | `static/ui/ui.js` (opens dialogs; save forms) |
+| Form handling | `forms.py` (`save_response`, `constraint_attrs`) |
 | Style guide | `templates/ui/design.html`, `static/ui/design.css`, `design_web.py` |
 
 The stack is nimble.css, htmx and plain JavaScript, with no build step. Every page on the shell is served under `VIEWER_CSP` through `web._viewer_response`, so templates carry no `style=` attributes and no inline scripts. The CSP is also what stops a `javascript:` URL from running: the macros escape `href` values but don't check their scheme, so build links to external data (plugin URLs, for example) from checked values.
@@ -65,12 +66,13 @@ An unknown value shows as an em dash (`{{ value | dash }}`). `0` is a real value
 
 ## Components
 
-Each macro in `templates/ui/components.html` has a section on `/design` (`#c-<name>`). These shapes are shared:
+Each macro in `templates/ui/components.html` has a section on `/design` (`#c-<name>`), except the four form macros (`swap_region`, `edit_form`, `save_bar`, `error_summary`), which only work together and share the working example in `#c-form`. These shapes are shared:
 
 - `tone`: `neutral`, `info`, `ok`, `warn` or `err`.
 - items for `subnav` and `crumbs`: `(label, href)` pairs. The current breadcrumb has `href` `None`.
 - `columns` for `table`: `{"label": str, "num": bool}` dicts. Numeric cells get `class="num"`.
 - `options` for select fields: `(value, label)` pairs.
+- `errors` for forms and fields: `(path, message)` pairs, where `path` is the field's dotted `name` (see Forms and saving).
 
 | Macro | Use |
 | --- | --- |
@@ -84,15 +86,35 @@ Each macro in `templates/ui/components.html` has a section on `/design` (`#c-<na
 | `notice(text, tone, role)`, or a call block | a message about the page or an action; `role="status"` for a result, `role="alert"` for an error |
 | `empty(title, hint)` | a list or pane with nothing in it |
 | `stat(label, value, hint)` inside `<dl class="stats">` | headline figures |
-| `field(name, label, type, …)` | a labelled control with hint and error (`aria-describedby`, `aria-invalid`) |
+| `field(name, label, type, …, errors, mask, min, max, step)` | a labelled control with hint and errors (`aria-describedby`, `aria-invalid`) |
 | `filter_bar(action, reset_href, label)` + call block | a GET form of compact fields, with Apply and Reset |
-| `dialog(id, title, description, action, method, submit_label, danger_action, danger_label, submit_variant)` + call block | a modal form or message; `submit_variant="danger"` for a confirmation whose submit is the destructive action |
+| `dialog(id, title, description, action, method, submit_label, danger_action, danger_label, submit_variant, submit_attrs)` + call block | a modal form or message; `submit_variant="danger"` for a confirmation whose submit is the destructive action; `submit_attrs` adds attributes (such as `hx-post`) to Save only |
+| `swap_region(id)` + call block | the part of an editing page htmx replaces after a POST from inside it |
+| `edit_form(action, errors, labels, saved, back, submit_label)` + call block | an editing page's form: error summary, the fields, save bar |
+| `save_bar(saved, dirty, back, submit_label)` | the form's one Save, an optional back link, and its status |
+| `error_summary(errors, labels)` | what a failed save got wrong, linked to the fields |
 
 Classes without a macro style HTML that something else produces: `.prose` styles rendered Markdown, such as brain entries. Code colours inside `.prose` come from the generated `pygments.css`.
 
-Field types are `text`, `email`, `password`, `number`, `date`, `search`, `textarea`, `select`, `toggle` (a `role="switch"` checkbox) and `secret`. `attrs` adds attributes but can't override the id, name or ARIA wiring. Select values compare as strings. A secret field is write-only. It shows whether a value is set and renders an empty password input with `autocomplete="new-password"`, so browsers don't fill in a saved login password. It never renders a value, even one passed through `attrs`. When a value is set, it says that leaving the input empty keeps the current value, so a handler must treat an empty secret as "no change".
+Field types are `text`, `email`, `password`, `number`, `date`, `search`, `textarea`, `select`, `toggle` (a `role="switch"` checkbox) and `secret`. `attrs` adds attributes but can't override the id, name or ARIA wiring. Select values compare as strings. A secret field is write-only. It shows whether a value is set and renders an empty password input with `autocomplete="new-password"`, so browsers don't fill in a saved login password. It never renders a value, even one passed through `attrs`. When a value is set, it says that leaving the input empty keeps the current value, so a handler must treat an empty secret as "no change". `mask` is the secret's stored hint (for example `ATATT••••Q8vk`): the input shows it as its placeholder, and it counts as set. `min`, `max` and `step` set those attributes over `attrs`. `errors` is the form's list: the field shows the messages whose path equals its `name`, after `error`, one per line.
 
 Transcript rows: the session log viewer draws each tool call as the TUI does, two lines from `tool_rows.tool_row` (`shared/src/archie_shared/tool_rows.py`), in the `tool_lines` macro of `templates/viewer/_nodes.html`, styled in `static/logs/logs.css`. Use the same row model wherever a page lists tool calls.
+
+## Forms and saving
+
+Every editing page follows these rules, so pages behave the same. `/design#c-form` shows them working, with and without htmx.
+
+- **One form, one Save.** A page or tab is one `edit_form` with one sticky save bar. Per-section Save buttons aren't used.
+- **POST to the page's own URL.** The handler validates the whole submission and saves it all or nothing, then answers with `forms.save_response`:
+  - errors: the re-rendered page with status 422;
+  - saved, with htmx: the re-rendered page with status 200 and "✓ Saved" in the save bar;
+  - saved, without htmx: a 303 back to the page with `saved=1` added to the query (`forms.just_saved` reads it on the GET).
+- **htmx swaps the region.** The form sits in a `swap_region`, whose `hx-target="this"` and `hx-select="#<id>"` its forms inherit, so htmx swaps the region from the full page that comes back. Put anything that changes with a save in the region, such as a status or a confirmation dialog. `templates/ui/base.html` sets htmx's `responseHandling`: 2xx (except 204) and 422 swap; any other 4xx or 5xx is an error and doesn't swap.
+- **Errors** are `(path, message)` pairs. A path is the dotted field path in the document (`agent.compaction.percent`), and the form field's `name` is that path. Pass the same list to `edit_form` and to every `field`. The error summary links each error to `#field-<path>` when `labels` has a label for its path, so fields in a save form keep their default id. A message is one plain sentence saying what to enter.
+- **Limits match the server.** `constraint_attrs(Struct, path)` (a template global) turns the struct field's `msgspec.Meta` limits into `min`, `max`, `step`, `minlength` and `maxlength`; pass it as the field's `attrs`. Rules that depend on context stay server-only.
+- **Secrets** are never rendered. After a 422 a secret input carries `hx-preserve`, so htmx keeps what the user typed; without htmx the 422 page clears it. A saved secret shows its stored hint through `mask`.
+- **Unsaved changes.** `ui.js` marks a save form dirty on the first edit and shows "Unsaved changes". Leaving the page while a save form is dirty brings up the browser's prompt. The form's own plain submit, and a confirmed action submitted from a dialog, don't. A form re-rendered with errors starts dirty, because nothing was saved. There is no Discard button.
+- **Results show inline.** "✓ Saved" appears in the save bar. After a 422 the error summary takes focus. If htmx gets another error status or no response, the save bar says so: "Not saved …" for the form's own Save, and "That didn't work …" for another request from its region, such as a confirmation, whose dialog closes. Save is disabled while htmx sends the form. Dialogs are only for destructive confirmations; nothing opens a dialog or navigates after a save.
 
 ## Dialog or page
 
