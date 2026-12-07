@@ -1,6 +1,6 @@
 # 126 — Web UI: Settings pages for core config
 
-Status: building
+Status: reviewing
 Branch: build-it/126-settings-core-pages (base: main @ 3682d85)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/126-settings-core-pages
 
@@ -376,7 +376,7 @@ and an on-load status fragment backed by `provider_checks.py`.
   80-character cut, import wording), `_history_view`; Host, History and Plugins
   placeholder blocks in `settings.html`. 6 new tests. Verify: 133 passed; ruff clean.
 
-### [ ] M7 — Docs
+### [x] M7 — Docs
 
 - **Approach:** `docs/web-ui.md` (Settings pages, `field` `groups`), `docs/config.md`
   (tabs and their keys; the API section after them; stray-key pages), `docs/plugins.md`,
@@ -387,7 +387,15 @@ and an on-load status fragment backed by `provider_checks.py`.
 - **Test seam:** none (docs only).
 - **Deliverable:** docs match the code.
 - **Verify:** the docs MUST's `rg` finds nothing; `scripts/dev test tests/test_plugin_layout.py` passes.
-- **Outcome:**
+- **Outcome:** `docs/web-ui.md` (Settings pages section, `groups`, `form_value`),
+  `docs/config.md` (a Settings tab/key table and how saves, Providers, Host and History
+  behave; the API section after it; `kiro.*` → Agents), `docs/plugins.md`,
+  `docs/auth-credentials.md` (core providers, a Kiro row and paragraph, OpenAI notes from
+  the deleted README), `docs/kiro.md` (key on Providers, settings on Agents, key check),
+  `docs/architecture.md` (the five `/settings` routes), `README.md`, `CONTRIBUTING.md`
+  (row modules and `test_provider_checks.py`). The stray-key error in `schemas.py` no
+  longer says the pages don't exist. The `rg` finds nothing; `test_plugin_layout.py`,
+  `test_config_store.py`, `test_removed_keys.py`: 138 passed.
 
 ## Deviations
 
