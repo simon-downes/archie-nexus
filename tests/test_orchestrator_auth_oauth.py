@@ -9,6 +9,7 @@ from archie_orchestrator import access
 from archie_orchestrator.app import app
 from archie_orchestrator.auth import AuthError, AuthService, ProviderUnavailableError
 from archie_orchestrator.users import User
+from archie_shared.plugins.config import PluginConfig
 from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
 
@@ -560,7 +561,8 @@ async def test_a_member_cannot_start_a_login_or_refresh(google_client, act_as, m
 async def test_an_admins_google_login_through_the_api_fills_the_google_row(
     google_client, act_as, monkeypatch
 ):
-    service = AuthService(NexusConfig(), transport=FakeTransport())
+    config = NexusConfig(plugins={"google": PluginConfig(enabled=True)})
+    service = AuthService(config, transport=FakeTransport())
     monkeypatch.setattr(app.state, "auth_service", service, raising=False)
     act_as(ALICE)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:

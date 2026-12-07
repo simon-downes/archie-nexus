@@ -154,7 +154,7 @@ PAGES = [
     "/sessions",
     "/insights",
     "/brain",
-    "/auth",
+    "/settings/plugins",
     "/brain/missing.md",  # the 404 pane
     f"/sessions/{SID}",  # the viewer's 404 page
     f"/insights/sessions/{SID}",  # the insights 404 page

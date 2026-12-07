@@ -1,8 +1,8 @@
 """Web console route handlers for the orchestrator.
 
 Provides read-only HTML views of orchestrator state: running sessions at GET / and the
-session log viewer under /sessions (the /auth credentials page is in
-:mod:`archie_orchestrator.credentials_web`). Every page
+session log viewer under /sessions (credentials are on the Settings pages,
+:mod:`archie_orchestrator.settings_web` and :mod:`archie_orchestrator.plugins_web`). Every page
 needs a logged-in user (see :mod:`archie_orchestrator.access`); page helpers pass it to
 their template as ``user`` so the layouts can show the username and a logout button.
 Read-only: no session control actions.

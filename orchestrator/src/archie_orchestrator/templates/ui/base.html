@@ -1,8 +1,8 @@
 {#- The page shell for the design system (docs/web-ui.md).
 
     Context: version, user (or None), optional scheme ("light" or "dark", sets nimble's
-    data-theme). A child template sets active_nav to running, logs, insights, brain,
-    settings or credentials to mark that link as the current page.
+    data-theme). A child template sets active_nav to running, logs, insights, brain or
+    settings to mark that link as the current page.
 
     htmx swaps 2xx responses (except 204) and 422, the status of a form save with
     validation errors (forms.py); any other 4xx or 5xx is an error and isn't swapped. -#}
@@ -12,7 +12,6 @@
     ("insights", "/insights", "Insights"),
     ("brain", "/brain", "Brain"),
     ("settings", "/settings", "Settings"),
-    ("credentials", "/auth", "Credentials"),
 ] -%}
 <!DOCTYPE html>
 <html lang="en"{% if scheme %} data-theme="{{ scheme }}"{% endif %}>

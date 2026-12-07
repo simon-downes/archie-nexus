@@ -166,7 +166,9 @@ def test_login_without_terminal_reports_missing_settings(monkeypatch):
     assert "plugins.scalr.settings.hostname" in result.output
     assert "plugins.scalr.settings.account" in result.output
     assert "Settings › Plugins › scalr" in result.output
-    assert put.call_count == 1  # the credential only
+    # The credential, then enabling scalr (nothing stored, so disabled); no settings.
+    assert put.call_count == 2
+    assert put.call_args.kwargs["json"] == {"revision": 0, "value": {"enabled": True}}
 
 
 def test_prompt_settings_reprompts_on_invalid_typed_value(monkeypatch):

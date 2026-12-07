@@ -7,14 +7,15 @@ Nexus keeps its configuration in two places:
   file uses the defaults.
 - `archie.db` in the same directory holds everything else, as JSON documents: the `core`
   document and one `plugin:<id>` document per plugin. You set the `core` keys in Settings in
-  the web UI (see [Changing the database keys in Settings](#changing-the-database-keys-in-settings)).
-  The plugin pages in Settings are still to come (issue #83), so change a `plugin:<id>`
-  document through [the admin API](#changing-the-database-keys-through-the-api).
+  the web UI (see [Changing the database keys in Settings](#changing-the-database-keys-in-settings)),
+  and a `plugin:<id>` document on the plugin's page in Settings › Plugins. The admin API
+  reads and writes both (see [the admin API](#changing-the-database-keys-through-the-api)).
 
 The split is deliberate. Host keys decide which host paths a container can mount and where
 the orchestrator listens, so they stay in a file that only the host user edits. A web admin
-can change everything else. Credentials are separate again: they stay on the `/auth` page
-and in the encrypted credential store (see [Authentication and
+can change everything else. Credentials are separate again: they are set on each plugin's
+page in Settings › Plugins (on Settings › Providers for the core providers) and kept in the
+encrypted credential store (see [Authentication and
 credentials](auth-credentials.md)).
 
 ## The config file
@@ -97,7 +98,10 @@ It runs once, while no `core` document exists. In order, it:
    validation error and writes nothing.
 3. Copies the file to `config.yaml.bak-<UTC timestamp>` in the same directory.
 4. Stores the `core` document and one `plugin:<id>` document for each plugin in the file,
-   at revision 1, in one transaction. The history records them with no user.
+   at revision 1, in one transaction. A plugin with a manifest gets a document even when
+   the file doesn't name it, and every document gets an explicit `enabled` (`true` unless
+   the file said `false`), so a plugin that was enabled by default stays enabled. The
+   history records them with no user.
 5. Rewrites `config.yaml` atomically with only the host keys.
 
 Comments in `config.yaml` are lost in the rewrite. The backup keeps them. With no file,
@@ -167,7 +171,7 @@ modification time, size or inode changes, or a document's revision changes.
   config it last synced for each shell command and exec run, and keeps the last good values
   if the config becomes invalid (see
   [Command environment projection](auth-credentials.md#command-environment-projection)).
-- Authentication (`archie auth ...`, the auth web page and the background OAuth refresh)
+- Authentication (`archie auth ...`, the plugin pages and the background OAuth refresh)
   reads `plugins.<id>.enabled` and the `default` profile's `public_url` on each use. If the
   config becomes invalid, these keep using the last valid config and the orchestrator logs
   one warning per invalid version.
@@ -212,7 +216,7 @@ for a broken `core` and a broken plugin disabled.
 | General | `global.scratch_workspace`, `orchestrator.user_session_days` |
 | Agents | `global.backend`, `global.model`, `kiro.default_model`, the six tier models `agent.subagents.{native,kiro}.{light,standard,deep}`, `kiro.models`, `kiro.effort`, `kiro.credits.*`, `agent.turn_cost_limit`, `agent.subagents.max_concurrent`, `agent.compaction.*` |
 | Providers | `global.region`, and the credentials of Bedrock, Kiro and OpenAI |
-| Plugins | nothing yet: plugin settings arrive with issue #83 |
+| Plugins | one card per plugin, and a page for each with its credential, `settings` and tool policy (`plugin:<id>`) |
 | Host | the host keys of `config.yaml`, read-only for everyone |
 | History | every saved config change, newest first |
 
@@ -237,6 +241,11 @@ credentials key isn't set up). Remove deletes a stored credential.
 Host shows `config.yaml`'s path, `global.workspace_root`, `mounts` and `orchestrator.profiles`.
 They are set in the file on the host, not on the page.
 
+Plugins lists one card per plugin, and each plugin has its own page for its credential,
+`settings` and tool policy (see [Plugin pages](plugins.md#plugin-pages)). Unlike the other
+tabs, a plugin page saves its own `plugin:<id>` document, and Enable and Disable… are
+separate actions from Save.
+
 History lists the latest 200 rows of `config_history`: when, who, which document (Core or a
 plugin id) and one line per changed setting, as `path: old → new`. A side that wasn't stored
 reads `default`. The import from `config.yaml` reads "Imported from config.yaml".
@@ -245,8 +254,7 @@ Credentials aren't recorded.
 ## Changing the database keys through the API
 
 An admin can also read and change the `core` and `plugin:<id>` documents through the admin
-API. It is the only way to change a `plugin:<id>` document until the plugin pages land (issue
-#83). Any logged-in user can read; only an admin can write. Requests
+API. Any logged-in user can read; only an admin can write. Requests
 need a login like every other `/api` route: a browser session, or the bearer token that
 `archie login` stores.
 
@@ -399,8 +407,13 @@ Each plugin under `plugins/<id>/` has a `plugin:<id>` document, set on its page 
 (Settings › Plugins › `<id>`). Every key is optional, and an unknown field is a validation
 error:
 
-- `enabled` (default `true`): `false` hides the plugin everywhere: its namespaces, skills,
-  credential login and refresh, environment variables and startup hook.
+- `enabled` (optional): `false` hides the plugin everywhere: its namespaces, skills,
+  environment variables and startup hook. Its credential can still be saved and connected
+  while it is disabled. With no stored value, a plugin is enabled only when its manifest
+  declares no credential, so a plugin added later that needs one starts disabled. An upgrade
+  keeps the current state (see [Plugins](plugins.md#plugin-config-pluginsid)). Saving a
+  plugin's page never changes it; Enable and Disable… on the page do, and so does
+  `archie auth login`.
 - `policy`: overrides the `read` and `write` blocks of the plugin's tool policy. Each block
   takes `enabled` and, where the plugin supports one, a `scope`.
 - `settings`: values the plugin's code reads, declared in its `plugin.yaml`.

@@ -6,6 +6,8 @@ from archie_orchestrator import access, crypto
 from archie_orchestrator.app import app
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.users import User
+from archie_shared.plugins.config import PluginConfig
+from archie_shared.plugins.manifest import load_manifests
 from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
 
@@ -15,7 +17,10 @@ from tests.credential_fakes import credential_rows, seed_credential, stored_cred
 @pytest.fixture(autouse=True)
 def _app_state(monkeypatch, tmp_path):
     monkeypatch.setenv("ARCHIE_HOME_DIR", str(tmp_path))
-    app.state.config = NexusConfig()
+    # Plugins that declare a credential are off until enabled (plan 127).
+    app.state.config = NexusConfig(
+        plugins={pid: PluginConfig(enabled=True) for pid in load_manifests()}
+    )
     app.state.auth_service = AuthService(app.state.config)
 
 

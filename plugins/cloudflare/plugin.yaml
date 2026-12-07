@@ -1,9 +1,16 @@
 name: cloudflare
+title: Cloudflare
+summary: The cf CLI in every session, with a read-only token.
 credential:
   kind: static
-  fields: [api_token]
+  fields:
+    - name: api_token
+      label: API token
+      hint: >-
+        Use a dedicated read-only token: its permissions are the only limit on what the
+        agent can do.
   env:
     api_token: CLOUDFLARE_API_TOKEN
   set_env: true
 settings:
-  account_id: {type: str, env: CLOUDFLARE_ACCOUNT_ID}
+  account_id: {type: str, env: CLOUDFLARE_ACCOUNT_ID, label: Account ID}

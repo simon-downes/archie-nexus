@@ -7,7 +7,7 @@ This document describes how Archie Nexus authenticates providers, stores credent
 Nexus has four cooperating parts:
 
 - **CLI** — starts authentication, gathers static credentials, opens the OAuth browser flow, and displays redacted status.
-- **Web client** — the `/auth` credentials page, where every user sees the credential status and admins also change credentials and manage OAuth clients (see [Credentials page](#credentials-page)).
+- **Web client** — each plugin's page in Settings › Plugins, where every user sees the credential status and admins also change credentials, connect OAuth accounts and manage OAuth clients (see [Plugin pages](#plugin-pages)).
 - **Orchestrator** — owns the client-facing `/api/auth/*` HTTP API, OAuth state, discovery, token exchange, refresh, validation, and credential persistence in `archie.db`.
 - **Shared credential package** — defines provider schemas, typed credential records, provider metadata and API DTOs, plus the reader of the legacy `credentials.yaml` used only to import it.
 
@@ -40,23 +40,23 @@ Credentials are stored encrypted in the orchestrator's database, `<ARCHIE_HOME_D
 An orchestrator acts on behalf of one principal: a person, a team, or an Archie identity backed by machine accounts. It knows nothing of other installs. Operators each log in individually and share the principal's authority, so a session acts with that authority, never as the operator who started it. There is one stored credential per provider, with no scope and no owner.
 
 - Every session gets the stored credentials when it syncs, whether or not it has an owner.
-- Only an `ADMIN` writes credentials: static set and remove, OAuth login, manual refresh and removal, and OAuth clients. A `MEMBER` sees status only. The API answers a member's write with 403 `{"error": "admin required"}` and the `/auth` page with a 403 page.
+- Only an `ADMIN` writes credentials: static set and remove, OAuth login, manual refresh and removal, and OAuth clients. A `MEMBER` sees status only. The API answers a member's write with 403 `{"error": "admin required"}` and the plugin pages' POST routes with a 403 page.
 - A plugin manifest has no `credential.scope` (see [Plugins](plugins.md)); the key is rejected like any other unknown key, and `CredentialStatus` has no `scope`.
 
 To give people separate authority, run separate orchestrators.
 
 ## Credential storage
 
-Credentials live in two tables of `archie.db` (migration 6, plus the `hints` column from migration 7), which `migrate` keeps at mode `0600`:
+Credentials live in two tables of `archie.db` (migration 6, plus the `hints` column from migration 7 and `oauth_clients.secret_hint` from migration 9), which `migrate` keeps at mode `0600`:
 
 - `credentials`: one row per provider (`provider` is the primary key). The provider's fields are one JSON object encrypted into the `secret` column. `kind` (`static` or `oauth`), `expires_at`, `has_refresh`, `updated_at` and `hints` are kept in plain text so status, the refresh loop and pages don't decrypt (see [Field hints](#field-hints)).
-- `oauth_clients`: the admin-managed OAuth app registration of a provider: `client_id` in plain text and the encrypted `client_secret` (NULL for a public client). See [OAuth clients](#oauth-clients).
+- `oauth_clients`: the admin-managed OAuth app registration of a provider: `client_id` in plain text, the encrypted `client_secret` (NULL for a public client) and `secret_hint`, the secret's masked hint (NULL for a public client; see [Field hints](#field-hints)). See [OAuth clients](#oauth-clients).
 
 Each value is encrypted with AES-256-GCM, a random 96-bit nonce and associated data naming its place (`credential|<provider>`, `oauth_client|<provider>`), and stored as `v1.<key_id>.<base64url>`. A value copied to another provider's row fails to decrypt, and is reported as `needs_reauthentication`. Users' TOTP secrets are encrypted the same way (see [User login](login.md)).
 
 A static credential write replaces the provider's whole row; omitted optional fields are removed. Every read-modify-write (OAuth completion, refresh, discovery metadata) re-reads and writes its row in one transaction. Known provider entries are validated against concrete `msgspec.Struct` types; unknown fields are rejected, and invalid stored data is reported as status/error information rather than returned as a credential object.
 
-Credential values are never returned by status or provider-description APIs or the credentials page. They should not be logged or included in command arguments.
+Credential values are never returned by status or provider-description APIs or the plugin pages. They should not be logged or included in command arguments.
 
 ### Field hints
 
@@ -66,7 +66,7 @@ A plugin manifest (for a core provider, its definition in `credentials/providers
 - A non-secret field's hint is the full value, such as a Jira email.
 - An OAuth row has no fields to hint; its hints are `{}`.
 
-Every credential write computes the hints. A row written before migration 7 has NULL hints; the orchestrator fills them in at startup, once a key is loaded. A row that can't be decrypted keeps NULL hints and the provider is logged. Settings › Providers shows them for the core providers; the plugin pages arrive with issue #83. The fields are declared in the manifest's `credential.fields` (see [Declaring fields](plugins.md#credential-fields)); the core `bedrock` provider declares `aws_access_key_id` as non-secret, and `kiro` and `openai` declare the prefixes `ksk_` and `sk-`.
+Every credential write computes the hints. A row written before migration 7 has NULL hints; the orchestrator fills them in at startup, once a key is loaded. A row that can't be decrypted keeps NULL hints and the provider is logged. Settings › Providers shows them for the core providers and each plugin's page for its credential. An OAuth client's secret has a hint too: it is written when the client is saved, and the startup backfill fills in a client row that has a secret but no hint (every row from before migration 9). The fields are declared in the manifest's `credential.fields` (see [Declaring fields](plugins.md#credential-fields)); the core `bedrock` provider declares `aws_access_key_id` as non-secret, and `kiro` and `openai` declare the prefixes `ksk_` and `sk-`.
 
 ### The credentials key
 
@@ -128,16 +128,19 @@ Effective OAuth values are resolved in this order:
 
 ### OAuth clients
 
-An OAuth provider without a `server_url` (Google, Slack) shares one app registration for the deployment, since every login uses the same redirect URI. An admin sets it once, on the credentials page or with `PUT /api/auth/clients/{provider}`; it holds `client_id` and an optional `client_secret`. The Google or Slack credential then holds only `access_token`, `refresh_token` and `expires_at`, and login and refresh send the admin-managed client. Notion registers dynamically, so its client and discovered endpoints stay in the `notion` row; a later login reuses them and registers again only when the row has no `client_id`. The registration names the redirect URI of the login that made it, which is on the `public_url` origin when one is set, else the browser's origin. Without a `public_url`, log in to Notion from the same origin each time; to register again, remove the `notion` credential and connect.
+An OAuth provider without a `server_url` (Google, Slack) shares one app registration for the deployment, since every login uses the same redirect URI. An admin sets it once, on the plugin's page in Settings (the OAuth client block of Settings › Plugins › Google or Slack) or with `PUT /api/auth/clients/{provider}`; it holds `client_id` and an optional `client_secret`. The Google or Slack credential then holds only `access_token`, `refresh_token` and `expires_at`, and login and refresh send the admin-managed client. Notion registers dynamically, so its client and discovered endpoints stay in the `notion` row; a later login reuses them and registers again only when the row has no `client_id`. The registration names the redirect URI of the login that made it, which is on the `public_url` origin when one is set, else the browser's origin. Without a `public_url`, log in to Notion from the same origin each time; to register again, remove the `notion` credential and connect.
 
-### Credentials page
+### Plugin pages
 
-`/auth` in the web client is the credentials page. It has two sections:
+An admin manages a plugin's credential on its page in Settings, `/settings/plugins/{id}` (see [Plugin pages](plugins.md#plugin-pages) for the rest of the page). Every logged-in user sees the same row read-only, with no inputs or buttons. The page works while the plugin is disabled, so a credential can be saved or connected before the plugin is enabled.
 
-- **Providers**: every enabled provider, its state as a badge (Valid, Set, Expired, Needs login, Not set, Unavailable) and, for OAuth, when its token expires, for every logged-in user. For an admin, each row has one action. A static provider has Set up or Configure, which opens a dialog with one input per field (fields the manifest declares as secret, the default, are password inputs; a non-secret field such as an email is a plain input); stored values are never shown or pre-filled, saving replaces every field, and Remove sits in the dialog once a credential is stored. An OAuth provider has Connect (Reconnect once set), which opens the provider's login in a new tab, Refresh when it can refresh, and Remove behind a confirmation dialog. A member sees the states only, with no buttons or dialogs.
-- **OAuth clients** (admins only): each provider that takes an admin-managed client, its `client_id` and whether a secret is set, and Set up or Configure, which opens a dialog with the client ID and a write-only secret (an empty secret keeps the stored one; a client saved without one is a public client) and Remove.
+- **Static credential**: one input per manifest field, with the field's label and hint. A secret field is a password input that shows only its masked hint, and an empty input keeps the stored value. A non-secret field shows in full. A new credential needs every field. Saving a credential never enables the plugin. The row also says "Or run `archie auth login <id>` on the host." and names the environment variables the plugin exports, when its manifest sets any.
+- **OAuth credential**: a Connect button. `static/settings/plugin.js` posts `/api/auth/login/{id}`, opens the provider's authorization page in a new tab, and polls `GET /api/auth/flow/{flow_id}` every 2 seconds for up to 10 minutes. It then refreshes the status line and the credential row. Completing any OAuth login enables the plugin: the callback does it, so a login from the page and `archie auth login` behave the same.
+- **Connected account**: the row says who is connected, through `GET /settings/plugins/{id}/account`, an htmx fragment loaded with the page (`orchestrator/src/archie_orchestrator/oauth_identity.py`). Google shows the email from the userinfo endpoint, and Slack shows `@user in team`. Notion has no lookup and shows "Connected". An expired token is refreshed first. If the provider refuses the token, the row says "Reconnect to restore access."
+- **OAuth client** (Google and Slack): the client ID in full, the secret as its masked hint, and the Redirect URI to register with the provider. They save with the page's form; an empty secret keeps the stored one, and a secret without a client ID is a field error. Notion registers its client dynamically, so its page has no client fields.
+- **Enable and Disable**: Enable needs the credential first (see [Plugin pages](plugins.md#plugin-pages)). Disable… deletes the stored credential, OAuth tokens included. It keeps the plugin's settings and the admin-managed OAuth client.
 
-The forms post to `POST /auth/credentials/{provider}`, `POST /auth/credentials/{provider}/delete`, `POST /auth/clients/{provider}` and `POST /auth/clients/{provider}/delete`, which answer with a 303 back to `/auth` and a short fixed message; submitted values are never echoed. A member posting to any of them gets a 403 page.
+The page's routes are `GET /settings/plugins`, `GET` and `POST /settings/plugins/{id}`, `POST /settings/plugins/{id}/enable`, `POST /settings/plugins/{id}/disable` and `GET /settings/plugins/{id}/account`. Every POST needs an admin (else a 403 page). The old `/auth` page and its form routes are gone: `GET /auth` answers 303 to `/settings/plugins`. The JSON API below and `GET /auth/callback/{provider}` are unchanged.
 
 The running local CLI targets the configured default orchestrator profile. The current auth CLI does not expose remote profile selection.
 
@@ -196,7 +199,7 @@ settings:
 
 For other static providers, the CLI first uses each mapped environment variable that is set, such as `SCALR_TOKEN`. If fields are still missing, it reads a JSON object from stdin when stdin is a non-empty pipe; that object supplies all fields. Otherwise it prompts on the terminal for each missing field. Fields the manifest declares as secret (the default) are hidden while prompting; a non-secret field, such as an account email, is shown. See [Declaring fields](plugins.md#credential-fields). With no terminal, no stdin and missing fields, login fails and names the missing variables.
 
-After the credential is saved, for both static and OAuth providers, the CLI checks the plugin's settings. It asks the orchestrator for the plugin's config document (`GET /api/config/plugins/<id>`). For each scalar setting (`str`, `int`, `float`, `bool`) with no manifest default and no configured value, it prompts on the terminal; an empty answer skips the setting. The answers are merged into the stored `settings` and saved with `PUT /api/config/plugins/<id>` at the revision the CLI read, as the logged-in admin, so the change is in the config history. If the document changed in between (409), the CLI stops and asks you to run `archie auth login <provider>` again; if a value is invalid (422), it prints the field errors and saves nothing. The CLI never edits `config.yaml`. Without a terminal, the CLI lists the missing setting keys and names the plugin's page in Settings instead. List and dict settings, such as `plugins.github.settings.work_orgs`, are never prompted for. A provider with no plugin manifest (`bedrock`, `kiro`, `openai`) has no settings and counts as enabled. A disabled plugin's login stops with a message to enable it in Settings.
+After the credential is saved, for both static and OAuth providers, the CLI checks the plugin's settings. It asks the orchestrator for the plugin's config document (`GET /api/config/plugins/<id>`). For each scalar setting (`str`, `int`, `float`, `bool`) with no manifest default and no configured value, it prompts on the terminal; an empty answer skips the setting. The answers are merged into the stored `settings` and saved with `PUT /api/config/plugins/<id>` at the revision the CLI read, as the logged-in admin, so the change is in the config history. If the document changed in between (409), the CLI stops and asks you to run `archie auth login <provider>` again; if a value is invalid (422), it prints the field errors and saves nothing. The CLI never edits `config.yaml`. Without a terminal, the CLI lists the missing setting keys and names the plugin's page in Settings instead. List and dict settings, such as `plugins.github.settings.work_orgs`, are never prompted for. A provider with no plugin manifest (`bedrock`, `kiro`, `openai`) has no settings and counts as enabled. Login also works for a disabled plugin: once the credential is saved, the CLI enables the plugin (`PUT /api/config/plugins/<id>` with `enabled: true`) and prints `✓ Enabled <id>.`. An OAuth login is already enabled by its callback, so the CLI changes nothing then.
 
 Datadog uses `api_key` and `app_key` as secrets. Its non-secret site is the plugin setting `settings.site` of the datadog plugin (Settings › Plugins › datadog), default `app.datadoghq.eu`; Datadog API clients derive the API host (`https://api.datadoghq.eu` by default) from that site:
 
@@ -278,7 +281,7 @@ Returns effective, secret-free provider descriptors. Static entries expose requi
 
 ### `GET /api/auth/status`
 
-Returns redacted status for every enabled provider.
+Returns redacted status for every enabled provider. A disabled plugin's provider is left out of the status and provider lists, but its credential can still be saved, connected, shown and deleted (`POST /api/auth/login/{provider}`, `PUT` and `DELETE /api/auth/credential/{provider}`), so a plugin can be set up before it is enabled.
 
 ### `PUT /api/auth/credential/{provider}`
 
@@ -290,7 +293,7 @@ Admin only. Deletes the provider's stored credential. Deleting a missing entry i
 
 ### `GET /api/auth/clients`, `PUT` and `DELETE /api/auth/clients/{provider}`
 
-Admin only. `GET` lists the stored OAuth clients as `{provider, client_id, has_secret}`; `PUT` takes `{"client_id": "...", "client_secret": "..."}` (the secret is optional); `DELETE` answers `{provider, deleted}`. No response contains a client secret. An unknown or disabled provider is 404; a static provider, or one that registers dynamically (Notion), is 400.
+Admin only. `GET` lists the stored OAuth clients as `{provider, client_id, has_secret}`; `PUT` takes `{"client_id": "...", "client_secret": "..."}` (the secret is optional); `DELETE` answers `{provider, deleted}`. No response contains a client secret. An unknown provider is 404; a static provider, or one that registers dynamically (Notion), is 400.
 
 ### `POST /api/auth/login/{provider}`
 
@@ -346,7 +349,7 @@ The `aws` mapping is unused: its manifest sets `set_env: false`, and containers 
 
 Plugin settings fields that declare `env` in their manifest are projected too, when the resolved value is set: `plugins.scalr.settings.hostname` → `SCALR_HOSTNAME`, `plugins.scalr.settings.account` → `SCALR_ACCOUNT`, `plugins.cloudflare.settings.account_id` → `CLOUDFLARE_ACCOUNT_ID`. Non-scalar settings cannot be projected: a manifest that puts `env` on a non-scalar or nested field is rejected at load. A plugin with `enabled: false` projects neither credentials nor settings.
 
-Only explicitly enabled providers are projected. Missing providers are skipped. Environment values are never logged.
+Only enabled providers are projected. Missing providers are skipped. Environment values are never logged.
 
 The agent computes the variables from the config and credentials it holds (see [Agent container access](#agent-container-access)) and caches them until a sync changes either. `grep`, `glob` and `code` subprocesses don't get them. If the variables can't be computed, for example because the host config fails validation when the session starts, a store entry is invalid, the orchestrator can't send a credential, or a mapping names an unknown credential field, an invalid environment name or a variable that two owners claim, the agent keeps using the last variables it computed successfully, as the live tool policy keeps its last valid snapshot. If it has none yet, the command runs without them and its stderr starts with an `[archie warning: …]` line. For errors other than config and orchestrator errors the warning gives only the exception type, so it never quotes a credential. Shells started inside an exec run reuse the variables the agent gave the runner.
 
@@ -400,14 +403,14 @@ If no usable `aws` entry is stored, the helper exits 1 with a message naming `ar
 
 Credential routes sit behind the orchestrator's user login ([User login](login.md)):
 
-- Every orchestrator route, including `/api/auth/*` and the `/auth` page, needs a logged-in user (cookie or bearer token), except the public paths listed in [User login](login.md#trust-model). `archie auth ...` sends the token stored by `archie login`, and `archie auth login` checks that login before it prompts for secrets. `/auth/callback/{provider}` is public so the provider's redirect survives an expired login; its one-time `state` protects it, and the flow records which user started it and only that user can poll it. The callback writes the provider's row. `/api/agent/*` needs a live session's agent token instead (it identifies the session only and carries none of the user's authority).
+- Every orchestrator route, including `/api/auth/*` and the plugin pages under `/settings/plugins`, needs a logged-in user (cookie or bearer token), except the public paths listed in [User login](login.md#trust-model). `archie auth ...` sends the token stored by `archie login`, and `archie auth login` checks that login before it prompts for secrets. `/auth/callback/{provider}` is public so the provider's redirect survives an expired login; its one-time `state` protects it, and the flow records which user started it and only that user can poll it. The callback writes the provider's row. `/api/agent/*` needs a live session's agent token instead (it identifies the session only and carries none of the user's authority).
 - Host and Origin checks refuse requests that don't name this orchestrator; cookie-authenticated form posts need a matching `Origin`. A non-loopback bind is served only behind HTTPS (see [HTTPS deployment](login.md#https-deployment)).
-- Credential values are accepted over the orchestrator's HTTP API and the credentials page and stored encrypted. Clients refuse to send them, or a login token, to a non-loopback `http://` URL.
+- Credential values are accepted over the orchestrator's HTTP API and the plugin pages and stored encrypted. Clients refuse to send them, or a login token, to a non-loopback `http://` URL.
 - Every logged-in user can read credential status; only an admin writes credentials or OAuth clients. Sessions share one set of credentials, so every credential reaches every session that requests it.
 - No plaintext secret is stored in `archie.db`, and the key is never stored beside it. Compromise of the running orchestrator (its memory or environment) exposes the key and every credential: accepted.
 - Accepted risk: `~/.nexus`, which holds `archie.db`, is still mounted read-write into agent containers. A container can't decrypt credentials without the key, but it can write a `user_sessions` row and so act as a logged-in user until the mount is removed (see [Known limits](login.md#known-limits)).
 - Accepted risk: every credential reaches every session that requests it, because every session acts with the same authority and the agent uses those credentials itself.
-- Static credential responses, OAuth flow responses and the credentials page are redacted.
+- Static credential responses, OAuth flow responses and the plugin pages are redacted.
 - OAuth state is unpredictable, short-lived, one-use, and kept in orchestrator memory.
 - Callback access-log records are suppressed so authorization query parameters are not written by the normal Uvicorn access logger.
 - Unexpected application errors return a generic 500 response and are logged without exception message text.
@@ -448,7 +451,7 @@ archie auth login google
 archie auth status
 ```
 
-An admin must have set up the Google OAuth client first, and only an admin can log in. The browser flow is handled by the orchestrator and the resulting tokens are stored as the `google` credential. The Connect button on the credentials page does the same.
+An admin must have set up the Google OAuth client first, and only an admin can log in. The browser flow is handled by the orchestrator and the resulting tokens are stored as the `google` credential. The Connect button on the Google plugin's page does the same.
 
 ### Configure Jira from a pipe
 

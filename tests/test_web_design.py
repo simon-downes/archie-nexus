@@ -26,7 +26,6 @@ NAV = [
     ("/insights", "Insights"),
     ("/brain", "Brain"),
     ("/settings", "Settings"),
-    ("/auth", "Credentials"),
 ]
 
 
@@ -136,7 +135,6 @@ def test_active_nav_marks_only_that_link_current():
         False,
         False,
         True,
-        False,
         False,
         False,
     ]

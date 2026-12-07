@@ -16,7 +16,7 @@ from httpx import ASGITransport, AsyncClient
 from tests.credential_fakes import seed_credential, typed_lookup
 from tests.session_fakes import FakeRuntime, serve
 
-SCALR = "plugins:\n  scalr:\n    settings: {hostname: %s, account: acct}\n"
+SCALR = "plugins:\n  scalr:\n    enabled: true\n    settings: {hostname: %s, account: acct}\n"
 
 
 def _write(text: str) -> None:
@@ -83,7 +83,7 @@ def test_runtime_environment_sees_settings_added_after_first_load():
     """The Scalr case: settings added after the orchestrator first read the config."""
     seed_credential("scalr", {"token": "tok"})
     source = ConfigSource()
-    _write("plugins: {}\n")
+    _write("plugins:\n  scalr: {enabled: true}\n")
     assert "SCALR_HOSTNAME" not in runtime_environment(source.get(), typed_lookup)
     _write(SCALR % "tillo.example")
     env = runtime_environment(source.get(), typed_lookup)
@@ -95,11 +95,14 @@ def test_auth_service_follows_config_edits():
     service = AuthService(ConfigSource().latest)
     _write("plugins:\n  datadog: {enabled: false}\n")
     assert "datadog" not in service.provider_names()
-    _write("plugins: {}\n")
+    _write("plugins:\n  datadog: {enabled: true}\n")
     assert "datadog" in service.provider_names()
+    _write("plugins: {}\n")  # a credential plugin is off until it is enabled
+    assert "datadog" not in service.provider_names()
 
 
 def test_auth_service_accepts_a_fixed_config():
+    _write("plugins:\n  datadog: {enabled: true}\n")
     service = AuthService(ConfigSource().get())
     assert "datadog" in service.provider_names()
 
@@ -126,7 +129,7 @@ async def test_credential_refresh_reads_current_enabled_set(monkeypatch):
     monkeypatch.setattr(service, "refresh", fake_refresh)
     _write("plugins:\n  slack: {enabled: false}\n")
     assert await refresh_expiring_credentials(service, now=now) == []
-    _write("plugins: {}\n")
+    _write("plugins:\n  slack: {enabled: true}\n")
     assert await refresh_expiring_credentials(service, now=now) == ["slack"]
 
 

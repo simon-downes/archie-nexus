@@ -79,7 +79,7 @@ def _field_spec(provider: StaticProvider, field: str) -> CredentialField:
 def is_secret_field(provider: StaticProvider, field: str) -> bool:
     """Whether a static credential field holds a secret, so it is never shown as typed.
 
-    The CLI prompts for it with hidden input, the ``/auth`` page renders it as a password
+    The CLI prompts for it with hidden input, the Settings pages render it as a password
     input, and its hint is masked. Declared per field in the credential spec; a field
     without a declaration is a secret.
     """

@@ -1,0 +1,4 @@
+{#- An OAuth plugin's connected account: the fragment plugins_web.plugin_account answers
+    with. Context: account ({connected, account?, problem?, note?}) and enabled. -#}
+{%- import "settings/_fields.html" as sf -%}
+{{ sf.account_line(account, enabled) }}

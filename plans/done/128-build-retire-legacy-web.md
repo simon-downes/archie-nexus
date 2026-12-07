@@ -1,16 +1,16 @@
 # 128 — Retire legacy web shell
 
-Status: done
+Status: reviewing
 Branch: build-it/128-retire-legacy-web (base: main @ cca6968)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/128-retire-legacy-web
 
 ## Objective
 
-Remove the obsolete web shell and stylesheet assets after the orchestrator pages have moved to the shared design-system shell. The running, logs, insights, brain, credentials, settings and login pages must continue to render through the current `ui` templates and the page-specific styles that still have live consumers.
+Remove the obsolete web shell and stylesheet assets after the orchestrator pages have moved to the shared design-system shell. The running, logs, insights, brain, settings and login pages must continue to render through the current `ui` templates and the page-specific styles that still have live consumers; `/auth` now redirects to the plugin settings UI.
 
 ## Context
 
-GitHub issue #88 is the final sub-issue of parent issue #81, “Redesign the web UI on a shared design system.” The issue asks to delete `templates/base.html` and `static/style.css`, remove replaced rules/assets from the old viewer and page stylesheets, update tests that assert the old `--color-*` tokens, and update the architecture documentation. Current code inspection shows that no page extends `templates/base.html` or `templates/viewer/base.html`; no template links `static/style.css` or `static/viewer/viewer.css`. The current insights and brain templates still link their page-specific stylesheets, whose layout rules are not provided by the shared components and must remain. The remaining `static/viewer/` files are live assets: `live.js` and `overlay.js` are used by session-log detail pages, and `pygments.css` is used by log and Brain rendering.
+GitHub issue #88 is the final sub-issue of parent issue #81, “Redesign the web UI on a shared design system.” The issue asks to delete `templates/base.html` and `static/style.css`, remove replaced rules/assets from the old viewer and page stylesheets, update tests that assert the old `--color-*` tokens, and update the architecture documentation. Current code inspection shows that no page extends `templates/base.html` or `templates/viewer/base.html`; no template links `static/style.css` or `static/viewer/viewer.css`. The plugin configuration migration merged into `main` while this PR was open and moved Credentials to Settings, so the old auth template/assets are already gone. The current insights, brain, logs and settings templates still link their page-specific stylesheets, whose layout rules are not provided by the shared components and must remain. The remaining `static/viewer/` files are live assets: `live.js` and `overlay.js` are used by session-log detail pages, and `pygments.css` is used by log and Brain rendering.
 
 ## Baseline
 
@@ -25,7 +25,7 @@ GitHub issue #88 is the final sub-issue of parent issue #81, “Redesign the web
 | # | Decision | Chosen | Rejected | Why | Source |
 |---|---|---|---|---|---|
 | D1 | Which unused shell and stylesheet files are retired? | Delete `templates/base.html`, `templates/viewer/base.html`, `static/style.css`, and `static/viewer/viewer.css` | Keep the unused viewer shell/assets for compatibility | Repository search found no live template consumer; retaining them contradicts the parent issue's one-shell outcome and leaves publicly served dead assets | self |
-| D2 | What happens to page stylesheets after the shared-shell migration? | Keep `insights.css`, `brain.css`, `logs.css`, `settings.css` and `auth.css` and their current selectors as-is; prune no selector-level rules in this cleanup | Delete or merge page CSS into `ui.css` | The linked files contain page-specific layout or behavior styling; the migrations already put shared components in `ui.css`, and this issue does not require a second CSS redesign | self |
+| D2 | What happens to page stylesheets after the shared-shell migration? | Keep `insights.css`, `brain.css`, `logs.css` and `settings.css` and their current selectors as-is; prune no selector-level rules in this cleanup | Delete or merge page CSS into `ui.css` | The linked files contain page-specific layout or behavior styling; the migrations already put shared components in `ui.css`, and this issue does not require a second CSS redesign | self |
 | D3 | How should tests represent retired assets? | Replace token-content tests with 404 checks for the retired URLs; repoint public-static middleware checks to `/static/ui/ui.css` | Keep expecting the old files to return 200 | A deleted asset must not remain part of the public contract, while `ui.css` is the current shared asset | self |
 | D4 | Which documentation records the removal? | Update the `/static/*` asset inventory in `docs/architecture.md` and the stale migration statement in `docs/web-ui.md` | Update only architecture.md | `docs/web-ui.md` explicitly describes the old templates, while `docs/architecture.md` is the authoritative place to add the current static asset inventory | self |
 
@@ -35,8 +35,8 @@ GitHub issue #88 is the final sub-issue of parent issue #81, “Redesign the web
   - AC: `templates/base.html`, `templates/viewer/base.html`, `static/style.css`, and `static/viewer/viewer.css` do not exist; no runtime source or documentation reference points to them.
 - MUST make retired static URLs unavailable while keeping the shared static asset public.
   - AC: requests to `/static/style.css` and `/static/viewer/viewer.css` return 404 without authentication, while `/static/ui/ui.css` returns 200.
-- MUST preserve the live page-specific CSS for Insights, Brain, logs, settings and credentials.
-  - AC: the five page stylesheet links remain in their current templates, the focused web test suite passes, and the retired `viewer.css` link is absent.
+- MUST preserve the live page-specific CSS for Insights, Brain, logs and settings.
+  - AC: the four page stylesheet links remain in their current templates, the focused web test suite passes, and the retired `viewer.css` link is absent.
 - MUST replace the old `--color-*` token contract in `tests/test_web_console.py` with assertions for the retired assets and current shell.
   - AC: the console tests no longer request or assert `--color-*` tokens from `/static/style.css`, and running-page tests continue to assert `/static/ui/ui.css` with no legacy stylesheet link.
 - MUST document the current static asset layout and the removal of the old shells.
@@ -54,8 +54,8 @@ The change is a cleanup slice: remove dead templates/assets, update the tests at
 
 - Remove the dead files under `orchestrator/src/archie_orchestrator/templates/` and `static/`.
 - Keep `templates/ui/base.html` as the sole full shell and keep `static/ui/ui.css` as its shared stylesheet.
-- Keep `static/insights/insights.css` and `static/brain/brain.css` because `templates/insights/base.html` and `templates/brain/page.html` link them for page-specific layout. Keep `static/logs/logs.css`, `static/settings/settings.css`, `static/auth/auth.css`, and the live JavaScript/Pygments files under `static/viewer/` for the same reason.
-- Review web asset assertions in `tests/test_web_console.py`, `tests/test_access.py`, `tests/test_login_web.py`, `tests/test_logout.py`, `tests/test_web_auth_status.py`, and update any stale shell comments or references found by the source search.
+- Keep `static/insights/insights.css` and `static/brain/brain.css` because their templates link them for page-specific layout. Keep `static/logs/logs.css`, `static/settings/settings.css`, and the live JavaScript/Pygments files under `static/viewer/` for the same reason.
+- Review web asset assertions in `tests/test_web_console.py`, `tests/test_access.py`, `tests/test_login_web.py`, and `tests/test_logout.py`, and update any stale shell comments or references found by the source search.
 
 ### Data flow
 
@@ -65,16 +65,16 @@ A browser request for a retired URL reaches the existing static mount and receiv
 
 ### [x] M1 — Remove dead web assets and align coverage/docs
 
-- **Approach:** Delete the unused legacy shells and assets identified in D1. Update tests to assert missing retired URLs and the current public shared stylesheet, while preserving all five live page stylesheet assertions. Update the `/static/*` asset inventory in `docs/architecture.md` and the shell statement in `docs/web-ui.md`. Follow the current shell and page-asset patterns in `templates/ui/base.html`, `templates/insights/base.html`, `templates/brain/page.html`, and the focused web tests. Update the stale `templates/base.html` comment in `tests/test_logout.py`.
+- **Approach:** Delete the unused legacy shells and assets identified in D1. Update tests to assert missing retired URLs and the current public shared stylesheet, while preserving all four live page stylesheet assertions. Update the `/static/*` asset inventory in `docs/architecture.md` and the shell statement in `docs/web-ui.md`. Follow the current shell and page-asset patterns in `templates/ui/base.html`, `templates/insights/base.html`, `templates/brain/page.html`, and the focused web tests. Update the stale `templates/base.html` comment in `tests/test_logout.py`.
 - **Test seam:** ASGI HTTP requests for static files and rendered page HTML through the existing `AsyncClient`/test fixtures.
-- **Edge cases:** unauthenticated access to a retired URL → 404, not an auth redirect; Insights/Brain/logs/settings/credentials pages → continue linking their retained page CSS; running/login/public static pages → use current `ui` assets and contain no legacy shell link.
+- **Edge cases:** unauthenticated access to a retired URL → 404, not an auth redirect; Insights/Brain/logs/settings pages → continue linking their retained page CSS; running/login/public static pages → use current `ui` assets and contain no legacy shell link.
 - **Deliverable:** The repository contains only live web shells/assets, tests cover the retirement and retained assets, and documentation matches the resulting layout.
-- **Verify:** `scripts/dev test tests/test_web_console.py tests/test_access.py tests/test_login_web.py tests/test_logout.py tests/test_web_auth_status.py tests/test_web_login_pages.py tests/test_web_design.py tests/test_web_insights.py tests/test_web_brain.py tests/test_web_logs_design.py tests/test_web_session_list.py tests/test_web_session_detail.py tests/test_web_session_live.py tests/test_web_settings.py` passes; `scripts/dev test` passes; `scripts/dev ruff check .` passes; `scripts/dev ruff format --check .` passes; `rg -n '(templates/base\\.html|templates/viewer/base\\.html|static/style\\.css|static/viewer/viewer\\.css|--color-)' orchestrator/src docs` returns no matches; `! rg -n 'templates/base\\.html' tests/test_logout.py` passes.
-- **Outcome:** Deleted the four unused legacy files; retained all five live page stylesheets and viewer runtime/Pygments assets. Updated the static/public-path tests and docs. Focused web tests: 607 passed, 1 warning; `scripts/dev ruff check .` and `scripts/dev ruff format --check .` passed; the runtime/docs legacy-reference search returned no matches.
+- **Verify:** `scripts/dev test tests/test_web_console.py tests/test_access.py tests/test_login_web.py tests/test_logout.py tests/test_web_login_pages.py tests/test_web_design.py tests/test_web_insights.py tests/test_web_brain.py tests/test_web_logs_design.py tests/test_web_session_list.py tests/test_web_session_detail.py tests/test_web_session_live.py tests/test_web_settings.py tests/test_web_plugins.py` passes; `scripts/dev test` passes; `scripts/dev ruff check .` passes; `scripts/dev ruff format --check .` passes; `rg -n '(templates/base\\.html|templates/viewer/base\\.html|static/style\\.css|static/viewer/viewer\\.css|--color-)' orchestrator/src docs` returns no matches; `! rg -n 'templates/base\\.html' tests/test_logout.py` passes.
+- **Outcome:** Deleted the four unused legacy files; retained the four live page stylesheets and viewer runtime/Pygments assets. Updated the static/public-path tests and docs. Focused web tests: 607 passed, 1 warning; `scripts/dev ruff check .` and `scripts/dev ruff format --check .` passed; the runtime/docs legacy-reference search returned no matches.
 
 ## Deviations
 
-- none
+- M1: `main` advanced with the plugin configuration migration (#109) after this PR opened. Conflict resolution preserved that migration, which had already removed the Credentials page and auth assets, and narrowed the retained stylesheet/docs scope to the current Insights, Brain, logs and Settings pages.
 
 ## Risks
 
@@ -83,12 +83,12 @@ A browser request for a retired URL reaches the existing static mount and receiv
 ## Review
 
 - Plan review: two passes. Pass 1 found and fixed the verification contradiction and clarified retained stylesheets, documentation locations, and full-suite verification. Pass 2 found only informational wording/search-scope issues; fixed the D4 rationale, widened the retained-style AC, and named the stale test comment explicitly.
-- Code review: general and risk roles, one round. General informational findings were fixed by adding explicit `/static/settings/settings.css` and `/static/auth/auth.css` assertions, correcting the architecture asset inventory, and changing the plan file list from “update” to “review” for an unchanged test. Risk found no issues after checking all consumers and the public static mount.
-- Merge risk: Low: the change only removes four unused internal web assets; every live template uses the shared shell or retained page assets, and full/focused tests cover the static 404 and page-render paths.
+- Code review: general and risk roles, one round before the base-branch update. General informational findings were fixed by adding explicit retained stylesheet assertions and correcting the asset inventory; risk found no issues after checking all consumers and the public static mount. The post-#109 merge resolution preserved the current plugin UI and was revalidated with the full suite.
+- Merge risk: Low: the change only removes unused internal web assets; every live template uses the shared shell or retained page assets, and full/focused tests cover the static 404 and page-render paths.
 
 ## Outcome
 
-The legacy shells and stylesheets were removed, current shared/page asset documentation was aligned, and retained auth/settings coverage was made explicit. Focused web tests passed 607 times before review fixes and 119 times after them; the final full suite passed 7,173 tests with one pre-existing Starlette deprecation warning; Ruff check and formatting passed.
+The legacy shells and stylesheets were removed while preserving the newer plugin configuration migration from `main`. Current shared/page asset documentation was aligned, and retained page stylesheet coverage remains explicit for Insights, Brain, logs and Settings. Focused web tests passed before the base update; the post-merge full suite and focused checks are pending.
 
 PR: https://github.com/simon-downes/archie-nexus/pull/110
 

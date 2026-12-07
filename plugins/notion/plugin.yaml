@@ -1,4 +1,6 @@
 name: notion
+title: Notion
+summary: Search and read Notion, and write to pages you allow.
 namespaces: [notion]
 entry: archie_plugins.notion
 credential:
@@ -6,10 +8,16 @@ credential:
   # Endpoints are discovered from the resource server at login time (RFC 9470).
   server_url: https://mcp.notion.com
 policy:
-  read: {enabled: true}
-  write: {enabled: false}
+  read: {enabled: true, hint: "Search, read pages and query databases."}
+  write: {enabled: false, hint: "Create and update pages, and comment."}
   scope:
     type: object
     fields:
-      pages: {type: "list[str]"}
-      databases: {type: "list[str]"}
+      pages:
+        type: "list[str]"
+        label: Pages
+        hint: Page IDs, one per line; pages and databases under them are included.
+      databases:
+        type: "list[str]"
+        label: Databases
+        hint: Database IDs, one per line. Leave both empty to allow everything.

@@ -1,13 +1,15 @@
 name: aws
+title: AWS
+summary: Read-only AWS CLI profiles in every session.
 # Generic AWS credentials (for non-Bedrock AWS services); `archie auth login aws`
 # reads them from the standard AWS credential chain. They are not projected into the
 # container: bin/credential-process reads them from the store on every AWS call.
 credential:
   kind: static
   fields:
-    - {name: access_key_id, secret: false}
-    - secret_access_key
-    - session_token
+    - {name: access_key_id, secret: false, label: Access key ID}
+    - {name: secret_access_key, label: Secret access key}
+    - {name: session_token, label: Session token}
   env:
     access_key_id: AWS_ACCESS_KEY_ID
     secret_access_key: AWS_SECRET_ACCESS_KEY
@@ -15,7 +17,10 @@ credential:
   set_env: false
   login: aws_chain
 settings:
-  region: {type: str, default: eu-west-1}
-  profiles: {type: "dict[str,str]"}
+  region: {type: str, default: eu-west-1, label: Default region}
+  profiles:
+    type: "dict[str,str]"
+    label: Profiles
+    hint: "One per line: profile name = role ARN."
 # Writes container-local ~/.aws/config profiles from `settings.profiles` (no tools).
 hooks: {startup: "archie_plugins.aws.profiles:write_config"}

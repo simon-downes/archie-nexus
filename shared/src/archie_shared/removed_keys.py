@@ -76,7 +76,7 @@ REMOVED_KEYS: tuple[RemovedKey, ...] = (
     RemovedKey(
         PLUGIN_AUTH,
         "credential settings come from the plugin's manifest; an OAuth client ID is set on "
-        "the /auth page",
+        "the plugin's page in Settings › Plugins",
         _auth_note,
     ),
     # After PLUGIN_AUTH: strip_removed pops in this order, so plugins.<id>.auth goes first.

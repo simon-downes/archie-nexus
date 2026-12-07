@@ -225,3 +225,35 @@ def test_plugin_has_readme_covering_its_manifest(pid):
     if "](../../docs/plugins.md)" not in text:
         missing.append("link to docs/plugins.md")
     assert not missing, f"plugins/{pid}/README.md is missing: {', '.join(missing)}"
+
+
+def _labelless(prefix: str, fields: dict) -> list[str]:
+    """Field paths in a field map with no ``label``, through object fields."""
+    missing = []
+    for name, spec in fields.items():
+        if spec.type == "object":
+            missing += _labelless(f"{prefix}.{name}", spec.fields or {})
+        elif not spec.label:
+            missing.append(f"{prefix}.{name}")
+    return missing
+
+
+def test_every_plugin_has_page_copy():
+    """The plugin pages render from manifest metadata (plan 127), so each in-repo manifest
+    has a title, a summary and a label for every credential, settings and scope field."""
+    problems = []
+    for pid, loaded in _manifests().items():
+        m = loaded.manifest
+        problems += [f"{pid}: no {key}" for key in ("title", "summary") if not getattr(m, key)]
+        if m.credential is not None:
+            problems += [
+                f"{pid}: credential.{f.name} has no label"
+                for f in m.credential.field_specs()
+                if not f.label
+            ]
+        problems += [f"{pid}: {path} has no label" for path in _labelless("settings", m.settings)]
+        scope = m.policy.scope if m.policy is not None else None
+        if scope is not None:
+            scoped = {"scope": scope} if scope.type != "object" else scope.fields or {}
+            problems += [f"{pid}: {p} has no label" for p in _labelless("policy.scope", scoped)]
+    assert not problems, "\n".join(problems)

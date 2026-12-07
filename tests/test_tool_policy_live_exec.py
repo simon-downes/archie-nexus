@@ -26,7 +26,7 @@ SOURCE = "async def main():\n    return _tool_policy\n"
 
 def _config(write_enabled: bool) -> str:
     flag = "true" if write_enabled else "false"
-    return f"plugins:\n  notion:\n    policy:\n      write:\n        enabled: {flag}\n"
+    return f"plugins:\n  notion:\n    enabled: true\n    policy:\n      write:\n        enabled: {flag}\n"
 
 
 def _model() -> ModelEntry:
@@ -176,7 +176,10 @@ async def test_exec_context_settings_fixed_at_startup_policy_live(tmp_path, home
     from archie_shared.plugins import load_manifests
     from archie_shared.schemas import load_nexus_config
 
-    _write(home, _config(False) + "  datadog:\n    settings: {site: datadoghq.com}\n")
+    _write(
+        home,
+        _config(False) + "  datadog:\n    enabled: true\n    settings: {site: datadoghq.com}\n",
+    )
     settings, enabled = startup_runner_state(load_nexus_config(), load_manifests())
     harness = _harness(
         tmp_path, LiveToolPolicy(load_policy_snapshot(), settings=settings, enabled=enabled)
@@ -191,7 +194,9 @@ async def test_exec_context_settings_fixed_at_startup_policy_live(tmp_path, home
     first = await context()
     assert first["policy"]["notion"]["write"]["enabled"] is False
     assert first["settings"]["datadog"] == {"site": "datadoghq.com"}
-    _write(home, _config(True) + "  datadog:\n    settings: {site: datadoghq.eu}\n")
+    _write(
+        home, _config(True) + "  datadog:\n    enabled: true\n    settings: {site: datadoghq.eu}\n"
+    )
     second = await context()
     assert second["policy"]["notion"]["write"]["enabled"] is True
     assert second["settings"] == first["settings"]

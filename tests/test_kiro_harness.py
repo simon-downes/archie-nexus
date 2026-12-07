@@ -1185,7 +1185,7 @@ async def test_missing_key_fails_startup(home, tmp_path):
     h = _harness(home, tmp_path)
     with pytest.raises(KiroStartupError, match="No Kiro API key") as raised:
         await h.start()
-    assert "credentials page" in str(raised.value)
+    assert "Settings › Providers" in str(raised.value)
     assert "credentials.yaml" not in str(raised.value)
     await h.close()
 

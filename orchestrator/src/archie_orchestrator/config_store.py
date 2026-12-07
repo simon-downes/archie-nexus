@@ -37,6 +37,7 @@ from archie_shared.models import ModelEntry, load_models
 from archie_shared.plugins.config import (
     PluginConfig,
     PluginConfigError,
+    plugin_enabled,
     resolved_settings,
     validate_plugins,
 )
@@ -304,8 +305,10 @@ def effective_value(
 ) -> dict[str, Any] | None:
     """The document's full value with every default filled; None if it doesn't validate.
 
-    A plugin's ``settings`` are its manifest defaults merged with the stored ones. Pass
-    ``manifests`` when computing several, so they are loaded once.
+    A plugin's ``settings`` are its manifest defaults merged with the stored ones, and its
+    ``enabled`` is resolved (``plugin_enabled``: without a stored value, a plugin that
+    declares a credential is disabled). Pass ``manifests`` when computing several, so they
+    are loaded once.
     """
     manifests = manifests if manifests is not None else load_manifests()
     try:
@@ -314,6 +317,7 @@ def effective_value(
             return msgspec.to_builtins(msgspec.convert(value, CoreConfig, strict=False))
         config = msgspec.convert(value, PluginConfig, strict=False)
         full = msgspec.to_builtins(config)
+        full["enabled"] = plugin_enabled(pid, {pid: config}, manifests)
         full["settings"] = resolved_settings(pid, {pid: config}, manifests)
         return full
     except (UnknownDocumentError, msgspec.ValidationError, ValueError):
@@ -496,6 +500,41 @@ def save_document(
         return _write(conn, document, normalized, old=current, user_id=user_id, username=username)
 
 
+ENABLE_TRIES: Final = 3
+"""How many times :func:`set_plugin_enabled` retries a save that lost a revision race."""
+
+
+def set_plugin_enabled(
+    db: Path, plugin_id: str, enabled: bool, *, user_id: str | None, username: str | None
+) -> StoredDocument:
+    """Store ``enabled`` in the plugin's document, keeping everything else (plan 127).
+
+    Enabling and disabling are direct actions with no form revision, so this reads the
+    document and saves it at the revision it read, again if another save got there first.
+
+    Raises:
+        UnknownDocumentError: There is no such plugin.
+        ConfigValidationError: The stored document doesn't validate.
+        ConfigConflict: Every try lost the race.
+    """
+    document = plugin_document(plugin_id)
+    for attempt in range(ENABLE_TRIES):
+        stored = read_document(db, document)
+        try:
+            return save_document(
+                db,
+                document,
+                {**stored.value, "enabled": enabled},
+                revision=stored.revision,
+                user_id=user_id,
+                username=username,
+            )
+        except ConfigConflict:
+            if attempt == ENABLE_TRIES - 1:
+                raise
+    raise AssertionError("unreachable")
+
+
 # ---------------------------------------------------------------------------
 # The one-time import
 # ---------------------------------------------------------------------------
@@ -606,8 +645,10 @@ def import_config(home: Path) -> ImportResult | None:
     2. Copy the file to ``config.yaml.bak-<UTC stamp>``.
     3. Store the dropped ``plugins.<id>.auth.client_id`` values as OAuth clients (their
        own transaction; an existing client wins, so a rerun is harmless).
-    4. Store ``core`` and one ``plugin:<id>`` per configured plugin, revision 1, with
-       history rows that have no user, in one transaction.
+    4. Store ``core`` and one ``plugin:<id>`` per plugin, revision 1, with history rows
+       that have no user, in one transaction. Every plugin's ``enabled`` is written out
+       (``true`` unless the file said otherwise), so the plugins the file had enabled by
+       default stay enabled (plan 127).
     5. Rewrite the file with the host keys only.
 
     Without a file it stores an empty ``core`` document, so the import still runs once.
@@ -647,6 +688,11 @@ def import_config(home: Path) -> ImportResult | None:
         }
     except msgspec.ValidationError as e:  # parse_nexus_config passed, so not expected
         raise ConfigError(f"Validation error in {path}: {e}") from None
+    # The file's plugins were enabled unless it said otherwise; keep that (plan 127).
+    for pid in load_manifests():
+        value = documents.setdefault(plugin_document(pid), {})
+        if value.get("enabled") is None:
+            value["enabled"] = True
     # A config that loads today still upgrades; saves enforce these rules (D10).
     for error in context_errors(msgspec.convert(documents[CORE], CoreConfig)):
         log.warning("Imported config: %s: %s Fix it in Settings.", error.path, error.message)

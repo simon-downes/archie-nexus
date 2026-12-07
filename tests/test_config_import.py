@@ -11,6 +11,7 @@ from archie_orchestrator import config_store
 from archie_orchestrator.config_source import ConfigSource
 from archie_orchestrator.store import db_path, migrate
 from archie_shared.config import ConfigError
+from archie_shared.plugins.manifest import load_manifests
 from archie_shared.plugins.migrate import MigrationError, MigrationResult, migrate_config
 from archie_shared.removed_keys import strip_removed
 from archie_shared.schemas import load_nexus_config
@@ -200,6 +201,8 @@ def test_import_converts_and_backs_up(tmp_path):
     assert result.backup == _backups(path)[0]
     converted = tmp_path / "converted.yaml"
     expected = strip_removed(migrate_config(yaml.safe_load(REALISTIC)).data).data
+    for pid in load_manifests():  # the import writes every plugin's ``enabled`` (plan 127)
+        expected.setdefault("plugins", {}).setdefault(pid, {}).setdefault("enabled", True)
     converted.write_text(yaml.safe_dump(expected))
     assert ConfigSource(tmp_path).get() == load_nexus_config(converted)
     assert yaml.safe_load(path.read_text()) == {
