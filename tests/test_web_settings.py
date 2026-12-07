@@ -17,6 +17,7 @@ from archie_orchestrator.app import app
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
+from archie_orchestrator.crypto import DecryptError
 from archie_orchestrator.store import db_path, migrate
 from archie_orchestrator.users import User
 from archie_orchestrator.web import VIEWER_CSP
@@ -622,6 +623,10 @@ async def test_remove_deletes_the_credential(headers):
         html = (await _request("GET", "/settings/providers")).text
     assert credential_store().get("openai") is None
     assert 'data-dialog-open="remove-openai"' not in html
+    openai = html[html.index('id="provider-openai-heading"') :]
+    assert (
+        '<span class="badge tone-neutral">Disabled</span>' in openai[: openai.index("</section>")]
+    )
 
 
 @pytest.mark.asyncio
@@ -744,6 +749,56 @@ async def test_a_member_sees_the_status(checks, act_as):
 async def test_the_status_of_an_unknown_provider_is_not_found():
     response = await _request("GET", "/settings/providers/jira/status")
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_credential_reads_expired(checks, monkeypatch):
+    seed_credential("kiro", {"api_key": KIRO_KEY})
+
+    def unreadable(provider):
+        raise DecryptError("wrong key")
+
+    monkeypatch.setattr(app.state.auth_service.credentials, "typed", unreadable)
+    html = (await _request("GET", "/settings/providers/kiro/status")).text
+    assert 'data-state="expired"' in html
+    assert "The stored credential can&#39;t be read. Enter it again." in html
+    assert checks["seen"] == []
+
+
+def test_an_unreadable_row_needs_every_field_again(monkeypatch):
+    seed_credential("bedrock", AWS)
+    store = credential_store()
+
+    def unreadable(provider):
+        raise DecryptError("wrong key")
+
+    monkeypatch.setattr(store, "get", unreadable)
+    form = FormData({"credentials.bedrock.aws_secret_access_key": "n" * 30})
+    changes, errors = settings_web.credential_changes(store, form, store.hints())
+    assert changes == []
+    assert [e.path for e in errors] == [
+        "credentials.bedrock.aws_access_key_id",
+        "credentials.bedrock.aws_session_token",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_credential_write_failure_after_the_core_save_says_what_was_kept(monkeypatch):
+    def fail(name, body):
+        raise CredentialsLocked()
+
+    monkeypatch.setattr(app.state.auth_service, "replace_static", fail)
+    response = await _request(
+        "POST",
+        "/settings/providers",
+        data=_providers(**{"global.region": "us-east-1", "credentials.kiro.api_key": KIRO_KEY}),
+        headers=HTMX,
+    )
+    assert response.status_code == 422
+    assert "The Kiro credential wasn&#39;t saved" in response.text
+    assert "Other changes on this page were saved." in response.text
+    assert config_source.get().global_.region == "us-east-1"
+    assert f'name="revision" value="{_core().revision}"' in response.text
 
 
 # --- Host and History -------------------------------------------------------------

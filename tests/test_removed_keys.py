@@ -241,3 +241,39 @@ def test_empty_sections_fail_to_load_and_the_import_removes_them(tmp_path, secti
 
     assert f"removed {section}" in _notes(result)
     assert ConfigSource(tmp_path).get().global_.region == "eu-west-2"
+
+
+# --- plugins.kiro and plugins.openai (core providers since plan 126) ---------------
+
+
+@pytest.mark.parametrize("provider", ["kiro", "openai"])
+def test_a_kiro_or_openai_plugin_section_fails_to_load(tmp_path, provider):
+    path = _write(tmp_path, f"plugins:\n  {provider}:\n    enabled: false\n")
+    with pytest.raises(
+        ConfigError, match=rf"'plugins\.{provider}' \({provider} is a core provider"
+    ):
+        load_nexus_config(path)
+
+
+def test_import_drops_the_kiro_and_openai_plugins_with_a_note(tmp_path):
+    path = _write(
+        tmp_path,
+        "plugins:\n  openai:\n    enabled: false\n  kiro: {}\n"
+        "  datadog:\n    settings: {site: us5.datadoghq.com}\n",
+    )
+
+    result = _import(path)
+
+    notes = _notes(result)
+    assert "removed plugins.openai: it is a core provider now, set on Settings › Providers" in notes
+    assert "removed plugins.kiro: it is a core provider now" in notes
+    assert result.documents == ("core", "plugin:datadog")
+    assert ConfigSource(tmp_path).get().plugins["datadog"].settings == {"site": "us5.datadoghq.com"}
+
+
+def test_import_drops_a_070_era_openai_auth_provider(tmp_path):
+    path = _write(tmp_path, "auth:\n  providers:\n    openai:\n      enabled: true\n")
+
+    result = _import(path)
+
+    assert "plugin:openai" not in result.documents

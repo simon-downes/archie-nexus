@@ -931,7 +931,8 @@ def _save(tab: str):
                     f"The {PROVIDER_INFO[name].title} credential wasn't saved: {exc}. "
                     "Other changes on this page were saved."
                 )
-                return _viewer_response(request, TEMPLATE, context, status_code=500)
+                # 422, so htmx swaps it in and the admin sees what was kept.
+                return _viewer_response(request, TEMPLATE, context, status_code=422)
             log.info("Saved the %s credential from Settings", name)
         return forms.save_response(
             request, TEMPLATE, await _context(request, tab), errors=[], redirect=f"{BASE}/{tab}"
@@ -984,7 +985,7 @@ async def provider_remove(request: Request) -> Response:
     if name not in CORE_PROVIDERS:
         return await not_found(request)
     try:
-        await asyncio.to_thread(_credentials(request).delete, name)
+        await asyncio.to_thread(request.app.state.auth_service.delete, name)
     except CredentialsLocked:
         context = await _context(request, "providers")
         context["notice"] = LOCKED_NOTICE

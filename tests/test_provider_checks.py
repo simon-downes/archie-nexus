@@ -223,6 +223,25 @@ async def test_concurrent_checks_of_one_provider_share_one_run(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_new_credential_doesnt_join_a_check_of_the_old_one(monkeypatch):
+    release = asyncio.Event()
+    checked: list[str] = []
+
+    async def slow(credential, config):
+        checked.append(credential.api_key)
+        await release.wait()
+        return provider_checks.CheckResult(credential.api_key == "new")
+
+    monkeypatch.setitem(provider_checks.CHECKS, "kiro", slow)
+    old = asyncio.ensure_future(provider_checks.run_check("kiro", KiroCredential("old"), _config()))
+    new = asyncio.ensure_future(provider_checks.run_check("kiro", KiroCredential("new"), _config()))
+    await asyncio.sleep(0)
+    release.set()
+    assert [(await old).ok, (await new).ok] == [False, True]
+    assert checked == ["old", "new"]
+
+
+@pytest.mark.asyncio
 async def test_an_unexpected_error_is_a_failed_check(monkeypatch):
     async def broken(credential, config):
         raise RuntimeError(KEY)

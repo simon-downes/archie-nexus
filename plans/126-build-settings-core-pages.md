@@ -399,13 +399,25 @@ and an on-load status fragment backed by `provider_checks.py`.
 
 ## Deviations
 
+- Review: `removed_keys.py` gains `plugins.kiro` and `plugins.openai`. A `config.yaml` not
+  yet imported that still configures either (or a 070 `auth.providers.kiro|openai` block)
+  had become an import error once the manifests were gone; the import now drops them with
+  a note, and `load_nexus_config` names them as removed keys. Extends D15 to the file.
+- Review: checks are single-flight per provider and credential, not per provider (D13),
+  so a newly saved key gets its own check instead of the old key's result.
+- Review: a credential write that fails after the `core` save answers 422 with a notice
+  (not 500), so htmx swaps it in and the admin sees what was kept and the new revision.
+- M4: the access middleware sends admins to `/admin/key` while no key is loaded, so the
+  locked-store paths only guard a key unloaded mid-request (no behaviour change).
+
 ## Risks
 
 - The Kiro check assumes `kiro-cli chat --list-models` succeeds with a valid key; only
   the invalid-key failure was observed. If it doesn't, Kiro shows Expired with a valid
   key.
 - A credential write that fails after the `core` save leaves the region saved (D11).
-- Every Providers tab load starts a Kiro container when a Kiro key is stored.
+- Every Providers tab load starts a Kiro container when a Kiro key is stored, for members
+  too (D14); single-flight per credential keeps it to one at a time per key.
 
 ## Review
 
@@ -419,6 +431,21 @@ and an on-load status fragment backed by `provider_checks.py`.
   imported" in the D5 AC; Kiro check in `to_thread`; D2's reason; a settings 404
   template; the empty-import History wording (D16); the docs table and `plugins.md`
   list in M7; the `test_kiro_harness.py` comment in M3; "Checking…" in D12; M7 seam.
+
+- Code review round 1: `general` and `risk` in parallel (`risk` ran: the change handles
+  credentials, makes outbound calls, spawns docker and adds admin POST routes). No ❌.
+  Fixed: ⚠️ both: a check of an old credential was joined by a newly saved one (keyed on
+  a credential digest now, with a test); ⚠️ risk: the import rejected
+  `plugins.kiro|openai` in a not-yet-imported file (now removed keys, 3 tests); ⚠️
+  general: untested paths (unreadable credential status, decrypt fallback in
+  `credential_changes`, write failure after the core save; 3 tests); ℹ️ the write failure
+  answered 500, which htmx doesn't swap (now 422); ℹ️ the Remove test asserts the
+  Disabled badge; ℹ️ Remove goes through `AuthService.delete`. ❓ members triggering
+  checks: intended (D14), bounded by single-flight. No second round (no ❌). After the
+  fixes: full suite 7172 passed; ruff check and format clean.
+- Spec check: every MUST traces to code and a passing test (milestone Outcomes and the
+  tests named there); the removed-key entries trace to the core-providers MUST (logged as a
+  deviation).
 
 ## Outcome
 

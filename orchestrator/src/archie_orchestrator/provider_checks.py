@@ -9,8 +9,8 @@ Each check makes one cheap authenticated call with the stored credential (plan 1
   models spends no credits.
 
 Checks never run in the background: the page asks for each when it loads (D12). They
-are single-flight per provider: a request while one runs gets the same result, so
-reloading the page can't start a second Kiro container. A failure reason is one plain
+are single-flight per provider and credential: a request while one runs gets the same
+result, so reloading the page can't start a second Kiro container for the same key. A failure reason is one plain
 sentence built from status codes and exception types, never from a response body, so
 it can't echo the credential.
 """
@@ -18,6 +18,7 @@ it can't echo the credential.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import secrets
@@ -27,6 +28,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 import httpx
+import msgspec
 from archie_shared.schemas import NexusConfig
 
 from archie_orchestrator.docker import IMAGE_TAG
@@ -201,7 +203,14 @@ CHECKS: dict[str, Callable[[Any, NexusConfig], Awaitable[CheckResult]]] = {
 }
 """The check for each core provider (tests replace entries)."""
 
-_running: dict[str, asyncio.Future[CheckResult]] = {}
+_running: dict[tuple[str, str], asyncio.Future[CheckResult]] = {}
+"""Checks in progress, by provider and a digest of the credential they check."""
+
+
+def _job_key(name: str, credential: Any) -> tuple[str, str]:
+    """A check's identity: a request joins a running check only for the same credential."""
+    digest = hashlib.sha256(msgspec.json.encode(credential)).hexdigest()
+    return name, digest
 
 
 async def _guarded(name: str, credential: Any, config: NexusConfig) -> CheckResult:
@@ -213,18 +222,20 @@ async def _guarded(name: str, credential: Any, config: NexusConfig) -> CheckResu
 
 
 async def run_check(name: str, credential: Any, config: NexusConfig) -> CheckResult:
-    """Check ``name``'s credential, joining a check of it that is already running.
+    """Check ``name``'s credential, joining a check of the same credential already running.
 
+    A newly saved credential starts its own check rather than joining one of the old one.
     A caller that goes away (the browser left) doesn't cancel the check for the others.
     """
-    job = _running.get(name)
+    key = _job_key(name, credential)
+    job = _running.get(key)
     if job is None:
         job = asyncio.ensure_future(_guarded(name, credential, config))
-        _running[name] = job
+        _running[key] = job
 
-        def done(finished: asyncio.Future[CheckResult], name: str = name) -> None:
-            if _running.get(name) is finished:
-                del _running[name]
+        def done(finished: asyncio.Future[CheckResult], key: tuple[str, str] = key) -> None:
+            if _running.get(key) is finished:
+                del _running[key]
 
         job.add_done_callback(done)
     return await asyncio.shield(job)
