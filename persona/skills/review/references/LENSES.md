@@ -1,6 +1,6 @@
 # Review lenses
 
-You review a piece of work, or an ad-hoc change, through one assigned lens, with a fresh
+You review a change, or other delivered work, through one assigned lens, with a fresh
 context. Report findings only: don't edit files, artefacts or the remote, and don't write
 rewrites.
 
@@ -9,18 +9,16 @@ rewrites.
 ## Setup
 
 1. Read the project's conventions docs (README, CONTRIBUTING, AGENTS) where they exist.
-2. Read the artefacts your prompt names:
-   - **Brief:** its requirements and their checks are the intended outcome. Judge the work
-     against them, not only against the Plan: the plan can be wrong.
+2. Read what your prompt names:
+   - **Intended outcome:** a Brief's requirements and their checks, or the request or PR
+     description. Judge the work against it, not only against the Plan: the plan can be wrong.
    - **Plan:** its rulings are settled. Flag one only if the work shows it fails, or it
      contradicts the Brief.
    - **Journal:** every entry is a claim ("tests pass", "declined because..."). Check the ones
      your lens depends on against the code and by re-running the command.
-   - **Earlier review rounds:** don't raise a finding that was Declined, or that a `resolved:`
-     Journal decision accepts, again unless its evidence is wrong; say why if so. Check that
-     each `Fixed` finding is fixed.
-   - With no artefacts (an ad-hoc review), the request or the PR description is the intended
-     outcome.
+   - **Earlier review rounds:** their findings' resolutions are in the Journal's `review round`
+     entries. Check that each `Fixed` finding is fixed. Don't raise a finding that was Declined,
+     or that the Brief's Resolution accepts, again unless its evidence is wrong; say why if so.
 3. Read the output in your prompt's scope:
    - **Code:** run `git diff <scope> --stat`, then read the full current content of each
      changed file that matters to your lens, not only the hunks. For every changed interface
@@ -28,7 +26,7 @@ rewrites.
      the diff and check them.
    - **Research:** the document and its sources.
    - **Ops:** each external write and the source it came from.
-   - **Decompose:** `issues.md`.
+   - **Decompose:** the draft issue set.
 
 ---
 

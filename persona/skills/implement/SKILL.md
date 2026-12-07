@@ -1,25 +1,27 @@
 ---
 name: implement
 description: >
-  Carry out a piece of work's Plan step by step, verifying each step and recording what
-  happened in the Journal, or resolve the findings of a review round: the third work-skill
-  stage, after plan. Use when plan or review hands over, or when asked to "run implement on
-  <slug>" or "fix the review findings on <slug>". Not for work with no Plan (use refine, then
-  plan), ad-hoc edits with nothing to plan (just make them), or reviewing changes (use
+  Carry out a Plan step by step, verifying each step, or resolve the findings of a review
+  round or a failing check, and write a Journal of what happened to a temp file for the
+  caller. Takes a Plan and the place to work (and optionally earlier Journal entries and the
+  findings to resolve). Use when asked to "implement this plan", "fix these review findings",
+  or when the work skill runs its implement stage. Not for work with no Plan (use refine,
+  then plan), ad-hoc edits with nothing to plan (just make them), or reviewing changes (use
   review).
 ---
 
 # Purpose
 
-implement does the work the Plan describes: code in a worktree, a research document, plugin
-writes, or a draft issue set. It marks a step done only when its Verify passed, and writes
-short Journal entries, including dead ends, so a later fix session or a person can pick up
-where it stopped. After a review round it resolves every finding.
+implement does the work a Plan describes: code in a checkout, a research document, plugin
+writes, or a draft set of tracker issues. It marks a step done only when its Verify passed,
+and writes short Journal entries, including dead ends, so a later session or a person can pick
+up where it stopped. Given findings, it resolves each one. It knows nothing about what happens
+next: its output is the Journal, and its side effects are the work itself.
 
 # When to Use
 
-- `status: implement` with a Plan and no unresolved review round: build the next steps.
-- `status: implement` after a `changes requested` round or a CI failure: a fix round.
+- A Plan is ready to build.
+- A review round's findings, or a failing check such as CI, need resolving.
 
 # When Not to Use
 
@@ -29,109 +31,132 @@ where it stopped. After a review round it resolves every finding.
 
 ---
 
+# Inputs and output
+
+- **Inputs:** a Plan (a path); the place to work: a checkout or worktree path, else the
+  current repo. Optionally: the Brief, earlier Journal entries to continue from, and findings
+  to resolve (a Review round file, or a problem such as a failing CI check).
+- **Output:** the Journal entries this run wrote, and for a decomposition the draft issue set,
+  in the format below, written to a new temp file (`mktemp /tmp/journal-XXXXXX.md`). Your
+  reply ends with `Output: <path>`. The caller decides what to do with the file.
+- **Side effects:** commits in the place you were given, and the writes the Plan calls for
+  (a research document, ops writes). Never commit to the repo's default branch: if the place
+  you were given is on it, create a branch named `<type>/<two-to-four-word-slug>` first. Never
+  push; publishing is the caller's job. Any other external write the Plan doesn't call for is
+  a hard stop.
+
+---
+
+# Rules
+
+- **Decide; don't ask.** Each uncertainty is a decision: take the conventional, reversible
+  option that follows the existing patterns, and record it as a `decision` entry.
+- **Done means verified.** A step is done when you saw its Verify pass.
+- **Never invent a fact** such as a path, flag or API: check it, or record the open question.
+- **Hard stops:** an action that is destructive, irreversible or visible to others that the
+  Plan doesn't call for; three meaningfully different approaches to one problem failed; or a
+  discovery that invalidates the work. Stop and return `Outcome: blocked: <why>`.
+
+---
+
 # Workflow
 
-First read `<skill-dir>/../work/references/ARTEFACTS.md` with `read`, unless it is already in
-this session (the skill tool can't load it). It defines the Journal and Review formats, the
-kinds of work and the shared rules.
+## 1. Read and reconcile
 
-Invoking implement authorises commits on the `work/<slug>` branch. Pushing and PRs belong to
-review's delivery. Any other external write must be what the Brief asks for (ops work), or it
-is a hard stop.
-
-## 1. Load and reconcile
-
-1. Find the work (`projects/*/work/<slug>/`). Read `item.md`, `brief.md`, `plan.md`,
-   `journal.md` and the latest round in `review.md`. If `status` isn't `implement`, stop and
-   tell the user which stage it is at.
-2. Decide the mode, taking the first that applies:
-   - `status_reason` starts `resolved:`: do what the latest `resolved:` Journal entry says (act
-     on a `Blocked:` finding, fix a CI failure, or build a re-planned Plan);
-   - `status_reason` names a CI failure: fix mode, for that failure only;
-   - the latest review round has findings with no resolution: fix mode, for those findings;
-   - otherwise: build mode.
-3. **Reconcile with what exists.** A step is done only if the Journal has its `done` entry, its
-   commit is in `git log`, and its Verify passes now. After a re-plan, only `done` entries newer
-   than the Plan's `Re-planned` date count. Keep uncommitted work you find, verify it, and
-   commit it, or record why you discarded it.
+Read the Plan, the Brief if given, and the earlier Journal entries if given. A step is done if a
+commit on the branch carries the trailer `Step: M<n>` for it and the step's Verify passes now;
+after a re-plan, only commits made since the re-plan count. Keep uncommitted work you find,
+verify it and commit it, or record why you discarded it.
 
 ## 2. Set up (code and infra)
 
-1. If the Journal has no setup entry, run `python3 <skill-dir>/../work/scripts/worktree.py start
-   --repo <workspace> --slug <slug>`. Otherwise run `worktree.py resume --repo <workspace>
-   --branch work/<slug>`, and redo setup if it returns `"recreated": true`. On exit 1, act on
-   `error`; don't redo the script's work by hand.
-2. Work only in the returned worktree: use it as the working directory for every command, and
-   absolute paths inside it for file tools. The user's checkout is never touched.
-3. After `start`: if `uncommitted` lists changes to the files the work is about, block, so
-   the user decides whether to commit them first. If `initial_commit` is non-empty, check
-   those files for secrets and generated files.
-4. Run the project's setup in the worktree, copying untracked config the checks need (such as
-   `.env`) from the user's checkout. Run the checks and note what already fails: from now on,
-   "checks pass" means no new failures.
-5. Write the setup `decision` entry: branch, worktree, base, check commands, checks already
-   failing, and setup leftovers: the untracked files `git status --short` shows after the
-   baseline run. Name a directory only when setup or the checks made all of it (a cache, a
-   virtualenv): `worktree.py remove` deletes everything untracked inside it. Add leftovers the
-   later checks create to a `done` entry.
+Work only in the place you were given: use it as the working directory for every command, and
+absolute paths inside it for file tools. If the earlier Journal has no setup entry:
 
-Other kinds need no worktree. Write a setup entry only if there is something to record.
+1. Run the project's setup there, copying untracked config the checks need (such as `.env`)
+   from the repo's main checkout if they're missing.
+2. Run the checks and note what already fails: from now on, "checks pass" means no new
+   failures.
+3. Write a `decision` entry for the setup: where you worked, the branch, the check commands,
+   the checks already failing, and the setup leftovers: the untracked files `git status
+   --short` shows after the baseline run. Name a directory only when setup or the checks made
+   all of it (a cache, a virtualenv).
 
-## 3. Build mode
+## 3. Build
 
 For each step not done, in order:
 
-1. **Detail it.** For M2 onwards, settle the Approach and test seam now, following the
-   patterns the Plan names, and record any choice between real alternatives as a `decision`.
-2. **Do it, with tests that would catch a realistic regression** at the step's test seam. A
-   bug fix starts with a test that reproduces the bug; see it fail before fixing. Use the
-   `python` or `terraform` skill for that code, `research` for research. For decompose, write
-   the draft set to `issues.md`, and leave the tracker untouched until review approves.
+1. **Detail it.** For M2 onwards, settle the Approach and test seam now, following the patterns
+   the Plan names, and record any choice between real alternatives as a `decision`.
+2. **Do it, with tests that would catch a realistic regression** at the step's test seam. A bug
+   fix starts with a test that reproduces the bug; see it fail before fixing. Use the `python`
+   or `terraform` skill for that code, and `research` for research. For a decomposition, write
+   the draft issues to the output's `## Issues` section and create nothing in the tracker.
 3. **Verify.** Run the step's Verify and the project's checks. Fix new failures.
-4. **Record and commit.** Commit the step, staging only the paths you changed, with a
-   conventional-commit subject. If a hook fails, fix the cause; never use `--no-verify`. Append
+4. **Commit** the step, staging only the paths you changed, with a conventional-commit subject
+   and the trailer `Step: M<n>`. If a hook fails, fix the cause; never use `--no-verify`. Write
    a `done` entry with the Verify command, its result and the commit.
 
-When reality disagrees with the Plan, change the approach and append a `deviation`. Don't edit
-the Plan. If the deviation changes the outcome the Brief describes, block instead. Discovered
-work a requirement needs joins the current step; anything else is a follow-up in the Journal.
+When reality disagrees with the Plan, change the approach and write a `deviation` entry; don't
+edit the Plan. If the deviation changes the outcome the Brief describes, stop with
+`Outcome: blocked`. Discovered work a requirement needs joins the current step; anything else
+is a follow-up in a `discovery` entry. When every step is done, run every check on the whole
+change; there must be no new failures.
 
-## 4. Fix mode
+## 4. Resolve findings
 
-For each finding step 1.2 chose, read the cited code or evidence first: a finding is a claim,
-not a fact. Then add one resolution under it, which becomes its last resolution:
+For each finding you were given, read the cited code or evidence first: a finding is a claim,
+not a fact. Then decide one resolution:
 
 - `Fixed: <sha>`: the change caused the problem, or made it materially worse, and the trigger
   is realistic. Fix it with a test where behaviour changed, run the checks, and commit.
 - `Declined: <evidence>`: the reviewer is wrong, missed context, or the problem is handled
   another way. Quote the code or result that shows it.
 - `Answered: <answer>` for a ❓. Fix the code too if the answer shows a problem.
-- `Blocked: <reason>`: the fix needs a decision only the user can make.
+- `Blocked: <reason>`: the fix needs a decision only the user can make. The output is then
+  `Outcome: blocked`.
 
-For a CI failure, reproduce it locally where you can, fix it, and record the cause and the
-fix in a `problem` entry.
+For a failing check, reproduce it locally where you can, fix it, and record the cause and the
+fix in a `problem` entry. End with one `review round` entry listing each finding's id and its
+resolution.
 
-Every fix round, CI fixes included, ends with one `review round` entry summarising the
-resolutions: review counts these entries to enforce the two-round limit.
+## 5. Return
 
-## 5. Hand on
+Set the `Outcome:` line, and end your reply with `Output: <path>`.
 
-In build mode, run every check on the whole change first; there must be no new failures.
-When every step is done (build mode) or every finding is resolved (fix mode), set
-`status: review`, with `status_reason: ''` in build mode or the fix summary in fix mode
-(`fix round 1: 3 fixed, 1 declined`). If any finding's last resolution is `Blocked`, block the work
-instead.
-Then follow ARTEFACTS, Status: continue with the `review` skill, or stop and give the user the
-next prompt.
+---
+
+# Journal format
+
+```markdown
+Outcome: complete | blocked: <why>
+
+## Journal
+
+### <YYYY-MM-DD HH:MM> · <tag> · <session id>
+
+<1-5 lines>
+
+## Issues
+
+<A decomposition only: each draft issue with its title, problem, outcome, acceptance checks
+and links (epic, blocks).>
+```
+
+- Tags: `done`, `decision`, `problem`, `deviation`, `discovery`, `review round`. The session id
+  is `$ARCHIE_SESSION_ID`.
+- A `done` entry names the step, the Verify command and its result, and the commit.
+- A `review round` entry lists each finding id with its resolution, for example
+  `R1-1 Fixed: 4e1c2a9`, then a one-line summary: `round 1: 3 fixed, 1 declined`.
 
 ---
 
 # Example
 
-`ls-json` has a one-step Plan. implement starts the worktree at `work/ls-json`, runs
-`scripts/dev sync` and the CLI tests (all pass), and writes the setup entry. It adds `--json`
-to `cli/ls.py` through `output.emit_json`, adds three tests in `tests/test_cli_ls.py`, runs
-the Verify (`scripts/dev test tests/test_cli_ls.py`: 3 passed) and ruff, commits
-`feat(cli): add --json to archie ls`, and appends a `done` entry with the sha. It sets
-`status: review` and continues. Review round 1 asks for a stderr check on R3; the fix session
-adds the test, resolves `R1-1 Fixed: 4e1c2a9`, and hands back to review.
+Given the `ls-json` Plan and the worktree `.git/work-worktrees/ls-json`, implement runs
+`scripts/dev sync` and the CLI tests (all pass) and writes the setup entry. It adds `--json` to
+`cli/ls.py` through `output.emit_json` with three tests in `tests/test_cli_ls.py`, runs the
+Verify (`scripts/dev test tests/test_cli_ls.py`: 3 passed) and ruff, commits `feat(cli): add
+--json to archie ls` with `Step: M1`, and writes a `done` entry. It returns `Outcome: complete`
+and `Output: /tmp/journal-8fLw2c.md`. Later, given round 1's finding R1-1, it adds the missing
+stderr test, commits it, and returns a `review round` entry with `R1-1 Fixed: 4e1c2a9`.

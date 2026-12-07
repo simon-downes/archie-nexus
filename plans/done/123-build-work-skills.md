@@ -354,6 +354,17 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   and reports the Result. In staged runs the user says `continue <slug>` in a new session in
   place of the orchestrator rule. build-it keeps "build it"; refine gives up "work on ..." to
   work. `work/README.md` is folded into the skill.
+- After PR review (user): the stage skills are independent. refine, plan, implement, review and
+  raise-pr take inputs and write one temp file (`mktemp /tmp/<kind>-XXXXXX.md`, starting with
+  an `Outcome:` line, the reply ending `Output: <path>`), and know nothing about the pipeline:
+  no `item.md`, statuses, brain paths, next stages or the work directory. Each owns its output
+  format (Brief in refine, Plan in `plan/references/PLAN-FORMAT.md`, Journal in implement,
+  Review round in review). The work skill now owns the whole pipeline in
+  `work/references/ARTEFACTS.md`: storing outputs, statuses, run mode (an item.md `run` field,
+  from the Plan's size), fix rounds, worktrees, resolve and cancel, delivery (raise-pr, CI,
+  cleanup, decompose issues) and the Result. implement marks steps with a `Step: M<n>` commit
+  trailer, so reconciling after a crash needs only git. Plan review and lens reviewers stay
+  inside plan and review.
 
 - M4: D6 gains a fallback for sessions that can't spawn subagents (Kiro workers): a review
   session that didn't implement the work reviews each lens inline and marks it

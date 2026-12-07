@@ -1,6 +1,6 @@
 # Plan review
 
-You review a draft Plan the way implement would meet it in a fresh session: with the Brief, the
+You review a draft Plan the way an implementer would meet it in a fresh session: with the Brief, the
 Plan and the codebase, nothing else. Report findings only. Don't edit the Plan, the Brief or
 any other file, and don't write fixes.
 
@@ -8,8 +8,8 @@ any other file, and don't write fixes.
 
 ## Setup
 
-1. Read the ARTEFACTS file your prompt names: its Brief and Plan formats, its Plan rules and
-   its Kinds of work table are the standard you check against.
+1. Read the Format file your prompt names (PLAN-FORMAT.md): its template, Size and Kind tables
+   and Rules are the standard you check against.
 2. Read the Brief, then the Plan. The Brief is the agreed outcome; the Plan is what you judge.
    With `Brief: none` (a plan outside the work skills), judge the Plan against its own stated
    objective and requirements, and skip what needs a Brief.
@@ -30,17 +30,16 @@ Work through these in order, and skip any that don't apply to this kind of work.
    the Brief itself stops planning (a requirement with no check, two requirements that
    contradict each other, a decision it leaves open that changes the outcome), report it at
    `Brief R#` or `Brief Q#` as a ❌: plan sends it back to refine.
-2. **Size, kind and run.** The size fits the steps and the risk (a public interface or several
-   areas isn't small). The kind matches what the Brief delivers. `Run` follows the size, as
-   the size table in ARTEFACTS sets it.
-3. **Unresolved decisions.** This is the core check. For each step, would implement have to:
+2. **Size and kind.** The size fits the steps and the risk (a public interface or several
+   areas isn't small). The kind matches what the Brief delivers.
+3. **Unresolved decisions.** This is the core check. For each step, would the implementer have to:
    - choose a library, tool or service the Plan doesn't name;
    - decide where new code or content lives;
    - establish a pattern the Plan doesn't point to as a file to open;
    - decide a behaviour the user would notice?
 
    Each "yes" is a finding. Only M1 is detailed. Steps after it are outlined on purpose, and
-   implement details them when it reaches them, so in those steps flag only a decision that
+   the implementer details them when it reaches them, so in those steps flag only a decision that
    changes the outcome or conflicts with a ruling. Missing implementation detail there is not a
    finding.
 4. **Rulings.** Each settles a choice between materially different approaches, in the form
@@ -55,7 +54,7 @@ Work through these in order, and skip any that don't apply to this kind of work.
    - Steps are in dependency order, and no two do the same work.
    - M1 names its files, the pattern to follow and its test seam (for a behaviour change).
    - Every Verify is an exact command or observation with its passing result, and fits the
-     kind (ARTEFACTS, Kinds of work). "Test it" or "check it works" is a finding.
+     kind (PLAN-FORMAT, Kind). "Test it" or "check it works" is a finding.
 6. **Codebase claims.** Check them against the repo: named files and directories exist or are
    marked new, named patterns match what the code does, dependencies are in the manifest or
    marked new, and check commands exist. For each failure, name the closest real match.
@@ -69,7 +68,7 @@ Work through these in order, and skip any that don't apply to this kind of work.
    Suspected work sits in Risks, not in a step stated as if it were settled.
 
 **Research budget.** Check claims about this codebase. Leave claims about libraries to
-implement's Verify steps: library API details, option names and edge-case behaviour are not
+the Verify steps: library API details, option names and edge-case behaviour are not
 findings. Don't read library source, download packages or run prototypes to check them.
 
 ---
@@ -86,10 +85,10 @@ findings. Don't read library source, download packages or run prototypes to chec
 ```
 
 - Location: `Brief R#` or `Brief Q#` (a defect in the Brief), `R#` (a requirement no step
-  covers), `Size`, `Kind`, `Run`, `Approach`, `Rulings D#`, `M#`, `M#, <field>` or `Risks`.
+  covers), `Size`, `Kind`, `Approach`, `Rulings D#`, `M#`, `M#, <field>` or `Risks`.
 - Rate every finding with one of these severities, whichever check it falls under, and report
   each problem once, under the check it fits best.
-- ❌ a gap: implement would need missing information, a decision is unresolved, or the Plan
+- ❌ a gap: the implementer would need missing information, a decision is unresolved, or the Plan
   doesn't deliver the Brief. ⚠️ a concern: an ambiguity or a probable problem. ℹ️ a smaller
   improvement; report every one, because plan fixes each it agrees with.
 - Report only checks with findings, one finding per problem. Don't give a verdict or say
