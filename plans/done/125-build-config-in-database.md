@@ -399,7 +399,7 @@ docs `rg` finds nothing, `archie --help` lists no `config` command. Not verified
 upgrade of a real `~/.nexus` against a live orchestrator and Docker (covered only by
 lifespan tests with a fake runtime); the `/auth` empty-state copy in a browser.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/106
 
 ## Follow-ups
 
