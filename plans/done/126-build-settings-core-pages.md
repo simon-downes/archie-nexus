@@ -1,6 +1,6 @@
 # 126 — Web UI: Settings pages for core config
 
-Status: reviewing
+Status: done
 Branch: build-it/126-settings-core-pages (base: main @ 3682d85)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/126-settings-core-pages
 
@@ -443,12 +443,36 @@ and an on-load status fragment backed by `provider_checks.py`.
   Disabled badge; ℹ️ Remove goes through `AuthService.delete`. ❓ members triggering
   checks: intended (D14), bounded by single-flight. No second round (no ❌). After the
   fixes: full suite 7172 passed; ruff check and format clean.
+- Browser walkthrough (preview harness, stubbed checks, headless Chromium 1280×1000):
+  Agents renders as the mock; a server-only error (`agent.compaction.tokens` 2,000,000)
+  swapped a 422 with the summary focused and "Unsaved changes"; a valid save showed
+  "✓ Saved" and revision 2; Providers showed Expired with the reason, Enabled and
+  Disabled; the Remove dialog opened centred and confirming swapped Kiro to Disabled;
+  History listed the save and the import; the member view had no forms or inputs. Found
+  and fixed: each status cell's request inherited the form's `hx-disabled-elt` (a console
+  error); the cell sets `hx-disabled-elt="this"` now (test updated). No CSP errors.
 - Spec check: every MUST traces to code and a passing test (milestone Outcomes and the
   tests named there); the removed-key entries trace to the core-providers MUST (logged as a
   deviation).
 
+- Merge risk: Medium: the Providers tab writes credentials and every Settings save
+  rewrites the `core` document sessions read, so a bug could break model access; saves
+  validate everything before writing, use revisions, reach admins only, and History shows
+  each change.
+
 ## Outcome
+
+Delivered #102's Settings shell and the General, Agents, Providers, Host and History tabs
+(Plugins is a placeholder for #83), Kiro and OpenAI as core providers, on-load provider
+checks, and the docs. Evidence: full suite 7172 passed; ruff check and format clean;
+`node --check ui.js`; the browser walkthrough above. Not verified: the real checks
+against live AWS, OpenAI and Kiro (stubbed everywhere; the Kiro `--list-models` call was
+only seen failing on an invalid key); screen-reader behaviour of the tier grid.
 
 PR: pending
 
 ## Follow-ups
+
+- #83: plugin pages on the Plugins tab, removing `/auth` and the Credentials nav link.
+- Bedrock still requires a session token (every-field rule), so long-term IAM keys can't
+  be used without one; the mock marked it optional.
