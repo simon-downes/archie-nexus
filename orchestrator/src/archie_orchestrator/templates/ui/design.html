@@ -9,7 +9,7 @@
     ("c-crumbs", "Breadcrumbs"), ("c-table", "Table"), ("c-badge", "Badge"), ("c-tag", "Tag"),
     ("c-notice", "Notice"), ("c-empty", "Empty state"), ("c-stat", "Stat"),
     ("c-field", "Field"), ("c-filter-bar", "Filter bar"), ("c-dialog", "Dialog"),
-    ("c-prose", "Prose"),
+    ("c-form", "Form"), ("c-prose", "Prose"),
 ] %}
 {%- set schemes = [("light", "Light"), ("dark", "Dark"), (none, "System")] %}
 {% block content %}
@@ -246,6 +246,18 @@
         {%- endcall %}
         {%- call ui.dialog("demo-about", "About GitHub") %}
             <p>The GitHub plugin gives sessions the <code>gh</code> command and authenticated git over HTTPS.</p>
+        {%- endcall %}
+    </section>
+
+    <section id="c-form">
+        <h2>Form</h2>
+        <p>An editing page: one form, one Save kept in view, results shown inline. This one works and keeps its sample values until the orchestrator restarts. Edit a field to see "Unsaved changes", and leave the page to be asked first. Enter a workspace other than archie or website to see the errors.</p>
+        {%- call ui.swap_region("design-example") %}
+        {%- call ui.edit_form("/design", errors=errors, labels=example_labels, saved=saved) %}
+            {{ ui.field("display_name", "Display name", value=example.display_name, required=true, errors=errors, hint="Shown in the top bar.") }}
+            {{ ui.field("workspace", "Workspace", value=example.workspace, errors=errors, hint="The workspace new sessions open: archie or website.", attrs={"class": "mono", "autocapitalize": "none", "spellcheck": "false"}) }}
+            {{ ui.field("notify", "Notify when a session finishes", type="toggle", checked=example.notify, errors=errors) }}
+        {%- endcall %}
         {%- endcall %}
     </section>
 

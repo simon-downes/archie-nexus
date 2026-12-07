@@ -175,7 +175,7 @@ Files:
   background, top border), `.save-status` states (`data-state="saved"` ok tone,
   `"error"` err tone), `.error-summary` list, the dialog centring rule.
 - `static/ui/ui.js`: save-form behaviour beside the dialog opener.
-- `design_web.py`: `DemoSettings` struct, in-memory state, `design_page` (reads
+- `design_web.py`: `ExampleSettings` struct, in-memory state, `design_page` (reads
   `saved`), `design_save` (`POST /design`), `design_reset` (`POST /design/example/reset`),
   `reset_example()`; its module docstring covers the POSTs. `pages.py` routes both POSTs and its module docstring's route list
   gains them.
@@ -202,12 +202,12 @@ Files:
 
 ## Milestones
 
-### [ ] M1 — Save a form end to end with and without htmx
+### [x] M1 — Save a form end to end with and without htmx
 
 - **Approach:** add `forms.py` (`is_htmx`, `save_response`); add `swap_region`, `edit_form`,
   `save_bar`, `error_summary` macros and the `field` `errors` param; style the save bar,
   status and summary in `ui.css`; set `responseHandling` in `ui/base.html`; add the example
-  (`DemoSettings` with `display_name`, `workspace`, `notify`; in-memory state; `POST /design`) and
+  (`ExampleSettings` with `display_name`, `workspace`, `notify`; in-memory state; `POST /design`) and
   the `#c-form` section. Follow the macro style in `components.html` and the handler style
   in `design_web.py`. ⚠️ Field ids must not clash with the `#c-field` section's
   (`field-name`, `field-token`, …): use distinct names (`display_name`, `workspace`,
@@ -221,7 +221,12 @@ Files:
 - **Deliverable:** the example saves, shows "✓ Saved", and shows a 422 summary and field
   errors, with and without `HX-Request`.
 - **Verify:** `scripts/dev test tests/test_web_design.py tests/test_web_forms.py` passes.
-- **Outcome:**
+- **Outcome:** `forms.py` (`is_htmx`, `just_saved`, `saved_url`, `save_response`,
+  `FieldError`); the four form macros and `field(errors=)`; save-bar, status and summary
+  styles; `responseHandling`; `ExampleSettings` and `POST /design` with the `#c-form`
+  section. `scripts/dev test tests/test_web_design.py tests/test_web_forms.py`: 73 passed;
+  ruff check and format clean. A rendered 422 (htmx) showed the summary, both field errors,
+  the submitted values and `data-dirty`.
 
 ### [ ] M2 — Dirty tracking, leave prompt, focus and failure messages in ui.js
 

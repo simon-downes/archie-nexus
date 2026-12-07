@@ -132,23 +132,26 @@
     value is stored; the stored value is never rendered). The label is a sibling
     <label for>, never a wrapper, except for toggles. -#}
 {%- macro field(name, label, type="text", value=none, id=none, hint=none, error=none,
-                required=false, options=[], checked=false, is_set=false, attrs={}) -%}
+                required=false, options=[], checked=false, is_set=false, attrs={},
+                errors=[]) -%}
 {#- attrs adds attributes (for example class or htmx ones); it can't override the id,
     name or ARIA wiring, or give a secret field a value. Select values compare as
-    strings, so an int setting matches its option. -#}
+    strings, so an int setting matches its option. errors: the form's (path, message)
+    pairs; the field shows those whose path is its name, after error. -#}
 {%- set fid = id or "field-" ~ name -%}
 {%- if type == "secret" and is_set -%}
 {%- set hint = (hint ~ " " if hint else "") ~ "Leave it empty to keep the current value." -%}
 {%- endif -%}
+{%- set messages = ([error] if error else []) + (errors | selectattr("0", "equalto", name) | map(attribute="1") | list) -%}
 {%- set described = [] -%}
 {%- if hint %}{% set _ = described.append(fid ~ "-hint") %}{% endif -%}
-{%- if error %}{% set _ = described.append(fid ~ "-error") %}{% endif -%}
+{%- if messages %}{% set _ = described.append(fid ~ "-error") %}{% endif -%}
 {%- set common = {"id": fid, "name": name} -%}
 {%- for key, attr in attrs.items() if key not in ("id", "name", "aria-describedby", "aria-invalid")
     and not (type == "secret" and key == "value") %}{% set _ = common.update({key: attr}) %}{% endfor -%}
 {%- if described %}{% set _ = common.update({"aria-describedby": described | join(" ")}) %}{% endif -%}
-{%- if error %}{% set _ = common.update({"aria-invalid": "true"}) %}{% endif -%}
-<div class="field field-{{ type }}{% if error %} has-error{% endif %}">
+{%- if messages %}{% set _ = common.update({"aria-invalid": "true"}) %}{% endif -%}
+<div class="field field-{{ type }}{% if messages %} has-error{% endif %}">
     {%- if type == "toggle" %}
     <label for="{{ fid }}"><input type="checkbox" role="switch"{{ common | xmlattr }}{% if value is not none %} value="{{ value }}"{% endif %}{% if checked %} checked{% endif %}{% if required %} required{% endif %}> {{ label }}</label>
     {%- else %}
@@ -175,8 +178,14 @@
     {%- if hint %}
     <p class="field-hint" id="{{ fid }}-hint">{{ hint }}</p>
     {%- endif %}
-    {%- if error %}
-    <p class="field-error" id="{{ fid }}-error">{{ error }}</p>
+    {%- if messages | length == 1 %}
+    <p class="field-error" id="{{ fid }}-error">{{ messages[0] }}</p>
+    {%- elif messages %}
+    <ul class="field-error" id="{{ fid }}-error">
+        {%- for message in messages %}
+        <li>{{ message }}</li>
+        {%- endfor %}
+    </ul>
     {%- endif %}
 </div>
 {%- endmacro %}
@@ -231,4 +240,66 @@
     </form>
     {%- endif %}
 </dialog>
+{%- endmacro %}
+
+{#- Forms and saving (docs/web-ui.md). An editing page puts its form in an edit_form
+    inside a swap_region. The form POSTs to the page's URL, and the handler answers with
+    forms.save_response: with htmx, the whole page comes back and htmx swaps the region
+    from it; without, a 303 back to the page or a 422 page. static/ui/ui.js tracks
+    unsaved changes in every form[data-save-form]. errors are (path, message) pairs,
+    where path is the field's name. -#}
+
+{#- The part of the page htmx replaces after a POST from inside it: the region with the
+    same id in the response. Forms inside inherit hx-target and hx-select, so anything
+    that changes with a save (a status, an Enable button, a confirmation dialog) goes
+    inside too. -#}
+{%- macro swap_region(id) -%}
+<div id="{{ id }}" class="swap-region" hx-target="this" hx-select="#{{ id }}" hx-swap="outerHTML">
+    {{ caller() }}
+</div>
+{%- endmacro %}
+
+{#- The errors from a failed save, above the form. Each links to its field when labels
+    has a label for its path (fields in a save form keep their default id,
+    field-<name>); an error with no label shows its message alone. ui.js focuses the
+    summary when it appears. -#}
+{%- macro error_summary(errors, labels={}) -%}
+{%- if errors %}
+<div class="notice tone-err error-summary" role="alert" tabindex="-1" data-error-summary>
+    <p>Nothing was saved. Fix {{ "this" if errors | length == 1 else "these" }} and save again:</p>
+    <ul>
+        {%- for path, message in errors %}
+        <li>{% if path in labels %}<a href="#field-{{ path }}">{{ labels[path] }}</a>: {% endif %}{{ message }}</li>
+        {%- endfor %}
+    </ul>
+</div>
+{%- endif %}
+{%- endmacro %}
+
+{#- The form's one Save, kept in view at the bottom of the window. back: an optional
+    (label, href) link, such as "Back to plugins". The status reads "Saved" after a
+    save and "Unsaved changes" once the form is edited (ui.js) or after a failed save;
+    role="status" announces it. -#}
+{%- macro save_bar(saved=false, dirty=false, back=none, submit_label="Save changes") -%}
+<div class="save-bar">
+    <button type="submit">{{ submit_label }}</button>
+    {%- if back %}
+    <a href="{{ back[1] }}">{{ back[0] }}</a>
+    {%- endif %}
+    <span class="save-status" role="status" data-save-status{% if dirty %} data-state="dirty"{% elif saved %} data-state="saved"{% endif %}>
+        {%- if dirty %}Unsaved changes{% elif saved %}<span aria-hidden="true">✓</span> Saved{% endif -%}
+    </span>
+</div>
+{%- endmacro %}
+
+{#- An editing page's form: the error summary, the fields (the call block) and the save
+    bar. It must sit inside a swap_region, whose hx-target and hx-select it inherits.
+    Pass the same errors to each field. After a failed save the form starts dirty, so
+    leaving still asks. -#}
+{%- macro edit_form(action, errors=[], labels={}, saved=false, back=none, submit_label="Save changes") -%}
+<form class="edit-form" method="post" action="{{ action }}" hx-post="{{ action }}" hx-disabled-elt="find button[type=submit]" autocomplete="off" data-save-form{% if errors %} data-dirty="true"{% endif %}>
+    {{ error_summary(errors, labels) }}
+    {{ caller() }}
+    {{ save_bar(saved=saved and not errors, dirty=errors | length > 0, back=back, submit_label=submit_label) }}
+</form>
 {%- endmacro %}

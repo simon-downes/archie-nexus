@@ -2,7 +2,10 @@
 
     Context: version, user (or None), optional scheme ("light" or "dark", sets nimble's
     data-theme). A child template sets active_nav to running, logs, insights, brain or
-    credentials to mark that link as the current page. -#}
+    credentials to mark that link as the current page.
+
+    htmx swaps 2xx responses (except 204) and 422, the status of a form save with
+    validation errors (forms.py); any other 4xx or 5xx is an error and isn't swapped. -#}
 {%- set nav_items = [
     ("running", "/", "Running"),
     ("logs", "/sessions", "Logs"),
@@ -16,7 +19,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="same-origin">
-    <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false, "historyRestoreAsHxRequest": false}'>
+    <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false, "historyRestoreAsHxRequest": false, "responseHandling": [{"code": "204", "swap": false}, {"code": "[23]..", "swap": true}, {"code": "422", "swap": true}, {"code": "[45]..", "swap": false, "error": true}, {"code": "...", "swap": false}]}'>
     {%- block head %}{% endblock %}
     <title>{% block title %}{% endblock %}{% if self.title() %} — {% endif %}Archie</title>
     <link rel="stylesheet" href="/static/vendor/nimble.min.css">
