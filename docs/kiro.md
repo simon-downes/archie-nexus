@@ -16,12 +16,14 @@ the session log, the TUI and accounting. The backend is chosen per session: `--k
   orchestrator answers `POST /api/sessions` with 200 once it has started a session, perhaps
   a native one; `archie start` takes that 200 as the sign of an older orchestrator, stops the
   session it names and fails, asking you to restart `archie serve`.
-- A Kiro API key: the stored `kiro` credential (`api_key`), set on the orchestrator's
-  credentials page (`/auth`) or with `KIRO_API_KEY=... archie auth login kiro` (see
-  `plugins/kiro/README.md`). An admin sets it, and every session uses it. The agent passes the
-  key only to the `kiro-cli` process, never into the agent environment, tool commands or logs.
-- The `kiro` section of the config (Settings › Providers; see [config.md](config.md#kiro-backend)), which
-  holds the model allowlist, the default model, effort and credit pricing. It is stored in
+- A Kiro API key: the stored `kiro` credential (`api_key`), a core provider (see
+  [Authentication and credentials](auth-credentials.md#supported-providers)). An admin sets it on
+  Settings › Providers, or with `KIRO_API_KEY=... archie auth login kiro`, and every session
+  uses it. The tab also checks the key when it loads. The agent falls back to a `KIRO_API_KEY`
+  already in its environment, and passes the key only to the `kiro-cli` process, never into the
+  agent environment, tool commands or logs.
+- The Kiro settings in the config (Settings › Agents; see [config.md](config.md#kiro-backend)), which
+  hold the model allowlist, the default model, effort and credit pricing. They are stored in
   `archie.db`, not in `config.yaml`.
 
 ## How a session starts
@@ -183,6 +185,14 @@ line shows `model=kiro/<id>` and `credits=`, and errors (a missing image, Docker
 `runError` message, a timeout after 20 s) leave the session's name as it was. See
 [Session titles](architecture.md#session-titles).
 
+## Key check
+
+Settings › Providers shows whether the stored key works. When the tab loads, the orchestrator
+runs `kiro-cli chat --list-models` in a one-shot container of the session image
+(`orchestrator/src/archie_orchestrator/provider_checks.py`). Listing models spends no
+credits. A failed check shows Expired with the reason. Only one check runs at a time, so
+reloading the tab doesn't start a second container.
+
 ## Debugging
 
 - `~/.nexus/logs/kiro/<session-id>.acp.jsonl` holds every ACP frame, both directions, with
@@ -202,4 +212,5 @@ container. There are no per-request latency or token counts. Context is a
 percentage only, for the main agent only (Kiro reports none for subagents), and turn cost
 limits are not enforced. Insights and `archie stats` don't
 show credits yet. The `tests/fake_kiro.py` scripted agent covers the ACP flow without a
-network.
+network. The backend's tests are `tests/test_kiro_*.py`; the key check is in
+`tests/test_provider_checks.py`.

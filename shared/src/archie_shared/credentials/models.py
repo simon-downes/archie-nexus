@@ -1,7 +1,8 @@
 """Credential model structs.
 
-``BedrockCredential`` (core) and ``OAuthCredential`` (all OAuth providers) are
-hand-written; static plugin credentials are generated from their manifests.
+The core providers' credentials (``BedrockCredential``, ``KiroCredential``,
+``OpenaiCredential``) and ``OAuthCredential`` (all OAuth providers) are hand-written;
+static plugin credentials are generated from their manifests.
 All fields are Optional (default None) so partially-populated entries load
 without error. forbid_unknown_fields=True catches typos/stale fields.
 """
@@ -18,6 +19,18 @@ class BedrockCredential(msgspec.Struct, forbid_unknown_fields=True):
     aws_access_key_id: str | None = None
     aws_secret_access_key: str | None = None
     aws_session_token: str | None = None
+
+
+class KiroCredential(msgspec.Struct, forbid_unknown_fields=True):
+    """The Kiro API key (``ksk_…``) for Kiro sessions and titles."""
+
+    api_key: str | None = None
+
+
+class OpenaiCredential(msgspec.Struct, forbid_unknown_fields=True):
+    """The OpenAI API key for the direct OpenAI Responses backend."""
+
+    api_key: str | None = None
 
 
 class OAuthCredential(msgspec.Struct, forbid_unknown_fields=True):
@@ -44,10 +57,13 @@ def _generated_types() -> dict[str, type]:
     }
 
 
-# Registry: service name → credential struct type. ``bedrock`` is core; the rest are
-# generated from plugin manifests (static → ``<Camel>Credential``, oauth → OAuthCredential).
+# Registry: service name → credential struct type. The core providers come first; the
+# rest are generated from plugin manifests (static → ``<Camel>Credential``, oauth →
+# OAuthCredential).
 CREDENTIAL_TYPES: dict[str, type] = {
     "bedrock": BedrockCredential,
+    "kiro": KiroCredential,
+    "openai": OpenaiCredential,
     **_generated_types(),
 }
 

@@ -8,7 +8,7 @@ The orchestrator's web pages share one shell, one stylesheet and one set of Jinj
 | Macros | `templates/ui/components.html`, imported as `{% import "ui/components.html" as ui %}` |
 | Styles | `static/ui/ui.css`, loaded after the vendored `static/vendor/nimble.min.css` |
 | Behaviour | `static/ui/ui.js` (opens dialogs; save forms) |
-| Form handling | `forms.py` (`save_response`, `constraint_attrs`) |
+| Form handling | `forms.py` (`save_response`, `form_value`, `constraint_attrs`) |
 | Style guide | `templates/ui/design.html`, `static/ui/design.css`, `design_web.py` |
 
 The stack is nimble.css, htmx and plain JavaScript, with no build step. Every page on the shell is served under `VIEWER_CSP` through `web._viewer_response`, so templates carry no `style=` attributes and no inline scripts. The CSP is also what stops a `javascript:` URL from running: the macros escape `href` values but don't check their scheme, so build links to external data (plugin URLs, for example) from checked values.
@@ -72,6 +72,7 @@ Each macro in `templates/ui/components.html` has a section on `/design` (`#c-<na
 - items for `subnav` and `crumbs`: `(label, href)` pairs. The current breadcrumb has `href` `None`.
 - `columns` for `table`: `{"label": str, "num": bool}` dicts. Numeric cells get `class="num"`.
 - `options` for select fields: `(value, label)` pairs.
+- `groups` for select fields: `(group label, options)` pairs, each rendered as an `<optgroup>` after `options`.
 - `errors` for forms and fields: `(path, message)` pairs, where `path` is the field's dotted `name` (see Forms and saving).
 
 | Macro | Use |
@@ -86,7 +87,7 @@ Each macro in `templates/ui/components.html` has a section on `/design` (`#c-<na
 | `notice(text, tone, role)`, or a call block | a message about the page or an action; `role="status"` for a result, `role="alert"` for an error |
 | `empty(title, hint)` | a list or pane with nothing in it |
 | `stat(label, value, hint)` inside `<dl class="stats">` | headline figures |
-| `field(name, label, type, …, errors, mask, min, max, step)` | a labelled control with hint and errors (`aria-describedby`, `aria-invalid`) |
+| `field(name, label, type, …, errors, mask, min, max, step, groups)` | a labelled control with hint and errors (`aria-describedby`, `aria-invalid`) |
 | `filter_bar(action, reset_href, label)` + call block | a GET form of compact fields, with Apply and Reset |
 | `dialog(id, title, description, action, method, submit_label, danger_action, danger_label, submit_variant, submit_attrs)` + call block | a modal form or message; `submit_variant="danger"` for a confirmation whose submit is the destructive action; `submit_attrs` adds attributes (such as `hx-post`) to Save only |
 | `swap_region(id)` + call block | the part of an editing page htmx replaces after a POST from inside it |
@@ -96,7 +97,7 @@ Each macro in `templates/ui/components.html` has a section on `/design` (`#c-<na
 
 Classes without a macro style HTML that something else produces: `.prose` styles rendered Markdown, such as brain entries. Code colours inside `.prose` come from the generated `pygments.css`.
 
-Field types are `text`, `email`, `password`, `number`, `date`, `search`, `textarea`, `select`, `toggle` (a `role="switch"` checkbox) and `secret`. `attrs` adds attributes but can't override the id, name or ARIA wiring. Select values compare as strings. A secret field is write-only. It shows whether a value is set and renders an empty password input with `autocomplete="new-password"`, so browsers don't fill in a saved login password. It never renders a value, even one passed through `attrs`. When a value is set, it says that leaving the input empty keeps the current value, so a handler must treat an empty secret as "no change". `mask` is the secret's stored hint (for example `ATATT••••Q8vk`): the input shows it as its placeholder, and it counts as set. `min`, `max` and `step` set those attributes over `attrs`. `errors` is the form's list: the field shows the messages whose path equals its `name`, after `error`, one per line.
+Field types are `text`, `email`, `password`, `number`, `date`, `search`, `textarea`, `select`, `toggle` (a `role="switch"` checkbox) and `secret`. `attrs` adds attributes but can't override the id, name or ARIA wiring. Select values compare as strings. `groups` adds `<optgroup>`s after the plain `options`, for a long list that reads better in sections (the model pickers on Settings › Agents group by provider). A secret field is write-only. It shows whether a value is set and renders an empty password input with `autocomplete="new-password"`, so browsers don't fill in a saved login password. It never renders a value, even one passed through `attrs`. When a value is set, it says that leaving the input empty keeps the current value, so a handler must treat an empty secret as "no change". `mask` is the secret's stored hint (for example `ATATT••••Q8vk`): the input shows it as its placeholder, and it counts as set. `min`, `max` and `step` set those attributes over `attrs`. `errors` is the form's list: the field shows the messages whose path equals its `name`, after `error`, one per line.
 
 Transcript rows: the session log viewer draws each tool call as the TUI does, two lines from `tool_rows.tool_row` (`shared/src/archie_shared/tool_rows.py`), in the `tool_lines` macro of `templates/viewer/_nodes.html`, styled in `static/logs/logs.css`. Use the same row model wherever a page lists tool calls.
 
@@ -111,10 +112,22 @@ Every editing page follows these rules, so pages behave the same. `/design#c-for
   - saved, without htmx: a 303 back to the page with `saved=1` added to the query (`forms.just_saved` reads it on the GET).
 - **htmx swaps the region.** The form sits in a `swap_region`, whose `hx-target="this"` and `hx-select="#<id>"` its forms inherit, so htmx swaps the region from the full page that comes back. Put anything that changes with a save in the region, such as a status or a confirmation dialog. `templates/ui/base.html` sets htmx's `responseHandling`: 2xx (except 204) and 422 swap; any other 4xx or 5xx is an error and doesn't swap.
 - **Errors** are `(path, message)` pairs. A path is the dotted field path in the document (`agent.compaction.percent`), and the form field's `name` is that path. Pass the same list to `edit_form` and to every `field`. The error summary links each error to `#field-<path>` when `labels` has a label for its path, so fields in a save form keep their default id. A message is one plain sentence saying what to enter. The pairs are `FieldError`, defined in `archie_shared.config_errors`; the config API (`PUT /api/config/...`) answers a rejected save with the same paths and messages as `errors: [{path, message}]`, so a Settings page can show them without translation.
+- **Reading the form.** `forms.form_value(form, fields)` turns the submitted fields into a nested document value, where a dotted `name` nests (`agent.compaction.percent` becomes `{"agent": {"compaction": {"percent": ...}}}`). Each field is a `(path, kind)` pair. `text` is the stripped string; `optional` is the string or `None` when empty; `lines` is one item per non-empty line; `toggle` is whether the field was submitted. A field missing from the form is left out of the value, except a toggle. Values aren't converted here: the document's validation does that, so a type error carries the field's path.
 - **Limits match the server.** `constraint_attrs(Struct, path)` (a template global) turns the struct field's `msgspec.Meta` limits into `min`, `max`, `step`, `minlength` and `maxlength`; pass it as the field's `attrs`. Rules that depend on context stay server-only.
 - **Secrets** are never rendered. After a 422 a secret input carries `hx-preserve`, so htmx keeps what the user typed; without htmx the 422 page clears it. A saved secret shows its stored hint through `mask` (the `credentials.hints` column; see [Field hints](auth-credentials.md#field-hints)).
 - **Unsaved changes.** `ui.js` marks a save form dirty on the first edit and shows "Unsaved changes". Leaving the page while a save form is dirty brings up the browser's prompt. The form's own plain submit, and a confirmed action submitted from a dialog, don't. A form re-rendered with errors starts dirty, because nothing was saved. There is no Discard button.
 - **Results show inline.** "✓ Saved" appears in the save bar. After a 422 the error summary takes focus. If htmx gets another error status or no response, the save bar says so: "Not saved …" for the form's own Save, and "That didn't work …" for another request from its region, such as a confirmation, whose dialog closes. Save is disabled while htmx sends the form. Dialogs are only for destructive confirmations; nothing opens a dialog or navigates after a save.
+
+## Settings pages
+
+`/settings` edits the `core` config document. The handlers are in `settings_web.py`, the templates in `templates/settings/` and the styles in `static/settings/settings.css`. The tabs are General, Agents, Providers, Plugins, Host and History; [config.md](config.md#changing-the-database-keys-in-settings) lists each tab's keys.
+
+- **One tab, one form.** General, Agents and Providers are each one `edit_form` inside the `settings-main` `swap_region`. The tab's fields are declared in `settings_web.py` (`GENERAL`, `AGENTS`, `REGION`). A field's `name` is its dotted `core` path, and `forms.form_value` reads the submission with each field's kind.
+- **A hidden `revision`.** The form carries the `core` revision it was rendered from. A save against a newer revision is a 409 page that says the settings changed and asks for a reload; nothing is written.
+- **A tab writes only its own fields.** They are laid over the stored value, and a field equal to its code default that wasn't stored before is left out, so a later change to that default still applies.
+- **Members read, admins write.** Members see every tab read-only, with no form. Every POST needs an admin.
+- **Providers.** Secrets show only their stored hints, and an empty secret keeps the stored value. A provider whose credential changes needs every field, and nothing is saved unless the region and every changed credential are valid. Each stored provider has a status cell that loads itself: `hx-get="/settings/providers/<id>/status"` with `hx-trigger="load"`. The cell sets its own `hx-target` and `hx-select`, because the ones the `swap_region` sets are inherited and would pick the wrong part of the fragment. The check behind it is in `provider_checks.py`; it runs only when the tab loads, never in the background.
+- **Host and History** are read-only for everyone. History lists the latest 200 `config_history` rows, newest first, with one line per changed setting.
 
 ## Dialog or page
 
@@ -133,7 +146,7 @@ Use a dialog to edit one thing with a few fields, over the list it belongs to, s
 ## Moving a page onto the shell
 
 1. Extend `ui/base.html`, or `ui/minimal.html` before login.
-2. Set `active_nav` (`running`, `logs`, `insights`, `brain` or `credentials`) in the child template.
+2. Set `active_nav` (`running`, `logs`, `insights`, `brain`, `settings` or `credentials`) in the child template.
 3. Render with `web._viewer_response`, passing `user`.
 4. Build the page from the macros. Put what is left in the page's stylesheet under `@layer archie.pages`, linked from the `styles` block.
 5. Drop the page's old stylesheet once nothing else uses it.

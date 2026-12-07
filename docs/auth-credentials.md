@@ -28,7 +28,10 @@ Credentials are stored encrypted in the orchestrator's database, `<ARCHIE_HOME_D
 | `bedrock` | Static | `aws_access_key_id`, `aws_secret_access_key`, `aws_session_token` | AWS credential chain plus STS validation |
 | `datadog` | Static | `api_key`, `app_key` | Prompt or JSON stdin; site defaults to `app.datadoghq.eu` |
 | `incident_io` | Static | `api_key` | Prompt or JSON stdin; API host is `https://api.incident.io/` |
+| `kiro` | Static | `api_key` | `KIRO_API_KEY`; runs Kiro sessions (`archie start --kiro`) and their titles |
 | `openai` | Static | `api_key` | `OPENAI_API_KEY`; used by the `openai-*` models |
+
+`bedrock`, `kiro` and `openai` are the core model providers (`CORE_PROVIDERS`). They have no plugin, so no `plugin:<id>` document and no enable switch. An admin sets and removes their credentials on Settings › Providers, or with `archie auth login <provider>`. Settings › Providers also checks each stored credential when the tab loads (see [Web UI](web-ui.md#settings-pages)).
 
 `bedrock` and `aws` are separate provider identities and separate store entries. Their fields are intentionally distinct even though both represent AWS access keys.
 
@@ -57,13 +60,13 @@ Credential values are never returned by status or provider-description APIs or t
 
 ### Field hints
 
-A plugin manifest declares whether each static credential field is a secret, and a masked hint is stored for each field when the credential is saved, so a page can show which value is set without decrypting. The hints are the `hints` JSON column of `credentials` (`{field: hint}`):
+A plugin manifest (for a core provider, its definition in `credentials/providers.py`) declares whether each static credential field is a secret, and a masked hint is stored for each field when the credential is saved, so a page can show which value is set without decrypting. The hints are the `hints` JSON column of `credentials` (`{field: hint}`):
 
 - A secret field's hint is `…` and the last 4 characters of the value. When the value starts with the field's declared `prefix`, the prefix is shown first (`github_pat_…abcd`). When fewer than 8 characters follow the prefix, no characters are shown, only `…` (after the prefix, if any).
 - A non-secret field's hint is the full value, such as a Jira email.
 - An OAuth row has no fields to hint; its hints are `{}`.
 
-Every credential write computes the hints. A row written before migration 7 has NULL hints; the orchestrator fills them in at startup, once a key is loaded. A row that can't be decrypted keeps NULL hints and the provider is logged. No page shows hints yet; they arrive with the Settings pages (issue #83). The fields are declared in the manifest's `credential.fields` (see [Declaring fields](plugins.md#credential-fields)); the core `bedrock` provider declares `aws_access_key_id` as non-secret.
+Every credential write computes the hints. A row written before migration 7 has NULL hints; the orchestrator fills them in at startup, once a key is loaded. A row that can't be decrypted keeps NULL hints and the provider is logged. Settings › Providers shows them for the core providers; the plugin pages arrive with issue #83. The fields are declared in the manifest's `credential.fields` (see [Declaring fields](plugins.md#credential-fields)); the core `bedrock` provider declares `aws_access_key_id` as non-secret, and `kiro` and `openai` declare the prefixes `ksk_` and `sk-`.
 
 ### The credentials key
 
@@ -79,7 +82,7 @@ Older installs kept credentials in plaintext in `<ARCHIE_HOME_DIR>/credentials.y
 
 ## Provider metadata and configuration
 
-Provider behavior is defined by the `credential` block of each plugin's `plugins/<id>/plugin.yaml`; `bedrock` is the one core provider defined in code. A provider descriptor identifies its auth type and required fields. OAuth descriptors additionally define:
+Provider behavior is defined by the `credential` block of each plugin's `plugins/<id>/plugin.yaml`; the core providers `bedrock`, `kiro` and `openai` are defined in code. A provider descriptor identifies its auth type and required fields. OAuth descriptors additionally define:
 
 - authorization and token endpoints, when fixed;
 - a discovery `server_url`, when endpoints must be discovered;
@@ -193,7 +196,7 @@ settings:
 
 For other static providers, the CLI first uses each mapped environment variable that is set, such as `SCALR_TOKEN`. If fields are still missing, it reads a JSON object from stdin when stdin is a non-empty pipe; that object supplies all fields. Otherwise it prompts on the terminal for each missing field. Fields the manifest declares as secret (the default) are hidden while prompting; a non-secret field, such as an account email, is shown. See [Declaring fields](plugins.md#credential-fields). With no terminal, no stdin and missing fields, login fails and names the missing variables.
 
-After the credential is saved, for both static and OAuth providers, the CLI checks the plugin's settings. It asks the orchestrator for the plugin's config document (`GET /api/config/plugins/<id>`). For each scalar setting (`str`, `int`, `float`, `bool`) with no manifest default and no configured value, it prompts on the terminal; an empty answer skips the setting. The answers are merged into the stored `settings` and saved with `PUT /api/config/plugins/<id>` at the revision the CLI read, as the logged-in admin, so the change is in the config history. If the document changed in between (409), the CLI stops and asks you to run `archie auth login <provider>` again; if a value is invalid (422), it prints the field errors and saves nothing. The CLI never edits `config.yaml`. Without a terminal, the CLI lists the missing setting keys and names the plugin's page in Settings instead. List and dict settings, such as `plugins.github.settings.work_orgs`, are never prompted for. A provider with no plugin manifest (`bedrock`) has no settings and counts as enabled. A disabled plugin's login stops with a message to enable it in Settings.
+After the credential is saved, for both static and OAuth providers, the CLI checks the plugin's settings. It asks the orchestrator for the plugin's config document (`GET /api/config/plugins/<id>`). For each scalar setting (`str`, `int`, `float`, `bool`) with no manifest default and no configured value, it prompts on the terminal; an empty answer skips the setting. The answers are merged into the stored `settings` and saved with `PUT /api/config/plugins/<id>` at the revision the CLI read, as the logged-in admin, so the change is in the config history. If the document changed in between (409), the CLI stops and asks you to run `archie auth login <provider>` again; if a value is invalid (422), it prints the field errors and saves nothing. The CLI never edits `config.yaml`. Without a terminal, the CLI lists the missing setting keys and names the plugin's page in Settings instead. List and dict settings, such as `plugins.github.settings.work_orgs`, are never prompted for. A provider with no plugin manifest (`bedrock`, `kiro`, `openai`) has no settings and counts as enabled. A disabled plugin's login stops with a message to enable it in Settings.
 
 Datadog uses `api_key` and `app_key` as secrets. Its non-secret site is the plugin setting `settings.site` of the datadog plugin (Settings › Plugins › datadog), default `app.datadoghq.eu`; Datadog API clients derive the API host (`https://api.datadoghq.eu` by default) from that site:
 
@@ -203,11 +206,19 @@ settings:
   site: datadoghq.com
 ```
 
+Kiro uses one `api_key` secret, read from `KIRO_API_KEY` on the host. It runs Kiro sessions (`archie start --kiro`, see [Kiro backend](kiro.md)) and Kiro-written session titles. The orchestrator hands the stored key to the Kiro harness, which falls back to a `KIRO_API_KEY` already in the agent's environment and passes the key only to the `kiro-cli` process. `set_env` is `false`, so it is never exported into shells or tool commands:
+
+```bash
+KIRO_API_KEY=... archie auth login kiro
+```
+
 OpenAI uses one `api_key` secret, read from `OPENAI_API_KEY` on the host. It authenticates the direct OpenAI Responses backend for the `openai-*` catalog models; the agent reads the stored key and falls back to an `OPENAI_API_KEY` already in its environment. Unlike the `bedrock-*` models, these requests go to `https://api.openai.com/v1` and leave AWS, so prompts, tool results and images are subject to OpenAI's data handling rather than Bedrock's. `gpt-5.6-cyber` also needs Daybreak approval on the key's OpenAI organisation:
 
 ```bash
 OPENAI_API_KEY=sk-... archie auth login openai
 ```
+
+A request with no key fails with an error naming `archie auth login openai`, and the next request looks for the key again, so a new login applies without restarting the session. The client is `agent/src/archie_agent/llm/openai_api.py`; its tests are `tests/test_openai_api.py` and `tests/test_models_catalog.py`.
 
 incident.io uses one `api_key` secret. The API uses the fixed host `https://api.incident.io/` and sends the key as a Bearer token. API keys can have account-level and team-scoped permissions; no additional authentication secret or account identifier is required.
 
@@ -328,6 +339,7 @@ Current mappings are:
 | `aws` | `access_key_id` → `AWS_ACCESS_KEY_ID`, `secret_access_key` → `AWS_SECRET_ACCESS_KEY`, `session_token` → `AWS_SESSION_TOKEN` | `false` |
 | `scalr` | `token` → `SCALR_TOKEN` | `true` |
 | `cloudflare` | `api_token` → `CLOUDFLARE_API_TOKEN` | `true` |
+| `kiro` | `api_key` → `KIRO_API_KEY` | `false` |
 | `openai` | `api_key` → `OPENAI_API_KEY` | `false` |
 
 The `aws` mapping is unused: its manifest sets `set_env: false`, and containers get AWS access through the generated profiles, which ask the agent for the base credentials on every call (see [AWS credential refresh](#aws-credential-refresh)).

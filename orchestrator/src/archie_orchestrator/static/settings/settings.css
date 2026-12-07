@@ -1,0 +1,132 @@
+/* Settings pages (settings_web.py). Components (sub-nav, fields, save bar, badges,
+   dialogs, tables) come from ui.css; these are the pages' own layout rules
+   (docs/web-ui.md). */
+
+@layer archie.pages {
+    .tab-intro {
+        margin-block: var(--ui-space-4);
+        max-inline-size: var(--ui-reading-width);
+    }
+
+    /* Settings rows: heading and description on the left, fields on the right,
+       separated by a rule instead of boxed. */
+    .settings-rows {
+        max-inline-size: 64rem;
+    }
+
+    .settings-row {
+        display: grid;
+        grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr);
+        gap: var(--ui-space-3) var(--ui-space-7);
+        padding-block: var(--ui-space-5);
+        border-block-end: 1px solid var(--ui-border);
+    }
+
+    .settings-row-text h2 {
+        margin: 0 0 var(--ui-space-1);
+        font-size: var(--ui-text-md);
+    }
+
+    .settings-row-text p {
+        margin: 0 0 var(--ui-space-2);
+        font-size: var(--ui-text-sm);
+    }
+
+    .settings-row-body {
+        max-inline-size: 40rem;
+    }
+
+    .settings-row-body > * + * {
+        margin-block-start: var(--ui-space-3);
+    }
+
+    @media (width < 48rem) {
+        .settings-row {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    .field-stack > * + * {
+        margin-block-start: var(--ui-space-3);
+    }
+
+    .field-row {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--ui-space-3);
+        align-items: start;
+    }
+
+    .tier-grid {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr);
+        gap: var(--ui-space-2) var(--ui-space-3);
+        align-items: center;
+    }
+
+    .tier-grid select {
+        margin: 0;
+        min-inline-size: 0;
+    }
+
+    .tier-grid .field-label,
+    .visually-hidden {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    .tier-name {
+        font-size: var(--ui-text-sm);
+        font-weight: var(--ui-weight-strong);
+        padding-inline-end: var(--ui-space-2);
+    }
+
+    .row-label {
+        font-size: var(--ui-text-sm);
+        color: var(--ui-muted);
+    }
+
+    /* A provider's status: a pill, then a text-style action. */
+    .status-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-3);
+        margin: 0 0 var(--ui-space-2);
+    }
+
+    .provider-status {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-2);
+    }
+
+    button.link-button {
+        all: unset;
+        cursor: pointer;
+        color: var(--ui-accent);
+        font-size: var(--ui-text-sm);
+        text-decoration: underline;
+        text-underline-offset: 0.15em;
+    }
+
+    button.link-button.danger {
+        color: var(--ui-err);
+    }
+
+    button.link-button:focus-visible {
+        outline: 2px solid var(--ui-accent);
+        outline-offset: 2px;
+    }
+
+    .plain-list {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+    }
+}

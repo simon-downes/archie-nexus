@@ -1353,7 +1353,7 @@ async def test_agent_file_lists_skills_of_enabled_plugins_only(home, tmp_path, m
     monkeypatch.setenv("ARCHIE_PLUGINS_DIR", str(plugins))
     monkeypatch.setenv("ARCHIE_PERSONA_DIR", str(persona))
     monkeypatch.setenv("HOME", str(tmp_path / "userhome"))
-    # Without plugins/kiro the credential type is unknown; the env fallback supplies the key.
+    # No kiro credential is stored here; the env fallback supplies the key.
     monkeypatch.setenv("KIRO_API_KEY", SECRET)
     h = KiroHarness(
         NexusConfig(),

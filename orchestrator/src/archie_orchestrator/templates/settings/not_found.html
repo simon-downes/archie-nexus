@@ -1,0 +1,9 @@
+{#- 404 for a /settings path that isn't a tab (settings_web.not_found). -#}
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% set active_nav = "settings" %}
+{% block title %}Not found{% endblock %}
+{% block content %}
+{{ ui.page_header("Settings page not found", "There is no settings page at this address.") }}
+<p><a href="/settings">Back to Settings</a></p>
+{% endblock %}

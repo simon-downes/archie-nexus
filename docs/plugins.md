@@ -16,8 +16,9 @@ A plugin may provide:
 Core tools are not plugins and stay in `agent/src/archie_agent/exec/tools/`: filesystem
 (`read`, `write`, `edit`, `glob`, `grep`), `shell`, web (`web_fetch`, `web_search`),
 `code`, `brain_search`, plus the harness tools `exec`, `skill`, `task` and `question` (root agent
-only). The `bedrock`
-model provider is also core and defined in `shared/src/archie_shared/credentials/providers.py`.
+only). The model providers `bedrock`, `kiro` and `openai` are core too, not plugins. They are
+defined in `shared/src/archie_shared/credentials/providers.py` (`CORE_PROVIDERS`) and set on
+Settings › Providers.
 
 ## Directory layout
 
@@ -40,7 +41,7 @@ root, so `plugins/` itself is never on `sys.path`. `plugins_dir()` resolves the 
 `ARCHIE_PLUGINS_DIR`, defaulting to `<repo>/plugins`. In a container the directory is
 mounted read-only at `/opt/archie/plugins`.
 
-Plugins without code have no `__init__.py`: `github`, `openai` and `scalr` have only `plugin.yaml`
+Plugins without code have no `__init__.py`: `github` and `scalr` have only `plugin.yaml`
 and `README.md`; `cloudflare` adds a skill and tests for it.
 
 Each plugin's `README.md` covers what is specific to it: what it does and how it talks to the
@@ -129,8 +130,9 @@ errors:
 The shared helper `is_secret_field(provider, field)` reads this declaration. See
 [Field hints](auth-credentials.md#field-hints) for how hints are formed. The manifests
 declare `email` and `cloud_id` of `jira` and `access_key_id` of `aws` as non-secret, and a
-prefix for `github` (`github_pat_` on both tokens), `jira` (`ATATT`), `kiro` (`ksk_`) and
-`openai` (`sk-`).
+prefix for `github` (`github_pat_` on both tokens) and `jira` (`ATATT`). The core providers
+declare the same in code: `aws_access_key_id` of `bedrock` is non-secret, and the prefixes are
+`ksk_` for `kiro` and `sk-` for `openai`.
 
 ### `policy`
 

@@ -322,9 +322,10 @@ _SETTINGS_PAGES: dict[tuple[str, ...], str] = {
     ("global", "scratch_workspace"): _GENERAL,
     ("orchestrator", "user_session_days"): _GENERAL,
     ("agent",): _AGENTS,
-    ("kiro",): _PROVIDERS,
+    ("kiro",): _AGENTS,
 }
-"""The web UI page that sets each database-owned key (plan 125 D16)."""
+"""The web UI page that sets each database-owned key (plan 125 D16; ``kiro`` moved to
+Agents in plan 126)."""
 
 
 def split_raw(raw: dict) -> tuple[dict, dict, dict]:
@@ -385,8 +386,8 @@ def _stray_error(path: Path, found: list[tuple[str, str]]) -> ConfigError:
     verb = "is" if len(found) == 1 else "are"
     return ConfigError(
         f"{path}: {listed} {verb} no longer read from config.yaml. The config is stored "
-        "in archie.db: change it on that page of the web UI (until those pages exist, with "
-        "PUT /api/config/core or /api/config/plugins/<id>), and remove it from this file. "
+        "in archie.db: change it on that page of the web UI (a plugin's settings, until its "
+        "page exists, with PUT /api/config/plugins/<id>), and remove it from this file. "
         "config.yaml keeps only global.workspace_root, orchestrator.profiles and mounts."
     )
 

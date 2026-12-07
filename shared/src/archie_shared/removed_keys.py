@@ -1,4 +1,5 @@
-"""Config keys removed when the schema was settled (plan 122, GitHub #99).
+"""Config keys removed when the schema was settled (plan 122, GitHub #99), and the
+``kiro`` and ``openai`` plugins, which became core providers (plan 126).
 
 One table drives two consumers: :func:`find_removed` names each removed key present in a
 parsed ``config.yaml`` mapping, for ``load_nexus_config``'s error, and
@@ -77,6 +78,18 @@ REMOVED_KEYS: tuple[RemovedKey, ...] = (
         "credential settings come from the plugin's manifest; an OAuth client ID is set on "
         "the /auth page",
         _auth_note,
+    ),
+    # After PLUGIN_AUTH: strip_removed pops in this order, so plugins.<id>.auth goes first.
+    *(
+        RemovedKey(
+            ("plugins", provider),
+            f"{provider} is a core provider, not a plugin (plan 126): its key is set on "
+            "Settings › Providers",
+            lambda key, value: (
+                f"removed {key}: it is a core provider now, set on Settings › Providers"
+            ),
+        )
+        for provider in ("kiro", "openai")
     ),
 )
 

@@ -273,7 +273,11 @@ EXPECTED_PROVIDERS = {
 
 def test_generated_providers_match_previous_registry_exactly():
     """Manifest-generated PROVIDERS reproduce every pre-M3 value, field by field."""
-    assert list(PROVIDERS) == list(EXPECTED_PROVIDERS)  # bedrock first, then plugin ids sorted
+    from archie_shared.credentials.providers import CORE_PROVIDERS
+
+    # The core providers first, then plugin ids sorted.
+    plugins = sorted(set(EXPECTED_PROVIDERS) - set(CORE_PROVIDERS))
+    assert list(PROVIDERS) == [*CORE_PROVIDERS, *plugins]
     for name, expected in EXPECTED_PROVIDERS.items():
         actual = PROVIDERS[name]
         assert type(actual) is type(expected), name
@@ -289,14 +293,21 @@ def test_providers_have_no_scope():
     assert all("scope" not in p.__struct_fields__ for p in PROVIDERS.values())
 
 
-def test_only_bedrock_is_hand_written():
-    """Every non-bedrock provider has a plugin manifest declaring its credential."""
+def test_only_the_core_providers_are_hand_written():
+    """Every provider but bedrock, kiro and openai has a plugin manifest declaring its
+    credential; the core ones have no plugin at all (plan 126)."""
+    from archie_shared.credentials.models import CREDENTIAL_TYPES
+    from archie_shared.credentials.providers import CORE_PROVIDERS
     from archie_shared.plugins import load_manifests
 
-    with_credential = {
-        pid for pid, loaded in load_manifests().items() if loaded.manifest.credential
-    }
-    assert set(PROVIDERS) - with_credential == {"bedrock"}
+    manifests = load_manifests()
+    with_credential = {pid for pid, loaded in manifests.items() if loaded.manifest.credential}
+    assert set(PROVIDERS) - with_credential == {"bedrock", "kiro", "openai"}
+    assert set(CORE_PROVIDERS) == {"bedrock", "kiro", "openai"}
+    assert not set(CORE_PROVIDERS) & set(manifests)
+    assert list(CREDENTIAL_TYPES) == list(PROVIDERS)
+    for name in ("kiro", "openai"):
+        assert CREDENTIAL_TYPES[name].__struct_fields__ == ("api_key",)
 
 
 def test_aws_chain_login_providers():

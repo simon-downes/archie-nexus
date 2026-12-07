@@ -6,9 +6,10 @@ Nexus keeps its configuration in two places:
   and `mounts`. Set `ARCHIE_HOME_DIR` to use a different Nexus home directory. An absent
   file uses the defaults.
 - `archie.db` in the same directory holds everything else, as JSON documents: the `core`
-  document and one `plugin:<id>` document per plugin. You set these in Settings in the web
-  UI. Those pages don't exist yet (issues #102 and #83), so until they do, change them
-  through [the admin API](#changing-the-database-keys-through-the-api).
+  document and one `plugin:<id>` document per plugin. You set the `core` keys in Settings in
+  the web UI (see [Changing the database keys in Settings](#changing-the-database-keys-in-settings)).
+  The plugin pages in Settings are still to come (issue #83), so change a `plugin:<id>`
+  document through [the admin API](#changing-the-database-keys-through-the-api).
 
 The split is deliberate. Host keys decide which host paths a container can mount and where
 the orchestrator listens, so they stay in a file that only the host user edits. A web admin
@@ -81,8 +82,8 @@ The settings pages group the keys like this, and the stray-key errors name the s
 
 | Page | Keys |
 | --- | --- |
-| Settings › Agents | `global.backend`, `global.model`, `agent.*` |
-| Settings › Providers | `global.region`, `kiro.*` |
+| Settings › Agents | `global.backend`, `global.model`, `agent.*`, `kiro.*` |
+| Settings › Providers | `global.region` |
 | Settings › General | `global.scratch_workspace`, `orchestrator.user_session_days` |
 | Settings › Plugins › `<id>` | the `plugin:<id>` document |
 
@@ -202,10 +203,50 @@ fixed value through the API. Until then, `POST /api/sessions` fails with the err
 rest of the orchestrator uses the last valid config or, right after a restart, the defaults
 for a broken `core` and a broken plugin disabled.
 
+## Changing the database keys in Settings
+
+`/settings` in the web UI is the way to change the `core` keys. It has one tab per area. Any logged-in user can read every tab; only an admin can save (members see the values read-only).
+
+| Tab | What it holds |
+| --- | --- |
+| General | `global.scratch_workspace`, `orchestrator.user_session_days` |
+| Agents | `global.backend`, `global.model`, `kiro.default_model`, the six tier models `agent.subagents.{native,kiro}.{light,standard,deep}`, `kiro.models`, `kiro.effort`, `kiro.credits.*`, `agent.turn_cost_limit`, `agent.subagents.max_concurrent`, `agent.compaction.*` |
+| Providers | `global.region`, and the credentials of Bedrock, Kiro and OpenAI |
+| Plugins | nothing yet: plugin settings arrive with issue #83 |
+| Host | the host keys of `config.yaml`, read-only for everyone |
+| History | every saved config change, newest first |
+
+General, Agents and Providers are each one form with one Save. A tab writes only its own
+keys, over the stored document, so saving one tab leaves the others alone. A key that is at
+its default and wasn't stored before stays unstored, so a later change to that default still
+applies. A bad value gives a page with a summary and an error beside each field, and nothing
+is saved. If someone else saved `core` since you opened the page, the save fails with "These
+settings changed since you opened the page"; reload and make the change again.
+
+Providers sets the Bedrock, Kiro and OpenAI credentials beside `global.region`. A secret
+shows only its stored hint, and leaving it empty keeps the stored value. A provider whose
+credential you change needs every field. Nothing is written unless the region and every
+changed credential are valid. Credentials go to the credential store, not to the `core`
+document (see [Authentication and credentials](auth-credentials.md)), and
+`archie auth login <provider>` still sets them. When the tab loads, each stored credential is
+checked once: Bedrock with an STS `GetCallerIdentity` call, OpenAI with `GET /v1/models`, Kiro
+with `kiro-cli chat --list-models` in a one-shot container of the session image. The badge
+reads Enabled, Expired (with the reason), Disabled (nothing stored) or Unavailable (the
+credentials key isn't set up). Remove deletes a stored credential.
+
+Host shows `config.yaml`'s path, `global.workspace_root`, `mounts` and `orchestrator.profiles`.
+They are set in the file on the host, not on the page.
+
+History lists the latest 200 rows of `config_history`: when, who, which document (Core or a
+plugin id) and one line per changed setting, as `path: old → new`. A side that wasn't stored
+reads `default`. The import from `config.yaml` reads "Imported from config.yaml".
+Credentials aren't recorded.
+
 ## Changing the database keys through the API
 
-Until the Settings pages land, an admin changes the `core` and `plugin:<id>` documents
-through the admin API. Any logged-in user can read; only an admin can write. Requests
+An admin can also read and change the `core` and `plugin:<id>` documents through the admin
+API. It is the only way to change a `plugin:<id>` document until the plugin pages land (issue
+#83). Any logged-in user can read; only an admin can write. Requests
 need a login like every other `/api` route: a browser session, or the bearer token that
 `archie login` stores.
 
@@ -422,7 +463,7 @@ Per-plugin notes (each plugin's full settings, policy and scope rules are in its
 
 ## Kiro backend
 
-The `kiro` section of the `core` document (Settings › Providers) configures Kiro sessions:
+The `kiro` section of the `core` document (Settings › Agents) configures Kiro sessions:
 those started with `archie start --kiro`, or without a backend when `global.backend` is
 `kiro` (see [kiro.md](kiro.md)). These are the defaults:
 

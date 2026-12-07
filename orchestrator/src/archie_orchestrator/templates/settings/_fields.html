@@ -1,0 +1,129 @@
+{#- Settings rows and their fields (settings_web.py builds the field views).
+
+    A field view is a dict: name (the dotted path), label, type, value, hint, attrs,
+    options, groups and display (the read-only text members see). -#}
+{% import "ui/components.html" as ui %}
+
+{#- One settings row: heading and description on the left, the call block on the right.
+    aside renders under the description (a provider's status). -#}
+{%- macro row(id, title, description=none, aside=none) -%}
+<section class="settings-row" aria-labelledby="{{ id }}-heading">
+    <div class="settings-row-text">
+        <h2 id="{{ id }}-heading">{{ title }}</h2>
+        {%- if description %}
+        <p class="muted">{{ description }}</p>
+        {%- endif %}
+        {%- if aside %}{{ aside }}{% endif %}
+    </div>
+    <div class="settings-row-body">{{ caller() }}</div>
+</section>
+{%- endmacro %}
+
+{#- One field as a control, wired to the form's errors. -#}
+{%- macro control(f, errors) -%}
+{{ ui.field(f.name, f.label, type=f.type, value=f.value, hint=f.hint, options=f.options, groups=f.groups, attrs=f.attrs, errors=errors, mask=f.mask) }}
+{%- endmacro %}
+
+{#- Fields as read-only values, for members. -#}
+{%- macro facts(fields) -%}
+<dl class="facts">
+    {%- for f in fields %}
+    <dt>{{ f.label }}</dt><dd{% if f.code %} class="mono"{% endif %}>{{ f.display }}</dd>
+    {%- endfor %}
+</dl>
+{%- endmacro %}
+
+{#- The Agent tiers grid: a row per tier, a column per backend. Each select keeps its
+    own label for assistive technology and the error summary; the grid's headings show
+    it visually (settings.css hides the field labels). -#}
+{%- macro tier_grid(s, editable, errors) -%}
+<div class="tier-grid" role="group" aria-labelledby="section-{{ s.key }}-heading">
+    <span></span><span class="row-label" aria-hidden="true">Native</span><span class="row-label" aria-hidden="true">Kiro</span>
+    {%- for tier, native, kiro in s.tiers %}
+    <span class="tier-name" aria-hidden="true">{{ tier }}</span>
+    {%- if editable %}
+    {{ control(native, errors) }}
+    {{ control(kiro, errors) }}
+    {%- else %}
+    <span><span class="visually-hidden">{{ native.label }}: </span>{{ native.display }}</span>
+    <span><span class="visually-hidden">{{ kiro.label }}: </span>{{ kiro.display }}</span>
+    {%- endif %}
+    {%- endfor %}
+</div>
+{%- endmacro %}
+
+{#- A section's fields: controls for admins, values for members. -#}
+{%- macro section_body(s, editable, errors) -%}
+{%- if s.layout == "tiers" %}
+{{ tier_grid(s, editable, errors) }}
+{%- elif editable %}
+<div class="field-{{ s.layout }}">
+    {%- for f in s.fields %}
+    {{ control(f, errors) }}
+    {%- endfor %}
+</div>
+{%- if s.hint %}
+<p class="field-hint">{{ s.hint }}</p>
+{%- endif %}
+{%- else %}
+{{ facts(s.fields) }}
+{%- endif %}
+{%- endmacro %}
+
+{#- Every section of a tab, each as a row. -#}
+{%- macro sections(items, editable, errors) -%}
+{%- for s in items %}
+{%- call row("section-" ~ s.key, s.title, s.description) %}
+{{ section_body(s, editable, errors) }}
+{%- endcall %}
+{%- endfor %}
+{%- endmacro %}
+
+{#- A provider's status. Without stored values it is Disabled, with no check; a stored
+    one shows Checking… and asks for its check when the page loads (it overrides the
+    swap region's target and select and the form's hx-disabled-elt, which it would
+    otherwise inherit). -#}
+{%- macro provider_status(p) -%}
+{%- if p.stored %}
+<span class="provider-status muted text-sm" hx-get="/settings/providers/{{ p.id }}/status" hx-trigger="load" hx-target="this" hx-select=".provider-status" hx-swap="outerHTML" hx-disabled-elt="this">Checking…</span>
+{%- else %}
+<span class="provider-status">{{ ui.badge("Disabled") }}</span>
+{%- endif %}
+{%- endmacro %}
+
+{#- The Providers tab's rows: status (and Remove… for admins) beside each provider's
+    credential fields. The Remove dialogs are outside the form (forms can't nest). -#}
+{%- macro providers(items, editable, errors) -%}
+{%- for p in items %}
+{%- set aside %}
+<div class="status-line">
+    {{ provider_status(p) }}
+    {%- if editable and p.stored %}
+    {{ ui.button("Remove…", "link-button danger", attrs={"data-dialog-open": "remove-" ~ p.id}) }}
+    {%- endif %}
+</div>
+{%- if editable %}
+<p class="muted text-sm">Or run <code>{{ p.cli }}</code> on the host.</p>
+{%- endif %}
+{%- endset %}
+{%- call row("provider-" ~ p.id, p.title, p.summary, aside) %}
+{%- if editable %}
+<div class="field-stack">
+    {%- for f in p.fields %}
+    {{ control(f, errors) }}
+    {%- endfor %}
+</div>
+{%- else %}
+{{ facts(p.fields) }}
+{%- endif %}
+{%- endcall %}
+{%- endfor %}
+{%- endmacro %}
+
+{#- The confirmation for each stored provider's Remove…, inside the swap region. -#}
+{%- macro remove_dialogs(items) -%}
+{%- for p in items if p.stored %}
+{%- set url = "/settings/providers/" ~ p.id ~ "/remove" %}
+{{ ui.dialog("remove-" ~ p.id, "Remove the " ~ p.title ~ " credential?", "Sessions can't use " ~ p.title ~ " until it is set again.", action=url, submit_label="Remove credential", submit_variant="danger", submit_attrs={"hx-post": url}) }}
+{%- endfor %}
+{%- endmacro %}
