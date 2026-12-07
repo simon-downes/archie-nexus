@@ -5,8 +5,9 @@ description: >
   without asking the user anything. A fresh-context subagent reviews every Plan before it is
   returned. Takes a Brief (and optionally the repo, or a previous Plan to re-plan) and writes
   the Plan to a temp file for the caller. Use when asked to "plan this brief", "write a plan
-  for <brief>", "re-plan this" or "review this plan". Not for requests with no Brief (use refine), roadmaps or project planning (write a brain
-  note), or reviewing code (use review).
+  for <brief>", "re-plan this" or "review this plan". Not for requests with no Brief (use
+  refine), a roadmap document (write it where the project keeps its roadmap), or reviewing
+  code (use review).
 ---
 
 # Purpose
@@ -27,7 +28,9 @@ Plan next.
 # When Not to Use
 
 - There is no Brief: use refine.
-- A roadmap or a project overview: write a brain note.
+- A roadmap or a project overview as a document: write it where the project keeps its roadmap
+  (a brain note, a tracker epic, a Notion page). Breaking a project into issues is a
+  decomposition, which does get a Plan.
 - Checking a change: use review.
 
 ---

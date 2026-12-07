@@ -37,9 +37,10 @@ next: its output is the Journal, and its side effects are the work itself.
   current repo, and whether it was just recreated. Optionally: the Brief, earlier Journal
   entries to continue from, and findings to resolve (a Review round, or a problem such as a
   failing CI check), with the user's decision on any of them.
-- **Output:** the Journal entries this run wrote, and for a decomposition the draft issue set,
-  in the format below, written to a new temp file (`mktemp /tmp/journal-XXXXXX.md`). Your
-  reply ends with `Output: <path>`. The caller decides what to do with the file.
+- **Output:** the Journal entries this run wrote, plus the draft issue set for a decomposition
+  or the decision record for a decision, in the format below, written to a new temp file
+  (`mktemp /tmp/journal-XXXXXX.md`). Your reply ends with `Output: <path>`. The caller decides
+  what to do with the file.
 - **Side effects:** commits in the place you were given, and the writes the Plan calls for
   (a research document, ops writes). Never commit to the repo's default branch: if the place
   you were given is on it, create a branch named `<type>/<two-to-four-word-slug>` first. Never
@@ -94,7 +95,8 @@ For each step not done, in order:
 2. **Do it, with tests that would catch a realistic regression** at the step's test seam. A bug
    fix starts with a test that reproduces the bug; see it fail before fixing. Use the `python`
    or `terraform` skill for that code, and `research` for research. For a decomposition, write
-   the draft issues to the output's `## Issues` section and create nothing in the tracker.
+   the draft issues to the output's `# Issues` section and create nothing in the tracker. For
+   a decision, write the record to the output's `# Decision` section and post nothing.
 3. **Verify.** Run the step's Verify and the project's checks. Fix new failures.
 4. **Commit** the step, staging only the paths you changed, with a conventional-commit subject
    and the trailer `Step: M<n>`. If a hook fails, fix the cause; never use `--no-verify`. Write
@@ -142,9 +144,32 @@ Outcome: complete | blocked: <why>
 
 # Issues
 
-<A decomposition only: each draft issue as a `##` section with its title, problem, outcome,
-acceptance checks and links (epic, blocks).>
+<A decomposition only. Each draft issue is a `##` section, of one of two types.>
+
+## <title> (delivery)
+
+Problem: <what is wrong or missing>
+Outcome: <what is true when it's done>
+Acceptance: <checks, each verifiable on its own>
+Out of scope: <what it must not take on>
+Links: <epic; blocked by: <issues>>
+
+## <title> (decision)
+
+Question: <the decision to make>
+Why now: <what it blocks, and why it couldn't be settled earlier>
+Known options: <with what's known for and against each>
+Decides: <who decides: the user, or investigation then the user>
+Links: <epic; blocks: <issues>>
+
+# Decision
+
+<A decision only: the answer, the reasons, the options weighed and why they lost, and what
+it unblocks.>
 ```
+
+- Issues wait days or weeks while the code moves. Describe behaviour, interfaces and contracts,
+  never file paths or line numbers, so an issue stays true after a refactor.
 
 - Tags: `done`, `decision`, `problem`, `deviation`, `discovery`, `review round`. The session id
   is `$ARCHIE_SESSION_ID`.

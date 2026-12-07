@@ -25,7 +25,8 @@ any other file, and don't write fixes.
 Work through these in order, and skip any that don't apply to this kind of work.
 
 1. **Brief fit.** Every requirement is covered by a step's `Covers`, and every step covers a
-   requirement. Nothing in the Plan changes the outcome, scope or out-of-scope the Brief
+   requirement, and every Open decision is covered by a decision issue. Nothing in the Plan
+   changes the outcome, scope or out-of-scope the Brief
    agreed, or contradicts a decision in its Decisions (the user's `Q#` answers above all). If
    the Brief itself stops planning (a requirement with no check, two requirements that
    contradict each other, a decision it leaves open that changes the outcome), report it at
@@ -49,7 +50,8 @@ Work through these in order, and skip any that don't apply to this kind of work.
    ruling.
 5. **Steps.**
    - Each step is a vertical slice: one observable deliverable through every layer it
-     touches. A layer-only step is a finding unless it is labelled `prefactor`.
+     touches. A layer-only step is a finding unless it is labelled `prefactor`, or it is part
+     of an expand–contract sequence for a wide mechanical change (PLAN-FORMAT, Rules).
    - M1 is the tracer bullet: the core behaviour end to end, as thin as possible.
    - Steps are in dependency order, and no two do the same work.
    - M1 names its files, the pattern to follow and its test seam (for a behaviour change).

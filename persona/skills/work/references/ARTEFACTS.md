@@ -19,6 +19,7 @@ projects/<project>/work/<slug>/
   journal.md   implement's Journal entries, and work's own entries, append-only
   review.md    review's rounds, append-only
   issues.md    a decomposition's draft issue set, from implement
+  decision.md  a decision's record, from implement
   result.md    written by work when the work ends
 ```
 
@@ -104,7 +105,7 @@ blank. Read the Outcome first:
 |---|---|---|
 | refine | Brief | `brief.md`, replaced |
 | plan | Plan | `plan.md`, replaced |
-| implement | Journal entries, then a `# Issues` section for a decomposition | the entries appended to `journal.md`; the `# Issues` section to `issues.md`, replaced |
+| implement | Journal entries, then a `# Issues` section (decomposition) or a `# Decision` section (decision) | the entries appended to `journal.md`; the section to `issues.md` or `decision.md`, replaced |
 | review | one round | appended to `review.md` |
 | raise-pr | the PR result | a Journal `done` entry with its Outcome, PR URL and branch |
 
@@ -159,9 +160,35 @@ The Plan's `Kind` decides where implement works and how the work is delivered af
 | code or infra | a worktree on `work/<slug>` (`scripts/worktree.py`) | raise-pr, then CI |
 | research | the brain or Notion, as the Plan says | implement already wrote it |
 | ops (mail, Slack, todos) | plugin tools | implement already made the writes |
-| decompose | nothing to change | work creates the issues in `issues.md` in the tracker |
+| decompose | nothing to change | work creates the issues in `issues.md` in the tracker and writes the epic's index |
+| decision | the brain, if the question needs research first | work posts `decision.md` on the source issue, closes it, and updates the epic's index |
 
 Follow-ups from any kind become tracker issues or a list in Result, never queued work.
+
+A decomposition writes two types of issue. A delivery issue can be built on its own. A decision
+issue holds a question the Brief left open; it blocks the issues that depend on its answer, so
+the tracker's own "not blocked" view shows what can be taken next. Each decision issue is later
+worked as its own piece of work of the decision kind: refine settles it with the user when they
+can decide, or the Plan investigates first and the user confirms the recommendation.
+
+### Epic index
+
+When a decomposition creates issues under an epic, keep one comment on the epic as its index,
+so a fresh session can orient without reading every issue. Never rewrite the epic's
+description.
+
+```markdown
+## Index
+
+Decisions so far:
+- <decision issue title> (<link>): <the answer in one line>
+
+Open decisions: <decision issue titles with links, or "none">
+Out of scope: <what the decomposition ruled out>
+```
+
+The decompose delivery writes it; each decision delivery moves its issue from Open decisions to
+Decisions so far by editing the same comment, then re-reads it.
 
 ---
 
@@ -198,8 +225,9 @@ posting.
 - **Re-read after every external write** (a tracker issue or comment, a PR, a brain file) to
   confirm it happened as intended.
 - **Hard stops.** Ask the user, or block the work, before anything destructive, irreversible
-  or visible to others that the Brief doesn't authorise. Pushing the work branch, opening its
-  PR, creating a decomposition's approved issues and posting the Result to the source issue are
-  authorised by the work itself.
+  or visible to others that the Brief doesn't authorise. These are authorised by the work
+  itself: claiming the source issue, pushing the work branch and opening its PR, creating a
+  decomposition's approved issues and its epic index, posting a decision on its issue and
+  closing it, updating the epic index, and posting the Result to the source issue.
 - **Never review in-session.** plan and review spawn fresh-context reviewers. If they can't,
   the stage is pending, not done.

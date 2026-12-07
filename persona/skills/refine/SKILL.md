@@ -5,8 +5,8 @@ description: >
   checkable requirements, with every decision that changes the outcome settled. Takes a
   request (and optionally a source issue, or an existing Brief and a problem to resolve) and
   writes the Brief to a temp file for the caller. Use when asked to "refine this" or "write a
-  brief for". Not for "work on ..." requests (use work), "build it" (use build-it), trivial, fully specified changes
-  (just make them), or questions with a quick answer.
+  brief for". Not for "work on ..." requests (use work), "build it" (use build-it), trivial,
+  fully specified changes (just make them), or questions with a quick answer.
 ---
 
 # Purpose
@@ -50,8 +50,14 @@ each gap is a decision for step 3. Then read what the request touches, read-only
 conventions docs (README, AGENTS, CONTRIBUTING), the code or documents involved, and the
 issue's links. Never ask the user a fact you can look up.
 
-If the request is several independent deliverables, use the first question to pick one, or
-to make the outcome a set of tracker issues (a decomposition). Record the others under Out.
+Check it hasn't been done or turned down already. Search the code by the domain concept, not
+just the request's wording, for an existing implementation. Search the brain and the tracker
+for earlier decisions on the same idea, such as a roadmap's "considered and dropped" list or a
+closed issue. Record where you looked, and what you found, under Context.
+
+If the request is several independent deliverables, or a whole project to break up, use the
+first question to pick one, or to make the outcome a set of tracker issues (a decomposition).
+Record the others under Out.
 
 ## 2. Revising
 
@@ -85,7 +91,10 @@ Resolution entry unless the user changes it, and add the outcome as a new entry 
 
 Write the Brief in the format below to the output file. Check it is ready first: every
 requirement has a check, and nothing open would change the outcome. An item you can't settle
-is a question to ask now, not a `TBD`. Tell the user in two or three sentences what will be
+is a question to ask now, not a `TBD`. The one exception is a decomposition: a decision that
+can't be settled in this interview (it needs investigation, other people, or the result of
+earlier work) goes under Open decisions, and becomes a decision issue instead of a forced
+answer. Tell the user in two or three sentences what will be
 delivered, then end with the `Output:` line.
 
 If the request turns out to be invalid (it already exists, or a constraint makes it
@@ -123,8 +132,13 @@ Out: <explicit exclusions>
 
 ## Decisions
 
-- Q1: <question> → <answer> (user)
-- <a decision refine made that changes the outcome> (refine)
+- Q1: <question> → <answer> — <the user's reason, if they gave one> (user)
+- <a decision refine made that changes the outcome> — <why> (refine)
+
+## Open decisions
+
+- O1: <the question> — <why it can't be settled now> — <what it blocks> (a decomposition
+  only; each becomes a decision issue)
 
 ## Resolution
 
@@ -135,8 +149,9 @@ Out: <explicit exclusions>
 - Each requirement states behaviour or a constraint, not a technique. Use a number or a named
   mechanism instead of an unmeasured adjective (fast, secure, robust). If you can't picture
   the check, the requirement isn't decided yet.
-- For a decomposition, the requirements are what the set of issues must cover, and each issue
-  must have a problem, an outcome and acceptance checks.
+- For a decomposition, the requirements are what the set of issues must cover. Each delivery
+  issue must have a problem, an outcome, acceptance checks and its out of scope; each open
+  decision becomes a decision issue.
 
 ---
 

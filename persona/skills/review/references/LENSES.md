@@ -27,6 +27,7 @@ rewrites.
    - **Research:** the document and its sources.
    - **Ops:** each external write and the source it came from.
    - **Decompose:** the draft issue set.
+   - **Decision:** the decision record.
 
 ---
 
@@ -61,8 +62,12 @@ maintainer find it where they expect?
   - research: the question in the Brief is answered, and every claim cites a source that says
     it;
   - ops: each write matches its source, and re-reading the target shows it happened;
-  - decompose: every requirement maps to an issue, no two issues overlap, each is deliverable
-    alone, and each has a problem, an outcome and acceptance checks.
+  - decompose: every requirement maps to a delivery issue and every open decision to a
+    decision issue that blocks what depends on it; no two issues overlap; each delivery issue
+    is deliverable alone and has a problem, an outcome, acceptance checks and its out of
+    scope; no issue relies on file paths or line numbers that a refactor would make stale;
+  - decision: the answer is stated with its reasons and the options weighed, and it was made
+    by whoever the intended outcome says decides.
 
 **risk:** what can the change break beyond its own code?
 

@@ -45,7 +45,9 @@ output, run mode, fix rounds, kinds of work and the Result.
 2. **Source.** A prompt has none. For an issue, the source is `jira:FOO-123` or
    `github:org/repo#12`. For an epic, search its issues for ones the tracker says aren't done,
    blocked or assigned to someone else, pick the one that fits best, and confirm it with the
-   user.
+   user. Then claim the issue before any other work: assign it to the current user (or move it
+   to in progress where assigning isn't possible) and re-read it, so a parallel session skips
+   it.
 3. **Existing work.** If an active `item.md` has the same source, or a matching title, continue
    that instead (step 3).
 4. **Create** the work directory with `item.md` (ARTEFACTS, item.md), then run the stages.
@@ -124,8 +126,11 @@ By the Plan's `Kind` (ARTEFACTS, Kinds of work):
      `still running` (`timeout`), a failure outside the change, or `unknown` (exit 1).
   4. Remove the worktree with `scripts/worktree.py remove`, passing every setup leftover the
      Journal records. If it refuses, keep it and say why in the Result.
-- **Decompose:** create each issue in `issues.md` in the tracker with its links, re-reading
-  each.
+- **Decompose:** create each issue in `issues.md` in the tracker, decision issues first so
+  delivery issues can link to them as blockers, re-reading each. Then write the epic's index
+  (ARTEFACTS, Epic index).
+- **Decision:** post `decision.md` as a comment on the source issue, close it, re-read both,
+  and add the decision to the epic's index if the issue has one.
 - **Research or ops:** nothing left to deliver.
 
 Then write `result.md` (ARTEFACTS, Result), set `status: done` and `status_reason: ''`, and
