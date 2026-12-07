@@ -472,6 +472,17 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   `plan.md` yet; the build-it trigger test was too narrow, now checks every build-it phrase
   across all six skills and fails on a planted trigger), 1 ❓ (refine resuming by slug at
   `status: refine`, now explicit). All fixed.
+- Independent stages: a standard worker dry-ran `work` end to end on a toy repo (reviewers as
+  marked stand-ins, since a worker can't spawn subagents) and reached `done` with a local
+  branch. Code review (`general`, one round) raised 9 ⚠️ and 6 ℹ️, and the dry run 24 notes;
+  all agreed ones fixed. The main ones: the fix-round count included the round just stored (one
+  fix was all the budget allowed) and nits spent the budget; `status_reason` never reset;
+  pending outputs were stored as real ones; raise-pr wasn't told `work/<slug>` is the change's
+  branch; a recreated worktree and resumed delivery skipped setup and `resume`; resolve didn't
+  pass the finding to implement; raise-pr's Outcome was dropped when stored; Result lost
+  follow-ups and Not verified sources; the stages still named the work skill in their
+  triggers. CI rounds are now counted from a work-only `ci` Journal tag, and outputs are copied
+  with `shell` rather than re-sent through `write`.
 
 ## Outcome
 

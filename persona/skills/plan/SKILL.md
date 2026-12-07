@@ -5,8 +5,7 @@ description: >
   without asking the user anything. A fresh-context subagent reviews every Plan before it is
   returned. Takes a Brief (and optionally the repo, or a previous Plan to re-plan) and writes
   the Plan to a temp file for the caller. Use when asked to "plan this brief", "write a plan
-  for <brief>", "re-plan this", "review this plan", or when the work skill runs its plan stage.
-  Not for requests with no Brief (use refine), roadmaps or project planning (write a brain
+  for <brief>", "re-plan this" or "review this plan". Not for requests with no Brief (use refine), roadmaps or project planning (write a brain
   note), or reviewing code (use review).
 ---
 

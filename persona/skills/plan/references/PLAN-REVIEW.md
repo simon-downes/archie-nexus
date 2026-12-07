@@ -11,7 +11,7 @@ any other file, and don't write fixes.
 1. Read the Format file your prompt names (PLAN-FORMAT.md): its template, Size and Kind tables
    and Rules are the standard you check against.
 2. Read the Brief, then the Plan. The Brief is the agreed outcome; the Plan is what you judge.
-   With `Brief: none` (a plan outside the work skills), judge the Plan against its own stated
+   With `Brief: none` (a plan with no Brief), judge the Plan against its own stated
    objective and requirements, and skip what needs a Brief.
 3. On a second pass, read the Plan's `## Plan review` section: it records the first pass's
    findings and how each was resolved. Check the fixes hold. Don't raise a rejected finding

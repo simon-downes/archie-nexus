@@ -4,8 +4,8 @@ description: >
   Carry out a Plan step by step, verifying each step, or resolve the findings of a review
   round or a failing check, and write a Journal of what happened to a temp file for the
   caller. Takes a Plan and the place to work (and optionally earlier Journal entries and the
-  findings to resolve). Use when asked to "implement this plan", "fix these review findings",
-  or when the work skill runs its implement stage. Not for work with no Plan (use refine,
+  findings to resolve). Use when asked to "implement this plan" or "fix these review
+  findings". Not for work with no Plan (use refine,
   then plan), ad-hoc edits with nothing to plan (just make them), or reviewing changes (use
   review).
 ---
@@ -34,8 +34,9 @@ next: its output is the Journal, and its side effects are the work itself.
 # Inputs and output
 
 - **Inputs:** a Plan (a path); the place to work: a checkout or worktree path, else the
-  current repo. Optionally: the Brief, earlier Journal entries to continue from, and findings
-  to resolve (a Review round file, or a problem such as a failing CI check).
+  current repo, and whether it was just recreated. Optionally: the Brief, earlier Journal
+  entries to continue from, and findings to resolve (a Review round, or a problem such as a
+  failing CI check), with the user's decision on any of them.
 - **Output:** the Journal entries this run wrote, and for a decomposition the draft issue set,
   in the format below, written to a new temp file (`mktemp /tmp/journal-XXXXXX.md`). Your
   reply ends with `Output: <path>`. The caller decides what to do with the file.
@@ -71,7 +72,8 @@ verify it and commit it, or record why you discarded it.
 ## 2. Set up (code and infra)
 
 Work only in the place you were given: use it as the working directory for every command, and
-absolute paths inside it for file tools. If the earlier Journal has no setup entry:
+absolute paths inside it for file tools. If the earlier Journal has no setup entry, or the
+place was just recreated:
 
 1. Run the project's setup there, copying untracked config the checks need (such as `.env`)
    from the repo's main checkout if they're missing.
@@ -80,7 +82,8 @@ absolute paths inside it for file tools. If the earlier Journal has no setup ent
 3. Write a `decision` entry for the setup: where you worked, the branch, the check commands,
    the checks already failing, and the setup leftovers: the untracked files `git status
    --short` shows after the baseline run. Name a directory only when setup or the checks made
-   all of it (a cache, a virtualenv).
+   all of it (a cache, a virtualenv). Add leftovers that later checks create to the `done`
+   entry of the step that made them.
 
 ## 3. Build
 
@@ -106,7 +109,9 @@ change; there must be no new failures.
 ## 4. Resolve findings
 
 For each finding you were given, read the cited code or evidence first: a finding is a claim,
-not a fact. Then decide one resolution:
+not a fact. If the user's decision on it was given, follow it: fix it as decided, or record an
+accepted finding as `Declined: accepted by the user: <decision>`. Otherwise decide one
+resolution:
 
 - `Fixed: <sha>`: the change caused the problem, or made it materially worse, and the trigger
   is realistic. Fix it with a test where behaviour changed, run the checks, and commit.
@@ -117,8 +122,8 @@ not a fact. Then decide one resolution:
   `Outcome: blocked`.
 
 For a failing check, reproduce it locally where you can, fix it, and record the cause and the
-fix in a `problem` entry. End with one `review round` entry listing each finding's id and its
-resolution.
+fix in a `problem` entry. End with one `review round` entry listing each finding's id (or the
+failing check's name) and its resolution.
 
 ## 5. Return
 
@@ -131,16 +136,14 @@ Set the `Outcome:` line, and end your reply with `Output: <path>`.
 ```markdown
 Outcome: complete | blocked: <why>
 
-## Journal
-
-### <YYYY-MM-DD HH:MM> · <tag> · <session id>
+## <YYYY-MM-DD HH:MM> · <tag> · <session id>
 
 <1-5 lines>
 
-## Issues
+# Issues
 
-<A decomposition only: each draft issue with its title, problem, outcome, acceptance checks
-and links (epic, blocks).>
+<A decomposition only: each draft issue as a `##` section with its title, problem, outcome,
+acceptance checks and links (epic, blocks).>
 ```
 
 - Tags: `done`, `decision`, `problem`, `deviation`, `discovery`, `review round`. The session id

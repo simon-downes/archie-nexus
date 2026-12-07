@@ -55,8 +55,11 @@ workspace: <repo path, such as /workspace/archie-nexus; omit for work outside a 
 
 - The body is the request. Never edit it.
 - Change only frontmatter lines, with `edit`, and re-read the file first: the brain rewrites the
-  frontmatter on every write (it sets `updated` and may re-quote values). Quote a value that
-  contains `: ` or starts with a YAML special character, or the edit is rejected.
+  frontmatter on every write (it sets `updated`, may re-quote values and wraps long ones over
+  several lines), so match the value as the file now shows it. Quote a value that contains `: `
+  or starts with a YAML special character, or the edit is rejected.
+- work writes `name` (a title from the request), the first `summary` (the outcome wanted, in
+  one line) and the slug.
 - `run` is `combined` or `staged`, set once the Plan's size is known (Run mode below).
 - Only one piece of work per `source` may be active (not done or cancelled).
 
@@ -89,24 +92,32 @@ any status → cancelled
 
 ## Storing stage outputs
 
-Every stage writes one temp file that starts with `Outcome: complete` or `Outcome: blocked:
-<why>`. Store it before you change `status`, then delete the temp file. A session that stops
-between the two leaves the status at the stage, which simply runs again.
+Every stage writes one temp file whose first line is an `Outcome:` line and whose second is
+blank. Read the Outcome first:
+
+- `blocked: ...needs a session that can spawn subagents`: store nothing; the stage is pending.
+- Anything else: store the output as the table says, then delete the temp file. Store before
+  you change `status`: a session that stops between the two leaves the status at the stage,
+  which simply runs again.
 
 | Stage | Output | Store it as |
 |---|---|---|
 | refine | Brief | `brief.md`, replaced |
 | plan | Plan | `plan.md`, replaced |
-| implement | Journal entries, and `## Issues` for a decomposition | the entries appended to `journal.md`; issues to `issues.md`, replaced |
+| implement | Journal entries, then a `# Issues` section for a decomposition | the entries appended to `journal.md`; the `# Issues` section to `issues.md`, replaced |
 | review | one round | appended to `review.md` |
-| raise-pr | the PR result | a Journal `done` entry with the PR URL or the outcome |
+| raise-pr | the PR result | a Journal `done` entry with its Outcome, PR URL and branch |
 
-Drop the `Outcome:` line when storing: the status records it. Append with `edit` on the last
-lines, or rewrite the whole file with `write`; never drop or change an earlier entry or round.
+Drop the first two lines (the Outcome and the blank line) when storing, except for raise-pr,
+whose Outcome is the result. Copy with `shell` (`tail -n +3 <tmp> > brief.md`, `>>` to append)
+rather than re-sending the text through `write`. Start `journal.md` with `# Journal` and
+`review.md` with `# Review` when you create them. Never drop or change an earlier entry or
+round.
 
-work writes its own Journal entries in implement's format (`### <YYYY-MM-DD HH:MM> · <tag> ·
-<session id>`): a `decision` starting `resolved:` after a resolve, a `problem` starting `CI:`
-for a CI failure, and a `done` for the PR.
+work writes its own Journal entries in implement's format: a `decision` starting `resolved:`
+after a resolve, a `problem` with the reason when it blocks the work, a `ci` entry (a tag only
+work uses) naming the check when CI fails because of the change, and the `done` entry for the
+PR.
 
 ---
 
@@ -114,11 +125,11 @@ for a CI failure, and a `done` for the PR.
 
 Set `run` in `item.md` from the Plan's `Size`, unless the user asked for one:
 
-| Size | `run` | Review lenses |
-|---|---|---|
-| small | `combined` | `general`, plus `risk` if review's triggers apply |
-| standard | `combined`, or `staged` when the work is long or risky | by review's triggers |
-| large | `staged` | by review's triggers |
+| Size | `run` |
+|---|---|
+| small | `combined` |
+| standard | `combined` |
+| large | `staged` |
 
 `combined` runs every stage in one session. `staged` ends the session after each stage, and the
 user says `continue <slug>` in a new session, so each stage gets a fresh context. A stage that
@@ -128,11 +139,14 @@ ends `pending: needs a session that can spawn subagents` also ends the session.
 
 ## Fix rounds
 
-At most two fix rounds, counting a CI fix. Count the `changes requested` rounds in `review.md`
-plus the Journal's `problem` entries starting `CI:`, made after the latest `decision` entry
-starting `resolved:`, so resolving blocked work gives it a fresh budget. When a round requests
-changes and two fix rounds are already spent, treat it as approved if it has no ❌, moving its
-open findings to Result's follow-ups; with a ❌, block the work.
+At most two fix rounds, counting a CI fix. Fix rounds spent are the `changes requested` rounds
+in `review.md` that have a ❌ or ⚠️, plus the Journal's `ci` entries, made after the latest
+`decision` entry starting `resolved:` (so resolving gives a fresh budget). Count before you
+store the new round or write the new `ci` entry. A round with only ℹ️ and ❓
+still gets a fix round, but it doesn't count, so nits never use up the budget.
+
+When a round requests changes and two fix rounds are already spent, treat it as approved if it
+has no ❌, moving its open findings to Result's follow-ups; with a ❌, block the work.
 
 ---
 
@@ -167,7 +181,11 @@ Follow-ups: <items or tracker links, or "none">
 Cancelled because: <cancelled work only>
 ```
 
-After writing it, set `item.md`'s `summary` to the outcome delivered. If `source` is set and
+Follow-ups come from the Journal's `discovery` entries, the approving round's open findings
+(including unanswered ❓) and any findings the fix-round limit set aside. Not verified comes
+from the Journal and raise-pr's `Not verified`. With no PR (`no remote`), Delivered names the
+branch and says how to publish it. After writing it, set `item.md`'s `summary` to the outcome
+delivered. If `source` is set and
 the work is done, post the Result as a comment on the source issue through its tracker plugin
 and re-read it: working on an issue authorises reporting back to it. Leave out brain paths,
 which are private; say "a document in the brain" instead. For cancelled work, ask before

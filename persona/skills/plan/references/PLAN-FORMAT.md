@@ -78,7 +78,9 @@ The Brief's outcome implies the kind. Verify means something different for each:
   behaviour end to end, as thin as possible.
 - Outline every step with its deliverable, Covers and Verify. Detail only M1 (Approach and Test
   seam). Whoever implements details each later step when it reaches it.
-- Verify is exact: `scripts/dev test tests/test_ls.py -k json` passes. Never "test it".
+- Verify is exact: `scripts/dev test tests/test_ls.py -k json` passes. Never "test it". Don't
+  pin details later steps will change, such as a test count: "all pass, including the new
+  test for R2" holds up.
 - A ruling settles a choice between materially different approaches: a library, where code
   lives, a pattern, a behaviour. A why that fits any project ("simpler", "best practice") is not
   a reason. Exact API calls and option names are left to implementation.

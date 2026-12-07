@@ -5,8 +5,7 @@ description: >
   Review round (findings, a verdict and a risk rating) to a temp file for the caller. Takes
   the change and what it should achieve (a Brief, or the request or PR description), and
   optionally the Plan, the Journal and earlier rounds. Use when asked to "review this PR",
-  "review this branch", "review this against the brief", "is this ready to merge", or when the
-  work skill runs its review stage. Not for fixing findings (use implement), checking a plan
+  "review this branch", "review this against the brief" or "is this ready to merge". Not for fixing findings (use implement), checking a plan
   (use plan), or a quick read of one function (just read it).
 ---
 
@@ -102,6 +101,8 @@ Risk: <low | medium | high | severe>: <the worst failure the change can still ca
 - R1-2 ℹ️ `path/to/file.py:80`: <finding> — <why it matters>
 - R1-3 ❓ `Plan M2`: <intent the reviewer couldn't determine>
 ```
+
+With no findings, the round says `No findings.` and one sentence on what the reviewers checked.
 
 - Severities: ❌ incorrect, unsafe, or violates a requirement; ⚠️ a concrete defect; ℹ️ a smaller
   in-scope improvement (duplicated logic that can drift, dead code, a stale doc); ❓ unclear intent.

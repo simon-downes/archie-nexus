@@ -5,7 +5,7 @@ description: >
   open or update the PR with a title and body a reviewer can act on after one read, and write
   the result to a temp file for the caller. Works in any session, on any change. Use when
   asked to "raise a PR", "open a PR", "make this a PR", "put this up for review" or "update
-  the PR", or when the work skill delivers code. Not for reviewing a PR (use review),
+  the PR". Not for reviewing a PR (use review),
   merging, or a build-it run (build-it opens its own PR).
 ---
 
@@ -21,7 +21,7 @@ short result file, and the caller decides what to do with it.
 
 - The user wants a PR for changes in this session, a branch, or a worktree.
 - An existing PR needs its branch pushed again or its title and body rewritten.
-- A caller such as the work skill has approved code work to publish.
+- Another skill or session has a finished change to publish.
 
 # When Not to Use
 

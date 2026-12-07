@@ -4,9 +4,8 @@ description: >
   Turn a request into an agreed Brief with the user: the problem, the outcome, the scope and
   checkable requirements, with every decision that changes the outcome settled. Takes a
   request (and optionally a source issue, or an existing Brief and a problem to resolve) and
-  writes the Brief to a temp file for the caller. Use when asked to "refine this", "write a
-  brief for", or when the work skill runs its refine stage. Not for "work on ..." requests
-  (use work, which runs refine), "build it" (use build-it), trivial, fully specified changes
+  writes the Brief to a temp file for the caller. Use when asked to "refine this" or "write a
+  brief for". Not for "work on ..." requests (use work), "build it" (use build-it), trivial, fully specified changes
   (just make them), or questions with a quick answer.
 ---
 
@@ -24,7 +23,7 @@ nothing about what happens to the Brief next. Its only output is the Brief file.
 
 # When Not to Use
 
-- "Work on ..." or "continue <slug>": use work, which runs refine as its first stage.
+- "Work on ..." or "continue <slug>": use work.
 - "Build it": use build-it.
 - A trivial, fully specified change, or a question: just do it, or answer it.
 
@@ -57,8 +56,9 @@ to make the outcome a set of tracker issues (a decomposition). Record the others
 ## 2. Revising
 
 When given an existing Brief and a problem, start from that Brief. Work the problem through with
-the user as in step 3, with a fresh budget of 10 questions. Keep every earlier decision unless
-the user changes it, and record the outcome in a `## Resolution` section (below).
+the user as in step 3, with a fresh budget of 10 questions. Keep every earlier decision and
+Resolution entry unless the user changes it, and add the outcome as a new entry in the
+`## Resolution` section (below).
 
 ## 3. Decide
 
@@ -128,7 +128,8 @@ Out: <explicit exclusions>
 
 ## Resolution
 
-<Revising only: the problem, what the user decided, and what changed in this Brief.>
+- <YYYY-MM-DD> <the problem> → <what the user decided, and what changed in this Brief>
+  (revising only; one entry per revision, oldest first)
 ```
 
 - Each requirement states behaviour or a constraint, not a technique. Use a number or a named

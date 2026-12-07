@@ -8,8 +8,8 @@ stdout. Exit code 0 means success; on failure the exit code is 1 and the JSON is
   open --worktree PATH --title TITLE --body-file FILE [--base BRANCH] [--draft]
        [--attach FILE[#alt] ...]
       Run from a checkout on the branch to propose (never the base branch itself, never
-      a detached HEAD). The base is --base, else the base the work skills' worktree.py
-      recorded in git config (branch.<branch>.workbase), else the remote's default
+      a detached HEAD). The base is --base, else a base recorded in git config
+      (branch.<branch>.workbase, as the work skill's worktree.py writes), else the remote's default
       branch. Picks the remote (the base branch's upstream remote, then origin, then the
       only remote), pushes the branch (never force), and opens a PR against the base.
       A --base that isn't on the remote is an error; a recorded base that isn't falls
@@ -78,7 +78,7 @@ def current_branch(wt: Path) -> str:
 
 
 def recorded_base(wt: Path, branch: str) -> tuple[str, str] | None:
-    """Return the (base branch, base sha) the work skills' worktree.py recorded, if any."""
+    """Return the (base branch, base sha) recorded in git config for the branch, if any."""
     value = git("config", "--get", f"branch.{branch}.{BASE_KEY}", cwd=wt, check=False)
     base_branch, _, base_sha = value.rpartition(" ")
     return (base_branch, base_sha) if base_branch and base_sha else None
