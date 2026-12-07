@@ -285,7 +285,7 @@ and an on-load status fragment backed by `provider_checks.py`.
   (`tests/test_web_*.py`, sessions API, routes, app, config store and API): 641 passed;
   ruff check and format clean.
 
-### [ ] M2 — Agents tab
+### [x] M2 — Agents tab
 
 - **Approach:** Agents' field specs and sections (Backend and models; Agent tiers;
   Kiro: models, effort, credits; Limits; Compaction), model groups (D7), Kiro options
@@ -298,7 +298,12 @@ and an on-load status fragment backed by `provider_checks.py`.
   catalogue)".
 - **Deliverable:** every Agents key from the issue saves from the page.
 - **Verify:** `scripts/dev test tests/test_web_settings.py tests/test_web_design.py tests/test_config_store.py tests/test_nexus_config.py` passes.
-- **Outcome:**
+- **Outcome:** `AGENTS` sections in `settings_web.py` (Defaults, Agent tiers, Kiro, Kiro
+  credits, Limits, Compaction), `native_model_groups` and the Kiro options, the tier
+  grid macro and CSS, `ui.field(groups=)`, `_SETTINGS_PAGES` `kiro` → Agents (the
+  stray-key test updated). 13 new tests in `test_web_settings.py` (every Agents key saves;
+  five error paths; the D21 off-tab error; members), one in `test_web_design.py`. Verify:
+  224 passed; ruff check and format clean.
 
 ### [ ] M3 — Kiro and OpenAI as core providers
 

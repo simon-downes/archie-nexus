@@ -25,7 +25,8 @@ from typing import Any, Final
 
 from archie_shared.config import home_dir
 from archie_shared.config_errors import ConfigValidationError, FieldError
-from archie_shared.schemas import CoreConfig
+from archie_shared.models import ModelEntry, load_models, provider_name
+from archie_shared.schemas import KIRO_EFFORT_LEVELS, SUBAGENT_TIERS, CoreConfig
 from starlette.datastructures import FormData
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
@@ -124,7 +125,161 @@ GENERAL: Final = (
     ),
 )
 
-FORM_SECTIONS: Final[dict[str, tuple[Section, ...]]] = {"general": GENERAL}
+# --- select options ---------------------------------------------------------
+
+PROVIDER_GROUPS: Final = {
+    "bedrock": "Bedrock",
+    "bedrock-openai": "Bedrock",
+    "openai": "OpenAI",
+    "ollama": "Ollama",
+}
+"""The option group of each catalogue provider, in the order the groups are shown."""
+
+
+def _not_listed(value: Any, listed: set[str], suffix: str) -> list[tuple[str, str]]:
+    """An option for a value missing from a list, so the page still shows it."""
+    if isinstance(value, str) and value and value not in listed:
+        return [(value, f"{value} ({suffix})")]
+    return []
+
+
+def native_model_groups(catalog: dict[str, ModelEntry]) -> list[tuple[str, list]]:
+    """Catalogue models as ``(group, [(key, "Name (Group)")])``, each group by name (D7)."""
+    grouped: dict[str, list[tuple[str, str]]] = {label: [] for label in PROVIDER_GROUPS.values()}
+    for key, entry in catalog.items():
+        group = PROVIDER_GROUPS.get(provider_name(entry.provider), "Other")
+        name = entry.name.removesuffix(f" ({group})")
+        grouped.setdefault(group, []).append((key, f"{name} ({group})"))
+    return [
+        (group, sorted(options, key=lambda option: option[1].lower()))
+        for group, options in grouped.items()
+        if options
+    ]
+
+
+def _native_models(page: dict[str, Any], value: Any) -> tuple[list, list]:
+    catalog = load_models()
+    return _not_listed(value, set(catalog), "not in the catalogue"), native_model_groups(catalog)
+
+
+def _kiro_models(page: dict[str, Any], value: Any) -> tuple[list, list]:
+    models = sorted({str(m) for m in page["effective"]["kiro"]["models"]}, key=str.lower)
+    options = [(m, m) for m in models]
+    return options + _not_listed(value, set(models), "not in the Kiro models"), []
+
+
+def _choices(choices: list[tuple[str, str]]):
+    def options(page: dict[str, Any], value: Any) -> tuple[list, list]:
+        return choices, []
+
+    return options
+
+
+_BACKENDS = _choices([("native", "Native"), ("kiro", "Kiro")])
+_EFFORTS = _choices([("", "Model default")] + [(e, e.capitalize()) for e in KIRO_EFFORT_LEVELS])
+
+TIER_LABELS: Final = {"light": "Light", "standard": "Standard", "deep": "Deep"}
+
+
+def _tier_fields() -> tuple[Field, ...]:
+    """The tier grid's selects, row by row: native then Kiro for each tier."""
+    fields = []
+    for tier in SUBAGENT_TIERS:
+        label = TIER_LABELS[tier]
+        fields.append(
+            Field(
+                f"agent.subagents.native.{tier}",
+                f"{label} tier, native",
+                input="select",
+                options=_native_models,
+            )
+        )
+        fields.append(
+            Field(
+                f"agent.subagents.kiro.{tier}",
+                f"{label} tier, Kiro",
+                input="select",
+                options=_kiro_models,
+            )
+        )
+    return tuple(fields)
+
+
+AGENTS: Final = (
+    Section(
+        "defaults",
+        "Defaults",
+        (
+            Field("global.backend", "Default backend", input="select", options=_BACKENDS),
+            Field("global.model", "Native default model", input="select", options=_native_models),
+            Field("kiro.default_model", "Kiro default model", input="select", options=_kiro_models),
+        ),
+        description="New sessions start on this backend and its model unless the user picks "
+        "another.",
+    ),
+    Section(
+        "tiers",
+        "Agent tiers",
+        _tier_fields(),
+        description="Each backend's model for each tier. Agents delegate by tier; session "
+        "titles and compaction use Light.",
+        layout="tiers",
+    ),
+    Section(
+        "kiro",
+        "Kiro",
+        (
+            Field(
+                "kiro.models",
+                "Models sessions may switch to",
+                input="textarea",
+                kind="lines",
+                hint="One per line.",
+            ),
+            Field(
+                "kiro.effort", "Reasoning effort", input="select", kind="optional", options=_EFFORTS
+            ),
+        ),
+    ),
+    Section(
+        "credits",
+        "Kiro credits",
+        (
+            Field("kiro.credits.included", "Credits per period", input="number"),
+            Field("kiro.credits.resets_on", "Period starts (day)", input="number"),
+            Field("kiro.credits.rate_usd", "USD per credit", input="number"),
+            Field("kiro.credits.overage_rate_usd", "USD per overage credit", input="number"),
+        ),
+        description="Used to price Kiro turns in Insights. The period starts at 00:00 UTC.",
+        layout="row",
+    ),
+    Section(
+        "limits",
+        "Limits",
+        (
+            Field("agent.turn_cost_limit", "Cost limit per turn (USD)", input="number"),
+            Field("agent.subagents.max_concurrent", "Concurrent subagents", input="number"),
+        ),
+        layout="row",
+    ),
+    Section(
+        "compaction",
+        "Compaction",
+        (
+            Field("agent.compaction.percent", "At % of context", input="number"),
+            Field("agent.compaction.tokens", "Or at tokens", input="number", kind="optional"),
+            Field(
+                "agent.compaction.cold_cost_threshold", "Cold-cache threshold (USD)", input="number"
+            ),
+        ),
+        description="Summarises a native session's transcript when its context fills up, "
+        "with the native Light tier.",
+        layout="row",
+        hint="A token count overrides the percentage. Empty uses the percentage.",
+    ),
+)
+
+FORM_SECTIONS: Final[dict[str, tuple[Section, ...]]] = {"general": GENERAL, "agents": AGENTS}
 """The editable tabs and what each one saves into ``core``."""
 
 
@@ -224,12 +379,13 @@ def _input_value(f: Field, value: Any) -> Any:
 
 def _display(f: Field, value: Any, options: list, groups: list) -> str:
     """A value as read-only text, for members."""
+    if f.input == "select":
+        wanted = "" if value is None or value is _MISSING else str(value)
+        for option_value, label in [*options, *(o for _, group in groups for o in group)]:
+            if str(option_value) == wanted:
+                return label
     if value is None or value is _MISSING or value == "" or value == []:
         return "—"
-    if f.input == "select":
-        for option_value, label in [*options, *(o for _, group in groups for o in group)]:
-            if str(option_value) == str(value):
-                return label
     if isinstance(value, list | tuple):
         return ", ".join(str(item) for item in value)
     return str(value)
@@ -277,16 +433,21 @@ def _sections(
                 fields.append(
                     _field_view(page, f, _get(page["effective"], f.path), submitted=False)
                 )
-        views.append(
-            {
-                "key": section.key,
-                "title": section.title,
-                "description": section.description,
-                "layout": section.layout,
-                "hint": section.hint,
-                "fields": fields,
-            }
-        )
+        view = {
+            "key": section.key,
+            "title": section.title,
+            "description": section.description,
+            "layout": section.layout,
+            "hint": section.hint,
+            "fields": fields,
+        }
+        if section.layout == "tiers":
+            # (tier label, native field, Kiro field), as _tier_fields orders them.
+            view["tiers"] = [
+                (TIER_LABELS[tier], fields[2 * i], fields[2 * i + 1])
+                for i, tier in enumerate(SUBAGENT_TIERS)
+            ]
+        views.append(view)
     return views
 
 

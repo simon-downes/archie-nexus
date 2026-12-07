@@ -253,7 +253,7 @@ def test_a_host_key_edit_applies_on_the_next_get():
         ("global: {model: x}\n", "'global.model'", "Settings › Agents"),
         ("global: {region: x}\n", "'global.region'", "Settings › Providers"),
         ("orchestrator: {user_session_days: 2}\n", "'orchestrator.user_session_days'", "General"),
-        ("kiro: {}\n", "'kiro'", "Settings › Providers"),
+        ("kiro: {}\n", "'kiro'", "Settings › Agents"),
         ("plugins:\n  jira: {}\n", "'plugins.jira'", "Settings › Plugins › jira"),
     ],
 )

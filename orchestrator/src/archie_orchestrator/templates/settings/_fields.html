@@ -21,7 +21,7 @@
 
 {#- One field as a control, wired to the form's errors. -#}
 {%- macro control(f, errors) -%}
-{{ ui.field(f.name, f.label, type=f.type, value=f.value, hint=f.hint, options=f.options, attrs=f.attrs, errors=errors, mask=f.mask) }}
+{{ ui.field(f.name, f.label, type=f.type, value=f.value, hint=f.hint, options=f.options, groups=f.groups, attrs=f.attrs, errors=errors, mask=f.mask) }}
 {%- endmacro %}
 
 {#- Fields as read-only values, for members. -#}
@@ -33,9 +33,30 @@
 </dl>
 {%- endmacro %}
 
+{#- The Agent tiers grid: a row per tier, a column per backend. Each select keeps its
+    own label for assistive technology and the error summary; the grid's headings show
+    it visually (settings.css hides the field labels). -#}
+{%- macro tier_grid(s, editable, errors) -%}
+<div class="tier-grid" role="group" aria-labelledby="section-{{ s.key }}-heading">
+    <span></span><span class="row-label" aria-hidden="true">Native</span><span class="row-label" aria-hidden="true">Kiro</span>
+    {%- for tier, native, kiro in s.tiers %}
+    <span class="tier-name" aria-hidden="true">{{ tier }}</span>
+    {%- if editable %}
+    {{ control(native, errors) }}
+    {{ control(kiro, errors) }}
+    {%- else %}
+    <span><span class="visually-hidden">{{ native.label }}: </span>{{ native.display }}</span>
+    <span><span class="visually-hidden">{{ kiro.label }}: </span>{{ kiro.display }}</span>
+    {%- endif %}
+    {%- endfor %}
+</div>
+{%- endmacro %}
+
 {#- A section's fields: controls for admins, values for members. -#}
 {%- macro section_body(s, editable, errors) -%}
-{%- if editable %}
+{%- if s.layout == "tiers" %}
+{{ tier_grid(s, editable, errors) }}
+{%- elif editable %}
 <div class="field-{{ s.layout }}">
     {%- for f in s.fields %}
     {{ control(f, errors) }}

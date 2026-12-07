@@ -16,7 +16,7 @@ from httpx import ASGITransport, AsyncClient
 
 HTMX = {"HX-Request": "true"}
 TABS = ("general", "agents", "providers", "plugins", "host", "history")
-FORM_TABS = ("general",)
+FORM_TABS = ("general", "agents")
 
 
 @pytest.fixture(autouse=True)
@@ -235,6 +235,194 @@ async def test_a_stale_revision_is_a_conflict():
     assert "These settings changed since you opened the page" in response.text
     assert _core() == before
     assert f'name="revision" value="{before.revision}"' in response.text
+
+
+# --- Agents --------------------------------------------------------------------
+
+AGENT_FIELDS = {
+    "global.backend": "native",
+    "global.model": "bedrock-openai-gpt-5-6-luna",
+    "kiro.default_model": "gpt-5.6-luna",
+    "agent.subagents.native.light": "bedrock-openai-gpt-6-luna",
+    "agent.subagents.native.standard": "bedrock-claude-sonnet-5-5",
+    "agent.subagents.native.deep": "bedrock-claude-opus-5-5",
+    "agent.subagents.kiro.light": "gpt-5.6-luna",
+    "agent.subagents.kiro.standard": "claude-sonnet-5.5",
+    "agent.subagents.kiro.deep": "claude-opus-5.5",
+    "kiro.models": "claude-opus-5.5\nclaude-sonnet-5.5\nclaude-haiku-5.5\ngpt-5.6-sol\n"
+    "gpt-5.6-terra\ngpt-5.6-luna",
+    "kiro.effort": "",
+    "kiro.credits.included": "2000.0",
+    "kiro.credits.resets_on": "1",
+    "kiro.credits.rate_usd": "0.02",
+    "kiro.credits.overage_rate_usd": "0.04",
+    "agent.turn_cost_limit": "12.5",
+    "agent.subagents.max_concurrent": "5",
+    "agent.compaction.percent": "80",
+    "agent.compaction.tokens": "",
+    "agent.compaction.cold_cost_threshold": "0.5",
+}
+
+
+def _agents(**overrides: str) -> dict[str, str]:
+    form = {"revision": str(_core().revision), **AGENT_FIELDS}
+    form.update(overrides)
+    return form
+
+
+def _options(html: str, name: str) -> str:
+    start = html.index(_input(html, name))
+    return html[start : html.index("</select>", start)]
+
+
+@pytest.mark.asyncio
+async def test_agents_groups_native_models_by_provider_and_name():
+    html = (await _request("GET", "/settings/agents")).text
+    select = _options(html, "global.model")
+    groups = re.findall(r'<optgroup label="([^"]+)">', select)
+    assert groups == ["Bedrock", "OpenAI", "Ollama"]
+    bedrock = select[select.index('label="Bedrock"') : select.index('label="OpenAI"')]
+    labels = re.findall(r">([^<]+)</option>", bedrock)
+    assert labels == sorted(labels, key=str.lower)
+    assert "Claude Opus 5.5 (Bedrock)" in labels and "GPT-6 Luna (Bedrock)" in labels
+    assert "GPT-6 Luna (OpenAI)</option>" in select
+    assert "(OpenAI) (OpenAI)" not in select
+    assert '<option value="bedrock-openai-gpt-5-6-luna" selected>' in select
+
+
+@pytest.mark.asyncio
+async def test_agents_has_the_tier_grid_and_kiro_selects():
+    html = (await _request("GET", "/settings/agents")).text
+    for backend in ("native", "kiro"):
+        for tier in ("light", "standard", "deep"):
+            assert f'name="agent.subagents.{backend}.{tier}"' in html
+    kiro = _options(html, "agent.subagents.kiro.deep")
+    assert '<option value="claude-opus-5.5" selected>claude-opus-5.5</option>' in kiro
+    assert "<optgroup" not in kiro
+    assert _value(html, "agent.turn_cost_limit") == "12.5"
+    assert 'step="any"' in _input(html, "agent.turn_cost_limit")
+    percent = _input(html, "agent.compaction.percent")
+    assert 'min="50"' in percent and 'max="95"' in percent
+    assert "claude-haiku-5.5\ngpt-5.6-sol" in html  # kiro.models, one per line, as stored
+    effort = _options(html, "kiro.effort")
+    assert '<option value="">Model default</option>' in effort
+
+
+@pytest.mark.asyncio
+async def test_saving_agents_unchanged_stores_nothing():
+    before = _core()
+    response = await _request("POST", "/settings/agents", data=_agents())
+    assert response.status_code == 303
+    assert _core() == before
+
+
+@pytest.mark.asyncio
+async def test_agents_saves_every_key():
+    changed = {
+        "global.backend": "kiro",
+        "global.model": "bedrock-claude-opus-5-5",
+        "kiro.models": "claude-opus-5.5\ngpt-5.6-sol",
+        "kiro.default_model": "gpt-5.6-sol",
+        "agent.subagents.native.light": "bedrock-claude-haiku-4-5",
+        "agent.subagents.native.standard": "bedrock-claude-opus-5-5",
+        "agent.subagents.native.deep": "bedrock-claude-sonnet-5-5",
+        "agent.subagents.kiro.light": "gpt-5.6-sol",
+        "agent.subagents.kiro.standard": "gpt-5.6-sol",
+        "agent.subagents.kiro.deep": "gpt-5.6-sol",
+        "kiro.effort": "high",
+        "kiro.credits.included": "1000",
+        "kiro.credits.resets_on": "15",
+        "kiro.credits.rate_usd": "0.03",
+        "kiro.credits.overage_rate_usd": "0.05",
+        "agent.turn_cost_limit": "20",
+        "agent.subagents.max_concurrent": "3",
+        "agent.compaction.percent": "70",
+        "agent.compaction.tokens": "100000",
+        "agent.compaction.cold_cost_threshold": "1.25",
+    }
+    response = await _request("POST", "/settings/agents", data=_agents(**changed), headers=HTMX)
+    assert response.status_code == 200, response.text
+    assert "Saved" in response.text
+    config = config_source.get()
+    assert (config.global_.backend, config.global_.model) == ("kiro", "bedrock-claude-opus-5-5")
+    assert config.kiro.models == ("claude-opus-5.5", "gpt-5.6-sol")
+    assert (config.kiro.default_model, config.kiro.effort) == ("gpt-5.6-sol", "high")
+    assert config.kiro.credits.included == 1000 and config.kiro.credits.resets_on == 15
+    assert (config.kiro.credits.rate_usd, config.kiro.credits.overage_rate_usd) == (0.03, 0.05)
+    tiers = config.agent.subagents
+    assert (tiers.native.light, tiers.native.standard, tiers.native.deep) == (
+        "bedrock-claude-haiku-4-5",
+        "bedrock-claude-opus-5-5",
+        "bedrock-claude-sonnet-5-5",
+    )
+    assert (tiers.kiro.light, tiers.kiro.standard, tiers.kiro.deep) == ("gpt-5.6-sol",) * 3
+    assert tiers.max_concurrent == 3 and config.agent.turn_cost_limit == 20
+    compaction = config.agent.compaction
+    assert (compaction.percent, compaction.tokens, compaction.cold_cost_threshold) == (
+        70,
+        100000,
+        1.25,
+    )
+
+
+@pytest.mark.asyncio
+async def test_changing_one_agents_field_stores_only_it():
+    response = await _request(
+        "POST", "/settings/agents", data=_agents(**{"agent.turn_cost_limit": "7"})
+    )
+    assert response.status_code == 303
+    assert _core().value == {"agent": {"turn_cost_limit": 7.0}}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("agent.compaction.percent", "120", "Enter a whole number of at most 95."),
+        ("agent.subagents.max_concurrent", "x", "Enter a whole number."),
+        ("global.model", "nope", "&#39;nope&#39; isn&#39;t a model in the catalogue."),
+        ("agent.compaction.tokens", "2000000", "Enter at most 1,000,000"),
+        ("kiro.default_model", "claude-haiku-9", "isn&#39;t one of the Kiro models."),
+    ],
+)
+async def test_agents_errors_land_on_their_field(field, value, message):
+    before = _core()
+    response = await _request("POST", "/settings/agents", data=_agents(**{field: value}))
+    assert response.status_code == 422
+    assert _core() == before
+    assert f'<a href="#field-{field}">' in response.text
+    error = re.search(rf'id="field-{re.escape(field)}-error">([^<]*)<', response.text)
+    assert error and message in error.group(1)
+
+
+@pytest.mark.asyncio
+async def test_a_stored_model_missing_from_the_catalogue_still_shows():
+    _store_core('{"global":{"model":"gone-model"}}')
+    html = (await _request("GET", "/settings/agents")).text
+    assert '<option value="gone-model" selected>gone-model (not in the catalogue)</option>' in html
+
+
+def _store_core(value: str) -> None:
+    with config_store._transaction(db_path(home_dir())) as conn:
+        conn.execute("UPDATE config SET value = ? WHERE document = 'core'", (value,))
+
+
+@pytest.mark.asyncio
+async def test_an_error_on_another_tab_names_that_tab():
+    # A model that has left the catalogue fails every core save, whichever tab saves.
+    _store_core('{"global":{"model":"gone-model"}}')
+    response = await _request("POST", "/settings/general", data=_general())
+    assert response.status_code == 422
+    assert "<li>Agents › Native default model: &#39;gone-model&#39;" in response.text
+
+
+@pytest.mark.asyncio
+async def test_a_member_sees_the_agents_values(act_as):
+    act_as("MEMBER")
+    html = (await _request("GET", "/settings/agents")).text
+    assert "<dt>Native default model</dt><dd>GPT-5.6 Luna (Bedrock)</dd>" in html
+    assert "<dt>Reasoning effort</dt><dd>Model default</dd>" in html
+    assert "Light tier, Kiro: </span>gpt-5.6-luna" in html
 
 
 # --- members -------------------------------------------------------------------

@@ -322,9 +322,10 @@ _SETTINGS_PAGES: dict[tuple[str, ...], str] = {
     ("global", "scratch_workspace"): _GENERAL,
     ("orchestrator", "user_session_days"): _GENERAL,
     ("agent",): _AGENTS,
-    ("kiro",): _PROVIDERS,
+    ("kiro",): _AGENTS,
 }
-"""The web UI page that sets each database-owned key (plan 125 D16)."""
+"""The web UI page that sets each database-owned key (plan 125 D16; ``kiro`` moved to
+Agents in plan 126)."""
 
 
 def split_raw(raw: dict) -> tuple[dict, dict, dict]:

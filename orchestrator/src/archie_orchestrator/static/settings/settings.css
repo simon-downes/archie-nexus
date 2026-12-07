@@ -56,4 +56,37 @@
         gap: var(--ui-space-3);
         align-items: start;
     }
+
+    .tier-grid {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr);
+        gap: var(--ui-space-2) var(--ui-space-3);
+        align-items: center;
+    }
+
+    .tier-grid select {
+        margin: 0;
+        min-inline-size: 0;
+    }
+
+    .tier-grid .field-label,
+    .visually-hidden {
+        position: absolute;
+        inline-size: 1px;
+        block-size: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    .tier-name {
+        font-size: var(--ui-text-sm);
+        font-weight: var(--ui-weight-strong);
+        padding-inline-end: var(--ui-space-2);
+    }
+
+    .row-label {
+        font-size: var(--ui-text-sm);
+        color: var(--ui-muted);
+    }
 }

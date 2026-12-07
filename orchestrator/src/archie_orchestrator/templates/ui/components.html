@@ -133,11 +133,12 @@
     <label for>, never a wrapper, except for toggles. -#}
 {%- macro field(name, label, type="text", value=none, id=none, hint=none, error=none,
                 required=false, options=[], checked=false, is_set=false, attrs={},
-                errors=[], mask=none, min=none, max=none, step=none) -%}
+                errors=[], mask=none, min=none, max=none, step=none, groups=[]) -%}
 {#- attrs adds attributes (for example class, htmx ones, or constraint_attrs(Struct,
     path) for a struct field's limits); it can't override the id, name or ARIA wiring,
     or give a secret field a value. min, max and step set those limits directly, over
     attrs. Select values compare as strings, so an int setting matches its option.
+    groups adds (label, options) pairs to a select as <optgroup>s, after options.
     errors: the form's (path, message) pairs; the field shows those whose path is its
     name, after error. A secret's mask is the stored hint (such as ATATT••••Q8vk),
     shown as the placeholder; it means a value is set. While errors is non-empty a
@@ -172,6 +173,13 @@
     <select{{ common | xmlattr }}{% if required %} required{% endif %}>
         {%- for option_value, option_label in options %}
         <option value="{{ option_value }}"{% if value is not none and option_value | string == value | string %} selected{% endif %}>{{ option_label }}</option>
+        {%- endfor %}
+        {%- for group_label, group_options in groups %}
+        <optgroup label="{{ group_label }}">
+            {%- for option_value, option_label in group_options %}
+            <option value="{{ option_value }}"{% if value is not none and option_value | string == value | string %} selected{% endif %}>{{ option_label }}</option>
+            {%- endfor %}
+        </optgroup>
         {%- endfor %}
     </select>
     {%- elif type == "textarea" %}
