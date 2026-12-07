@@ -1,6 +1,6 @@
 # 128 — Retire legacy web shell
 
-Status: reviewing
+Status: done
 Branch: build-it/128-retire-legacy-web (base: main @ cca6968)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/128-retire-legacy-web
 
@@ -88,7 +88,7 @@ A browser request for a retired URL reaches the existing static mount and receiv
 
 ## Outcome
 
-The legacy shells and stylesheets were removed, current shared/page asset documentation was aligned, and retained auth/settings coverage was made explicit. Focused web tests passed 607 times before review fixes and 119 times after them; the full suite passed 7,173 tests before review fixes; Ruff check and formatting passed.
+The legacy shells and stylesheets were removed, current shared/page asset documentation was aligned, and retained auth/settings coverage was made explicit. Focused web tests passed 607 times before review fixes and 119 times after them; the final full suite passed 7,173 tests with one pre-existing Starlette deprecation warning; Ruff check and formatting passed.
 
 PR: pending
 
