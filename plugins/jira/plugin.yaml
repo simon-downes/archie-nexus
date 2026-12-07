@@ -1,13 +1,24 @@
 name: jira
+title: Jira
+summary: Search, read, create and update Jira issues.
 namespaces: [jira]
 entry: archie_plugins.jira
 credential:
   kind: static
   fields:
-    - {name: email, secret: false}
-    - {name: token, prefix: ATATT}
-    - {name: cloud_id, secret: false}
+    - {name: email, secret: false, label: Atlassian account email}
+    - name: token
+      prefix: ATATT
+      label: API token
+      hint: From id.atlassian.com → Security → API tokens.
+    - name: cloud_id
+      secret: false
+      label: Cloud ID
+      hint: Shown at <site>.atlassian.net/_edge/tenant_info.
 policy:
-  read: {enabled: true}
-  write: {enabled: false}
-  scope: {type: "list[str]"}
+  read: {enabled: true, hint: "Search issues and read issues, comments and links."}
+  write: {enabled: false, hint: "Create and update issues, transitions, comments and links."}
+  scope:
+    type: "list[str]"
+    label: Projects
+    hint: Project keys, one per line. Empty allows every project.

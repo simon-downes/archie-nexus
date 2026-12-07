@@ -318,7 +318,7 @@ callback enables (D13).
 
 ## Milestones
 
-### [ ] M1 — Manifest metadata (prefactor)
+### [x] M1 — Manifest metadata (prefactor)
 
 - **Why a prefactor:** it's a `shared/` contract change (full suite) that every later
   milestone renders from; keeping it apart keeps M2's diff to the orchestrator.
@@ -330,7 +330,16 @@ callback enables (D13).
   `min > max` → error.
 - **Deliverable:** manifests carry the page copy, and constraints validate.
 - **Verify:** `scripts/dev test tests/test_plugin_manifest.py tests/test_plugin_layout.py tests/test_plugin_*.py tests/test_skills.py` passes.
-- **Outcome:**
+- **Outcome:** `schema.py`: `label_for`, `Choice`, `FieldSpec.{label,hint,min,max,choices}`
+  and `choice_items()`, `_constrained` (`Annotated[..., Meta(ge, le)]`; `Literal` for
+  choices, which msgspec allows for `str`/`int` only, so `float` choices are refused);
+  `manifest.py`: `CredentialField.{label,hint,title}`, `CredentialSpec.client_hint` (OAuth
+  only), `PolicyBlockSpec.hint`, `PluginManifest.{title,summary}`, `LoadedPlugin.title`.
+  All ten manifests carry the copy (datadog `site` stays free text). Tests: 6 new in
+  `test_plugin_manifest.py` (14 cases), `test_every_plugin_has_page_copy`;
+  `test_providers.py`'s registry check now compares secrecy and prefix per field. Verify
+  row plus providers/models: 288 passed; full suite 7187 passed; ruff check and format
+  clean.
 
 ### [ ] M2 — Plugins tab and plugin pages that save
 

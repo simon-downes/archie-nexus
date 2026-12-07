@@ -10,7 +10,7 @@ import yaml
 
 from archie_shared.config import plugins_dir
 from archie_shared.plugins.errors import PluginManifestError
-from archie_shared.plugins.schema import FieldSpec, compile_struct, compile_type
+from archie_shared.plugins.schema import FieldSpec, compile_struct, compile_type, label_for
 
 PLUGIN_PACKAGE = "archie_plugins"
 MANIFEST_FILE = "plugin.yaml"
@@ -25,6 +25,7 @@ _OAUTH_FIELDS = (
     "registration_endpoint",
     "scopes",
     "extra_params",
+    "client_hint",
 )
 _OAUTH_PATH_DEFAULTS = {
     "token_path": "access_token",
@@ -43,11 +44,20 @@ class CredentialField(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
             in full.
         prefix: A fixed type prefix the value starts with (``github_pat_``); a masked hint
             shows it, since it reveals nothing.
+        label: The field's label on the plugin page (plan 127); None uses the name.
+        hint: A line under the field: what the value is and where to get it.
     """
 
     name: str
     secret: bool = True
     prefix: str | None = None
+    label: str | None = None
+    hint: str | None = None
+
+    @property
+    def title(self) -> str:
+        """The visible label: ``label``, else the name."""
+        return label_for(self.name, self.label)
 
 
 class CredentialSpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
@@ -55,6 +65,7 @@ class CredentialSpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
 
     A static ``fields`` entry is a field name (a secret with no prefix) or a
     :class:`CredentialField` mapping; :meth:`field_names` and :meth:`field_specs` read both.
+    ``client_hint`` (OAuth with an admin-managed client) says where to create the client.
     """
 
     kind: Literal["static", "oauth"]
@@ -73,6 +84,7 @@ class CredentialSpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
     refresh_token_path: str = "refresh_token"
     expires_in_path: str = "expires_in"
     extra_params: dict[str, str] | None = None
+    client_hint: str | None = None
 
     def field_specs(self) -> list[CredentialField]:
         """Every static field as a :class:`CredentialField`, in order."""
@@ -112,7 +124,10 @@ class CredentialSpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
 
 
 class PolicyBlockSpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
+    """A policy block's default; ``hint`` says what the block's tools do (plan 127)."""
+
     enabled: bool
+    hint: str | None = None
 
 
 class PolicySpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
@@ -136,7 +151,11 @@ class CacheSpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
 
 
 class PluginManifest(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
+    """A ``plugin.yaml``. ``title`` and ``summary`` are the plugin page's copy (plan 127)."""
+
     name: str
+    title: str | None = None
+    summary: str | None = None
     namespaces: list[str] = []
     entry: str | None = None
     hooks: HooksSpec = HooksSpec()
@@ -160,6 +179,11 @@ class LoadedPlugin:
     @property
     def name(self) -> str:
         return self.manifest.name
+
+    @property
+    def title(self) -> str:
+        """The plugin's visible name: the manifest ``title``, else its name."""
+        return label_for(self.name, self.manifest.title)
 
     @property
     def policy(self) -> PolicySpec | None:

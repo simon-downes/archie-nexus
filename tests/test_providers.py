@@ -282,6 +282,13 @@ def test_generated_providers_match_previous_registry_exactly():
         actual = PROVIDERS[name]
         assert type(actual) is type(expected), name
         for field in expected.__struct_fields__:
+            if field == "field_specs":
+                # Secrecy and prefix per field; labels and hints are page copy (plan 127).
+                for f in expected.fields:
+                    want = expected.field_specs.get(f) or CredentialField(f)
+                    got = actual.field_specs.get(f) or CredentialField(f)
+                    assert (got.secret, got.prefix) == (want.secret, want.prefix), f"{name}.{f}"
+                continue
             assert getattr(actual, field) == getattr(expected, field), f"{name}.{field}"
 
 

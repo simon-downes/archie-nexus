@@ -25,9 +25,11 @@ from archie_shared.plugins.manifest import (
     load_manifests,
 )
 from archie_shared.plugins.schema import (
+    Choice,
     FieldSpec,
     compile_struct,
     compile_type,
+    label_for,
     to_builtins,
     validate_value,
 )
@@ -36,6 +38,7 @@ __all__ = [
     "MANIFEST_FILE",
     "PLUGIN_PACKAGE",
     "CacheSpec",
+    "Choice",
     "CredentialSpec",
     "FieldSpec",
     "HooksSpec",
@@ -51,6 +54,7 @@ __all__ = [
     "compile_type",
     "enabled_plugins",
     "is_enabled",
+    "label_for",
     "load_manifest",
     "load_manifests",
     "policy_snapshot",

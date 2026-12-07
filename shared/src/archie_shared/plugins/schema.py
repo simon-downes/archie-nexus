@@ -7,7 +7,7 @@ hosts can validate plugin config without importing plugin code.
 import copy
 import keyword
 import re
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import msgspec
 
@@ -27,6 +27,20 @@ _SCALAR_TYPES: dict[str, Any] = {
 
 
 _ENV_TYPES = frozenset({"str", "int", "float", "bool"})
+_NUMBER_TYPES = frozenset({"int", "float"})
+_CHOICE_TYPES = frozenset({"str", "int"})  # msgspec Literals hold str and int only
+
+
+def label_for(name: str, label: str | None = None) -> str:
+    """A field's visible label: ``label``, else ``name`` with spaces, capitalised."""
+    return label or name.replace("_", " ").capitalize()
+
+
+class Choice(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
+    """One allowed value of a field with ``choices``, with an optional visible label."""
+
+    value: str | int
+    label: str | None = None
 
 
 class FieldSpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
@@ -34,12 +48,58 @@ class FieldSpec(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
 
     ``env`` is allowed only on a top-level settings field of a scalar type
     (``str``, ``int``, ``float``, ``bool``), so every projected value is a scalar.
+
+    The page metadata (plan 127): ``label`` and ``hint`` for the Settings page;
+    ``min``/``max`` (``int``/``float`` only) and ``choices`` (``str``/``int`` only; each a
+    value or ``{value, label}``) also constrain the compiled type, so the
+    server enforces them and the page renders them.
     """
 
     type: str
     default: Any = msgspec.UNSET
     fields: dict[str, "FieldSpec"] | None = None
     env: str | None = None
+    label: str | None = None
+    hint: str | None = None
+    min: int | float | None = None
+    max: int | float | None = None
+    choices: list[Choice | str | int] | None = None
+
+    def choice_items(self) -> list[tuple[Any, str]]:
+        """``(value, label)`` for each choice, in order; empty without ``choices``."""
+        items = []
+        for choice in self.choices or []:
+            if isinstance(choice, Choice):
+                items.append((choice.value, choice.label or str(choice.value)))
+            else:
+                items.append((choice, str(choice)))
+        return items
+
+
+def _constrained(spec: FieldSpec, name: str, base: Any) -> Any:
+    """``base`` narrowed by the spec's ``min``/``max`` or ``choices``."""
+    bounded = spec.min is not None or spec.max is not None
+    if bounded and spec.choices is not None:
+        raise PluginManifestError(f"{name}: use 'choices' or 'min'/'max', not both")
+    if bounded:
+        if spec.type not in _NUMBER_TYPES:
+            raise PluginManifestError(f"{name}: 'min'/'max' need type int or float")
+        if spec.min is not None and spec.max is not None and spec.min > spec.max:
+            raise PluginManifestError(f"{name}: 'min' is greater than 'max'")
+        return Annotated[base, msgspec.Meta(ge=spec.min, le=spec.max)]
+    if spec.choices is not None:
+        if spec.type not in _CHOICE_TYPES:
+            raise PluginManifestError(f"{name}: 'choices' need type str or int")
+        if not spec.choices:
+            raise PluginManifestError(f"{name}: 'choices' is empty")
+        values = []
+        for value, _ in spec.choice_items():
+            try:
+                values.append(msgspec.convert(value, base))
+            except msgspec.ValidationError:
+                raise PluginManifestError(f"{name}: choice {value!r} isn't a {spec.type}") from None
+        return Literal[tuple(values)]
+    return base
 
 
 def compile_type(
@@ -60,13 +120,16 @@ def compile_type(
     if spec.type == "object":
         if not spec.fields:
             raise PluginManifestError(f"{name}: type 'object' requires 'fields'")
+        if spec.min is not None or spec.max is not None or spec.choices is not None:
+            raise PluginManifestError(f"{name}: type 'object' can't have 'min', 'max' or 'choices'")
         return compile_struct(name, spec.fields, allow_env=allow_env, _in_object=True)
     if spec.fields is not None:
         raise PluginManifestError(f"{name}: 'fields' is only allowed for type 'object'")
     try:
-        return _SCALAR_TYPES[spec.type]
+        base = _SCALAR_TYPES[spec.type]
     except KeyError:
         raise PluginManifestError(f"{name}: unknown type {spec.type!r}") from None
+    return _constrained(spec, name, base)
 
 
 def compile_struct(
