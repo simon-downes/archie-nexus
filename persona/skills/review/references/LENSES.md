@@ -66,8 +66,9 @@ maintainer find it where they expect?
     decision issue that blocks what depends on it; no two issues overlap; each delivery issue
     is deliverable alone and has a problem, an outcome, acceptance checks and its out of
     scope; no issue relies on file paths or line numbers that a refactor would make stale;
-  - decision: the answer is stated with its reasons and the options weighed, and it was made
-    by whoever the intended outcome says decides.
+  - decision: the answer is stated with its reasons and the options weighed; with `Decides:
+    the user (decided)` it matches the user's answer in the Brief, otherwise it is marked as a
+    recommendation awaiting the user.
 
 **risk:** what can the change break beyond its own code?
 

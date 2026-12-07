@@ -66,8 +66,8 @@ The Brief's outcome implies the kind. Verify means something different for each:
 | code or infra | tests, lint, `tofu plan` output |
 | research | the question is answered and every claim cites a source that says it |
 | ops (mail, Slack, todos) | each write matches its source, and re-reading the target shows it |
-| decompose | every requirement maps to a delivery issue and every open decision to a decision issue that blocks what depends on it; no two overlap; each delivery issue is deliverable alone |
-| decision | the answer is recorded with its reasons, the options weighed and what it unblocks; it was made by whoever the Brief says decides |
+| decompose | every requirement maps to a delivery issue and every open decision to a decision issue that blocks what depends on it; no two overlap; each delivery issue is deliverable alone, states its out of scope, and names no file paths or line numbers |
+| decision | the answer is recorded with its reasons, the options weighed and what it unblocks; with `Decides: the user (decided)` it is the user's answer from the Brief, otherwise it is a recommendation for the user to confirm |
 
 ---
 

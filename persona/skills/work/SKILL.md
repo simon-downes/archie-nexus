@@ -43,14 +43,16 @@ output, run mode, fix rounds, kinds of work and the Result.
 1. **Trivial?** Skip the pipeline only for a one-line change with nothing to decide, and say
    so. When in doubt, run it.
 2. **Source.** A prompt has none. For an issue, the source is `jira:FOO-123` or
-   `github:org/repo#12`. For an epic, search its issues for ones the tracker says aren't done,
-   blocked or assigned to someone else, pick the one that fits best, and confirm it with the
-   user. Then claim the issue before any other work: assign it to the current user (or move it
-   to in progress where assigning isn't possible) and re-read it, so a parallel session skips
+   `github:org/repo#12`. For an epic, search its issues for ones that aren't done, aren't
+   assigned to someone else, and aren't blocked (every issue blocking them is done), pick the
+   one that fits best, and confirm it with the user.
+3. **Claim** the issue, whichever way it came, before any other work: assign it to the
+   current user (or move it to in progress where assigning isn't possible) and re-read it, so
+   a parallel session skips it. If it is already assigned to someone else, ask before taking
    it.
-3. **Existing work.** If an active `item.md` has the same source, or a matching title, continue
+4. **Existing work.** If an active `item.md` has the same source, or a matching title, continue
    that instead (step 3).
-4. **Create** the work directory with `item.md` (ARTEFACTS, item.md), then run the stages.
+5. **Create** the work directory with `item.md` (ARTEFACTS, item.md), then run the stages.
 
 ## 2. Run the stages
 
@@ -76,7 +78,7 @@ ends a staged session. Run every stage the same way:
 | refine | | the request, `source`, `workspace` | `plan` |
 | plan | | `brief.md`, `workspace`; for a re-plan, `plan.md` and the `resolved:` entry as the reason | set `run` (ARTEFACTS, Run mode), then `implement` |
 | implement | code: `scripts/worktree.py start --repo <workspace> --slug <slug>` the first time, else `resume --repo <workspace> --branch work/<slug>` | `plan.md`; the worktree (code), saying it was recreated if `resume` returned `"recreated": true`; `brief.md`; `journal.md` if it exists; in a fix round, `review.md` naming the round to resolve, or the CI failure; after a resolve, that round and the `resolved:` decision | `review` |
-| review | code: `worktree.py resume` for the worktree and `base_sha` | the change (code: round 1 `<base_sha>..HEAD` in the worktree, later rounds the last round's head `..HEAD`; other kinds: the outputs the Journal names, or `issues.md`); `brief.md`; `plan.md`; `journal.md`; `review.md` if it exists; the round number (rounds so far plus one) | see Verdicts |
+| review | code: `worktree.py resume` for the worktree and `base_sha` | the change (code: round 1 `<base_sha>..HEAD` in the worktree, later rounds the last round's head `..HEAD`; other kinds: the outputs the Journal names, `issues.md` or `decision.md`); `brief.md`; `plan.md`; `journal.md`; `review.md` if it exists; the round number (rounds so far plus one) | see Verdicts |
 
 After `worktree.py start`: if `uncommitted` lists changes to the files the work is about, ask
 the user whether to commit them first. If `initial_commit` is non-empty, check those files for
@@ -94,7 +96,8 @@ otherwise apply the limit.
   delivering` resumes delivery (step 4). A `pending` reason needs a session that can spawn
   subagents: if this one can't, say so and stop. `blocked` goes to resolve. `done` or
   `cancelled`: report the Result.
-- **`resolve <slug>`** (blocked work): run refine with `brief.md` and the problem (the
+- **`resolve <slug>`** (blocked work): for `decision awaiting confirmation`, go straight back
+  to the Decision delivery (step 4). Otherwise run refine with `brief.md` and the problem (the
   `status_reason`, the latest round, the end of the Journal). If the revised Brief comes back
   blocked (the work is no longer valid), keep the old Brief and ask whether to cancel.
   Otherwise store it, write a Journal `decision` entry `resolved: <the new Resolution, in one
@@ -104,7 +107,8 @@ otherwise apply the limit.
   the stages (step 2).
 - **`cancel <slug>`:** say what exists (the branch, a worktree, an open PR, tracker writes). If a
   worktree exists, remove it with `scripts/worktree.py remove`, passing the setup leftovers the
-  Journal records with `--leftover`. Keep the branch. Ask before closing a PR or an issue.
+  Journal records with `--leftover`. Keep the branch. Release the claim on the source issue
+  (unassign it, or move it back out of in progress). Ask before closing a PR or an issue.
   Write the Result as cancelled and set `status: cancelled`.
 
 ## 4. Deliver
@@ -126,11 +130,16 @@ By the Plan's `Kind` (ARTEFACTS, Kinds of work):
      `still running` (`timeout`), a failure outside the change, or `unknown` (exit 1).
   4. Remove the worktree with `scripts/worktree.py remove`, passing every setup leftover the
      Journal records. If it refuses, keep it and say why in the Result.
-- **Decompose:** create each issue in `issues.md` in the tracker, decision issues first so
-  delivery issues can link to them as blockers, re-reading each. Then write the epic's index
-  (ARTEFACTS, Epic index).
-- **Decision:** post `decision.md` as a comment on the source issue, close it, re-read both,
-  and add the decision to the epic's index if the issue has one.
+- **Decompose:** create the epic first if `issues.md` says `new`, then each issue in order
+  (decision issues first), linking each delivery issue to the issues it's blocked by. Re-read
+  each. Then write the epic's index (ARTEFACTS, Epic index).
+- **Decision:** if `decision.md` says `recommendation, awaiting the user`, show it to the user
+  and ask them to confirm or change it. If they confirm, set its `Decided by:` to the user. If
+  they change it, record their answer and reasons in it, keep the options weighed, and set
+  `Decided by:` to the user. With no user to ask, block the work with `decision awaiting
+  confirmation`; `resolve <slug>` comes back here. Once decided: with a source issue,
+  post `decision.md` on it as the Result comment, close it, re-read both, and update the
+  epic's index if it has one; with no source, `decision.md` is the deliverable.
 - **Research or ops:** nothing left to deliver.
 
 Then write `result.md` (ARTEFACTS, Result), set `status: done` and `status_reason: ''`, and

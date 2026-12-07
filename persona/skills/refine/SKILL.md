@@ -57,7 +57,13 @@ closed issue. Record where you looked, and what you found, under Context.
 
 If the request is several independent deliverables, or a whole project to break up, use the
 first question to pick one, or to make the outcome a set of tracker issues (a decomposition).
-Record the others under Out.
+Record the others under Out, and record the epic the issues go under, if there is one.
+
+If the request is a decision (a decision issue, or "decide whether..."), the outcome is the
+recorded answer. When the user can decide now, settle it in the interview: the Brief's
+Decisions hold the answer, its reasons and the options weighed, and `Decides: the user
+(decided)`. When it needs investigating first, the requirements say what the investigation
+must establish, and `Decides: investigation, then the user confirms`.
 
 ## 2. Revising
 
@@ -110,6 +116,8 @@ Outcome: complete | blocked: <why>
 # Brief: <title, under 70 characters>
 
 Source: <jira:FOO-123 | github:org/repo#12 | none>
+Epic: <the epic a decomposition's issues go under, or none>
+Decides: <a decision only: the user (decided) | investigation, then the user confirms>
 
 ## Problem and outcome
 

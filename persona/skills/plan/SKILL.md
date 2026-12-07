@@ -75,6 +75,9 @@ with the Plan so far: the change of outcome is the user's to agree.
      action the Brief doesn't authorise): the Plan is blocked. List the questions in the
      `Outcome:` line.
    - It is an implementation choice: make a ruling.
+
+   A decomposition Brief's Open decisions are not questions for this Plan: each becomes a
+   decision issue among the steps' deliverables.
 5. Write the draft to the output file.
 
 ## 4. Review the Plan

@@ -144,7 +144,14 @@ Outcome: complete | blocked: <why>
 
 # Issues
 
-<A decomposition only. Each draft issue is a `##` section, of one of two types.>
+Epic: <the Brief's epic, or "new: <title>" to create one>
+
+## <title> (decision)
+
+Question: <the decision to make>
+Why now: <what it blocks, and why it couldn't be settled earlier>
+Known options: <with what's known for and against each>
+Decides: <the user (decided) | investigation, then the user confirms>
 
 ## <title> (delivery)
 
@@ -152,25 +159,23 @@ Problem: <what is wrong or missing>
 Outcome: <what is true when it's done>
 Acceptance: <checks, each verifiable on its own>
 Out of scope: <what it must not take on>
-Links: <epic; blocked by: <issues>>
-
-## <title> (decision)
-
-Question: <the decision to make>
-Why now: <what it blocks, and why it couldn't be settled earlier>
-Known options: <with what's known for and against each>
-Decides: <who decides: the user, or investigation then the user>
-Links: <epic; blocks: <issues>>
+Blocked by: <titles of the decision or delivery issues it waits for, or none>
 
 # Decision
 
-<A decision only: the answer, the reasons, the options weighed and why they lost, and what
-it unblocks.>
+Decided by: <the user | recommendation, awaiting the user>
+Answer: <the answer>
+Reasons: <why>
+Options weighed: <each, and why it lost>
+Unblocks: <what can go ahead now>
 ```
 
-- Issues wait days or weeks while the code moves. Describe behaviour, interfaces and contracts,
-  never file paths or line numbers, so an issue stays true after a refactor.
-
+- `# Issues` is for a decomposition only: decision issues first, then delivery issues, each a
+  `##` section. Issues wait days or weeks while the code moves, so describe behaviour,
+  interfaces and contracts, never file paths or line numbers. Name blockers by title; the
+  tracker links are made when the issues are created.
+- `# Decision` is for a decision only. With `Decides: the user (decided)`, record the Brief's
+  answer; otherwise give your recommendation, marked `recommendation, awaiting the user`.
 - Tags: `done`, `decision`, `problem`, `deviation`, `discovery`, `review round`. The session id
   is `$ARCHIE_SESSION_ID`.
 - A `done` entry names the step, the Verify command and its result, and the commit.

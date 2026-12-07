@@ -167,15 +167,15 @@ Follow-ups from any kind become tracker issues or a list in Result, never queued
 
 A decomposition writes two types of issue. A delivery issue can be built on its own. A decision
 issue holds a question the Brief left open; it blocks the issues that depend on its answer, so
-the tracker's own "not blocked" view shows what can be taken next. Each decision issue is later
-worked as its own piece of work of the decision kind: refine settles it with the user when they
-can decide, or the Plan investigates first and the user confirms the recommendation.
+work's epic search shows what can be taken next. Each decision issue is later worked as its own
+piece of work of the decision kind: refine settles it with the user when they can decide now;
+otherwise implement investigates and recommends, and the user confirms at delivery.
 
 ### Epic index
 
-When a decomposition creates issues under an epic, keep one comment on the epic as its index,
-so a fresh session can orient without reading every issue. Never rewrite the epic's
-description.
+A decomposition's issues go under the Brief's epic, or under a new epic it creates. Keep one
+comment on the epic as its index, so a fresh session can orient without reading every issue.
+Never rewrite the epic's description.
 
 ```markdown
 ## Index
@@ -216,7 +216,7 @@ delivered. If `source` is set and
 the work is done, post the Result as a comment on the source issue through its tracker plugin
 and re-read it: working on an issue authorises reporting back to it. Leave out brain paths,
 which are private; say "a document in the brain" instead. For cancelled work, ask before
-posting.
+posting. For a decision, the posted `decision.md` is that comment; don't post a second one.
 
 ---
 
@@ -224,10 +224,11 @@ posting.
 
 - **Re-read after every external write** (a tracker issue or comment, a PR, a brain file) to
   confirm it happened as intended.
-- **Hard stops.** Ask the user, or block the work, before anything destructive, irreversible
-  or visible to others that the Brief doesn't authorise. These are authorised by the work
-  itself: claiming the source issue, pushing the work branch and opening its PR, creating a
-  decomposition's approved issues and its epic index, posting a decision on its issue and
-  closing it, updating the epic index, and posting the Result to the source issue.
+- **Hard stops.** Ask the user, or block the work, before anything destructive, irreversible or
+  visible to others that the Brief doesn't authorise. These are authorised by the work itself:
+  claiming the source issue and releasing the claim on cancel, pushing the work branch and
+  opening its PR, creating a decomposition's approved issues and its epic index, posting a
+  decision on its issue and closing it, updating the epic index, and posting the Result to the
+  source issue.
 - **Never review in-session.** plan and review spawn fresh-context reviewers. If they can't,
   the stage is pending, not done.

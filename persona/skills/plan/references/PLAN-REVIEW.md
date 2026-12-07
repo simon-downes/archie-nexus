@@ -26,11 +26,12 @@ Work through these in order, and skip any that don't apply to this kind of work.
 
 1. **Brief fit.** Every requirement is covered by a step's `Covers`, and every step covers a
    requirement, and every Open decision is covered by a decision issue. Nothing in the Plan
-   changes the outcome, scope or out-of-scope the Brief
-   agreed, or contradicts a decision in its Decisions (the user's `Q#` answers above all). If
-   the Brief itself stops planning (a requirement with no check, two requirements that
-   contradict each other, a decision it leaves open that changes the outcome), report it at
-   `Brief R#` or `Brief Q#` as a ❌: plan sends it back to refine.
+   changes the outcome, scope or out-of-scope the Brief agreed, or contradicts a decision in
+   its Decisions (the user's `Q#` answers above all). If the Brief itself stops planning (a
+   requirement with no check, two requirements that contradict each other, a decision it
+   leaves open that changes the outcome), report it at `Brief R#` or `Brief Q#` as a ❌: plan
+   sends it back to refine. A decomposition's Open decisions are not such gaps: they are meant
+   to become decision issues.
 2. **Size and kind.** The size fits the steps and the risk (a public interface or several
    areas isn't small). The kind matches what the Brief delivers.
 3. **Unresolved decisions.** This is the core check. For each step, would the implementer have to:
