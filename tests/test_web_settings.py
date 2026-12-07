@@ -162,6 +162,7 @@ async def test_each_tab_renders_with_its_tab_current(tab):
     for other in TABS:
         assert f'href="/settings/{other}"' in html
     assert '<a href="/settings" aria-current="page">Settings</a>' in html
+    assert "/static/settings/settings.css" in html
 
 
 @pytest.mark.asyncio

@@ -364,6 +364,7 @@ async def test_page_is_on_the_shell_under_the_csp(act_as):
     assert response.headers["content-security-policy"] == VIEWER_CSP
     assert response.headers["cache-control"] == "no-store"
     assert '<a href="/auth" aria-current="page">Credentials</a>' in html
+    assert '<link rel="stylesheet" href="/static/auth/auth.css">' in html
     assert '<script src="/static/auth/auth.js" defer></script>' in html
     assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", html)
     assert "/static/style.css" not in html

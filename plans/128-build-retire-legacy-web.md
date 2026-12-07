@@ -55,7 +55,7 @@ The change is a cleanup slice: remove dead templates/assets, update the tests at
 - Remove the dead files under `orchestrator/src/archie_orchestrator/templates/` and `static/`.
 - Keep `templates/ui/base.html` as the sole full shell and keep `static/ui/ui.css` as its shared stylesheet.
 - Keep `static/insights/insights.css` and `static/brain/brain.css` because `templates/insights/base.html` and `templates/brain/page.html` link them for page-specific layout. Keep `static/logs/logs.css`, `static/settings/settings.css`, `static/auth/auth.css`, and the live JavaScript/Pygments files under `static/viewer/` for the same reason.
-- Update web asset assertions in `tests/test_web_console.py`, `tests/test_access.py`, `tests/test_login_web.py`, `tests/test_logout.py`, `tests/test_web_auth_status.py`, and any stale shell comments or references found by the source search.
+- Review web asset assertions in `tests/test_web_console.py`, `tests/test_access.py`, `tests/test_login_web.py`, `tests/test_logout.py`, `tests/test_web_auth_status.py`, and update any stale shell comments or references found by the source search.
 
 ### Data flow
 
@@ -83,12 +83,12 @@ A browser request for a retired URL reaches the existing static mount and receiv
 ## Review
 
 - Plan review: two passes. Pass 1 found and fixed the verification contradiction and clarified retained stylesheets, documentation locations, and full-suite verification. Pass 2 found only informational wording/search-scope issues; fixed the D4 rationale, widened the retained-style AC, and named the stale test comment explicitly.
-- Code review: pending
-- Merge risk: pending
+- Code review: general and risk roles, one round. General informational findings were fixed by adding explicit `/static/settings/settings.css` and `/static/auth/auth.css` assertions, correcting the architecture asset inventory, and changing the plan file list from “update” to “review” for an unchanged test. Risk found no issues after checking all consumers and the public static mount.
+- Merge risk: Low: the change only removes four unused internal web assets; every live template uses the shared shell or retained page assets, and full/focused tests cover the static 404 and page-render paths.
 
 ## Outcome
 
-Pending implementation and verification.
+The legacy shells and stylesheets were removed, current shared/page asset documentation was aligned, and retained auth/settings coverage was made explicit. Focused web tests passed 607 times before review fixes and 119 times after them; the full suite passed 7,173 tests before review fixes; Ruff check and formatting passed.
 
 PR: pending
 
