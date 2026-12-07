@@ -558,7 +558,7 @@ passed after the CSS fix; ruff check and format clean; `node --check plugin.js`;
 browser walkthrough above. Not verified: the real Google userinfo and Slack `auth.test`
 calls and a real OAuth round trip (stubbed everywhere); screen-reader behaviour.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/109
 
 ## Follow-ups
 
