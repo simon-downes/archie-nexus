@@ -21,8 +21,9 @@ revision conflicts. The CLI and TUI stop reading database-owned keys from the fi
   `orchestrator.user_session_days` and the rest of `global`.
 - Today `orchestrator/config_source.py` re-reads `config.yaml` on stat change;
   `get()` raises `ConfigError`, `latest()` falls back to the last valid config. Callers:
-  `app.py` lifespan, `api.py`, `agent_api.py`, `access.py`, `login_web.py`, `titles.py`,
-  `tracker.py`.
+  `app.py` lifespan (which injects `config_source.latest` into `titles.py` and
+  `tracker.py`), `api.py`, `agent_api.py`, `access.py`, `login_web.py`. Nothing constructs
+  it with an explicit path.
 - Agent sync (`agent_api.answer_sync`) sends `msgspec.to_builtins(NexusConfig)` with a
   content-hash version (`shared/agent_sync.version_of`). The agent never reads the file.
 - `store.py` owns migrations 1–6 (`MIGRATIONS`), `PRAGMA user_version`, flock.
@@ -60,19 +61,21 @@ revision conflicts. The CLI and TUI stop reading database-owned keys from the fi
 | D3 | Struct split | New `CoreConfig`/`HostConfig` (+ `CoreGlobalConfig`, `HostGlobalConfig`, `CoreOrchestratorConfig`, `HostOrchestratorConfig`); `GlobalConfig` and `OrchestratorConfig` subclass the core parts and add the host field; `NexusConfig` keeps its shape | Change `NexusConfig`'s shape | `NexusConfig` is the agent sync wire value and is used everywhere; inheritance keeps one definition per field | self |
 | D4 | What a document stores | The submitted value after validation, typed by the struct but only the keys that were given (sparse) | Full value with every default filled | Defaults that change in code keep applying to keys the user never set, as with the file today | self |
 | D5 | ConfigSource before the import (no `core` row, no table, or no database) | Load the whole file as today | Defaults; an error | Import runs once at `archie serve` start; tests and tools that use `ConfigSource` without the lifespan keep working | self |
-| D6 | Detecting database changes | Each `get()` reads `SELECT document, revision FROM config`; the assembled config is cached on (file signature, revisions) | In-process invalidation only | Correct for any writer, one small query per call | self |
+| D6 | Detecting database changes | `ConfigSource(home=None)` resolves `<home>/config.yaml` and `<home>/archie.db` per call; each `get()` reads `SELECT document, revision FROM config`; the assembled config is cached on (file signature, revisions). The query runs synchronously where `api.py` calls `get()` today (a WAL read, about a millisecond) | In-process invalidation only; `asyncio.to_thread` at every call site | Correct for any writer; WAL readers never wait for writers | self |
 | D7 | Agent sync version | Unchanged content hash of the assembled config | A hash of the revisions | It changes whenever a document revision changes the config, and also covers the host keys; no agent change | self |
 | D8 | Unknown plugin documents at load (a plugin removed from the repo) | Ignored with one warning | Load error | No API deletes a document, so an error would leave the config unloadable | self |
 | D9 | Import ordering and crash window | Back up, commit the documents, then rewrite the file atomically | Rewrite before commit | A crash after the commit leaves a loud stray-key error, with the config already in the database; the other order loses config silently | self |
-| D10 | Context checks at import | Not enforced; logged as warnings | Fail the import | A config that loads today must still upgrade; the checks apply to saves | self |
+| D10 | Context checks at import | Not enforced; logged as warnings. The checks read `archie_shared.models.load_models()` and `ModelEntry.context` | Fail the import | A config that loads today must still upgrade; the checks apply to saves | self |
 | D11 | A save equal to the stored value | No-op: no revision bump, no history row | Always bump | History shows real changes only | self |
-| D12 | Admin API shape | `GET /api/config`, `GET\|PUT /api/config/core`, `GET\|PUT /api/config/plugins/{plugin_id}`; PUT body `{"revision", "value"}`; 422 `{"error", "errors": [{path, message}]}`; 409 `{"error", "revision"}` | `/api/config/{document}` with `plugin:<id>` in the path | Readable paths and a 404 for unknown plugins at routing | self |
-| D13 | Credential field spec | `credential.fields` entries are a name or `{name, secret: true, prefix: null}`; a bare name is secret; `StaticProvider` gains `field_specs`; `is_secret_field(provider, field)` reads it | Keep the name heuristic; separate `public`/`prefixes` lists | One source of truth for secrecy; the mapping form can grow labels for #83 | self |
+| D12 | Admin API shape | `GET /api/config` → `{"documents": [...]}` for `core` and every manifest plugin; `GET\|PUT /api/config/core`, `GET\|PUT /api/config/plugins/{plugin_id}`. A document object is `{document, revision, value, effective, updated_at, updated_by}`: `value` is the stored sparse value (D4), `effective` the full value with defaults (`to_builtins` of the struct; plugin settings via `resolved_settings`). A missing document is revision 0, `value: {}`. PUT body `{"revision", "value"}` → 200 document object; 422 `{"error", "errors": [{path, message}]}`; 409 `{"error", "revision"}`; 404 unknown plugin | `/api/config/{document}` with `plugin:<id>` in the path; value only | Readable paths; clients such as the TUI need effective values without reimplementing defaults | self |
+| D13 | Credential field spec | `credential.fields` entries are a name or `{name, secret: true, prefix: null}`; a bare name is secret. `CredentialSpec` keeps the list as given and adds `field_names()`/`field_specs()`; its env check uses the names. `plugins/credentials.provider_from_manifest` builds `StaticProvider(fields=<names>, field_specs=...)`, so `auth._static_fields` and `_set_aws_from_chain` keep iterating names. `is_secret_field(provider, field)` reads `field_specs` | Keep the name heuristic; separate `public`/`prefixes` lists | One source of truth for secrecy; the mapping form can grow labels for #83 | self |
 | D14 | Hint format | Secret: `<prefix>…<last 4>` when the value starts with the declared prefix, else `…<last 4>`; only `…` (plus prefix) when fewer than 8 characters follow the prefix. Non-secret: the full value. OAuth rows: `{}` | Show first 5 | Brain doc masking rule; short values don't leak half their characters | self |
-| D15 | Where hints live | New nullable `credentials.hints` JSON column, written by `_write_row`; NULL means not computed; backfilled in the lifespan when a key is loaded | A separate table | Rows already carry plain metadata (`expires_at`, `has_refresh`) the same way | self |
+| D15 | Where hints live | New nullable `credentials.hints` JSON column, written by `_write_row` (every write path, including a key loaded after startup); NULL means not computed. The lifespan backfills NULL rows when a key is loaded, which covers rows written before migration 7 | A separate table | Rows already carry plain metadata (`expires_at`, `has_refresh`) the same way | self |
 | D16 | Stray-key page names | `global.backend`, `global.model`, `agent.*` → Settings › Agents; `global.region`, `kiro.*` → Settings › Providers; `global.scratch_workspace`, `orchestrator.user_session_days` → Settings › General; `plugins.<id>` → Settings › Plugins › <id> | URLs | The pages don't exist until #102; tab names follow the mock | self |
 | D17 | CLI host loader | `load_host_config()` takes only the host keys from the file and validates them; everything else is ignored | Error on other keys in the CLI | Before the import the file legitimately holds them; the orchestrator owns the stray-key error | self |
-| D18 | TUI `kiro.models` | New `OrchestratorClient.kiro_models()` (`GET /api/config/core`), awaited when the picker opens; defaults on any error | Read once at TUI start | Follows saves without restarting the TUI; the picker must always open | self |
+| D18 | TUI `kiro.models` | New `OrchestratorClient.kiro_models()` (`GET /api/config/core`, `effective.kiro.models`), awaited when the picker opens; defaults on any error | Read once at TUI start | Follows saves without restarting the TUI; the picker must always open | self |
+| D21 | `archie auth login` for a provider with no plugin manifest (bedrock) | No config call; counts as enabled and has no settings | Call the API and treat 404 as enabled | Matches `plugins.config.is_enabled` today (`tests/test_plugin_enabled.py`) | self |
+| D22 | Manifest settings `min`/`max`/`choices` (brain doc contract) | Out of scope here; #83 adds them with the plugin pages | Build them now | Issue #100's scope doesn't list them, no manifest needs them yet, and the save path enforces whatever the compiled settings struct declares, so adding them later needs no change here | self |
 | D19 | Error type location | `shared/archie_shared/config_errors.py`: `FieldError` (NamedTuple path, message), `FieldValueError` (raised in `__post_init__`), `ConfigValidationError`, msgspec translation; `forms.FieldError` becomes that type | Orchestrator-only | Shared structs raise it; the orchestrator renders it | self |
 | D20 | History columns | `config_history(history_id, document, revision, old_value, new_value, user_id, username, changed_at)` | user_id only | Survives deleting the user, for the History tab | self |
 
@@ -85,9 +88,10 @@ revision conflicts. The CLI and TUI stop reading database-owned keys from the fi
   `config.yaml` to `config.yaml.bak-<UTC stamp>`, run the legacy conversions (D1), copy the
   database-owned keys into `core` and `plugin:<id>` (revision 1, history rows with no user),
   then rewrite the file with only host keys. No file: an empty `core` row, no backup.
-  - AC: a home with a full `config.yaml` (and one with 070 `tools:` sections) starts; the
-    backup equals the original, the database holds the documents, the file holds only host
-    keys, and `config_source.get()` equals the pre-upgrade `load_nexus_config()`.
+  - AC: a home with a full current-format `config.yaml` starts; the backup equals the
+    original, the database holds the documents, the file holds only host keys, and
+    `config_source.get()` equals the pre-upgrade `load_nexus_config()`. For a 070/122-format
+    file, it equals `load_nexus_config()` of the file after the conversions.
   - AC: a second start changes nothing (no new backup, revisions unchanged).
   - AC: an invalid file fails startup with the validation error and writes nothing.
 - MUST, after the import, fail the load when `config.yaml` holds a database-owned key,
@@ -122,11 +126,14 @@ revision conflicts. The CLI and TUI stop reading database-owned keys from the fi
     prompted settings with `PUT /api/config/plugins/<id>`.
 - MUST update `docs/config.md` (host keys only; everything else in Settings) and
   `docs/architecture.md`, and the other docs that name `config.yaml` keys or
-  `archie config migrate`.
+  `archie config migrate` (including `CONTRIBUTING.md`'s test rows).
+  - AC: `rg -n 'config migrate|config_edit|test_config_migrate' docs README.md CONTRIBUTING.md plugins`
+    finds nothing, and `docs/config.md` lists only the host keys as file settings.
 - MUST keep `scripts/dev test` and `scripts/dev ruff check .` passing.
 
 Out of scope: the web pages (#101, #102, #83), a history read API, deleting documents,
-showing hints anywhere (pages arrive in #83).
+showing hints anywhere (pages arrive in #83), manifest settings `min`/`max`/`choices`
+(D22).
 
 ## Design
 
@@ -179,18 +186,21 @@ imports once, backfills hints, then loads config as before.
 - **Save:** API handler → `save_document` in a thread: validate (errors → 422) → `BEGIN
   IMMEDIATE` → read current revision (≠ expected → 409) → equal value → no-op → upsert with
   revision+1, insert history → commit. The next `ConfigSource.get()` sees the new revision.
-- **Import:** lifespan → `store.migrate(db)` → `import_config(home)`: no-op if `core`
-  exists → read YAML → conversions → validate as `NexusConfig` (error → `ConfigError`,
-  startup fails, nothing written) → backup → adopt client IDs → insert documents and
-  history in one transaction (re-checking `core` inside it) → atomic rewrite of the file
-  (mode kept) → log notes.
+- **Import:** lifespan, before today's first `config_source.get()` (`app.py` line 118) →
+  `store.migrate(db)` (new call; today only `SessionStore`/`CredentialStore` migrate on first
+  use) → `import_config(home)`: no-op if `core` exists → read YAML → conversions → validate
+  as `NexusConfig` (error → `ConfigError`, startup fails, nothing written) → backup → adopt
+  client IDs → insert documents and history in one transaction (re-checking `core` inside
+  it) → atomic rewrite of the file (mode kept) → log notes.
 - **Load:** `get()` → revisions query (no table/database → whole-file path) → host file
   with `strays="error"` → merge → `NexusConfig` → `validate_plugins` (unknown plugin
   documents dropped with a warning).
 
 ### Error handling
 
-- Import errors before the commit leave the file and database unchanged except the backup.
+- Import errors before the commit leave the file and database unchanged, except the
+  backup and any `oauth_clients` rows `adopt_client_ids` stored in its own transaction;
+  those are harmless on a rerun, where an existing row wins.
 - A failed file rewrite after the commit raises; the next start reports the stray keys.
 - A document that no longer validates (manifest change) is a load error; `latest()` keeps
   the last valid config, as with a broken file today.
@@ -210,14 +220,17 @@ imports once, backfills hints, then loads config as before.
   `FieldValueError` used by the existing `__post_init__` checks. Migration 7. New
   `config_store.py` with `read_documents` and `import_config` (without legacy conversions
   yet). `ConfigSource` per D5/D6/D8 with the stray-key check. Lifespan: migrate, import,
-  then `config_source.get()`. Follow `store.py` migration style and
-  `credential_store._transaction` for transactions.
+  then `config_source.get()`. `archie start`'s default `config.yaml` holds only
+  `global.workspace_root` (otherwise it writes stray keys). Follow `store.py` migration
+  style and `credential_store._transaction` for transactions. Until M5, `archie auth
+  login` still writes plugin settings to the file; M5 fixes that in the same PR.
 - **Test seam:** `import_config`, `ConfigSource.get/latest`, the app lifespan
-  (`asgi_lifespan`/`use_runtime` pattern in `tests/test_orchestrator_app_lifecycle.py`).
+  (`use_runtime` from `tests/session_fakes.py` plus `async with lifespan(app)`, as in
+  `tests/test_orchestrator_bounce.py`).
 - **Edge cases:** no file → empty `core`; empty file; invalid file → error, nothing
   written; second start → no-op; stray key → error with page; database at version 6.
 - **Deliverable:** an existing home upgrades and sessions get the same config.
-- **Verify:** `scripts/dev test tests/test_config_store.py tests/test_orchestrator_config_reload.py tests/test_nexus_config.py tests/test_session_store.py tests/test_agent_sync_api.py` passes.
+- **Verify:** `scripts/dev test tests/test_config_store.py` (new) `tests/test_orchestrator_config_reload.py tests/test_nexus_config.py tests/test_session_store.py tests/test_agent_sync_api.py` passes, then `scripts/dev test` (M1 changes `shared/`).
 - **Outcome:**
 
 ### [ ] M2 — Save path and admin API
@@ -232,21 +245,22 @@ imports once, backfills hints, then loads config as before.
   catalogue key; compaction tokens over the Light context; stale revision; revision 0 on
   a new plugin document; unknown plugin 404; member 403; equal value no-op.
 - **Deliverable:** an admin reads and writes each document over the API.
-- **Verify:** `scripts/dev test tests/test_config_store.py tests/test_config_api.py tests/test_web_forms.py tests/test_plugin_config.py` passes.
+- **Verify:** `scripts/dev test tests/test_config_store.py tests/test_config_api.py` (both new) `tests/test_web_forms.py tests/test_nexus_config.py tests/test_plugin_loader.py tests/test_local_api.py tests/test_agent_sync_api.py` passes.
 - **Outcome:**
 
 ### [ ] M3 — Credential hints
 
 - **Approach:** `CredentialField` in the manifest (D13); `field_specs` on
-  `StaticProvider` (bedrock: access key ID non-secret); manifests: jira `email`,
-  `cloud_id` and aws `access_key_id` non-secret; prefixes github `github_pat_`, jira
-  `ATATT`, kiro `ksk_`, openai `sk-`. `credential_hints`, hints in `_write_row`,
-  `hints()`, `backfill_hints()` called in the lifespan when a key is loaded.
-  `is_secret_field` callers (`auth.py`, `credentials_web.py`) pass the provider.
+  `StaticProvider` (bedrock: `aws_access_key_id` non-secret); manifests: jira `email`,
+  `cloud_id` and aws `access_key_id` non-secret; prefixes: github `personal_token` and
+  `work_token` `github_pat_`, jira `token` `ATATT`, kiro `api_key` `ksk_`, openai `api_key`
+  `sk-`. `credential_hints`, hints in `_write_row`, `hints()`, `backfill_hints()` called in
+  the lifespan when a key is loaded. `is_secret_field` callers (`auth.py`,
+  `credentials_web.py`, `tests/test_providers.py`) pass the provider.
 - **Test seam:** `CredentialStore` with the test key (`tests/credential_fakes.py`), the
   manifest loader, the lifespan for backfill.
 - **Deliverable:** every saved credential row has hints.
-- **Verify:** `scripts/dev test tests/test_credential*.py tests/test_plugin_manifest.py tests/test_orchestrator_credentials.py tests/test_web_auth_status.py tests/test_cli_auth_*.py` passes.
+- **Verify:** `scripts/dev test tests/test_credential*.py tests/test_plugin_manifest.py tests/test_orchestrator_credentials.py tests/test_providers.py tests/test_web_auth_status.py tests/test_cli_auth_*.py` passes.
 - **Outcome:**
 
 ### [ ] M4 — Legacy conversions in the import; `archie config` removed
@@ -262,26 +276,26 @@ imports once, backfills hints, then loads config as before.
 
 ### [ ] M5 — CLI and TUI read only host keys
 
-- **Approach:** `load_host_config()` in `cli.py`, `login.py`, `auth.py`; `archie start`
-  default file holds only `global.workspace_root`. `auth.py`: `GET`/`PUT
-  /api/config/plugins/<id>` for `is_enabled`, missing settings and saving them. TUI:
-  `kiro_models()` on `OrchestratorClient`/`HttpOrchestrator` and the app, picker awaits it.
-  Delete `config_edit.py` and `ruamel-yaml` (`uv lock`).
+- **Approach:** `load_host_config()` in `cli.py`, `login.py`, `auth.py`. `auth.py`: `GET`/`PUT
+  /api/config/plugins/<id>` for `is_enabled`, missing settings and saving them; a provider
+  with no manifest skips the call (D21). TUI: `kiro_models()` on
+  `OrchestratorClient`/`HttpOrchestrator` and the app, picker awaits it. Delete
+  `config_edit.py` and `ruamel-yaml` (`uv lock`).
 - **Test seam:** CLI commands through `CliRunner` with `httpx` mocked (follow
   `tests/test_cli_auth_prompting.py`); TUI fake client (`tests/test_tui_*`).
 - **Deliverable:** CLI and TUI work with a host-only `config.yaml`.
-- **Verify:** CONTRIBUTING rows for TUI and other CLI code pass.
+- **Verify:** `scripts/dev test tests/test_cli_*.py tests/test_ws_client.py tests/test_orchestrator_cli.py tests/test_orchestrator_remote.py tests/test_plugin_enabled.py` and `scripts/dev test tests/test_tui_*.py tests/test_markup.py tests/test_cli_attach.py tests/test_model_switch.py tests/test_orchestrator_bounce.py` pass, then `scripts/dev test`.
 - **Outcome:**
 
 ### [ ] M6 — Docs
 
 - **Approach:** rewrite `docs/config.md`; update `docs/architecture.md` (routes,
   migration 7, tables, import), `docs/auth-credentials.md`, `docs/plugins.md` (credential
-  field form), `docs/login.md`, `docs/kiro.md`, `README.md`, plugin READMEs that show
-  `config.yaml` keys.
+  field form), `docs/login.md`, `docs/kiro.md`, `README.md`, `CONTRIBUTING.md` (CLI test
+  row), plugin READMEs that show `config.yaml` keys.
 - **Test seam:** none (docs); `tests/test_plugin_layout.py` if links change.
 - **Deliverable:** docs match the code.
-- **Verify:** `rg -n 'config migrate|config_edit' docs README.md plugins` finds nothing stale.
+- **Verify:** the docs MUST's `rg` finds nothing.
 - **Outcome:**
 
 ## Deviations
@@ -293,6 +307,13 @@ imports once, backfills hints, then loads config as before.
 - Comments in `config.yaml` are lost on the rewrite; the backup keeps them.
 
 ## Review
+
+- Plan review pass 1: 3 ❌, 8 ⚠️, 9 ℹ️; all accepted and fixed. ❌ D12 GET shape
+  (added `effective` and the list shape); ❌ manifest `min`/`max`/`choices` (D22, out of
+  scope); ❌ wrong lifespan test pattern (now `use_runtime` + `lifespan`). ⚠️ fixes: exact
+  Verify commands, `test_providers.py`, the 070 import AC, the database next to the home
+  (D6), bedrock in `auth login` (D21), prefix fields and name normalisation (D13), the
+  adoption transaction, the M1/M5 window (`archie start` moved to M1).
 
 ## Outcome
 
