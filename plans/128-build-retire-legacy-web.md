@@ -1,6 +1,6 @@
 # 128 — Retire legacy web shell
 
-Status: building
+Status: reviewing
 Branch: build-it/128-retire-legacy-web (base: main @ cca6968)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/128-retire-legacy-web
 
