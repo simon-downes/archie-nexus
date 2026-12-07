@@ -183,11 +183,12 @@
         max-inline-size: var(--ui-reading-width);
     }
 
-    .plugin-status > * {
+    /* Not the Disable… dialog: ui.css centres it with margin: auto. */
+    .plugin-status > :not(dialog) {
         margin: 0;
     }
 
-    .plugin-status > * + * {
+    .plugin-status > :not(dialog) + :not(dialog) {
         margin-block-start: var(--ui-space-2);
     }
 
