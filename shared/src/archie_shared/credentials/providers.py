@@ -1,9 +1,10 @@
 """Provider registry — service descriptors.
 
 Defines how each service authenticates (static token vs OAuth) and the
-configuration needed for OAuth flows (endpoints, scopes, etc.). ``bedrock`` is
-defined here; every other provider comes from a ``plugins/<id>/plugin.yaml``
-``credential`` block.
+configuration needed for OAuth flows (endpoints, scopes, etc.). The core model
+providers (:data:`CORE_PROVIDERS`: ``bedrock``, ``kiro``, ``openai``) are defined here and
+set on the Settings › Providers page; every other provider comes from a
+``plugins/<id>/plugin.yaml`` ``credential`` block.
 """
 
 from typing import Final
@@ -122,7 +123,10 @@ def _generated_providers() -> dict[str, StaticProvider | OAuthProvider]:
     return {loaded.name: provider_from_manifest(loaded) for loaded in credential_plugins(plugins)}
 
 
-# Core provider (D10): bedrock has no plugin manifest. Every other provider is
+CORE_PROVIDERS: Final = ("bedrock", "kiro", "openai")
+"""The model providers that are core config rather than plugins (plan 126), in page order."""
+
+# Core providers (D10, plan 126): no plugin manifest. Every other provider is
 # generated from its plugin's ``credential`` block, ordered by plugin id.
 PROVIDERS: dict[str, StaticProvider | OAuthProvider] = {
     "bedrock": StaticProvider(
@@ -137,6 +141,22 @@ PROVIDERS: dict[str, StaticProvider | OAuthProvider] = {
         set_env=False,
         login="aws_chain",
         can_refresh_noninteractive=False,
+    ),
+    # Kiro sessions (``archie start --kiro``) and Kiro titles; never exported to shells.
+    "kiro": StaticProvider(
+        name="kiro",
+        fields=["api_key"],
+        field_specs={"api_key": CredentialField("api_key", prefix="ksk_")},
+        env={"api_key": "KIRO_API_KEY"},
+        set_env=False,
+    ),
+    # The direct OpenAI Responses backend (``openai-*`` models); never exported to shells.
+    "openai": StaticProvider(
+        name="openai",
+        fields=["api_key"],
+        field_specs={"api_key": CredentialField("api_key", prefix="sk-")},
+        env={"api_key": "OPENAI_API_KEY"},
+        set_env=False,
     ),
     **_generated_providers(),
 }

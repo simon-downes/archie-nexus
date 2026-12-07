@@ -305,7 +305,7 @@ and an on-load status fragment backed by `provider_checks.py`.
   five error paths; the D21 off-tab error; members), one in `test_web_design.py`. Verify:
   224 passed; ruff check and format clean.
 
-### [ ] M3 — Kiro and OpenAI as core providers
+### [x] M3 — Kiro and OpenAI as core providers
 
 - **Approach:** D15. Search for `plugins/kiro`, `plugins/openai`, `plugins/<id>` comments
   (`tests/test_kiro_harness.py` "Without plugins/kiro …") and plugin-id lists in tests
@@ -313,7 +313,13 @@ and an on-load status fragment backed by `provider_checks.py`.
 - **Test seam:** `PROVIDERS`, `CREDENTIAL_TYPES`, `load_manifests()`; the CLI auth tests.
 - **Deliverable:** `archie auth login kiro` works with no `plugins/kiro`.
 - **Verify:** `scripts/dev test tests/test_providers.py tests/test_plugin_*.py tests/test_credential*.py tests/test_cli_auth_*.py tests/test_openai_api.py tests/test_kiro_titles.py`, then `scripts/dev test` (a `shared/` change), pass.
-- **Outcome:**
+- **Outcome:** `CORE_PROVIDERS` and the `kiro`/`openai` `StaticProvider`s in
+  `providers.py`; `KiroCredential`/`OpenaiCredential` in `credentials/models.py`;
+  `plugins/kiro` and `plugins/openai` deleted (their READMEs' content goes to the docs in
+  M7). `test_providers.py` checks the order (core first) and that the core providers have
+  no manifest; the `test_kiro_harness.py` comment and CONTRIBUTING's plugin note updated.
+  Verify row: 469 passed before the test updates (2 registry asserts expected the old
+  shape); full suite after: 7119 passed; ruff check and format clean.
 
 ### [ ] M4 — Providers tab: credentials, region and Remove
 
