@@ -3,11 +3,11 @@ name: refine
 description: >
   Turn a request into an agreed Brief with the user: the interactive first stage of the work
   skills (refine, plan, implement, review), which then carry the work to completion through
-  brain artefacts. Use when asked to "refine this", "write a brief for", "work on FOO-123",
-  "work on the next issue in this epic", "run refine on", or to "resolve <slug>" blocked work
-  or "cancel <slug>". Not for "build it" or "build this end to end" (use build-it), trivial,
-  fully specified changes (just make them), questions with a quick answer, or work that
-  already has a Brief (use plan).
+  brain artefacts. Use when the work skill starts new work, or when asked to "refine this",
+  "write a brief for", "run refine on", or to "resolve <slug>" blocked work or "cancel
+  <slug>". Not for "work on ..." requests (use work, which runs refine first), "build it" or
+  "build this end to end" (use build-it), trivial, fully specified changes (just make them),
+  questions with a quick answer, or work that already has a Brief (use plan).
 ---
 
 # Purpose

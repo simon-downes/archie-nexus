@@ -1,6 +1,6 @@
-"""Static checks for the work skills (refine, plan, implement, review) and raise-pr.
+"""Static checks for the work skills (work, refine, plan, implement, review) and raise-pr.
 
-The work skills share an artefact reference and a worktree script under
+The stage skills share the work skill's artefact reference and worktree script under
 ``persona/skills/work``, and review calls raise-pr's ``pr.py``. The skill tool can't load
 files outside a skill's own directory, so the skills name these by path. These tests catch a
 path that a rename or move left dangling.
@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 import pytest
+from archie_agent.skills import _parse_skill_file
 
 SKILLS_DIR = Path(__file__).resolve().parents[1] / "persona" / "skills"
 WORK_SKILLS = ("refine", "plan", "implement", "review")
@@ -28,13 +29,22 @@ def _named_paths(skill: str) -> set[str]:
 
 def test_every_work_skill_exists():
     present = {p.parent.name for p in SKILLS_DIR.glob("*/SKILL.md")}
-    assert {*WORK_SKILLS, "raise-pr", "build-it"} <= present
+    assert {*WORK_SKILLS, "work", "raise-pr", "build-it"} <= present
 
 
-def test_support_directory_is_not_a_skill():
-    """Discovery skips a directory without SKILL.md; item 2 adds the work skill here."""
-    assert (SKILLS_DIR / "work" / "references" / "ARTEFACTS.md").is_file()
-    assert not (SKILLS_DIR / "work" / "SKILL.md").exists()
+def test_work_skill_owns_the_shared_files():
+    """The front door's directory holds what every stage skill reads."""
+    paths = _named_paths("work")
+    assert {"references/ARTEFACTS.md", "scripts/worktree.py"} <= paths
+
+
+def test_build_it_keeps_its_triggers():
+    """build-it stays the primary workflow while the work skills are on trial."""
+    for skill in ("work", "refine"):
+        description = _parse_skill_file(SKILLS_DIR / skill / "SKILL.md").description
+        use_when, _, not_for = description.partition("Not for")
+        assert '"build it"' not in use_when, skill
+        assert '"build it"' in not_for, skill
 
 
 @pytest.mark.parametrize("skill", WORK_SKILLS)
@@ -42,7 +52,7 @@ def test_skill_points_to_the_artefact_reference(skill: str):
     assert ARTEFACTS in _named_paths(skill)
 
 
-@pytest.mark.parametrize("skill", [*WORK_SKILLS, "raise-pr"])
+@pytest.mark.parametrize("skill", [*WORK_SKILLS, "work", "raise-pr"])
 def test_every_path_a_skill_names_exists(skill: str):
     skill_dir = SKILLS_DIR / skill
     missing = sorted(p for p in _named_paths(skill) if not (skill_dir / p).resolve().is_file())

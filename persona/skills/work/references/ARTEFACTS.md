@@ -1,6 +1,7 @@
 # Work artefacts
 
-The layout, formats and shared rules for the work skills: refine, plan, implement and review.
+The layout, formats and shared rules for the work skills: refine, plan, implement and review,
+which the `work` skill ties together.
 Each skill reads the artefacts it needs and writes one. Code is delivered through the generic
 `raise-pr` skill, which only reads the artefacts. This file is the only
 definition of the formats; the skills point here instead of restating them.
@@ -86,7 +87,8 @@ any status → cancelled
   needs explaining.
 - Each skill sets the next status as its last write, then reads the Plan's `Run`:
   - `combined`: run the next skill in this session.
-  - `staged`: stop, and tell the user the next prompt: `run <stage> on <slug>`.
+  - `staged`: stop, and tell the user the next prompt: `continue <slug>` (the work skill) or
+    `run <stage> on <slug>`, in a new session.
 - refine has no Plan to read yet, so it always continues into plan.
 
 ---

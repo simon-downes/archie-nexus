@@ -347,6 +347,13 @@ The AC for the third requirement. "ART" is `work/references/ARTEFACTS.md`.
   deviation) is gone: plan and review now leave the stage pending and stop, naming the session
   to use. The size table moved to ARTEFACTS so the plan reviewer can read it, and plan gained a
   review-only mode for "review the plan for <slug>" or a plan file.
+- After PR review (user): the `work` skill moves forward from item 2 so the new skills can be
+  tried before the orchestrator exists. `persona/skills/work/SKILL.md` is the front door
+  ("work on ...", "continue <slug>", "what work is in flight"): it starts new work with
+  refine, resumes existing work at its status, follows the stages without re-chaining them,
+  and reports the Result. In staged runs the user says `continue <slug>` in a new session in
+  place of the orchestrator rule. build-it keeps "build it"; refine gives up "work on ..." to
+  work. `work/README.md` is folded into the skill.
 
 - M4: D6 gains a fallback for sessions that can't spawn subagents (Kiro workers): a review
   session that didn't implement the work reviews each lens inline and marks it
