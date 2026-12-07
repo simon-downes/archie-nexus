@@ -1,6 +1,6 @@
 # 125 — Config: move config.yaml into archie.db
 
-Status: building
+Status: reviewing
 Branch: build-it/125-config-in-database (base: main @ 07ce681)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/125-config-in-database
 
