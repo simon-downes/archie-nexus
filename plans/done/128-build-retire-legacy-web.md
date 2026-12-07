@@ -1,6 +1,6 @@
 # 128 — Retire legacy web shell
 
-Status: reviewing
+Status: done
 Branch: build-it/128-retire-legacy-web (base: main @ cca6968)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/128-retire-legacy-web
 
@@ -70,7 +70,7 @@ A browser request for a retired URL reaches the existing static mount and receiv
 - **Edge cases:** unauthenticated access to a retired URL → 404, not an auth redirect; Insights/Brain/logs/settings pages → continue linking their retained page CSS; running/login/public static pages → use current `ui` assets and contain no legacy shell link.
 - **Deliverable:** The repository contains only live web shells/assets, tests cover the retirement and retained assets, and documentation matches the resulting layout.
 - **Verify:** `scripts/dev test tests/test_web_console.py tests/test_access.py tests/test_login_web.py tests/test_logout.py tests/test_web_login_pages.py tests/test_web_design.py tests/test_web_insights.py tests/test_web_brain.py tests/test_web_logs_design.py tests/test_web_session_list.py tests/test_web_session_detail.py tests/test_web_session_live.py tests/test_web_settings.py tests/test_web_plugins.py` passes; `scripts/dev test` passes; `scripts/dev ruff check .` passes; `scripts/dev ruff format --check .` passes; `rg -n '(templates/base\\.html|templates/viewer/base\\.html|static/style\\.css|static/viewer/viewer\\.css|--color-)' orchestrator/src docs` returns no matches; `! rg -n 'templates/base\\.html' tests/test_logout.py` passes.
-- **Outcome:** Deleted the four unused legacy files; retained the four live page stylesheets and viewer runtime/Pygments assets. Updated the static/public-path tests and docs. Focused web tests: 607 passed, 1 warning; `scripts/dev ruff check .` and `scripts/dev ruff format --check .` passed; the runtime/docs legacy-reference search returned no matches.
+- **Outcome:** Deleted the four unused legacy files while preserving the newer plugin configuration migration from `main`; retained the four live page stylesheets and viewer runtime/Pygments assets. Updated the static/public-path tests and docs. The post-merge full suite passed 7,250 tests with one pre-existing Starlette deprecation warning; Ruff check and formatting passed; the runtime/docs legacy-reference search returned no matches.
 
 ## Deviations
 
@@ -88,7 +88,7 @@ A browser request for a retired URL reaches the existing static mount and receiv
 
 ## Outcome
 
-The legacy shells and stylesheets were removed while preserving the newer plugin configuration migration from `main`. Current shared/page asset documentation was aligned, and retained page stylesheet coverage remains explicit for Insights, Brain, logs and Settings. Focused web tests passed before the base update; the post-merge full suite and focused checks are pending.
+The legacy shells and stylesheets were removed while preserving the newer plugin configuration migration from `main`. Current shared/page asset documentation was aligned, and retained page stylesheet coverage remains explicit for Insights, Brain, logs and Settings. Focused web tests passed before the base update; the post-merge full suite passed 7,250 tests with one pre-existing Starlette deprecation warning, and Ruff check/formatting passed.
 
 PR: https://github.com/simon-downes/archie-nexus/pull/110
 
