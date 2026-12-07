@@ -63,14 +63,14 @@ A browser request for a retired URL reaches the existing static mount and receiv
 
 ## Milestones
 
-### [ ] M1 — Remove dead web assets and align coverage/docs
+### [x] M1 — Remove dead web assets and align coverage/docs
 
 - **Approach:** Delete the unused legacy shells and assets identified in D1. Update tests to assert missing retired URLs and the current public shared stylesheet, while preserving all five live page stylesheet assertions. Update the `/static/*` asset inventory in `docs/architecture.md` and the shell statement in `docs/web-ui.md`. Follow the current shell and page-asset patterns in `templates/ui/base.html`, `templates/insights/base.html`, `templates/brain/page.html`, and the focused web tests. Update the stale `templates/base.html` comment in `tests/test_logout.py`.
 - **Test seam:** ASGI HTTP requests for static files and rendered page HTML through the existing `AsyncClient`/test fixtures.
 - **Edge cases:** unauthenticated access to a retired URL → 404, not an auth redirect; Insights/Brain/logs/settings/credentials pages → continue linking their retained page CSS; running/login/public static pages → use current `ui` assets and contain no legacy shell link.
 - **Deliverable:** The repository contains only live web shells/assets, tests cover the retirement and retained assets, and documentation matches the resulting layout.
 - **Verify:** `scripts/dev test tests/test_web_console.py tests/test_access.py tests/test_login_web.py tests/test_logout.py tests/test_web_auth_status.py tests/test_web_login_pages.py tests/test_web_design.py tests/test_web_insights.py tests/test_web_brain.py tests/test_web_logs_design.py tests/test_web_session_list.py tests/test_web_session_detail.py tests/test_web_session_live.py tests/test_web_settings.py` passes; `scripts/dev test` passes; `scripts/dev ruff check .` passes; `scripts/dev ruff format --check .` passes; `rg -n '(templates/base\\.html|templates/viewer/base\\.html|static/style\\.css|static/viewer/viewer\\.css|--color-)' orchestrator/src docs` returns no matches; `! rg -n 'templates/base\\.html' tests/test_logout.py` passes.
-- **Outcome:** pending
+- **Outcome:** Deleted the four unused legacy files; retained all five live page stylesheets and viewer runtime/Pygments assets. Updated the static/public-path tests and docs. Focused web tests: 607 passed, 1 warning; `scripts/dev ruff check .` and `scripts/dev ruff format --check .` passed; the runtime/docs legacy-reference search returned no matches.
 
 ## Deviations
 

@@ -1,6 +1,6 @@
 # Web UI design system
 
-The orchestrator's web pages share one shell, one stylesheet and one set of Jinja macros. `/design` renders every foundation and component from those macros with sample data, in light or dark mode (`?scheme=light`, `?scheme=dark`). This document gives the rules behind them. Pages move onto the system one area at a time (GitHub #81). Until then, older pages still use `templates/base.html` or `templates/viewer/base.html`.
+The orchestrator's web pages share one shell, a shared foundation stylesheet and one set of Jinja macros. Page areas add layered styles only for layout that is not a shared component. `/design` renders every foundation and component from those macros with sample data, in light or dark mode (`?scheme=light`, `?scheme=dark`). This document gives the rules behind them.
 
 | Part | Path |
 | --- | --- |
