@@ -364,14 +364,17 @@ and an on-load status fragment backed by `provider_checks.py`.
   `tests/test_provider_checks.py` (16 tests) and 7 endpoint tests. Verify: 82 passed;
   ruff clean.
 
-### [ ] M6 — Host and History tabs
+### [x] M6 — Host and History tabs
 
 - **Approach:** D17, D16 (`config_store.read_history`, leaf diff in `settings_web.py`),
   `ui.table` for profiles and history.
 - **Test seam:** HTTP; `read_history` directly.
 - **Deliverable:** both tabs show their data read-only.
 - **Verify:** `scripts/dev test tests/test_web_settings.py tests/test_config_store.py` passes.
-- **Outcome:**
+- **Outcome:** `config_store.HistoryEntry`, `read_history`, `HISTORY_LIMIT`;
+  `settings_web._host_view`, `history_changes` (leaf diff, `default` for an unset side,
+  80-character cut, import wording), `_history_view`; Host, History and Plugins
+  placeholder blocks in `settings.html`. 6 new tests. Verify: 133 passed; ruff clean.
 
 ### [ ] M7 — Docs
 

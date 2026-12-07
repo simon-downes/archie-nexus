@@ -320,6 +320,62 @@ def effective_value(
         return None
 
 
+class HistoryEntry(msgspec.Struct, frozen=True):
+    """One ``config_history`` row: a saved version of a document.
+
+    Attributes:
+        document: ``core`` or ``plugin:<id>``.
+        revision: The revision this save made.
+        old_value: The stored value before it; None for a new document.
+        new_value: The stored value it saved.
+        user_id: Who saved it; None for the import.
+        username: Their name at the time; None for the import.
+        changed_at: When, ISO 8601 UTC.
+    """
+
+    document: str
+    revision: int
+    old_value: dict[str, Any] | None
+    new_value: dict[str, Any]
+    user_id: str | None
+    username: str | None
+    changed_at: str
+
+
+HISTORY_LIMIT: Final = 200
+
+
+def read_history(db: Path, limit: int = HISTORY_LIMIT) -> list[HistoryEntry]:
+    """The latest ``limit`` saves of any document, newest first; empty before migration 7.
+
+    Raises:
+        sqlite3.Error: The database can't be read for another reason.
+    """
+    if not Path(db).exists():
+        return []
+    try:
+        with closing(connect(db)) as conn:
+            rows = conn.execute(
+                "SELECT * FROM config_history ORDER BY history_id DESC LIMIT ?", (limit,)
+            ).fetchall()
+    except sqlite3.OperationalError as exc:
+        if "no such table" in str(exc):
+            return []
+        raise
+    return [
+        HistoryEntry(
+            document=row["document"],
+            revision=row["revision"],
+            old_value=json.loads(row["old_value"]) if row["old_value"] is not None else None,
+            new_value=json.loads(row["new_value"]),
+            user_id=row["user_id"],
+            username=row["username"],
+            changed_at=row["changed_at"],
+        )
+        for row in rows
+    ]
+
+
 def core_defaults() -> dict[str, Any]:
     """The ``core`` document's full value when nothing is stored: every code default."""
     return msgspec.to_builtins(CoreConfig())

@@ -34,8 +34,31 @@
 {%- else %}
 <div class="settings-rows">{{ sf.sections(sections, false, []) }}</div>
 {%- endif %}
-{%- else %}
-<p class="muted tab-intro">This tab is still being built.</p>
+{%- elif tab == "plugins" %}
+<p class="muted tab-intro">Plugin settings arrive here soon. Plugin credentials are on the <a href="/auth">Credentials</a> page.</p>
+{%- elif tab == "host" %}
+<div class="settings-rows">
+{%- call sf.row("host", "Host", "These touch the host's files and network, so they are set in the host's config file and can't change here.") %}
+<dl class="facts">
+    <dt>Config file</dt><dd class="mono">{{ host.file }}</dd>
+    <dt>Workspace root</dt><dd class="mono">{{ host.workspace_root }}</dd>
+    <dt>Mounts</dt>
+    <dd>{% if host.mounts %}<ul class="plain-list">{% for m in host.mounts %}<li class="mono">{{ m }}</li>{% endfor %}</ul>{% else %}—{% endif %}</dd>
+</dl>
+<p class="field-hint">Edit <code>{{ host.file }}</code> on the host. Mounts and the workspace root apply to new sessions.</p>
+{%- endcall %}
+{%- call sf.row("profiles", "Orchestrator profiles", "The addresses the CLI and TUI connect to.") %}
+{%- call(p) ui.table([{"label": "Profile"}, {"label": "Address"}, {"label": "Public URL"}], host.profiles, empty="None: the CLI uses 127.0.0.1:7600.") %}
+<td>{{ p.name }}</td><td class="mono">{{ p.address }}</td><td class="mono">{{ p.public_url }}</td>
+{%- endcall %}
+{%- endcall %}
+</div>
+{%- elif tab == "history" %}
+<p class="muted tab-intro">Every saved change to settings, newest first (the latest {{ history_limit }}). Credentials aren't recorded.</p>
+{%- call(h) ui.table([{"label": "When"}, {"label": "Who"}, {"label": "Document"}, {"label": "Change"}], history, empty="No changes yet.") %}
+<td>{{ h.when }}</td><td>{{ h.who }}</td><td>{{ h.document }}</td>
+<td><ul class="plain-list">{% for line in h.changes %}<li class="mono">{{ line }}</li>{% endfor %}</ul></td>
+{%- endcall %}
 {%- endif %}
 {% endcall %}
 {% endblock %}

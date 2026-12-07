@@ -746,6 +746,90 @@ async def test_the_status_of_an_unknown_provider_is_not_found():
     assert response.status_code == 404
 
 
+# --- Host and History -------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_host_lists_the_host_keys_read_only():
+    (home_dir() / "config.yaml").write_text(
+        "global:\n  workspace_root: ~/projects\n"
+        "orchestrator:\n  profiles:\n    default: {host: 0.0.0.0, port: 7700, public_url: https://archie.example}\n"
+        "mounts:\n  - ~/.gitconfig\n  - [~/.ssh/id_ed25519, /home/archie/.ssh/id_ed25519]\n"
+    )
+    html = (await _request("GET", "/settings/host")).text
+    assert f'<dd class="mono">{home_dir() / "config.yaml"}</dd>' in html
+    assert '<dd class="mono">~/projects</dd>' in html
+    assert '<li class="mono">~/.gitconfig</li>' in html
+    assert '<li class="mono">~/.ssh/id_ed25519 → /home/archie/.ssh/id_ed25519</li>' in html
+    assert (
+        '<td>default</td><td class="mono">0.0.0.0:7700</td><td class="mono">https://archie.example</td>'
+        in html
+    )
+    assert "<form" not in html.split("<main>")[1]
+
+
+@pytest.mark.asyncio
+async def test_history_lists_saves_newest_first():
+    await _request("POST", "/settings/agents", data=_agents(**{"agent.turn_cost_limit": "20"}))
+    html = (await _request("GET", "/settings/history")).text
+    rows = re.findall(
+        r"<tr>\s*<td>([^<]*)</td><td>([^<]*)</td><td>([^<]*)</td>\s*<td>(.*?)</td>", html, re.S
+    )
+    assert [(who, document) for _, who, document, _ in rows] == [
+        ("test-admin", "Core"),
+        ("—", "Core"),
+    ]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d UTC", rows[0][0])
+    assert "agent.turn_cost_limit: 12.5 → 20.0" in rows[0][3]
+    assert "Imported from config.yaml" in rows[1][3]
+
+
+def test_history_changes_describe_each_leaf():
+    entry = config_store.HistoryEntry(
+        document="core",
+        revision=3,
+        old_value={"agent": {"turn_cost_limit": 5.0}, "kiro": {"models": ["a"]}},
+        new_value={"global": {"model": "m"}, "kiro": {"models": ["a", "b" * 100]}},
+        user_id="u",
+        username="simon",
+        changed_at="2026-01-01T10:00:00+00:00",
+    )
+    changes = settings_web.history_changes(entry)
+    assert changes[0] == "agent.turn_cost_limit: 5.0 → default"
+    assert changes[1] == 'global.model: default → "m"'
+    assert changes[2].startswith('kiro.models: ["a"] → ["a","bbb') and changes[2].endswith("…")
+    assert len(changes[2].split(" → ")[1]) == settings_web.CHANGE_WIDTH
+
+
+def test_history_of_an_import_without_a_file():
+    entry = config_store.HistoryEntry("core", 1, None, {}, None, None, "2026-01-01T10:00:00+00:00")
+    assert settings_web.history_changes(entry) == ["Started with the default settings"]
+
+
+def test_read_history_is_newest_first_and_limited():
+    db = db_path(home_dir())
+    for days in (1, 2, 3):
+        current = _core()
+        config_store.save_document(
+            db,
+            "core",
+            {"orchestrator": {"user_session_days": days}},
+            revision=current.revision,
+            user_id="u",
+            username="simon",
+        )
+    entries = config_store.read_history(db, limit=2)
+    assert [e.revision for e in entries] == [4, 3]
+    assert entries[0].old_value == {"orchestrator": {"user_session_days": 2}}
+    assert entries[0].username == "simon"
+
+
+@pytest.mark.asyncio
+async def test_plugins_points_at_the_credentials_page():
+    html = (await _request("GET", "/settings/plugins")).text
+    assert '<a href="/auth">Credentials</a>' in html
+
+
 # --- members -------------------------------------------------------------------
 
 

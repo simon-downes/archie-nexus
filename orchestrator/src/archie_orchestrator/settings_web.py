@@ -24,9 +24,11 @@ needs ``ADMIN``. Host is read-only for everyone (``config.yaml``); History lists
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any, Final
 
 import msgspec
@@ -674,6 +676,90 @@ def _db():
     return db_path(home_dir())
 
 
+# --- Host and History ---------------------------------------------------------
+
+CHANGE_WIDTH: Final = 80
+"""A changed value is cut to this many characters in History."""
+
+
+def _host_view() -> dict[str, Any]:
+    """The host keys sessions use, from the assembled config (D17)."""
+    config = config_source.latest()
+    mounts = [m if isinstance(m, str) else f"{m[0]} → {m[1]}" for m in config.mounts]
+    profiles = [
+        {
+            "name": name,
+            "address": f"{profile.host}:{profile.port}",
+            "public_url": profile.public_url or "—",
+        }
+        for name, profile in sorted(config.orchestrator.profiles.items())
+    ]
+    return {
+        "file": str(home_dir() / config_store.CONFIG_FILE),
+        "workspace_root": config.global_.workspace_root,
+        "mounts": mounts,
+        "profiles": profiles,
+    }
+
+
+def _leaves(value: Any, prefix: str = "") -> dict[str, Any]:
+    """Every non-mapping item of nested mappings by dotted path; lists are leaves."""
+    if not isinstance(value, dict):
+        return {prefix: value}
+    leaves: dict[str, Any] = {}
+    for key, item in value.items():
+        leaves |= _leaves(item, f"{prefix}.{key}" if prefix else str(key))
+    return leaves
+
+
+def _shown(value: Any) -> str:
+    if value is _MISSING:
+        return "default"
+    text = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+    return text if len(text) <= CHANGE_WIDTH else text[: CHANGE_WIDTH - 1] + "…"
+
+
+def history_changes(entry: config_store.HistoryEntry) -> list[str]:
+    """What one save changed, one line per changed setting (D16).
+
+    A side with no stored value reads ``default``. The import's rows (no user and no
+    earlier value) read as the import instead.
+    """
+    if entry.old_value is None and entry.user_id is None:
+        if not entry.new_value:
+            return ["Started with the default settings"]
+        return ["Imported from config.yaml"]
+    old = _leaves(entry.old_value or {})
+    new = _leaves(entry.new_value)
+    return [
+        f"{path}: {_shown(old.get(path, _MISSING))} → {_shown(new.get(path, _MISSING))}"
+        for path in sorted(set(old) | set(new))
+        if old.get(path, _MISSING) != new.get(path, _MISSING)
+    ] or ["No change"]
+
+
+def _when(changed_at: str) -> str:
+    try:
+        moment = datetime.fromisoformat(changed_at)
+    except ValueError:
+        return changed_at
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _history_view(entries: list[config_store.HistoryEntry]) -> list[dict[str, Any]]:
+    return [
+        {
+            "when": _when(entry.changed_at),
+            "who": entry.username or "—",
+            "document": config_store.document_plugin(entry.document) or "Core",
+            "changes": history_changes(entry),
+        }
+        for entry in entries
+    ]
+
+
 async def _context(
     request: Request, tab: str, *, form: FormData | None = None, revision: int | None = None
 ) -> dict[str, Any]:
@@ -708,6 +794,12 @@ async def _context(
         page["sections"] = _sections(page, FORM_SECTIONS[tab], form)
     if tab in FORM_TABS:
         page["labels"] = {f.path: f.label for f in _tab_fields(tab)}
+    if tab == "host":
+        page["host"] = _host_view()
+    if tab == "history":
+        entries = await asyncio.to_thread(config_store.read_history, _db())
+        page["history"] = _history_view(entries)
+        page["history_limit"] = config_store.HISTORY_LIMIT
     if tab == "providers":
         hints = await asyncio.to_thread(_credentials(request).hints)
         page["providers"] = _provider_views(page, hints, form)
