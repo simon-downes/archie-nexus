@@ -1,13 +1,15 @@
 {#- Settings rows and their fields (settings_web.py builds the field views).
 
     A field view is a dict: name (the dotted path), label, type, value, hint, attrs,
-    options, groups and display (the read-only text members see). -#}
+    options, groups, display (the read-only text members see) and, for a toggle,
+    checked. -#}
 {% import "ui/components.html" as ui %}
 
 {#- One settings row: heading and description on the left, the call block on the right.
-    aside renders under the description (a provider's status). -#}
+    aside renders under the description (a provider's status). id is the section's id
+    (plugin.js refreshes the plugin page's credential row by it). -#}
 {%- macro row(id, title, description=none, aside=none) -%}
-<section class="settings-row" aria-labelledby="{{ id }}-heading">
+<section class="settings-row" id="{{ id }}" aria-labelledby="{{ id }}-heading">
     <div class="settings-row-text">
         <h2 id="{{ id }}-heading">{{ title }}</h2>
         {%- if description %}
@@ -21,7 +23,7 @@
 
 {#- One field as a control, wired to the form's errors. -#}
 {%- macro control(f, errors) -%}
-{{ ui.field(f.name, f.label, type=f.type, value=f.value, hint=f.hint, options=f.options, groups=f.groups, attrs=f.attrs, errors=errors, mask=f.mask) }}
+{{ ui.field(f.name, f.label, type=f.type, value=f.value, hint=f.hint, options=f.options, groups=f.groups, attrs=f.attrs, errors=errors, mask=f.mask, checked=f.checked) }}
 {%- endmacro %}
 
 {#- Fields as read-only values, for members. -#}
@@ -126,4 +128,102 @@
 {%- set url = "/settings/providers/" ~ p.id ~ "/remove" %}
 {{ ui.dialog("remove-" ~ p.id, "Remove the " ~ p.title ~ " credential?", "Sessions can't use " ~ p.title ~ " until it is set again.", action=url, submit_label="Remove credential", submit_variant="danger", submit_attrs={"hx-post": url}) }}
 {%- endfor %}
+{%- endmacro %}
+
+
+{#- Plugin pages (plugins_web.py). -#}
+
+{#- Fields as controls for admins, values for members. -#}
+{%- macro field_list(fields, editable, errors) -%}
+{%- if editable %}
+<div class="field-stack">
+    {%- for f in fields %}
+    {{ control(f, errors) }}
+    {%- endfor %}
+</div>
+{%- else %}
+{{ facts(fields) }}
+{%- endif %}
+{%- endmacro %}
+
+{#- The plugin's status first: the pill, the summary, then Enable or Disable… (admins).
+    Enable and Disable are direct POSTs outside the edit form; they inherit the swap
+    region's target and select. -#}
+{%- macro plugin_status(p, editable) -%}
+<div class="plugin-status" id="plugin-status">
+    <div class="status-line">{{ ui.badge(*p.badge) }}</div>
+    {%- if p.summary %}
+    <p class="muted">{{ p.summary }}</p>
+    {%- endif %}
+    {%- if editable %}
+    {%- if p.enabled %}
+    {{ ui.button("Disable…", "link-button danger", attrs={"data-dialog-open": "disable-" ~ p.id}) }}
+    {%- elif p.blocker %}
+    <p class="muted text-sm">{{ p.blocker }}</p>
+    {%- else %}
+    <form class="inline-action" method="post" action="{{ p.url }}/enable" hx-post="{{ p.url }}/enable">
+        {{ ui.button("Enable", "link-button", type="submit") }}
+    </form>
+    {%- endif %}
+    {%- endif %}
+</div>
+{%- endmacro %}
+
+{#- Disable…'s confirmation, inside the swap region and outside the edit form. -#}
+{%- macro disable_dialog(p) -%}
+{%- if p.enabled %}
+{%- set url = p.url ~ "/disable" %}
+{%- set what = "disconnects the account and deletes its tokens" if p.kind == "oauth" else "deletes the stored credential" %}
+{%- call ui.dialog("disable-" ~ p.id, "Disable " ~ p.title ~ "?", "This " ~ what ~ ". Its settings are kept.", action=url, submit_label="Disable", submit_variant="danger", submit_attrs={"hx-post": url}) %}
+<p class="text-sm">Running sessions lose access within 5 minutes.</p>
+{%- endcall %}
+{%- endif %}
+{%- endmacro %}
+
+{#- The credential row's body: static fields, or (OAuth) the account. -#}
+{%- macro plugin_credential(p, editable, errors) -%}
+{%- if p.kind == "static" %}
+{{ field_list(p.credential, editable, errors) }}
+{%- elif p.kind == "oauth" %}
+<div class="account-line" data-account>
+    <p>{% if p.configured %}Connected{% else %}<span class="muted">No account connected.</span>{% endif %}</p>
+</div>
+{%- endif %}
+{%- endmacro %}
+
+{#- The Tool access row's body: each block's toggle with its scope fields under it. -#}
+{%- macro plugin_policy(blocks, editable, errors) -%}
+{%- for b in blocks %}
+<div class="policy-block" role="group" aria-label="{{ b.heading }}">
+    {%- if editable %}
+    {{ control(b.toggle, errors) }}
+    {%- if b.scope %}
+    <div class="field-stack policy-scope">
+        {%- for f in b.scope %}
+        {{ control(f, errors) }}
+        {%- endfor %}
+    </div>
+    {%- endif %}
+    {%- else %}
+    {{ facts([b.toggle] + b.scope) }}
+    {%- endif %}
+</div>
+{%- endfor %}
+{%- endmacro %}
+
+{#- A plugin page's rows: Credential, Settings and Tool access. -#}
+{%- macro plugin_rows(p, editable, errors, read_when, policy_when) -%}
+{%- if p.kind %}
+{%- set aside %}
+{%- if editable %}<p class="muted text-sm">Or run <code>{{ p.cli }}</code> on the host.</p>{% endif %}
+{%- if p.exported %}<p class="muted text-sm">Sessions get {{ p.exported }} in shell commands.</p>{% endif %}
+{%- endset %}
+{%- call row("section-credential", "Credential", none, aside) %}{{ plugin_credential(p, editable, errors) }}{% endcall %}
+{%- endif %}
+{%- if p.settings %}
+{%- call row("section-settings", "Settings", read_when) %}{{ field_list(p.settings, editable, errors) }}{% endcall %}
+{%- endif %}
+{%- if p.policy %}
+{%- call row("section-policy", "Tool access", policy_when) %}{{ plugin_policy(p.policy, editable, errors) }}{% endcall %}
+{%- endif %}
 {%- endmacro %}

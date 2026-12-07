@@ -26,6 +26,7 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET|POST /admin/key                   — set up the credentials key; admins (admin_web)
   GET /settings[/{tab}], POST /settings/{general|agents|providers} — Settings (settings_web)
   POST /settings/providers/{provider}/remove — remove a provider credential (settings_web)
+  GET /settings/plugins, GET|POST /settings/plugins/{plugin} — plugin pages (plugins_web)
 """
 
 import html
@@ -43,6 +44,7 @@ from archie_orchestrator import (
     design_web,
     insights_web,
     login_web,
+    plugins_web,
     settings_web,
 )
 from archie_orchestrator.auth import AuthError
@@ -151,5 +153,6 @@ routes = [
     Route("/auth/callback/{provider}", auth_callback, methods=["GET"]),
     *login_web.routes,
     *admin_web.routes,
+    *plugins_web.routes,  # before settings_web's catch-all 404
     *settings_web.routes,
 ]

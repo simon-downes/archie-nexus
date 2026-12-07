@@ -1,4 +1,4 @@
-/* Settings pages (settings_web.py). Components (sub-nav, fields, save bar, badges,
+/* Settings pages (settings_web.py, plugins_web.py). Components (sub-nav, fields, save bar, badges,
    dialogs, tables) come from ui.css; these are the pages' own layout rules
    (docs/web-ui.md). */
 
@@ -128,5 +128,96 @@
         list-style: none;
         margin: 0;
         padding: 0;
+    }
+
+    /* The Plugins tab: a card per plugin, on a background surface. */
+    .plugin-cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+        gap: var(--ui-space-4);
+        list-style: none;
+        margin: var(--ui-space-5) 0 0;
+        padding: 0;
+    }
+
+    .plugin-card {
+        display: flex;
+        flex-direction: column;
+        gap: var(--ui-space-2);
+        margin: 0;
+        padding: var(--ui-space-4);
+        border: 1px solid var(--ui-border);
+        border-radius: var(--ui-radius);
+        background: var(--ui-surface-2);
+    }
+
+    .plugin-card-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--ui-space-2);
+    }
+
+    .plugin-card h2 {
+        margin: 0;
+        font-size: var(--ui-text-md);
+    }
+
+    .plugin-card p {
+        flex: 1;
+        margin: 0;
+    }
+
+    .plugin-card .nc-button {
+        align-self: flex-start;
+        margin: 0;
+    }
+
+    .plugin-card.is-disabled h2 {
+        color: var(--ui-muted);
+    }
+
+    /* A plugin page: the status first, then its rows. */
+    .plugin-status {
+        margin-block-end: var(--ui-space-4);
+        max-inline-size: var(--ui-reading-width);
+    }
+
+    .plugin-status > * {
+        margin: 0;
+    }
+
+    .plugin-status > * + * {
+        margin-block-start: var(--ui-space-2);
+    }
+
+    .inline-action {
+        margin: 0;
+    }
+
+    .policy-block + .policy-block {
+        margin-block-start: var(--ui-space-4);
+    }
+
+    .policy-scope {
+        margin-block-start: var(--ui-space-2);
+        padding-inline-start: var(--ui-space-5);
+    }
+
+    .account-line > * {
+        margin: 0;
+    }
+
+    .account-line > * + * {
+        margin-block-start: var(--ui-space-2);
+    }
+
+    .compact-facts {
+        margin: 0;
+        font-size: var(--ui-text-sm);
+    }
+
+    .back-link {
+        margin-block-start: var(--ui-space-4);
     }
 }

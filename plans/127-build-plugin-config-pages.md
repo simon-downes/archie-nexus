@@ -318,7 +318,7 @@ callback enables (D13).
 
 ## Milestones
 
-### [x] M1 — Manifest metadata (prefactor)
+### [x] M1 — Manifest metadata
 
 - **Why a prefactor:** it's a `shared/` contract change (full suite) that every later
   milestone renders from; keeping it apart keeps M2's diff to the orchestrator.
@@ -341,7 +341,7 @@ callback enables (D13).
   row plus providers/models: 288 passed; full suite 7187 passed; ruff check and format
   clean.
 
-### [ ] M2 — Plugins tab and plugin pages that save
+### [x] M2 — Plugins tab and plugin pages that save
 
 - **Approach:** `plugins_web.py` (D4, D7–D10, D18, D20), generalised
   `credential_changes`, templates, CSS. Status pill and Enable/Disable area render but the
@@ -353,7 +353,16 @@ callback enables (D13).
   object fields; member view; unknown id → 404.
 - **Deliverable:** an admin configures datadog's settings, policy and credential.
 - **Verify:** `scripts/dev test tests/test_web_plugins.py tests/test_web_settings.py tests/test_web_design.py` passes.
-- **Outcome:**
+- **Outcome:** `plugins_web.py` (`PageField`, `settings_fields`, `policy_blocks`,
+  `parse_form`, `document_value`, `field_view`, `credential_views`, `exported_names`,
+  `plugin_cards`, handlers `plugins_tab`, `plugin_page`, `plugin_save`; routes before
+  `settings_web`'s), `settings_web.credential_changes(names=, copy=)` and `_lower_first`,
+  the tab loop skipping `plugins`; `templates/settings/plugin.html`, the Plugins cards in
+  `settings.html`, plugin macros in `_fields.html` (`row` now renders its `id`, `control`
+  passes `checked`), card and page CSS. An unchanged page saves no revision (a
+  never-stored document would otherwise get revision 1). 26 new tests in
+  `tests/test_web_plugins.py`. Verify: 170 passed; web/config rows 622 passed; ruff
+  clean.
 
 ### [ ] M3 — Default state, Enable and Disable
 

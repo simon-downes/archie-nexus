@@ -384,14 +384,27 @@ def _credential_labels() -> dict[str, str]:
 
 
 def credential_changes(
-    credentials: CredentialStore, form: FormData, hints: dict[str, dict[str, str]]
+    credentials: CredentialStore,
+    form: FormData,
+    hints: dict[str, dict[str, str]],
+    names: tuple[str, ...] = CORE_PROVIDERS,
+    copy: dict[str, tuple[str, dict[str, str]]] | None = None,
 ) -> tuple[list[tuple[str, dict[str, str]]], list[FieldError]]:
-    """The provider credentials a Providers save writes, and what stops it (D10, D11).
+    """The static credentials a save writes, and what stops it (D10, D11).
 
     A provider changes when a secret field was typed, or a non-secret field differs from
     its stored hint (which is the full value). Its new credential is the stored one with
     the typed fields replaced; every field must then have a value. Blocking: reads
     (decrypts) the stored rows of the providers that change.
+
+    Args:
+        credentials: The store.
+        form: The submitted form; fields are named ``credentials.<provider>.<field>``.
+        hints: :meth:`CredentialStore.hints`.
+        names: The static providers on the page, in page order (the Providers tab's
+            core providers by default; a plugin page passes its plugin, plan 127).
+        copy: ``{provider: (title, {field: label})}`` for the error messages;
+            :data:`PROVIDER_INFO` by default.
 
     Returns:
         ``(provider, fields)`` to save, in page order, and the errors; the changes are
@@ -399,7 +412,7 @@ def credential_changes(
     """
     changes: list[tuple[str, dict[str, str]]] = []
     errors: list[FieldError] = []
-    for name in CORE_PROVIDERS:
+    for name in names:
         provider = PROVIDERS[name]
         stored_hints = hints.get(name, {})
         typed: dict[str, str] = {}
@@ -422,17 +435,27 @@ def credential_changes(
             current = {}
         merged = {field: current.get(field) for field in provider.fields} | typed
         missing = [field for field in provider.fields if not merged.get(field)]
-        info = PROVIDER_INFO[name]
+        title, labels = (
+            copy[name]
+            if copy is not None
+            else (PROVIDER_INFO[name].title, PROVIDER_INFO[name].labels)
+        )
         for field in missing:
             errors.append(
                 FieldError(
                     credential_path(name, field),
-                    f"Enter the {info.labels[field].lower()}: {info.title} needs every field.",
+                    f"Enter the {_lower_first(labels[field])}: {title} needs every field.",
                 )
             )
         if not missing:
             changes.append((name, {field: str(merged[field]) for field in provider.fields}))
     return changes, errors
+
+
+def _lower_first(label: str) -> str:
+    """``label`` for the middle of a sentence: lower-case unless it starts with an acronym."""
+    first = label.split(" ", 1)[0]
+    return label if first.isupper() and len(first) > 1 else label[:1].lower() + label[1:]
 
 
 def _provider_views(
@@ -998,7 +1021,8 @@ async def provider_remove(request: Request) -> Response:
 
 routes = [
     Route(BASE, settings_root, methods=["GET"]),
-    *(Route(f"{BASE}/{tab}", _page(tab), methods=["GET"]) for tab, _ in TABS),
+    # The Plugins tab and the plugin pages are plugins_web's (plan 127).
+    *(Route(f"{BASE}/{tab}", _page(tab), methods=["GET"]) for tab, _ in TABS if tab != "plugins"),
     *(Route(f"{BASE}/{tab}", _save(tab), methods=["POST"]) for tab in FORM_TABS),
     Route(BASE + "/providers/{provider}/status", provider_status, methods=["GET"]),
     Route(BASE + "/providers/{provider}/remove", provider_remove, methods=["POST"]),

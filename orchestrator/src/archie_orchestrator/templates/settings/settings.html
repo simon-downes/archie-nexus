@@ -1,7 +1,8 @@
 {#- Settings (settings_web.py): one tab per page load. General, Agents and Providers are
     one form each (ui.edit_form in the settings-main swap region), saved into the core
-    document; members get the same values read-only. Plugins, Host and History are
-    read-only for everyone. -#}
+    document; members get the same values read-only. Plugins lists a card per plugin
+    (plugins_web.py, which renders this tab); Host and History are read-only for
+    everyone. -#}
 {% extends "ui/base.html" %}
 {% import "ui/components.html" as ui %}
 {% import "settings/_fields.html" as sf %}
@@ -35,7 +36,20 @@
 <div class="settings-rows">{{ sf.sections(sections, false, []) }}</div>
 {%- endif %}
 {%- elif tab == "plugins" %}
-<p class="muted tab-intro">Plugin settings arrive here soon. Plugin credentials are on the <a href="/auth">Credentials</a> page.</p>
+<ul class="plugin-cards">
+    {%- for c in plugins %}
+    <li class="plugin-card{% if not c.enabled %} is-disabled{% endif %}">
+        <div class="plugin-card-head">
+            <h2>{{ c.title }}</h2>
+            {{ ui.badge(*c.badge) }}
+        </div>
+        <p class="muted text-sm">{{ c.summary or "" }}</p>
+        {{ ui.button("Configure" if editable else "View", "primary" if editable else "secondary outline", href=c.url, attrs={"aria-label": ("Configure " if editable else "View ") ~ c.title}) }}
+    </li>
+    {%- else %}
+    <li>{{ ui.empty("No plugins", "Plugins are the directories under plugins/ with a plugin.yaml.") }}</li>
+    {%- endfor %}
+</ul>
 {%- elif tab == "host" %}
 <div class="settings-rows">
 {%- call sf.row("host", "Host", "These touch the host's files and network, so they are set in the host's config file and can't change here.") %}
