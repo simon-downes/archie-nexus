@@ -92,3 +92,8 @@ def test_parse_agent_file_ignores_unknown_tier(tmp_path: Path, caplog):
 def test_build_it_reviewer_is_pinned_to_deep():
     """095 D14: the persona's reviewer always runs on the deep tier."""
     assert discover_agents()["build-it-reviewer"].tier == "deep"
+
+
+def test_reviewer_is_pinned_to_deep():
+    """The review skill's lens reviewers always run on the deep tier (plan 123 D6)."""
+    assert discover_agents()["reviewer"].tier == "deep"

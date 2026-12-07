@@ -194,7 +194,7 @@ description survives truncation; plain lowercase-hyphenated name.
 
 1. **Gate:** recurring and judgment-bearing (version bumps, changelog, tag decisions) —
    not a pure script. A skill fits. Proceed.
-2. **Collisions:** no existing `release` skill; `workflow-implement` doesn't cover it.
+2. **Collisions:** no existing `release` skill; `raise-pr` opens PRs but doesn't tag releases.
 3. **Contract:** trigger = "cut a release"/"ship a version"; must *not* fire on ordinary
    commits or PR review; inputs = target version, changelog source; output = tagged
    release + notes.

@@ -7,7 +7,7 @@ description: >
   Spawns 3-4 subagents with different perspectives to deliberate through structured
   rounds, producing a synthesis with convergence, disagreements, a dissent-strength
   calibration, and a recommendation. Not for questions with clear factual answers, code
-  or plan review (use workflow-review or review-plan), or decisions the user has already
+  or change review (use review), or decisions the user has already
   made.
 ---
 
@@ -29,7 +29,7 @@ would disagree. Produces genuine intellectual friction, not rubber-stamping.
 # When Not to Use
 
 - Questions with clear factual answers (just answer them)
-- Code review or plan review (use workflow-review or review-plan)
+- Code or change review (use review)
 - Simple yes/no decisions (use judgment)
 - When the user has already decided and wants implementation
 
@@ -217,5 +217,5 @@ name what would break the tie.
 "Get the cto and cfo perspectives on building vs buying this capability"
 
 **From within workflows:**
-During `workflow-plan` Phase 2 (Technical Design), when a design decision has
-multiple viable approaches, invoke the council before committing.
+During refine or plan, when a decision has multiple viable approaches and the evidence
+doesn't settle it, invoke the council before committing.

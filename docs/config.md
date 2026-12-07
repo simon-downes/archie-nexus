@@ -384,7 +384,7 @@ The `light` tier also compacts native sessions' transcripts and titles native se
 `agent.subagents.kiro.light` titles Kiro sessions.
 
 An agent definition under `persona/agents/` can pin its tier with `tier: deep` in its
-frontmatter (`build-it-reviewer` does), and then ignores the caller's tier. A `model:`
+frontmatter (`reviewer` does), and then ignores the caller's tier. A `model:`
 catalogue key in the frontmatter wins over both.
 
 On Kiro, `kiro` values are Kiro model ids. Each tier is a worker agent,

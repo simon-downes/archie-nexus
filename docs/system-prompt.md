@@ -119,8 +119,9 @@ The paths list matches the fixed mounts in `orchestrator/src/archie_orchestrator
 A subagent body is short and task-specific, for example:
 
 ```
-You are an independent reviewer spawned by the build-it skill. You have no context from
-the conversation that produced the work. Judge only what is on disk.
+You are an independent reviewer spawned by the review skill. You have no context from the
+conversation that produced the work. Judge only what is on disk and what the artefacts named
+in your prompt say.
 ```
 
 **For compaction.** The compactor doesn't use any of this. It sends its own fixed `SYSTEM` prompt from `compaction_prompts.py`.
