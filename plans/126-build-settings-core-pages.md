@@ -321,7 +321,7 @@ and an on-load status fragment backed by `provider_checks.py`.
   Verify row: 469 passed before the test updates (2 registry asserts expected the old
   shape); full suite after: 7119 passed; ruff check and format clean.
 
-### [ ] M4 — Providers tab: credentials, region and Remove
+### [x] M4 — Providers tab: credentials, region and Remove
 
 - **Approach:** D10, D11, D1. Fields from `PROVIDERS[p].fields` and
   `is_secret_field`, labels from a small table in `settings_web.py` ("Access key ID",
@@ -337,7 +337,14 @@ and an on-load status fragment backed by `provider_checks.py`.
   credential not written; store locked with a typed secret → 422 summary error.
 - **Deliverable:** an admin sets, replaces and removes provider credentials.
 - **Verify:** `scripts/dev test tests/test_web_settings.py tests/test_orchestrator_credentials.py tests/test_web_auth_status.py` passes.
-- **Outcome:**
+- **Outcome:** `PROVIDER_INFO`, `REGION`, `credential_changes` (merge typed fields over the
+  decrypted row; every field required), `_provider_views`, the Providers branch of the
+  save (validate core and credentials, then save core, then `replace_static` each),
+  `provider_remove` and its route; `providers`/`remove_dialogs` macros; status-line and
+  link-button CSS. Found: the access middleware already sends an admin to `/admin/key`
+  while no key is loaded, so the locked paths (summary error, Remove 503) only guard a
+  key unloaded mid-request; they are tested at `credential_changes` and with a patched
+  `delete`. 14 new tests. Verify (plus `test_web_design.py`): 170 passed; ruff clean.
 
 ### [ ] M5 — Provider status checks
 

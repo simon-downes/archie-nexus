@@ -25,6 +25,7 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET|POST /device[?code=]              — approve or deny a device login (login_web)
   GET|POST /admin/key                   — set up the credentials key; admins (admin_web)
   GET /settings[/{tab}], POST /settings/{general|agents|providers} — Settings (settings_web)
+  POST /settings/providers/{provider}/remove — remove a provider credential (settings_web)
 """
 
 import html

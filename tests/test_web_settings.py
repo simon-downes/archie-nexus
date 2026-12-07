@@ -5,18 +5,24 @@ from __future__ import annotations
 import re
 
 import pytest
-from archie_orchestrator import access, config_store, forms, settings_web
+from archie_orchestrator import access, config_store, crypto, forms, settings_web
 from archie_orchestrator.app import app
+from archie_orchestrator.auth import AuthService
 from archie_orchestrator.config_source import config_source
+from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
 from archie_orchestrator.store import db_path, migrate
 from archie_orchestrator.users import User
 from archie_orchestrator.web import VIEWER_CSP
 from archie_shared.config import home_dir
+from archie_shared.schemas import NexusConfig
 from httpx import ASGITransport, AsyncClient
+from starlette.datastructures import FormData
+
+from tests.credential_fakes import TEST_KEY, credential_store, seed_credential
 
 HTMX = {"HX-Request": "true"}
 TABS = ("general", "agents", "providers", "plugins", "host", "history")
-FORM_TABS = ("general", "agents")
+FORM_TABS = ("general", "agents", "providers")
 
 
 @pytest.fixture(autouse=True)
@@ -26,6 +32,13 @@ def _imported():
     )
     migrate(db_path(home_dir()))
     config_store.import_config(home_dir())
+
+
+@pytest.fixture(autouse=True)
+def _auth_service(monkeypatch):
+    monkeypatch.setattr(app.state, "auth_service", AuthService(NexusConfig()), raising=False)
+    yield
+    crypto.set_key(TEST_KEY)
 
 
 def _user(role: str) -> User:
@@ -423,6 +436,223 @@ async def test_a_member_sees_the_agents_values(act_as):
     assert "<dt>Native default model</dt><dd>GPT-5.6 Luna (Bedrock)</dd>" in html
     assert "<dt>Reasoning effort</dt><dd>Model default</dd>" in html
     assert "Light tier, Kiro: </span>gpt-5.6-luna" in html
+
+
+# --- Providers -----------------------------------------------------------------
+
+KIRO_KEY = "ksk_" + "k" * 20 + "9f3c"
+AWS = {
+    "aws_access_key_id": "AKIAEXAMPLE1234",
+    "aws_secret_access_key": "s" * 30 + "Ky9Q",
+    "aws_session_token": "t" * 30 + "wQ==",
+}
+
+
+def _providers(**overrides: str) -> dict[str, str]:
+    hints = credential_store().hints()
+    form = {
+        "revision": str(_core().revision),
+        "global.region": "eu-west-1",
+        "credentials.bedrock.aws_access_key_id": hints.get("bedrock", {}).get(
+            "aws_access_key_id", ""
+        ),
+        "credentials.bedrock.aws_secret_access_key": "",
+        "credentials.bedrock.aws_session_token": "",
+        "credentials.kiro.api_key": "",
+        "credentials.openai.api_key": "",
+    }
+    form.update(overrides)
+    return form
+
+
+@pytest.mark.asyncio
+async def test_providers_shows_hints_never_secrets():
+    seed_credential("kiro", {"api_key": KIRO_KEY})
+    seed_credential("bedrock", AWS)
+    html = (await _request("GET", "/settings/providers")).text
+    kiro = _input(html, "credentials.kiro.api_key")
+    assert 'type="password"' in kiro and 'placeholder="ksk_…9f3c"' in kiro
+    assert "value=" not in kiro
+    assert KIRO_KEY not in html and AWS["aws_secret_access_key"] not in html
+    assert _value(html, "credentials.bedrock.aws_access_key_id") == "AKIAEXAMPLE1234"
+    assert _value(html, "global.region") == "eu-west-1"
+    assert "Or run <code>archie auth login kiro</code> on the host." in html
+    # OpenAI has no row: Disabled with no check; the others can be removed.
+    openai = html[html.index('id="provider-openai-heading"') :]
+    assert "Disabled" in openai[: openai.index("</section>")]
+    assert (
+        'data-dialog-open="remove-kiro"' in html and 'data-dialog-open="remove-openai"' not in html
+    )
+    assert '<dialog id="remove-bedrock"' in html
+
+
+@pytest.mark.asyncio
+async def test_a_typed_key_is_saved_and_shown_as_its_hint():
+    response = await _request(
+        "POST", "/settings/providers", data=_providers(**{"credentials.kiro.api_key": KIRO_KEY})
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/settings/providers?saved=1"
+    assert credential_store().get("kiro") == {"api_key": KIRO_KEY}
+    page = (await _request("GET", "/settings/providers")).text
+    assert 'placeholder="ksk_…9f3c"' in _input(page, "credentials.kiro.api_key")
+
+
+@pytest.mark.asyncio
+async def test_typing_one_secret_keeps_the_other_stored_fields():
+    seed_credential("bedrock", AWS)
+    new_secret = "n" * 30 + "NEW1"
+    response = await _request(
+        "POST",
+        "/settings/providers",
+        data=_providers(**{"credentials.bedrock.aws_secret_access_key": new_secret}),
+        headers=HTMX,
+    )
+    assert response.status_code == 200 and "Saved" in response.text
+    assert credential_store().get("bedrock") == {**AWS, "aws_secret_access_key": new_secret}
+
+
+@pytest.mark.asyncio
+async def test_nothing_typed_leaves_credentials_and_core_alone():
+    seed_credential("bedrock", AWS)
+    before = (_core(), credential_store().get("bedrock"))
+    response = await _request("POST", "/settings/providers", data=_providers())
+    assert response.status_code == 303
+    assert (_core(), credential_store().get("bedrock")) == before
+
+
+@pytest.mark.asyncio
+async def test_the_region_saves_from_providers():
+    response = await _request(
+        "POST", "/settings/providers", data=_providers(**{"global.region": "us-east-1"})
+    )
+    assert response.status_code == 303
+    assert config_source.get().global_.region == "us-east-1"
+
+
+@pytest.mark.asyncio
+async def test_a_new_provider_with_a_missing_field_saves_nothing():
+    before = _core()
+    response = await _request(
+        "POST",
+        "/settings/providers",
+        data=_providers(
+            **{
+                "global.region": "us-east-1",
+                "credentials.bedrock.aws_access_key_id": "AKIAEXAMPLE1234",
+                "credentials.bedrock.aws_secret_access_key": "typed-secret-value-1234",
+                "credentials.kiro.api_key": KIRO_KEY,
+            }
+        ),
+        headers=HTMX,
+    )
+    assert response.status_code == 422
+    html = response.text
+    assert (
+        '<a href="#field-credentials.bedrock.aws_session_token">Amazon Bedrock session token</a>'
+        in html
+    )
+    assert "Enter the session token: Amazon Bedrock needs every field." in html
+    assert _core() == before
+    assert credential_store().get("bedrock") is None and credential_store().get("kiro") is None
+    # Typed secrets survive the 422 through hx-preserve; the access key ID is echoed.
+    assert "hx-preserve" in _input(html, "credentials.kiro.api_key")
+    assert "typed-secret-value-1234" not in html and KIRO_KEY not in html
+    assert _value(html, "credentials.bedrock.aws_access_key_id") == "AKIAEXAMPLE1234"
+
+
+@pytest.mark.asyncio
+async def test_a_core_error_stops_the_credential_write():
+    _store_core('{"global":{"model":"gone-model"}}')
+    response = await _request(
+        "POST",
+        "/settings/providers",
+        data=_providers(**{"credentials.openai.api_key": "sk-" + "o" * 30}),
+    )
+    assert response.status_code == 422
+    assert "Agents › Native default model" in response.text
+    assert credential_store().get("openai") is None
+
+
+def test_a_locked_store_refuses_a_typed_secret():
+    # The access middleware sends admins to /admin/key while no key is loaded, so this
+    # only guards a key unloaded mid-request; the store is tested directly.
+    locked = CredentialStore(db_path(home_dir()), box_source=lambda: None)
+    form = FormData({"credentials.kiro.api_key": KIRO_KEY})
+    changes, errors = settings_web.credential_changes(locked, form, {})
+    assert changes == []
+    assert [e.path for e in errors] == [""]
+    assert errors[0].message == settings_web.LOCKED_NOTICE
+
+
+def test_credential_changes_replace_only_typed_fields():
+    seed_credential("bedrock", AWS)
+    form = FormData(
+        {
+            "credentials.bedrock.aws_access_key_id": "AKIAOTHER9999",
+            "credentials.bedrock.aws_secret_access_key": "",
+            "credentials.kiro.api_key": "",
+        }
+    )
+    changes, errors = settings_web.credential_changes(
+        credential_store(), form, credential_store().hints()
+    )
+    assert errors == []
+    assert changes == [("bedrock", {**AWS, "aws_access_key_id": "AKIAOTHER9999"})]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("headers", [{}, HTMX])
+async def test_remove_deletes_the_credential(headers):
+    seed_credential("openai", {"api_key": "sk-" + "o" * 30})
+    response = await _request("POST", "/settings/providers/openai/remove", headers=headers)
+    if headers:
+        assert response.status_code == 200
+        html = response.text
+    else:
+        assert response.status_code == 303
+        assert response.headers["location"] == "/settings/providers"
+        html = (await _request("GET", "/settings/providers")).text
+    assert credential_store().get("openai") is None
+    assert 'data-dialog-open="remove-openai"' not in html
+
+
+@pytest.mark.asyncio
+async def test_remove_with_a_locked_store_deletes_nothing(monkeypatch):
+    seed_credential("openai", {"api_key": "sk-" + "o" * 30})
+
+    def locked(provider):
+        raise CredentialsLocked()
+
+    monkeypatch.setattr(app.state.auth_service.credentials, "delete", locked)
+    response = await _request("POST", "/settings/providers/openai/remove")
+    assert response.status_code == 503
+    assert "The credentials key isn&#39;t set up yet" in response.text
+    assert credential_store().get("openai") is not None
+
+
+@pytest.mark.asyncio
+async def test_remove_of_an_unknown_provider_is_not_found():
+    response = await _request("POST", "/settings/providers/jira/remove")
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_member_sees_provider_hints_without_controls(act_as):
+    seed_credential("kiro", {"api_key": KIRO_KEY})
+    act_as("MEMBER")
+    html = (await _request("GET", "/settings/providers")).text
+    assert '<dt>API key</dt><dd class="mono">ksk_…9f3c</dd>' in html
+    assert "Remove…" not in html and "<dialog" not in html and "archie auth login" not in html
+
+
+@pytest.mark.asyncio
+async def test_a_member_cannot_remove(act_as):
+    seed_credential("openai", {"api_key": "sk-" + "o" * 30})
+    act_as("MEMBER")
+    response = await _request("POST", "/settings/providers/openai/remove")
+    assert response.status_code == 403
+    assert credential_store().get("openai") is not None
 
 
 # --- members -------------------------------------------------------------------

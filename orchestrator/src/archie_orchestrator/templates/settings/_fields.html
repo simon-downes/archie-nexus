@@ -78,3 +78,50 @@
 {%- endcall %}
 {%- endfor %}
 {%- endmacro %}
+
+{#- A provider's status. Without stored values it is Disabled; a stored one shows
+    Checking… until its check (M5) answers. -#}
+{%- macro provider_status(p) -%}
+{%- if p.stored %}
+<span class="provider-status muted text-sm">Checking…</span>
+{%- else %}
+<span class="provider-status">{{ ui.badge("Disabled") }}</span>
+{%- endif %}
+{%- endmacro %}
+
+{#- The Providers tab's rows: status (and Remove… for admins) beside each provider's
+    credential fields. The Remove dialogs are outside the form (forms can't nest). -#}
+{%- macro providers(items, editable, errors) -%}
+{%- for p in items %}
+{%- set aside %}
+<div class="status-line">
+    {{ provider_status(p) }}
+    {%- if editable and p.stored %}
+    {{ ui.button("Remove…", "link-button danger", attrs={"data-dialog-open": "remove-" ~ p.id}) }}
+    {%- endif %}
+</div>
+{%- if editable %}
+<p class="muted text-sm">Or run <code>{{ p.cli }}</code> on the host.</p>
+{%- endif %}
+{%- endset %}
+{%- call row("provider-" ~ p.id, p.title, p.summary, aside) %}
+{%- if editable %}
+<div class="field-stack">
+    {%- for f in p.fields %}
+    {{ control(f, errors) }}
+    {%- endfor %}
+</div>
+{%- else %}
+{{ facts(p.fields) }}
+{%- endif %}
+{%- endcall %}
+{%- endfor %}
+{%- endmacro %}
+
+{#- The confirmation for each stored provider's Remove…, inside the swap region. -#}
+{%- macro remove_dialogs(items) -%}
+{%- for p in items if p.stored %}
+{%- set url = "/settings/providers/" ~ p.id ~ "/remove" %}
+{{ ui.dialog("remove-" ~ p.id, "Remove the " ~ p.title ~ " credential?", "Sessions can't use " ~ p.title ~ " until it is set again.", action=url, submit_label="Remove credential", submit_variant="danger", submit_attrs={"hx-post": url}) }}
+{%- endfor %}
+{%- endmacro %}

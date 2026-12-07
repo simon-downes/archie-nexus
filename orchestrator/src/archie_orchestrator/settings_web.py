@@ -4,6 +4,7 @@
   GET  /settings/{tab}              — one tab: general, agents, providers, plugins, host,
                                       history
   POST /settings/{general|agents|providers} — save that tab's form; admins
+  POST /settings/providers/{provider}/remove — delete a provider's credential; admins
 
 General, Agents and Providers are each one form (``templates/settings/settings.html``)
 that saves into the ``core`` document by the form conventions in ``forms.py``: a 422 page
@@ -11,7 +12,10 @@ with the errors, or the saved page (htmx) or a 303 (plain). A tab writes only it
 fields, overlaid on the stored value, and leaves out a field that still has its code
 default and wasn't stored before, so later default changes keep applying (plan 125 D4).
 The form carries the ``core`` revision it was rendered from; a save against a newer one
-is a 409 asking the user to reload. Members see every tab read-only, and every POST
+is a 409 asking the user to reload. Providers also sets the Bedrock, Kiro and OpenAI
+credentials (``CORE_PROVIDERS``) through ``AuthService``: secrets show only their stored
+hints, an empty secret keeps the stored value, and nothing is written unless the region
+and every changed credential validate. Members see every tab read-only, and every POST
 needs ``ADMIN``. Host is read-only for everyone (``config.yaml``); History lists
 ``config_history``.
 """
@@ -19,12 +23,15 @@ needs ``ADMIN``. Host is read-only for everyone (``config.yaml``); History lists
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final
 
+import msgspec
 from archie_shared.config import home_dir
 from archie_shared.config_errors import ConfigValidationError, FieldError
+from archie_shared.credentials.providers import CORE_PROVIDERS, PROVIDERS, is_secret_field
 from archie_shared.models import ModelEntry, load_models, provider_name
 from archie_shared.schemas import KIRO_EFFORT_LEVELS, SUBAGENT_TIERS, CoreConfig
 from starlette.datastructures import FormData
@@ -33,8 +40,13 @@ from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
 from archie_orchestrator import access, config_store, forms
+from archie_orchestrator.auth import AuthError
+from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
+from archie_orchestrator.crypto import DecryptError
 from archie_orchestrator.store import db_path
 from archie_orchestrator.web import _viewer_response
+
+log = logging.getLogger(__name__)
 
 TEMPLATE: Final = "settings/settings.html"
 BASE: Final = "/settings"
@@ -48,6 +60,8 @@ TABS: Final = (
     ("history", "History"),
 )
 TAB_LABELS: Final = dict(TABS)
+
+LOCKED_NOTICE: Final = "The credentials key isn't set up yet, so credentials can't change."
 
 CONFLICT_NOTICE: Final = (
     "These settings changed since you opened the page. Reload it and make your change again."
@@ -280,16 +294,219 @@ AGENTS: Final = (
 )
 
 FORM_SECTIONS: Final[dict[str, tuple[Section, ...]]] = {"general": GENERAL, "agents": AGENTS}
-"""The editable tabs and what each one saves into ``core``."""
+"""The tabs laid out as settings rows, and what each one saves into ``core``."""
+
+REGION: Final = Field(
+    "global.region",
+    "Region",
+    hint="For Bedrock models whose catalogue entry has no region.",
+    code=True,
+)
+"""The one ``core`` key on the Providers tab, shown under Bedrock."""
+
+FORM_TABS: Final = ("general", "agents", "providers")
 
 
 def _tab_fields(tab: str) -> list[Field]:
+    """The ``core`` fields a form tab saves."""
+    if tab == "providers":
+        return [REGION]
     return [f for section in FORM_SECTIONS[tab] for f in section.fields]
 
 
+# --- providers ----------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ProviderInfo:
+    """How the Providers tab shows a core provider.
+
+    Attributes:
+        title: Its name.
+        summary: What it runs.
+        labels: Each credential field's label.
+        hints: A line under a field, by field name.
+    """
+
+    title: str
+    summary: str
+    labels: dict[str, str]
+    hints: dict[str, str]
+
+
+PROVIDER_INFO: Final = {
+    "bedrock": ProviderInfo(
+        "Amazon Bedrock",
+        "Runs the bedrock-* models.",
+        {
+            "aws_access_key_id": "Access key ID",
+            "aws_secret_access_key": "Secret access key",
+            "aws_session_token": "Session token",
+        },
+        {},
+    ),
+    "kiro": ProviderInfo(
+        "Kiro",
+        "Runs Kiro sessions and their titles.",
+        {"api_key": "API key"},
+        {"api_key": "From app.kiro.dev → API Keys."},
+    ),
+    "openai": ProviderInfo(
+        "OpenAI",
+        "Runs the openai-* models. Requests leave AWS and are subject to OpenAI's data handling.",
+        {"api_key": "API key"},
+        {"api_key": "From platform.openai.com → API keys."},
+    ),
+}
+"""The Providers tab's copy, for each of ``CORE_PROVIDERS``."""
+
+
+def credential_path(provider: str, field: str) -> str:
+    """A credential field's form name: ``credentials.<provider>.<field>``."""
+    return f"credentials.{provider}.{field}"
+
+
+def _submitted(form: FormData, name: str) -> str:
+    raw = form.get(name)
+    return raw.strip() if isinstance(raw, str) else ""
+
+
+def _credential_labels() -> dict[str, str]:
+    return {
+        credential_path(name, field): f"{PROVIDER_INFO[name].title} {label.lower()}"
+        for name in CORE_PROVIDERS
+        for field, label in PROVIDER_INFO[name].labels.items()
+    }
+
+
+def credential_changes(
+    credentials: CredentialStore, form: FormData, hints: dict[str, dict[str, str]]
+) -> tuple[list[tuple[str, dict[str, str]]], list[FieldError]]:
+    """The provider credentials a Providers save writes, and what stops it (D10, D11).
+
+    A provider changes when a secret field was typed, or a non-secret field differs from
+    its stored hint (which is the full value). Its new credential is the stored one with
+    the typed fields replaced; every field must then have a value. Blocking: reads
+    (decrypts) the stored rows of the providers that change.
+
+    Returns:
+        ``(provider, fields)`` to save, in page order, and the errors; the changes are
+        only valid when there are no errors.
+    """
+    changes: list[tuple[str, dict[str, str]]] = []
+    errors: list[FieldError] = []
+    for name in CORE_PROVIDERS:
+        provider = PROVIDERS[name]
+        stored_hints = hints.get(name, {})
+        typed: dict[str, str] = {}
+        for field in provider.fields:
+            path = credential_path(name, field)
+            text = _submitted(form, path)
+            if is_secret_field(provider, field):
+                if text:
+                    typed[field] = text
+            elif path in form and text != stored_hints.get(field, ""):
+                typed[field] = text
+        if not typed:
+            continue
+        try:
+            current = credentials.get(name) or {}
+        except CredentialsLocked:
+            errors.append(FieldError("", LOCKED_NOTICE))
+            break
+        except DecryptError:
+            current = {}
+        merged = {field: current.get(field) for field in provider.fields} | typed
+        missing = [field for field in provider.fields if not merged.get(field)]
+        info = PROVIDER_INFO[name]
+        for field in missing:
+            errors.append(
+                FieldError(
+                    credential_path(name, field),
+                    f"Enter the {info.labels[field].lower()}: {info.title} needs every field.",
+                )
+            )
+        if not missing:
+            changes.append((name, {field: str(merged[field]) for field in provider.fields}))
+    return changes, errors
+
+
+def _provider_views(
+    page: dict[str, Any], hints: dict[str, dict[str, str]], form: FormData | None
+) -> list[dict[str, Any]]:
+    """Each core provider: copy, stored state and field views (secrets as their hints)."""
+    views = []
+    for name in CORE_PROVIDERS:
+        provider = PROVIDERS[name]
+        info = PROVIDER_INFO[name]
+        stored = hints.get(name)
+        fields = []
+        for field in provider.fields:
+            path = credential_path(name, field)
+            hint = (stored or {}).get(field)
+            label = info.labels[field]
+            if is_secret_field(provider, field):
+                fields.append(
+                    {
+                        "name": path,
+                        "label": label,
+                        "type": "secret",
+                        "value": None,
+                        "hint": info.hints.get(field),
+                        "attrs": {"class": "mono"},
+                        "options": [],
+                        "groups": [],
+                        "mask": hint,
+                        "display": hint or "Not set",
+                        "code": True,
+                    }
+                )
+            else:
+                value = _submitted(form, path) if form is not None and path in form else hint
+                fields.append(
+                    {
+                        "name": path,
+                        "label": label,
+                        "type": "text",
+                        "value": value,
+                        "hint": info.hints.get(field),
+                        "attrs": {
+                            "class": "mono",
+                            "autocomplete": "off",
+                            "autocapitalize": "none",
+                            "spellcheck": "false",
+                        },
+                        "options": [],
+                        "groups": [],
+                        "mask": None,
+                        "display": hint or "Not set",
+                        "code": True,
+                    }
+                )
+        if name == "bedrock":
+            if form is not None and REGION.path in form:
+                fields.append(
+                    _field_view(page, REGION, _submitted(form, REGION.path), submitted=True)
+                )
+            else:
+                region = _get(page["effective"], REGION.path)
+                fields.append(_field_view(page, REGION, region, submitted=False))
+        views.append(
+            {
+                "id": name,
+                "title": info.title,
+                "summary": info.summary,
+                "stored": stored is not None,
+                "fields": fields,
+                "cli": f"archie auth login {name}",
+            }
+        )
+    return views
+
+
 def _all_fields() -> dict[str, tuple[str, Field]]:
-    """Every editable field by path, with the tab it is on."""
-    return {f.path: (tab, f) for tab in FORM_SECTIONS for f in _tab_fields(tab)}
+    """Every editable ``core`` field by path, with the tab it is on."""
+    return {f.path: (tab, f) for tab in FORM_TABS for f in _tab_fields(tab)}
 
 
 # --- reading and writing values -------------------------------------------
@@ -487,8 +704,17 @@ async def _context(
     }
     if tab in FORM_SECTIONS:
         page["sections"] = _sections(page, FORM_SECTIONS[tab], form)
+    if tab in FORM_TABS:
         page["labels"] = {f.path: f.label for f in _tab_fields(tab)}
+    if tab == "providers":
+        hints = await asyncio.to_thread(_credentials(request).hints)
+        page["providers"] = _provider_views(page, hints, form)
+        page["labels"] |= {REGION.path: "Bedrock region"} | _credential_labels()
     return page
+
+
+def _credentials(request: Request) -> CredentialStore:
+    return request.app.state.auth_service.credentials
 
 
 # --- handlers -------------------------------------------------------------
@@ -530,6 +756,14 @@ def _revision(form: FormData) -> int:
         return -1
 
 
+def _user_fields(request: Request) -> dict[str, str | None]:
+    user = access.current_user(request)
+    return {
+        "user_id": user.user_id if user is not None else None,
+        "username": user.username if user is not None else None,
+    }
+
+
 def _save(tab: str):
     async def save(request: Request) -> Response:
         if (refused := access.require_admin(request)) is not None:
@@ -540,6 +774,8 @@ def _save(tab: str):
         fields = _tab_fields(tab)
         submitted = forms.form_value(form, [(f.path, f.kind) for f in fields])
         stored = await asyncio.to_thread(config_store.read_document, db, config_store.CORE)
+        errors: list[FieldError] = []
+        normalized: dict[str, Any] = {}
         try:
             normalized = await asyncio.to_thread(
                 config_store.validate_document,
@@ -547,21 +783,30 @@ def _save(tab: str):
                 _overlay(stored.value, submitted),
             )
         except ConfigValidationError as exc:
+            errors += _place_errors(exc.errors, tab)
+        changes: list[tuple[str, dict[str, str]]] = []
+        if tab == "providers":
+            credentials = _credentials(request)
+            hints = await asyncio.to_thread(credentials.hints)
+            changes, credential_errors = await asyncio.to_thread(
+                credential_changes, credentials, form, hints
+            )
+            errors += credential_errors
+
+        async def failed(found: list[FieldError]) -> Response:
             context = await _context(request, tab, form=form, revision=revision)
             return forms.save_response(
-                request,
-                TEMPLATE,
-                context,
-                errors=_place_errors(exc.errors, tab),
-                redirect=f"{BASE}/{tab}",
+                request, TEMPLATE, context, errors=found, redirect=f"{BASE}/{tab}"
             )
-        normalized_tab = {}
+
+        if errors:
+            return await failed(errors)
+        normalized_tab: dict[str, Any] = {}
         for f in fields:
             item = _get(normalized, f.path)
             if item is not _MISSING:
                 forms.set_path(normalized_tab, f.path, item)
         value = tab_value(stored.value, normalized_tab, [f.path for f in fields])
-        user = access.current_user(request)
         try:
             await asyncio.to_thread(
                 config_store.save_document,
@@ -569,22 +814,31 @@ def _save(tab: str):
                 config_store.CORE,
                 value,
                 revision=revision,
-                user_id=user.user_id if user is not None else None,
-                username=user.username if user is not None else None,
+                **_user_fields(request),
             )
         except config_store.ConfigConflict:
             context = await _context(request, tab)
             context["notice"] = CONFLICT_NOTICE
             return _viewer_response(request, TEMPLATE, context, status_code=409)
         except ConfigValidationError as exc:  # not expected: the value was just validated
-            context = await _context(request, tab, form=form, revision=revision)
-            return forms.save_response(
-                request,
-                TEMPLATE,
-                context,
-                errors=_place_errors(exc.errors, tab),
-                redirect=f"{BASE}/{tab}",
-            )
+            return await failed(_place_errors(exc.errors, tab))
+        service = request.app.state.auth_service
+        for name, fields_to_save in changes:
+            try:
+                await asyncio.to_thread(
+                    service.replace_static, name, msgspec.json.encode(fields_to_save)
+                )
+            except (AuthError, CredentialsLocked) as exc:
+                # Only a write failure gets here (everything was validated first), after
+                # the core save: say what was kept.
+                log.error("Saving the %s credential failed: %s", name, exc)
+                context = await _context(request, tab)
+                context["notice"] = (
+                    f"The {PROVIDER_INFO[name].title} credential wasn't saved: {exc}. "
+                    "Other changes on this page were saved."
+                )
+                return _viewer_response(request, TEMPLATE, context, status_code=500)
+            log.info("Saved the %s credential from Settings", name)
         return forms.save_response(
             request, TEMPLATE, await _context(request, tab), errors=[], redirect=f"{BASE}/{tab}"
         )
@@ -593,9 +847,34 @@ def _save(tab: str):
     return save
 
 
+async def provider_remove(request: Request) -> Response:
+    """POST /settings/providers/{provider}/remove — delete its stored credential (admins).
+
+    The page's confirmation dialog posts here. htmx gets the re-rendered Providers tab;
+    a plain POST a 303 back to it. With the credentials store locked, nothing is deleted
+    and the tab comes back with a notice (503).
+    """
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    name = request.path_params["provider"]
+    if name not in CORE_PROVIDERS:
+        return await not_found(request)
+    try:
+        await asyncio.to_thread(_credentials(request).delete, name)
+    except CredentialsLocked:
+        context = await _context(request, "providers")
+        context["notice"] = LOCKED_NOTICE
+        return _viewer_response(request, TEMPLATE, context, status_code=503)
+    log.info("Removed the %s credential from Settings", name)
+    if forms.is_htmx(request):
+        return _viewer_response(request, TEMPLATE, await _context(request, "providers"))
+    return RedirectResponse(f"{BASE}/providers", status_code=303)
+
+
 routes = [
     Route(BASE, settings_root, methods=["GET"]),
     *(Route(f"{BASE}/{tab}", _page(tab), methods=["GET"]) for tab, _ in TABS),
-    *(Route(f"{BASE}/{tab}", _save(tab), methods=["POST"]) for tab in FORM_SECTIONS),
+    *(Route(f"{BASE}/{tab}", _save(tab), methods=["POST"]) for tab in FORM_TABS),
+    Route(BASE + "/providers/{provider}/remove", provider_remove, methods=["POST"]),
     Route(BASE + "/{rest:path}", not_found, methods=["GET"]),
 ]

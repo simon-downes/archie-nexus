@@ -15,7 +15,17 @@
 {%- if notice %}
 {{ ui.notice(notice, tone="err", role="alert") }}
 {%- endif %}
-{%- if sections %}
+{%- if tab == "providers" %}
+{%- if editable %}
+{% call ui.edit_form(action, errors=errors, labels=labels, saved=saved) %}
+<input type="hidden" name="revision" value="{{ revision }}">
+<div class="settings-rows">{{ sf.providers(providers, true, errors) }}</div>
+{% endcall %}
+{{ sf.remove_dialogs(providers) }}
+{%- else %}
+<div class="settings-rows">{{ sf.providers(providers, false, []) }}</div>
+{%- endif %}
+{%- elif sections %}
 {%- if editable %}
 {% call ui.edit_form(action, errors=errors, labels=labels, saved=saved) %}
 <input type="hidden" name="revision" value="{{ revision }}">
