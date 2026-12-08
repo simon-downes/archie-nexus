@@ -130,16 +130,16 @@ Open decisions, and becomes a decision issue instead of a forced answer.
 Tell the user in two or three sentences what will be delivered and the assumptions that matter
 most, then end with the `Output:` line.
 
-If the outcome already exists, that is a success: write the Brief with `Outcome: complete: no
+If the outcome already exists, that is a success: write the Brief with `Status: complete: no
 change needed` and the evidence in Context. If a constraint makes it impossible, say so with
-the user, and write the Brief with `Outcome: blocked: <why>`.
+the user, and write the Brief with `Status: blocked: <why>`.
 
 ---
 
 # Brief format
 
 ```markdown
-Outcome: complete | complete: no change needed | blocked: <why>
+Status: complete | complete: no change needed | blocked: <why>
 
 # Brief: <title, under 70 characters>
 

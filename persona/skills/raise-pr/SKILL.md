@@ -53,7 +53,8 @@ default branch.
 2. Commit uncommitted changes that belong to the change, staging only those paths, with a
    conventional-commit subject. If some changed files look unrelated, or you can't tell, ask the
    user which to include. In a session with no user, or when another skill invoked you, leave
-   them out and say so in the output.
+   them out and say so in the output. If the caller says the commits are final (they were
+   reviewed), commit nothing and leave every uncommitted change out.
    Never commit secrets (`.env`, credentials, tokens) or generated files.
 3. If a hook fails, fix the cause; never use `--no-verify`.
 
@@ -97,7 +98,7 @@ Write the result to a new temp file (`mktemp /tmp/pr-XXXXXX.md`) and end your re
 `Output: <path>`. The caller decides what to do with it.
 
 ```markdown
-Outcome: created | updated | no remote | no change | error: <error>
+Status: created | updated | no remote | no change | error: <error>
 PR: <url, or none>
 Branch: <branch> → <base>
 Left out: <uncommitted files not included, or none>
@@ -117,4 +118,4 @@ a PR". raise-pr creates `fix/ls-error-message`, commits the one changed file, an
 unrelated untracked `notes.txt` out after asking. The tests for `cli/` passed earlier in the
 session. It writes `fix(cli): name the missing path in archie ls errors`, with a why from the
 conversation and `Risk: low: one message string`. `pr.py open` creates the PR, and raise-pr
-returns `Outcome: created` with the URL in `/tmp/pr-Vb81Xe.md`.
+returns `Status: created` with the URL in `/tmp/pr-Vb81Xe.md`.

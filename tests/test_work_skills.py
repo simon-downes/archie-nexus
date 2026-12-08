@@ -66,8 +66,8 @@ def test_stage_skill_writes_one_temp_file(skill: str):
     text = (SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8")
     assert "mktemp /tmp/" in text
     assert "Output: <path>" in text
-    # The output format the skill defines starts with its Outcome line.
-    assert "```markdown\nOutcome: " in _text(skill)
+    # The output format the skill defines starts with its Status line.
+    assert "```markdown\nStatus: " in _text(skill)
 
 
 @pytest.mark.parametrize("skill", [*STAGE_SKILLS, "work"])

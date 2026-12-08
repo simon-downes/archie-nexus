@@ -1,12 +1,13 @@
 ---
 name: review
 description: >
-  Review a change, or other delivered work, through fresh-context reviewers and write one
+  Review a change, or other prepared work, through fresh-context reviewers and write one
   Review round (findings, a verdict and a risk rating) to a temp file for the caller. Takes
   the change and what it should achieve (a Brief, or the request or PR description), and
   optionally the Plan, the Journal and earlier rounds. Use when asked to "review this PR",
-  "review this branch", "review this against the brief" or "is this ready to merge". Not for fixing findings (use implement), checking a plan
-  (use plan), or a quick read of one function (just read it).
+  "review this branch", "review this against the brief" or "is this ready to merge". Not for
+  fixing findings (use implement), checking a plan (use plan), or a quick read of one function
+  (just read it).
 ---
 
 # Purpose
@@ -31,12 +32,13 @@ nothing about what happens to the round next.
 # Inputs and output
 
 - **Inputs:** the change: a range `<base>..<head>` in a checkout, a branch, or a PR. For work
-  that isn't code, the outputs to review (a document, the writes and their sources, a draft
-  issue set). What it should achieve: a Brief (a path), or the request or the PR description
-  (`gh pr view`). Optionally the Plan, the Journal, earlier rounds, and the round number.
+  that isn't code, the prepared outputs to review (a document draft, a proposed action set, a
+  draft issue set, a decision record) with their sources. What it should achieve: a Brief (a
+  path), or the request or the PR description (`gh pr view`). Optionally the Plan, the
+  Journal, earlier rounds, and the round number.
 - **Output:** one Review round in the format below, written to a new temp file
-  (`mktemp /tmp/review-XXXXXX.md`). Your reply ends with `Output: <path>`. Write nothing else
-  and post nothing to a PR: the caller decides what to do with the file.
+  (`mktemp /tmp/review-XXXXXX.md`). Your reply ends with `Output: <path>`. Write no other files
+  and post nothing to a PR.
 
 The reviewers follow `references/LENSES.md`.
 
@@ -52,7 +54,8 @@ The reviewers follow `references/LENSES.md`.
    their resolutions in the Journal.
 2. **Lenses.** `general` always. Add `risk` when the change touches external input, auth,
    secrets, shell or SQL construction, a public interface with consumers (CLI flags, output
-   formats, library APIs, config keys), or code that runs per request or per item in a loop.
+   formats, library APIs, config keys), or code that runs per request or per item in a loop;
+   or when the outputs include actions that send, post, delete or change shared records.
    In a later round, add `risk` only if it raised findings in the round before or the new
    commits hit one of its triggers.
 
@@ -63,7 +66,7 @@ deep tier if the task tool doesn't list it (`archie-worker-deep` on Kiro). Promp
 
 ```
 You are an independent reviewer. Read <absolute path to references/LENSES.md> and follow it.
-Lens: <general | risk>. Scope: <base>..<head> in <checkout>, or <the outputs' paths>.
+Lens: <general | risk>. Scope: <base>..<head> in <checkout>, and/or <the outputs' paths>.
 Intended outcome: <Brief path, or the request or PR description>.
 Also: <absolute paths to the Plan, Journal and earlier rounds you were given, or "none">.
 Report findings only: don't edit, stage, commit, push or send messages. Return only the
@@ -71,17 +74,20 @@ reference's output format.
 ```
 
 If this session can't spawn subagents, don't review the work yourself. Return a round with
-`Outcome: blocked: review needs a session that can spawn subagents`.
+`Status: blocked: review needs a session that can spawn subagents`.
 
 ## 3. Write the round
 
-1. Number the findings `R<N>-1`, `R<N>-2`, ... (N is the round number, 1 if none was given),
-   merging duplicates across lenses and keeping each reviewer's evidence. Don't drop or soften
-   a finding: weighing it is the fixer's job.
-2. Set the verdict: `changes requested` when the round has any ❌, ⚠️ or ℹ️, otherwise
-   `approved`. ❓ alone never requests changes.
-3. Rate the risk by the worst failure the change can still cause.
-4. Write the round to the output file, give the user the verdict and the counts in a sentence,
+1. Give each finding a short name of a few words ("errors untested"), unique in the round,
+   merging duplicates across lenses and keeping each reviewer's evidence. Never number them:
+   the name is what the fix, the Journal and a PR quote. Don't drop or soften a finding:
+   weighing it is the fixer's job.
+2. Set the verdict: `changes requested` when the round has any ❌ or ⚠️, otherwise
+   `approved`. ℹ️ and ❓ alone never request changes; they are follow-ups.
+3. Rate the risk by the worst failure the work can still cause.
+4. Record what was reviewed: the head sha and each prepared output's `sha256sum`, whichever
+   exist. Approval holds only for that version.
+5. Write the round to the output file, give the user the verdict and the counts in a sentence,
    and end with `Output: <path>`.
 
 ---
@@ -89,17 +95,17 @@ If this session can't spawn subagents, don't review the work yourself. Return a 
 # Round format
 
 ```markdown
-Outcome: complete | blocked: <why>
+Status: complete | blocked: <why>
 
 ## Round <N>: approved | changes requested · <YYYY-MM-DD HH:MM>
 
-Scope: <base sha>..<head sha>, or the outputs · Lenses: general, risk
-Risk: <low | medium | high | severe>: <the worst failure the change can still cause, and what limits it>
+Reviewed: <base sha>..<head sha>, and each output's path and sha256 · Lenses: general, risk
+Risk: <low | medium | high | severe>: <the worst failure the work can still cause, and what limits it>
 
-- R1-1 ❌ `path/to/file.py:42`: <finding, quoting the code>
+- ❌ **<short name>** `path/to/file.py:42`: <finding, quoting the code>
   Trigger: <...> · Impact: <...> · Evidence: <...>
-- R1-2 ℹ️ `path/to/file.py:80`: <finding> — <why it matters>
-- R1-3 ❓ `Plan M2`: <intent the reviewer couldn't determine>
+- ℹ️ **<short name>** `path/to/file.py:80`: <finding> — <why it matters>
+- ❓ **<short name>** `Plan, step <name>`: <intent the reviewer couldn't determine>
 ```
 
 With no findings, the round says `No findings.` and one sentence on what the reviewers checked.
@@ -116,8 +122,8 @@ With no findings, the round says `No findings.` and one sentence on what the rev
 # Example
 
 "Review this branch against the brief." review takes `main..HEAD` and the Brief, and runs only
-the `general` lens, since nothing hits a `risk` trigger. The reviewer finds that R3's "errors go
-to stderr" has no test (⚠️) and a stale docstring in `cli/ls.py` (ℹ️). review writes
-`## Round 1: changes requested` with R1-1 and R1-2 and `Risk: low: one new flag; existing
-output is unchanged`, tells the user "changes requested: 1 ⚠️, 1 ℹ️", and ends with
-`Output: /tmp/review-Tq3nZ1.md`.
+the `general` lens, since nothing hits a `risk` trigger. The reviewer finds that errors going
+to stderr has no test (⚠️) and a stale docstring in `cli/ls.py` (ℹ️). review writes `## Round
+1: changes requested` with "errors untested" and "stale docstring", the head sha, and `Risk:
+low: one new flag; existing output is unchanged`, tells the user "changes requested: 1 ⚠️, 1
+ℹ️", and ends with `Output: /tmp/review-Tq3nZ1.md`.
