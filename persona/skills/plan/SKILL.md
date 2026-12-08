@@ -77,6 +77,8 @@ Plan with more steps; only the Brief makes work a decomposition into tracker iss
      irreversible action the Brief's outcome and scope don't imply): the Plan is blocked. List
      the questions in the `Status:` line.
    - It is an implementation choice: make a ruling.
+   - A must-have looks unreachable: follow the Brief's fallback line if it has one; otherwise
+     it changes the outcome. A preference may be traded off, with a ruling that says so.
 
    A decomposition Brief's Open decisions are not questions for this Plan: each becomes a
    decision issue among the deliverables.

@@ -40,7 +40,8 @@ maintainer find it where they expect?
 
 - *Outcome:* for every Done when item, find the work that meets it and the test or evidence
   that shows it. An item with neither is a ❌; quote it. Work that traces to no item, or breaks
-  a must-have or an exclusion in Scope, is a finding too.
+  a must-have or an exclusion in Scope, is a finding too. A must-have relaxed without the
+  Brief's fallback is a ❌, however well the change is disclosed.
 - *Error handling:* error paths that swallow errors, lose context, leave partial state or
   leak resources, and external calls with no failure handling.
 - *Tests:* every new or changed behaviour needs a test that would fail if the behaviour broke,

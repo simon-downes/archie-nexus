@@ -55,6 +55,9 @@ happens next.
 - **Done means verified.** A step is done when you saw its Verify pass. A check that already
   failed before you started can't pass a Verify that depends on it: record it, don't count it.
 - **Never invent a fact** such as a path, flag or API: check it, or record the open question.
+- **When the Brief can't be met as asked:** trade off a preference and record it; for a
+  must-have, follow the Brief's fallback line; with no fallback, stop with `Status: blocked`.
+  Never silently relax a must-have.
 - **External writes.** Before repeating one, inspect the destination to see whether it already
   happened; record its reference in the Journal as soon as it succeeds; if its outcome can't be
   established, stop and record that instead of repeating it.
