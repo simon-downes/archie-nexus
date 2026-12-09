@@ -1,0 +1,187 @@
+# 129 — Rename task tool to subagent
+
+Status: planning
+Branch: build-it/129-task-tool-subagent (base: main @ 91608ba)
+Worktree: /workspace/archie-nexus/.git/build-it-worktrees/129-task-tool-subagent
+
+## Objective
+
+Rename Archie's native delegation tool from `task` to `subagent` so `task` is available for
+Archie's future work-item concept. New native and Kiro-produced canonical events will use
+`subagent`; existing session logs containing `task` will continue to render and contribute to
+subagent accounting. The tool's `tasks` array input remains unchanged to avoid an unnecessary
+payload migration.
+
+## Context
+
+PR #75 (merged as `a72636d`) deliberately renamed asyncio handle identifiers but left the task
+tool as a follow-up. The current native tool is created in `agent/src/archie_agent/agents.py`,
+registered by `AgentHarness`, and specially dispatched by `agent/src/archie_agent/harness.py`.
+Kiro maps ACP `agent-subtask` updates to canonical `task` events in
+`agent/src/archie_agent/kiro/translate.py`; Kiro's MCP server excludes that name because Kiro
+provides its own subagent capability.
+
+The tool name is also embedded in shared summaries and rows, metrics indexing, persona prompt
+guidance, architecture/Kiro documentation, and tests. Canonical event `ToolCall.name` is a
+string, so the rename does not require a wire-schema or database migration. Old `task` events
+must be treated as aliases by readers. The build worktree started from clean `main`; the base
+checkout's unrelated untracked files are excluded.
+
+## Baseline
+
+- Check commands: `scripts/dev test`, `scripts/dev ruff check .`, `scripts/dev ruff format --check .`
+- Setup: `scripts/dev sync`
+- Setup leftovers: none
+- Failing before this work: none; 7,250 tests passed, Ruff check passed, and 472 files were formatted
+- Not included: `mock-shots/`, `plans/060-spec-container-aws-profiles.md`, `plans/070-build-nexus-plugins.md`
+
+## Decisions
+
+| # | Decision | Chosen | Rejected | Why | Source |
+|---|---|---|---|---|---|
+| D1 | Canonical delegation tool name | `subagent` for new native and translated Kiro events | Keep emitting `task` | Frees `task` for the domain concept and matches the existing Kiro-facing capability name | self |
+| D2 | Delegation payload shape | Keep the required `tasks` array and its `agent`, `prompt`, and `tier` fields | Rename it to `subagents` | The request is a tool-name rename; changing the model-facing payload would add an unrelated compatibility break | self |
+| D3 | Existing log compatibility | Readers recognise both `subagent` and legacy `task`; new producers emit only `subagent` | Rewrite old logs or support only the new name | Session logs are append-only and historical logs must remain viewable without migration | self |
+| D4 | Metrics storage | Preserve the event name in `metrics_tool_calls`; recognise both names when creating `metrics_subagents` rows | Rewrite historical metrics or collapse names during ingestion | The metrics tables are rebuildable, while preserving the source name keeps historical event data inspectable | self |
+| D5 | Internal symbols and tests | Rename task-tool-specific helpers and the task-tool test module to `subagent`; retain `tasks` for the payload field | Leave `create_task_tool` and task-specific helper names | Internal names should describe the renamed tool, while the payload contract remains explicit | self |
+
+## Requirements
+
+- MUST register the native delegation tool as `subagent`, and route native `subagent` calls through
+  the existing child-launch path.
+  - AC: native registry tests find `subagent`, native dispatch tests execute it, and no new
+    native tool configuration contains `task`.
+- MUST emit canonical Kiro delegation events with name `subagent` and exclude the same capability
+  from the Kiro MCP tool list.
+  - AC: Kiro translation tests expect `subagent`; Kiro MCP tests confirm `subagent` is excluded.
+- MUST keep the `tasks` payload schema and child behaviour unchanged, including parallel launches,
+  tier selection, child scopes, terminal events, interruption, and error handling.
+  - AC: the renamed task-tool test module and harness tests pass, including success, invalid input,
+    interruption, tier, and child-terminal cases.
+- MUST render both new `subagent` events and legacy `task` events with the same delegation rows,
+  summaries, detail views, and child placement.
+  - AC: shared summary/row and transcript/web/TUI tests cover both names; legacy `task` fixtures
+    remain readable.
+- MUST index both names as subagent launches for child accounting while preserving each source event
+  name in tool-call metrics.
+  - AC: metrics tests cover one `subagent` event and one legacy `task` event and populate
+    `metrics_subagents` for both without changing the stored `name`.
+- MUST update persona guidance and current architecture/Kiro documentation to describe `subagent`
+  as the delegation tool, without changing unrelated English uses of `task` or external protocol names.
+  - AC: repository searches show no current tool-registration, canonical-mapping, or delegation-
+    guidance reference that still instructs the model to call `task`; docs tests and prompt tests pass.
+- MUST not change the canonical event schema, payload fields, persisted log format, or add dependencies.
+  - AC: the full test suite, Ruff check, and format check pass; `uv.lock` and event model definitions
+    are unchanged.
+
+Out of scope: introducing the future Archie `Task` work-item model, renaming the `tasks` payload
+property, changing Kiro's external `subagent` capability, migrating existing JSONL logs or metrics,
+renaming unrelated English/protocol uses of `task`, and changing the login `user_session` concept.
+
+## Design
+
+### Overview
+
+The agent package will produce `subagent` as the only new delegation tool name. Shared presentation
+and orchestrator accounting code will use a two-name compatibility branch (`subagent` and legacy
+`task`) so historical logs retain their existing data while behaving like current delegation calls.
+The Kiro translator will map its existing `agent-subtask` frames to `subagent`, aligning native and
+Kiro canonical events.
+
+### Code structure
+
+- `agent/src/archie_agent/agents.py`: rename the tool factory and description helpers; keep the
+  handler's `tasks` argument and schema.
+- `agent/src/archie_agent/harness.py`: register and dispatch `subagent`, including the placeholder
+  helper and root launch-context injection.
+- `agent/src/archie_agent/kiro/translate.py` and `mcp_server.py`: emit and exclude `subagent`.
+- `shared/src/archie_shared/tool_summaries.py` and `tool_rows.py`: accept both names through the
+  existing per-tool formatting rules.
+- `orchestrator/src/archie_orchestrator/metrics.py`: accept both launch names for child rows.
+- `persona/prompts/delegation.md`, `docs/architecture.md`, `docs/kiro.md`, and
+  `docs/session-protocol-walkthrough.md`: update current tool terminology.
+- `tests/`: rename task-tool-specific helpers/module and add explicit legacy-name compatibility
+  coverage while updating new-event expectations to `subagent`.
+
+### Data flow
+
+A native model call named `subagent` is found in the root registry, receives the existing launch
+scope and parent turn, and emits child events under the tool-use ID. A Kiro `agent-subtask` frame is
+translated to the same canonical name and scope. Readers branch on either name, so old `task` calls
+follow the same child rendering and accounting paths.
+
+### Error handling
+
+Unknown tool names continue to produce the existing tool error. Invalid `tasks` input, missing
+launch context, child failures, interruption, and storage failures retain their existing responses;
+only the user-visible tool name changes for new calls.
+
+## Milestones
+
+### [ ] M1 — Native subagent tool and compatibility readers
+
+- **Approach:** Rename the native factory, description, registry entry, placeholder, root dispatch,
+  and task-tool tests to `subagent`, while preserving the `tasks` schema and child implementation.
+  Update shared summaries/rows and metrics to treat `task` as a legacy alias. Add focused tests for
+  new `subagent` events and old `task` events. Follow the existing `ToolSpec`, transcript, and
+  metrics test seams.
+- **Test seam:** `AgentHarness`/`create_subagent_tool`, shared `format_tool_*` and `tool_row_parts`,
+  and `MetricsIndex` event ingestion.
+- **Edge cases:** a legacy `task` event → same summary/row/child accounting; a new `subagent` event
+  → new canonical name and same child scope; malformed child input → existing error result.
+- **Deliverable:** native sessions emit and execute `subagent`, while old logs remain readable.
+- **Verify:** `scripts/dev test tests/test_subagent_tool.py tests/test_harness.py tests/test_tool_rows.py tests/test_tool_summaries.py tests/test_orchestrator_metrics.py tests/test_insights.py tests/test_transcript_model.py tests/test_web_session_detail.py tests/test_web_session_live.py tests/test_tui_detail.py tests/test_tui_canonical.py` passes.
+- **Outcome:** pending
+
+### [ ] M2 — Kiro mapping, persona, and contract documentation
+
+- **Approach:** Change the Kiro translator's canonical dispatch name and kind checks to `subagent`,
+  exclude `subagent` from the MCP bridge, update Kiro tests, and revise delegation guidance and
+  current architecture/Kiro/session-protocol documentation. Leave Kiro's external capability name
+  and `agentSubtaskId` protocol fields unchanged.
+- **Test seam:** Kiro translator, MCP server, Kiro harness/agent-file, and prompt tests.
+- **Deliverable:** native and Kiro sessions expose one canonical delegation name, `subagent`.
+- **Verify:** `scripts/dev test tests/test_kiro_*.py tests/test_prompt.py tests/test_prompt_structured.py tests/test_prompt_subagent.py tests/test_agents.py tests/test_kiro_agent_files.py tests/test_web_session_detail.py tests/test_web_session_live.py` passes.
+- **Outcome:** pending
+
+### [ ] M3 — Repository sweep and full validation
+
+- **Approach:** Update remaining current test fixtures, docs, and test names that describe the
+  delegation tool; retain only intentional legacy compatibility cases and unrelated task concepts.
+  Run the full project checks and inspect the diff for accidental payload, event-schema, or lockfile
+  changes.
+- **Test seam:** repository-wide tests and targeted `rg` audits for registration, canonical mapping,
+  prompt guidance, and compatibility aliases.
+- **Deliverable:** the rename is complete and reviewable across agent, shared, orchestrator, CLI,
+  persona, docs, and tests.
+- **Verify:** `scripts/dev test`, `scripts/dev ruff check .`, and `scripts/dev ruff format --check .` pass;
+  `git diff --check` passes; `git status --short` contains only intended files.
+- **Outcome:** pending
+
+## Deviations
+
+- None.
+
+## Risks
+
+- Metrics tool-usage views may show historical `task` and new `subagent` rows separately because the
+  rebuildable tool-call table preserves source names. This is intentional unless review finds that
+  the product requires historical aggregation under one display name.
+- Any external consumer that matches canonical tool names literally may need to accept `subagent`;
+  the repository has no such consumer beyond the updated readers and tests.
+
+## Review
+
+- Plan review: pending.
+- Code review: pending.
+- Merge risk: pending.
+
+## Outcome
+
+Pending implementation and verification.
+
+PR: pending
+
+## Follow-ups
+
+- Introduce the future Archie `Task` work-item concept and its lifecycle separately from this tool rename.
