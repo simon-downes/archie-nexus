@@ -2,7 +2,7 @@
 
 A caller picks a tier for each delegated task; ``agent.subagents.<backend>`` maps the
 tier to a model. The guidance below is the only text that tells callers which tier
-fits, on both the native ``task`` tool and the Kiro worker agents.
+fits, on both the native ``subagent`` tool and the Kiro worker agents.
 """
 
 from __future__ import annotations

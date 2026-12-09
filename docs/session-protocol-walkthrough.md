@@ -659,10 +659,12 @@ first tool call (or an orphan result), so text-only iterations have no empty gro
 
 ### Subagents
 
-Child events, which have a non-null `scope` and `subagent_index`, belong to the `task` tool call
+Child events, which have a non-null `scope` and `subagent_index`, belong to the `subagent` tool call
 whose `tool_use_id` is their scope. The builder keeps each child as a subagent node under that
 tool, with its own transcript items, status, activity and cost. The main view shows a child only
-as a subagent row under its `task` tool. The child's transcript appears in the subagent view.
+as a subagent row under its `subagent` tool call. The child's transcript appears in the subagent
+view. Logs written before the tool was renamed call it `task`; the builder doesn't check the name,
+and both names render the same row.
 
 ### The model and its views
 
@@ -853,15 +855,16 @@ It then requests the complete log and rebuilds from scratch.
 
 ## 14. Child agents and event scope
 
-The root model can invoke the `task` tool to run one or more child agents. The parent first emits a
-normal persisted root-scoped `tool_call` for `task`.
+The root model can invoke the `subagent` tool to run one or more child agents. The parent first
+emits a normal persisted root-scoped `tool_call` for `subagent` (`task` in logs written before the
+rename).
 
-The launching task call's `tool_use_id` becomes each child's `scope`. `subagent_index` distinguishes
-children launched in the same task batch:
+The launching call's `tool_use_id` becomes each child's `scope`. `subagent_index` distinguishes
+children launched in the same call:
 
 ```text
 Root event:   scope=null
-Child event:  scope=<parent task tool_use_id>, subagent_index=0
+Child event:  scope=<parent subagent tool_use_id>, subagent_index=0
 Sibling:      scope=<same tool_use_id>,         subagent_index=1
 ```
 
@@ -885,14 +888,14 @@ All child events are decoded and routed through the same `SessionEventBus` as ro
 children can interleave, but final append order is also delivery and client replay order. The TUI
 routes scoped events into the matching child activity view rather than the root conversation.
 
-The child prompt is internal to task execution; there is no separate public child `user_message`
-event. When the child batch finishes, the parent `task` tool produces its own root-scoped
+The child prompt is internal to subagent execution; there is no separate public child `user_message`
+event. When the child batch finishes, the parent `subagent` tool produces its own root-scoped
 `tool_result`, which becomes context for the parent's next model iteration.
 
 A typical parent/child outline is:
 
 ```text
-parent tool_call(name="task", tool_use_id=t1)
+parent tool_call(name="subagent", tool_use_id=t1)
 
   child iteration_start(scope=t1, subagent_index=0)
   child text_delta*(scope=t1, subagent_index=0, ...)

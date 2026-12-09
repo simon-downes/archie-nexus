@@ -63,8 +63,8 @@ the agent kills Kiro and ends the active turn with `turn_error`.
 
 - **Prompt:** Archie's identity, soul, environment, tools and brain sections, plus
   `persona/prompts/kiro.md`. Kiro injects `AGENTS.md` and lists skills itself, so the Archie
-  prompt leaves out `<agents.md>`, the skills catalog and the `task` guidance.
-- **Tools:** Archie's `exec`, native tools and `question` (not `skill` or `task`) come from the in-process
+  prompt leaves out `<agents.md>`, the skills catalog and the `subagent` guidance.
+- **Tools:** Archie's `exec`, native tools and `question` (not `skill` or `subagent`) come from the in-process
   MCP server (`kiro/mcp_server.py`) with their usual schemas, live tool policy and plugin
   runner context. Kiro defers MCP tools: the model loads them with `tool_load` and calls them
   as `archie::<name>`. Results are capped at 29,000 characters, because Kiro replaces
@@ -89,7 +89,7 @@ the agent kills Kiro and ends the active turn with `turn_error`.
 | `agent_message_chunk` | `text_delta`, then `assistant_message` per segment |
 | `tool_call` / `tool_call_update` for `@archie/<name>` | `tool_call` / `tool_result` named `<name>` |
 | skill load (`toolId` `disclose_context`) | `tool_call skill {"name"}` |
-| subagent dispatch (`kind` `agent-subtask`) | `tool_call task {"tasks": [{"agent", "prompt", "tier"}]}` (`tier` when the agent is a tier worker); child events scoped to its `toolCallId`, `subagent_index` 0 |
+| subagent dispatch (`kind` `agent-subtask`) | `tool_call subagent {"tasks": [{"agent", "prompt", "tier"}]}` (`tier` when the agent is a tier worker); child events scoped to its `toolCallId`, `subagent_index` 0 |
 | `tool_load`, "Subagent Response" | dropped |
 | any other tool | logged under its `toolId` or title, with a warning |
 | `turn_completion` + prompt result | one root `llm_request`, then `turn_complete` / `turn_interrupted` / `turn_error` |

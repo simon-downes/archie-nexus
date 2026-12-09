@@ -75,12 +75,12 @@ def test_subagent_prompt_excludes_soul(monkeypatch, tmp_path):
 
 
 def test_delegation_guidance_is_root_only():
-    """Children have no task tool, so only the root prompt carries task guidance."""
+    """Children have no subagent tool, so only the root prompt carries delegation guidance."""
     root = build_system_prompt("test-model")
     child = build_subagent_prompt("test-model", "You are a researcher.").flatten()
-    assert "### Delegating with task" in root
-    assert "### Delegating with task" not in child
-    assert "`task`" not in child
+    assert "### Delegating with subagent" in root
+    assert "### Delegating with subagent" not in child
+    assert "`subagent`" not in child
 
 
 def test_build_environment_contains_workspace_without_model():

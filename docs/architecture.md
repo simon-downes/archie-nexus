@@ -262,7 +262,7 @@ A user message follows this path:
    provider picks the client: `bedrock` (Converse), `bedrock-openai` (Responses on
    bedrock-runtime), `openai` (Responses on `https://api.openai.com/v1`, `openai-*` keys,
    authenticated with the `openai` API key credential; these requests leave AWS), or `ollama`. Tool calls may
-   invoke native tools, the exec runner, or child agents through the `task` tool.
+   invoke native tools, the exec runner, or child agents through the `subagent` tool.
    Native `read` and `web_fetch` return images (PNG/JPEG/GIF/WebP) as image content, downscaled with
    Pillow to at most 1568px on the long edge and ~1.2MP. Images ride on `ToolResultBlock.images`
    in memory only; provider adapters send them when the model's catalog entry has `can_see`
@@ -351,7 +351,7 @@ Each `llm_request` contains the model key, status, sent time, duration, token ca
 
 ### Subagent scopes
 
-Root events use `scope=None`. A child’s scope is the launching `task` tool call’s `tool_use_id`; `subagent_index` identifies the child’s display slot. The parent of a scope is found through the launching tool call. `scope_direct_costs` sums requests in one scope; `scope_inclusive_costs` adds descendants with cycle protection. Request identity is `(scope, subagent_index, turn, iteration, request_id)`.
+Root events use `scope=None`. A child’s scope is the launching `subagent` tool call’s `tool_use_id`; `subagent_index` identifies the child’s display slot. Logs written before the tool was renamed call it `task`, with the same input; the shared tool rows, summaries and metrics index accept both names, and new events always use `subagent`. The parent of a scope is found through the launching tool call. `scope_direct_costs` sums requests in one scope; `scope_inclusive_costs` adds descendants with cycle protection. Request identity is `(scope, subagent_index, turn, iteration, request_id)`.
 
 ### Orchestrator operational logs
 
@@ -386,7 +386,7 @@ The metrics index is the `metrics_*` tables of `archie.db`: a derived, metadata-
 - `metrics_turns`: root turns with status (`open`, `completed`, `error`, `interrupted`) and first/last request times.
 - `metrics_tool_calls`: name, skill name for `skill` calls, request time and model, error flag, duration (`0` stored as NULL), result size, and the first line of an error result (≤200 characters).
 - `metrics_compactions`: reason, status, tokens before and after, saving and duration.
-- `metrics_subagents`: one row per `task` entry with its agent name, parent scope, and outcome from the child's terminal turn event.
+- `metrics_subagents`: one row per `tasks` entry of a `subagent` call (or a `task` call in logs from before the rename) with its agent name, parent scope, and outcome from the child's terminal turn event.
 - `metrics_ingest_files`: offset, size, mtime, first-line hash, invalid-line count and last error per log.
 
 The tables join to `sessions` on `session_id` (no foreign key) for workspace, start time, last activity and name; the metrics sync never writes `sessions`. A log whose session has no `sessions` row is skipped and recorded in `metrics_ingest_files` with the error `no session record`; it is checked again on every sync and is not an error in strict mode. Insights and `archie stats` list only sessions whose log was indexed without error, and show a session's name unless it is only the ID (the stored name doesn't start with `id:`).

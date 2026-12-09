@@ -141,7 +141,7 @@ only the user-visible tool name changes for new calls.
 - **Verify:** `scripts/dev test tests/test_subagent_tool.py tests/test_harness.py tests/test_compaction_harness.py tests/test_tool_policy_live_exec.py tests/test_tool_rows.py tests/test_tool_summaries.py tests/test_orchestrator_metrics.py tests/test_insights.py tests/test_transcript_model.py tests/test_session_events.py tests/test_subagent_accounting.py` passes.
 - **Outcome:** `create_subagent_tool`/`_subagent_description` in `agents.py` register `subagent` with the unchanged `tasks` schema; the harness dispatches `block.name == "subagent"` and its placeholder is `_make_subagent_placeholder`. Error strings now say "subagent requires…". `tool_rows.py` maps both names to `_subagent` and the `Subagent` label; `tool_summaries.py` matches `"subagent" | "task"` and prints `Subagent · N agents`; `metrics.py` (`_subagent_agents`) indexes children for both names and keeps the stored name. `tests/test_task_tool.py` became `tests/test_subagent_tool.py`. Legacy coverage: parametrised rows (`test_tool_rows.py`), summaries (`test_tool_summaries.py`), web detail nesting (`test_web_session_detail.py`) and `test_legacy_task_calls_still_index_subagents`. Evidence: combined M1+M2 run, 671 passed in 76 s; ruff check clean.
 
-### [ ] M2 — Kiro mapping, persona, and contract documentation
+### [x] M2 — Kiro mapping, persona, and contract documentation
 
 - **Approach:** Change the Kiro translator's canonical dispatch name and kind checks to `subagent`,
   exclude `subagent` from the MCP bridge, update Kiro tests, and revise delegation guidance in
@@ -151,7 +151,7 @@ only the user-visible tool name changes for new calls.
 - **Test seam:** Kiro translator, MCP server, Kiro harness/agent-file, and prompt tests.
 - **Deliverable:** native and Kiro sessions expose one canonical delegation name, `subagent`.
 - **Verify:** `scripts/dev test tests/test_kiro_*.py tests/test_prompt.py tests/test_prompt_structured.py tests/test_prompt_subagent.py tests/test_agents.py tests/test_kiro_agent_files.py` passes; `rg -n 'task tool|with task|`task` call|call task' persona docs CONTRIBUTING.md` reports only legacy-compatibility or unrelated domain/protocol text.
-- **Outcome:** pending
+- **Outcome:** `kiro/translate.py` maps `agent-subtask` dispatches to `tool_call subagent` with kind `subagent`; `kiro/mcp_server.py` excludes `{"skill", "subagent"}`. Persona: `delegation.md` (heading "Delegating with subagent") and the build-it, council, research and workflow-review skills now name `subagent`. Docs: architecture (child scopes, with a legacy-name note; `metrics_subagents`), kiro, session-protocol walkthrough, system-prompt, plugins, config, and CONTRIBUTING (test row, scope invariant, Naming exemptions). Docstrings in `prompt.py`, `tiers.py`, `transcript.py` and `transcript_view.py` updated. Evidence: the combined M1+M2 run (671 passed) and `rg -n 'task tool|with task|`task` call|call task|`task` description|`task`' persona docs plugins CONTRIBUTING.md README.md agent/src shared/src orchestrator/src cli/src` returns only the legacy-name notes and the CONTRIBUTING naming rule.
 
 ### [ ] M3 — Repository sweep and full validation
 

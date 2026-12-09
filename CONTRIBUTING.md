@@ -71,7 +71,7 @@ Otherwise, run the row for each area you touched:
 | The plugin SDK, loader, runner or tool policy (`agent/src/archie_agent/exec/plugin*.py`, `exec/runner.py`, `tool_policy_live.py`) | `scripts/dev test tests/test_plugin_*.py tests/test_runner.py tests/test_native.py tests/test_tool_policy_live.py tests/test_tool_policy_live_exec.py tests/test_nexus_config.py` |
 | Exec and the core tools (`agent/src/archie_agent/exec/`, `tools.py`) | `scripts/dev test tests/test_exec_tool.py tests/test_exec_tools.py tests/test_code_tool.py tests/test_tool_cache.py tests/test_web_tools.py tests/test_brain.py tests/test_images.py tests/test_oom_tools.py tests/test_tools.py` |
 | Container scripts (`container/bin/`) | `scripts/dev test tests/test_gh_wrapper.py plugins/aws/tests` |
-| The native agent loop, harness, compaction or LLM clients (`agent/src/archie_agent/loop.py`, `harness.py`, `compaction*.py`, `session_bus.py`, `llm/`) | `scripts/dev test tests/test_loop.py tests/test_harness.py tests/test_compaction.py tests/test_compaction_harness.py tests/test_session_bus.py tests/test_native_dispatch.py tests/test_task_tool.py tests/test_subagent_interrupt.py tests/test_prompt_caching.py tests/test_bedrock.py tests/test_bedrock_openai.py tests/test_openai_api.py tests/test_ollama.py` |
+| The native agent loop, harness, compaction or LLM clients (`agent/src/archie_agent/loop.py`, `harness.py`, `compaction*.py`, `session_bus.py`, `llm/`) | `scripts/dev test tests/test_loop.py tests/test_harness.py tests/test_compaction.py tests/test_compaction_harness.py tests/test_session_bus.py tests/test_native_dispatch.py tests/test_subagent_tool.py tests/test_subagent_interrupt.py tests/test_prompt_caching.py tests/test_bedrock.py tests/test_bedrock_openai.py tests/test_openai_api.py tests/test_ollama.py` |
 | The Kiro backend (`agent/src/archie_agent/kiro/`, `question.py`) | `scripts/dev test tests/test_kiro_*.py tests/test_question_tool.py tests/test_host_config.py` |
 | The agent app, host config or local API (`agent/src/archie_agent/app.py`, `host_config.py`, `local_api.py`) | `scripts/dev test tests/test_host_config.py tests/test_local_api.py tests/test_ws_integration.py tests/test_agent_shutdown.py tests/test_host_file_guard.py tests/test_runtime_env_live.py tests/test_question_tool.py` |
 | The TUI (`cli/src/archie_cli/tui/`) | `scripts/dev test tests/test_tui_*.py tests/test_markup.py tests/test_cli_attach.py tests/test_model_switch.py tests/test_orchestrator_bounce.py` |
@@ -114,8 +114,9 @@ If a change spans rows, run each row. Most rows take under 10 s. The Kiro row ta
   `*_loop` for a loop that runs for the app's lifetime. Never use `task`, `tasks`, `*_task(s)` or
   `task_*`; that applies to locals, attributes, parameters and helper names alike.
 - Write `asyncio.Task` in annotations, and never `from asyncio import Task`.
-- The stdlib names (`create_task`, `current_task`, `TaskGroup`) and identifiers for the `task`
-  tool or external protocols (Kiro `agentSubtaskId`, Jira `taskItem`) are fine.
+- The stdlib names (`create_task`, `current_task`, `TaskGroup`), the `tasks` field of the
+  `subagent` tool's input, the legacy `task` tool name that old session logs contain, and
+  identifiers for external protocols (Kiro `agentSubtaskId`, Jira `taskItem`) are fine.
 
 `tests/test_naming.py` enforces this. It fails when one of the reserved forms is the target of an
 assignment from `create_task(...)`/`ensure_future(...)`, a name annotated `asyncio.Task`, or the
@@ -131,7 +132,7 @@ The authoritative detailed contract is in [docs/architecture.md](docs/architectu
 - The session coordinator is the sole public-event sink: persisted events are appended before broadcast, while live-only events are queued without persistence.
 - The persisted and live-only public events are one tagged contract. Do not assume every live-only frame is persisted or every persisted event is live-delivered.
 - `llm_request` is the source of truth for token and cost totals. Historical requests retain their recorded immutable cost; do not reprice them after a model change.
-- A child agent’s `scope` is the launching task tool call’s `tool_use_id`; root events use `scope=None`.
+- A child agent’s `scope` is the launching `subagent` tool call’s `tool_use_id`; root events use `scope=None`.
 - Request identity is `(scope, subagent_index, turn, iteration, request_id)`. Keep child direct/inclusive aggregation cycle-safe.
 - Legacy `MessageMetadata` exists only for stopped-session migration and must not become an authoritative or recomputed accounting source. Do not add client-side rate calculations or cost-per-token fields to public events.
 

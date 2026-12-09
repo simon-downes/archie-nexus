@@ -196,7 +196,7 @@ def test_image_metadata_from_data_url():
 def test_subagent_dispatch_maps_to_scoped_task():
     events = _run("run2_subagent")
     dispatch = next(e for e in events if isinstance(e, ToolCall) and e.scope is None)
-    assert dispatch.name == "task"
+    assert dispatch.name == "subagent"
     assert dispatch.input["tasks"][0]["agent"] == "archie-worker"
     assert "tier" not in dispatch.input["tasks"][0]  # not a tier worker's name
     assert "SUBAGENT-OK-5512" in dispatch.input["tasks"][0]["prompt"]

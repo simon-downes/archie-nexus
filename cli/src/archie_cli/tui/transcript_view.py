@@ -225,7 +225,7 @@ class ToolRow(Animated):
 
 
 class SubagentRow(Animated):
-    """One subagent under its task tool. Clicking it opens the subagent transcript."""
+    """One subagent under its subagent tool call. Clicking it opens the subagent transcript."""
 
     DEFAULT_CSS = """
     SubagentRow {
@@ -318,7 +318,7 @@ class IterationBlock(Widget):
 
 
 class SubagentBlock(Widget):
-    """A subagent shown at the top level (its launching task tool is unknown)."""
+    """A subagent shown at the top level (its launching subagent call is unknown)."""
 
     DEFAULT_CSS = """
     SubagentBlock {

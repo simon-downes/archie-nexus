@@ -32,7 +32,7 @@ log = logging.getLogger(__name__)
 # Kiro replaces results over 30,000 characters with a short preview (spike).
 KIRO_RESULT_CHARS = 29_000
 # Tools the Kiro backend replaces with its own skill and subagent support.
-_EXCLUDED = frozenset({"skill", "task"})
+_EXCLUDED = frozenset({"skill", "subagent"})
 
 
 def _shell_is_error(content: str) -> bool:

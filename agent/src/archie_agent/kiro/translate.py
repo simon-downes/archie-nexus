@@ -136,7 +136,7 @@ def _iso(at: float) -> str:
 class _Tool:
     """A tool call the translator has seen, with its mapping."""
 
-    kind: str  # "archie" | "skill" | "task" | "other" | "internal"
+    kind: str  # "archie" | "skill" | "subagent" | "other" | "internal"
     scope: str | None
     name: str = ""
     input: dict = field(default_factory=dict)
@@ -381,7 +381,7 @@ class TurnTranslator:
             tier = tier_of(name) if isinstance(name, str) else None
             if tier is not None:
                 task["tier"] = tier  # the same task input shape as native (095 D12)
-            return _Tool("task", None, "task", {"tasks": [task]}, at)
+            return _Tool("subagent", None, "subagent", {"tasks": [task]}, at)
         if title in ("Tool Load", "Subagent Response") or "tool_ids" in raw:
             return _Tool("internal", scope)
         if meta.get("toolId") == SKILL_TOOL_ID:
@@ -440,7 +440,7 @@ class TurnTranslator:
         images: tuple[ImageBlock, ...] = ()
         if isinstance(raw_output, dict):
             images = _images(raw_output.get("imageBase64Urls"))
-        if tool.kind == "task":
+        if tool.kind == "subagent":
             child = self._scopes.get(call_id)
             if child is not None and not child.ended:
                 self._end_scope(child, out, "cancelled" if failed else "end_turn", content)
@@ -525,7 +525,7 @@ class TurnTranslator:
                 reason = (
                     "Tool call was cancelled" if cancelled else "Tool call ended without a result"
                 )
-                if tool.kind == "task":
+                if tool.kind == "subagent":
                     child = self._scopes.get(call_id)
                     if child is not None and not child.ended:
                         self._end_scope(child, out, "cancelled" if cancelled else None, error)
