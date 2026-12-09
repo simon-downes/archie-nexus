@@ -126,7 +126,7 @@ def _build_brain_guidance() -> str:
 def _build_tools(*, delegation: bool = True) -> str:
     """Build the tools section: strategy (from persona) + aggregated guidelines.
 
-    ``delegation`` adds the ``task`` guidance. Child agents have no ``task``
+    ``delegation`` adds the ``subagent`` guidance. Child agents have no ``subagent``
     tool, so their prompts omit it.
     """
     guidelines = get_tool_guidelines()
@@ -301,7 +301,7 @@ KIRO_RESULT_CAP_TEXT = "29,000 characters"
 
 
 def _build_kiro_tools() -> str:
-    """Tools section for Kiro: no ``task`` guidance, and Kiro's result cap."""
+    """Tools section for Kiro: no ``subagent`` guidance, and Kiro's result cap."""
     return _build_tools(delegation=False).replace("32,000 characters", KIRO_RESULT_CAP_TEXT)
 
 
@@ -309,7 +309,7 @@ def build_kiro_prompt(workspace_dir: str = str(WORKSPACE)) -> str:
     """Root prompt for the Kiro ``archie`` agent.
 
     Kiro injects ``AGENTS.md`` and lists skills itself, so neither the skills catalog
-    nor ``<agents.md>`` is included; Kiro's subagent tool replaces ``task``.
+    nor ``<agents.md>`` is included; Kiro's own subagent tool replaces the native ``subagent``.
     """
     sections = [
         _build_identity(),

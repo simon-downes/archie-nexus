@@ -254,7 +254,7 @@ These questions don't count against the budget.
 
 # Reviewers
 
-Spawn the `build-it-reviewer` agent, or the `default` agent if the `task` description
+Spawn the `build-it-reviewer` agent, or the `default` agent if the `subagent` description
 doesn't list it, on the `deep` tier (`archie-worker-deep` on Kiro), with this prompt:
 
 ```

@@ -137,7 +137,7 @@ def test_kiro_prompt_sections():
     assert "32,000" not in prompt
     assert "<skills>" not in prompt
     assert "<agents.md>" not in prompt
-    assert "Delegating with task" not in prompt
+    assert "Delegating with subagent" not in prompt
     assert "archie-worker-light" in prompt and "archie-worker-deep" in prompt
 
 
@@ -147,4 +147,4 @@ def test_kiro_worker_prompt_sections():
     assert "## Running on Kiro" in prompt
     assert "29,000" in prompt
     assert "32,000" not in prompt
-    assert "Delegating with task" not in prompt
+    assert "Delegating with subagent" not in prompt

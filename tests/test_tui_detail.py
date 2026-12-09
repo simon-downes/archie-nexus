@@ -76,7 +76,7 @@ def _result(tool_use_id, content, *, scope=None, index=None, is_error=False):
 
 
 USER = UserMessage(id="u1", turn=1, scope=None, content="go")
-TASK = _call("tk", "task", {"tasks": [{"agent": "general", "prompt": "look"}]})
+LAUNCH = _call("tk", "subagent", {"tasks": [{"agent": "general", "prompt": "look"}]})
 CHILD_TEXT = AssistantMessage(
     id="ca",
     turn=1,
@@ -363,7 +363,7 @@ async def test_a_transcript_following_the_end_shows_rows_added_behind_a_view():
 async def test_subagent_row_opens_a_live_transcript_with_clickable_tools():
     app = _app()
     async with app.run_test(size=SIZE) as pilot:
-        await _feed(app, pilot, USER, TASK, CHILD_TEXT)
+        await _feed(app, pilot, USER, LAUNCH, CHILD_TEXT)
         pane = app.pane
         rows = app.query(SubagentRow)
         assert len(rows) == 1 and "general #0" in _text(rows.first())
@@ -380,7 +380,7 @@ async def test_subagent_row_opens_a_live_transcript_with_clickable_tools():
         blocks = sub_view.view.query(IterationBlock)
         assert len(blocks) == 1
         assert "ls -la" in _text(blocks.first().query_one(ToolRow))
-        # The main transcript shows the child only as its row under the task tool.
+        # The main transcript shows the child only as its row under the subagent tool.
         assert len(app.query_one(Conversation).query(IterationBlock)) == 1
 
         # Its tools open a view one level deeper; the subagent view stays, hidden.
@@ -406,7 +406,7 @@ async def test_subagent_row_opens_a_live_transcript_with_clickable_tools():
 async def test_clicking_a_tool_inside_the_subagent_view():
     app = _app()
     async with app.run_test(size=SIZE) as pilot:
-        await _feed(app, pilot, USER, TASK, CHILD_SHELL)
+        await _feed(app, pilot, USER, LAUNCH, CHILD_SHELL)
         _open_child(app, ("tk", 0))
         await pilot.pause()
         sub_view = _top(app)
@@ -428,7 +428,7 @@ async def test_ctrl_x_asks_to_stop_the_session_from_any_view():
     client = FakeOrchestrator(sessions=[make_record("s1", name="Fix the parser")])
     app = make_app(client)
     async with app.run_test(size=SIZE) as pilot:
-        await _feed(app, pilot, USER, TASK, CHILD_SHELL)
+        await _feed(app, pilot, USER, LAUNCH, CHILD_SHELL)
         pane = app.pane
         stream = app.controller.ws
         app.controller.turn_active = True
@@ -460,7 +460,7 @@ async def test_ctrl_x_asks_to_stop_the_session_from_any_view():
 async def test_subagent_status_updates_in_row_and_view():
     app = _app()
     async with app.run_test(size=SIZE) as pilot:
-        await _feed(app, pilot, USER, TASK, CHILD_TEXT)
+        await _feed(app, pilot, USER, LAUNCH, CHILD_TEXT)
         await pilot.click(SubagentRow)
         await pilot.pause()
         view = _top(app)
@@ -495,7 +495,7 @@ async def test_switching_sessions_with_a_view_open_leaves_one_pane_and_no_view()
             make_record("ws-a", started_at="2026-11-12T10:01:00+00:00"),
             make_record("ws-b", started_at="2026-11-12T10:02:00+00:00"),
         ],
-        logs={"ws-a": [USER, TASK, CHILD_SHELL]},
+        logs={"ws-a": [USER, LAUNCH, CHILD_SHELL]},
     )
     app = make_app(client, focus="ws-a")
     async with app.run_test(size=SIZE) as pilot:
@@ -553,7 +553,7 @@ async def test_child_event_before_the_subagent_view_mounts():
     """A live event between push and mount must not raise or duplicate rows."""
     app = _app()
     async with app.run_test(size=SIZE) as pilot:
-        await _feed(app, pilot, USER, TASK, CHILD_TEXT)
+        await _feed(app, pilot, USER, LAUNCH, CHILD_TEXT)
         _open_child(app, ("tk", 0))
         app.controller.apply(CHILD_SHELL)  # no pause: the view is not mounted yet
         await pilot.pause()
@@ -589,7 +589,7 @@ async def test_child_error_text_is_not_parsed_as_markup():
         error = TurnError(
             id="te", turn=1, scope="tk", subagent_index=0, message="bad [/] list[str]"
         )
-        await _feed(app, pilot, USER, TASK, CHILD_TEXT, error)
+        await _feed(app, pilot, USER, LAUNCH, CHILD_TEXT, error)
         _open_child(app, ("tk", 0))
         await pilot.pause()
         await pilot.pause()
@@ -614,10 +614,10 @@ async def test_subagent_view_shows_its_prompt_collapsed_and_expandable():
     from archie_cli.tui.conversation import PromptMessage, PromptToggle
 
     prompt = "\n".join(f"step {n}" for n in range(14))
-    task = _call("tk", "task", {"tasks": [{"agent": "general", "prompt": prompt}]})
+    launch = _call("tk", "subagent", {"tasks": [{"agent": "general", "prompt": prompt}]})
     app = _app()
     async with app.run_test(size=SIZE) as pilot:
-        await _feed(app, pilot, USER, task, CHILD_TEXT)
+        await _feed(app, pilot, USER, launch, CHILD_TEXT)
         assert app.controller.builder.subagents[("tk", 0)].prompt == prompt
         await pilot.click(SubagentRow)
         await pilot.pause()
@@ -643,7 +643,7 @@ async def test_short_prompt_has_no_toggle():
 
     app = _app()
     async with app.run_test(size=SIZE) as pilot:
-        await _feed(app, pilot, USER, TASK, CHILD_TEXT)
+        await _feed(app, pilot, USER, LAUNCH, CHILD_TEXT)
         await pilot.click(SubagentRow)
         await pilot.pause()
         message = _top(app).view.query_one(PromptMessage)

@@ -34,7 +34,7 @@ from archie_shared.session.log import LogAppendError, SessionLog
 from archie_shared.types import ImageBlock, TextBlock, ToolResultBlock, ToolUseBlock
 from ulid import ULID
 
-from archie_agent.agents import AgentEntry, create_task_tool, discover_agents
+from archie_agent.agents import AgentEntry, create_subagent_tool, discover_agents
 from archie_agent.compaction import Compactor, build_replacement, effective_limit, estimate_tokens
 from archie_agent.event_factory import EventFactory, now_utc
 from archie_agent.exec.tool import create_registry, format_result, run_exec
@@ -181,7 +181,7 @@ class AgentHarness:
         self._current_turn_index = 0
         self._children: dict[tuple[str, int], tuple[threading.Event, asyncio.Event, callable]] = {}
         self._registry.register(
-            create_task_tool(
+            create_subagent_tool(
                 agent_catalog=self._agent_catalog,
                 skill_catalog=self._skill_catalog,
                 session=self.session,
@@ -217,15 +217,15 @@ class AgentHarness:
 
         self._event_factory = EventFactory(self.log_path, self.session.model_id, self.session.model)
 
-    def _make_task_placeholder(self):
-        """Create the root task tool placeholder before task wiring is added."""
+    def _make_subagent_placeholder(self):
+        """Create the root subagent tool placeholder before subagent wiring is added."""
         from archie_agent.tools import ToolSpec
 
         async def handler(tasks=None, **kwargs):
-            return "Error: task tool is not yet wired"
+            return "Error: subagent tool is not yet wired"
 
         return ToolSpec(
-            name="task",
+            name="subagent",
             description="Delegate one or more tasks to subagents.",
             schema={
                 "type": "object",
@@ -970,7 +970,7 @@ class AgentHarness:
         started = time.perf_counter()
         images: tuple[ImageBlock, ...] = ()
         try:
-            if block.name == "task":
+            if block.name == "subagent":
                 kwargs = dict(block.input)
                 kwargs["_launch_scope"] = block.tool_use_id
                 kwargs["_parent_turn"] = self._current_turn_index

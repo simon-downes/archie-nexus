@@ -124,7 +124,7 @@ for the code-reviewer subagent.
 
 ## 2. Run mechanical checks
 
-Spawn a qa-runner subagent (`task` with agent `default`) to run formatting, linting,
+Spawn a qa-runner subagent (`subagent` with agent `default`) to run formatting, linting,
 and tests.
 
 If mechanical checks fail → report failures. These must be fixed before proceeding
@@ -132,7 +132,7 @@ to reasoning review (no point reviewing code that doesn't pass basic checks).
 
 ## 3. Run reasoning review
 
-Spawn a code-reviewer subagent (`task` with agent `default`) with:
+Spawn a code-reviewer subagent (`subagent` with agent `default`) with:
 - Full content of changed files
 - Context files: entry points, config, shared types touched by the changes
 - Relevant review dimensions (see below)
@@ -141,7 +141,7 @@ Spawn a code-reviewer subagent (`task` with agent `default`) with:
 **Partitioning (large reviews only):**
 - Under ~50 changed files → single code-reviewer subagent
 - Over ~50 changed files → partition by module/component, one subagent per partition
-  (all in one `task` call), orchestrator synthesises findings
+  (all in one `subagent` call), orchestrator synthesises findings
 
 ## 4. Run plan alignment (plan-based modes only)
 

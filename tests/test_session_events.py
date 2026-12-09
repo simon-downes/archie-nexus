@@ -186,7 +186,7 @@ def _fake_subagent_stream():
         scope=None,
         request_id="r-root",
         tool_use_id="child-a",
-        name="task",
+        name="subagent",
         input={"prompt": "..."},
     )
     child_launch = ToolCall(
@@ -196,7 +196,7 @@ def _fake_subagent_stream():
         scope="child-a",
         request_id="r-child",
         tool_use_id="child-b",
-        name="task",
+        name="subagent",
         input={"prompt": "..."},
     )
     root_req = LLMRequest(

@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from archie_agent.agents import AgentEntry, create_task_tool
+from archie_agent.agents import AgentEntry, create_subagent_tool
 from archie_agent.llm._types import Done, TextDelta, Usage
 from archie_agent.llm.fake import FakeLLMClient
 from archie_agent.session import Session
@@ -51,7 +51,7 @@ async def _make_tool(
     async def emit(event):
         broadcasts.append(encode_event(event))
 
-    spec = create_task_tool(
+    spec = create_subagent_tool(
         agent_catalog=agents or {"researcher": _entry(tmp_path)},
         skill_catalog=skills or {},
         session=session,
@@ -108,7 +108,7 @@ async def test_single_task_returns_child_text_and_scoped_events(tmp_path, monkey
     assert "child result" in result
     assert child_llm.calls[0]["messages"][0].content[0].text == "Investigate this"
     assert "root-task-id" in "\n".join(broadcasts)
-    assert "task" not in [tool["name"] for tool in child_llm.calls[0]["tool_config"]]
+    assert "subagent" not in [tool["name"] for tool in child_llm.calls[0]["tool_config"]]
     assert "question" not in [tool["name"] for tool in child_llm.calls[0]["tool_config"]]
 
 
@@ -166,7 +166,7 @@ async def test_unknown_agent_falls_back_without_sinking_valid_sibling(tmp_path, 
     assert "fallback" in result
     assert "valid" in result
     assert len(clients[0].calls) == 1
-    assert "task" not in [tool["name"] for tool in clients[0].calls[0]["tool_config"]]
+    assert "subagent" not in [tool["name"] for tool in clients[0].calls[0]["tool_config"]]
 
 
 @pytest.mark.asyncio

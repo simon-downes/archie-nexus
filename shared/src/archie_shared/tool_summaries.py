@@ -204,10 +204,10 @@ def format_tool_pending(name: str, input_dict: dict) -> str:
             # so the pending summary IS the source (not a Rich one-liner).
             return input_dict.get("source", "")
 
-        case "task":
+        case "subagent" | "task":
             tasks = input_dict.get("tasks", [])
             count = len(tasks) if isinstance(tasks, list) else 0
-            return f"Task · {count} agent{'s' if count != 1 else ''}"
+            return f"Subagent · {count} agent{'s' if count != 1 else ''}"
 
         case "question":
             return f"Question {_hi(str(input_dict.get('question', '')))}"
@@ -427,10 +427,10 @@ def _format_tool_complete(name: str, input_dict: dict, result: str, is_error: bo
             # Exec rows show their source preview from archie_shared.transcript.tool_headline
             return "Exec"
 
-        case "task":
+        case "subagent" | "task":
             tasks = input_dict.get("tasks", [])
             count = len(tasks) if isinstance(tasks, list) else 0
-            return f"Task · {count} agent{'s' if count != 1 else ''}"
+            return f"Subagent · {count} agent{'s' if count != 1 else ''}"
 
         case "question":
             return f"Question {_hi(str(input_dict.get('question', '')))} {_question_answer(result)}"

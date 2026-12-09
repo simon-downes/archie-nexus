@@ -15,7 +15,7 @@ A plugin may provide:
 
 Core tools are not plugins and stay in `agent/src/archie_agent/exec/tools/`: filesystem
 (`read`, `write`, `edit`, `glob`, `grep`), `shell`, web (`web_fetch`, `web_search`),
-`code`, `brain_search`, plus the harness tools `exec`, `skill`, `task` and `question` (root agent
+`code`, `brain_search`, plus the harness tools `exec`, `skill`, `subagent` and `question` (root agent
 only). The model providers `bedrock`, `kiro` and `openai` are core too, not plugins. They are
 defined in `shared/src/archie_shared/credentials/providers.py` (`CORE_PROVIDERS`) and set on
 Settings › Providers.

@@ -586,9 +586,9 @@ async def test_child_agents_never_compact(tmp_path, monkeypatch):
     harness, _, _ = _harness(tmp_path, [])
     monkeypatch.setattr("archie_agent.agents.create_llm_client", lambda *args: object())
     monkeypatch.setattr("archie_agent.agents.run_loop", fake_run_loop)
-    task = harness._registry.get("task")
-    assert task is not None
-    await task.handler(
+    subagent_spec = harness._registry.get("subagent")
+    assert subagent_spec is not None
+    await subagent_spec.handler(
         tasks=[{"agent": "missing", "prompt": "child", "tier": "deep"}],
         _launch_scope="t1",
         _parent_turn=1,

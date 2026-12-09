@@ -443,10 +443,10 @@ async def test_child_partial_text_is_persisted_before_interruption(tmp_path, mon
 
     monkeypatch.setattr("archie_agent.agents.create_llm_client", lambda *args: object())
     monkeypatch.setattr("archie_agent.agents.run_loop", interrupted_child_loop)
-    task_spec = harness._registry.get("task")
-    assert task_spec is not None
+    subagent_spec = harness._registry.get("subagent")
+    assert subagent_spec is not None
 
-    await task_spec.handler(
+    await subagent_spec.handler(
         tasks=[{"agent": "missing", "prompt": "child prompt", "tier": "light"}],
         _launch_scope="task-interrupt",
         _parent_turn=3,
@@ -685,10 +685,10 @@ async def test_child_normal_return_gets_scoped_fallback(tmp_path, monkeypatch):
 
     monkeypatch.setattr("archie_agent.agents.create_llm_client", lambda *args: object())
     monkeypatch.setattr("archie_agent.agents.run_loop", no_terminal_loop)
-    task_spec = harness._registry.get("task")
-    assert task_spec is not None
+    subagent_spec = harness._registry.get("subagent")
+    assert subagent_spec is not None
 
-    await task_spec.handler(
+    await subagent_spec.handler(
         tasks=[{"agent": "missing", "prompt": "child prompt", "tier": "light"}],
         _launch_scope="task-1",
         _parent_turn=1,
@@ -712,10 +712,10 @@ async def test_child_setup_failure_gets_scoped_fallback(tmp_path, monkeypatch):
         raise RuntimeError("child setup exploded")
 
     monkeypatch.setattr("archie_agent.agents.create_llm_client", fail_client)
-    task_spec = harness._registry.get("task")
-    assert task_spec is not None
+    subagent_spec = harness._registry.get("subagent")
+    assert subagent_spec is not None
 
-    await task_spec.handler(
+    await subagent_spec.handler(
         tasks=[{"agent": "missing", "prompt": "child prompt", "tier": "light"}],
         _launch_scope="task-2",
         _parent_turn=1,
@@ -742,15 +742,15 @@ async def test_child_append_failure_notifies_without_terminal(tmp_path, monkeypa
 
     harness.event_bus.log.append = fail_append
     monkeypatch.setattr("archie_agent.agents.create_llm_client", lambda *args: object())
-    task_spec = harness._registry.get("task")
-    assert task_spec is not None
+    subagent_spec = harness._registry.get("subagent")
+    assert subagent_spec is not None
 
     async def no_terminal_loop(**kwargs):
         if False:
             yield None
 
     monkeypatch.setattr("archie_agent.agents.run_loop", no_terminal_loop)
-    await task_spec.handler(
+    await subagent_spec.handler(
         tasks=[{"agent": "missing", "prompt": "child prompt", "tier": "light"}],
         _launch_scope="task-3",
         _parent_turn=1,
@@ -773,10 +773,10 @@ async def test_child_failure_after_terminal_does_not_duplicate(tmp_path, monkeyp
 
     monkeypatch.setattr("archie_agent.agents.create_llm_client", lambda *args: object())
     monkeypatch.setattr("archie_agent.agents.run_loop", terminal_then_failure)
-    task_spec = harness._registry.get("task")
-    assert task_spec is not None
+    subagent_spec = harness._registry.get("subagent")
+    assert subagent_spec is not None
 
-    await task_spec.handler(
+    await subagent_spec.handler(
         tasks=[{"agent": "missing", "prompt": "child prompt", "tier": "light"}],
         _launch_scope="task-4",
         _parent_turn=1,
@@ -846,12 +846,55 @@ async def _tool_turn_result(tmp_path, name: str, output: str) -> ToolResult:
 
 
 @pytest.mark.asyncio
-async def test_task_error_result_is_flagged(tmp_path):
-    failed = await _tool_turn_result(tmp_path / "failed", "task", "Error: unknown agent")
+async def test_subagent_error_result_is_flagged(tmp_path):
+    failed = await _tool_turn_result(tmp_path / "failed", "subagent", "Error: unknown agent")
     assert (failed.content, failed.is_error) == ("Error: unknown agent", True)
 
-    ok = await _tool_turn_result(tmp_path / "ok", "task", "All tasks finished. Error: none")
+    ok = await _tool_turn_result(tmp_path / "ok", "subagent", "All tasks finished. Error: none")
     assert (ok.content, ok.is_error) == ("All tasks finished. Error: none", False)
+
+
+@pytest.mark.asyncio
+async def test_model_subagent_call_launches_child_under_its_tool_use_id(tmp_path, monkeypatch):
+    """A model-issued ``subagent`` call goes through dispatch, which injects the launch scope."""
+    tasks = [{"agent": "default", "prompt": "look around", "tier": "light"}]
+    harness = _make_harness(
+        tmp_path,
+        responses=[
+            [
+                ToolUseStart(tool_use_id="tu_sub", name="subagent"),
+                ToolUseEvent(tool_use_id="tu_sub", name="subagent", input={"tasks": tasks}),
+                Usage(input_tokens=10, output_tokens=5),
+                Done(stop_reason="tool_use"),
+            ],
+            [TextDelta(text="done"), Usage(input_tokens=20, output_tokens=5), Done("end_turn")],
+        ],
+    )
+
+    async def child_loop(**kwargs):
+        yield AgentIterationStart(index=0)
+        yield AgentTextDelta(text="child report", request_id="child-request")
+        yield AgentTurnComplete(stop_reason="end_turn")
+
+    monkeypatch.setattr("archie_agent.agents.create_llm_client", lambda *args: object())
+    monkeypatch.setattr("archie_agent.agents.run_loop", child_loop)
+    await harness.handle_message("delegate")
+
+    events = _read_events(harness.log_path)
+    (call,) = [e for e in _of(events, ToolCall) if e.scope is None]
+    assert (call.name, call.input) == ("subagent", {"tasks": tasks})
+    child = [e for e in _of(events, TurnComplete) if e.scope == "tu_sub"]
+    assert [e.subagent_index for e in child] == [0]
+    (result,) = [e for e in _of(events, ToolResult) if e.tool_use_id == "tu_sub"]
+    assert result.is_error is False and "child report" in result.content
+
+
+@pytest.mark.asyncio
+async def test_legacy_task_tool_name_is_not_registered(tmp_path):
+    """``task`` is reserved for Archie's own task concept; only ``subagent`` delegates."""
+    harness = _make_harness(tmp_path, responses=[])
+    assert harness._registry.get("task") is None
+    assert "task" not in [tool["name"] for tool in harness._registry.to_tool_config()]
 
 
 @pytest.mark.asyncio

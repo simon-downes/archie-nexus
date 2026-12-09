@@ -71,7 +71,8 @@ LABELS = {
     "brain_search": "Brain search",
     "skill": "Skill",
     "question": "Question",
-    "task": "Task",
+    "subagent": "Subagent",
+    "task": "Subagent",
     "tool": "Tool",  # a result whose call was never seen
 }
 
@@ -530,7 +531,7 @@ def _question(tool: ToolNode, row: _Draft) -> None:
         row.metric("dismissed")
 
 
-def _task(tool: ToolNode, row: _Draft) -> None:
+def _subagent(tool: ToolNode, row: _Draft) -> None:
     tasks = tool.input.get("tasks")
     agents: Counter[str] = Counter(
         str(task.get("agent") or "default")
@@ -578,7 +579,8 @@ _RULES: dict[str, Callable[[ToolNode, _Draft], None]] = {
     "brain_search": _brain_search,
     "skill": _skill,
     "question": _question,
-    "task": _task,
+    "subagent": _subagent,
+    "task": _subagent,
 }
 
 

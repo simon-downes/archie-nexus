@@ -279,7 +279,7 @@ async def test_usage_header_updates(session_logs):
 async def test_tool_result_replaces_row_and_children_nest(session_logs):
     w = session_logs
     user = w.user("go")
-    call = w.tool_call("task", {"tasks": [{}]}, tool_use_id="tu-task")
+    call = w.tool_call("subagent", {"tasks": [{}]}, tool_use_id="tu-task")
     w.write(SID, [user, call])
     child = w.assistant("child says", scope="tu-task", index=0)
     result = w.tool_result("done", tool_use_id="tu-task")
@@ -405,7 +405,7 @@ def _ids_in(html: str) -> list[str]:
 async def test_first_child_event_is_sent_once(session_logs):
     w = session_logs
     user = w.user("go")
-    call = w.tool_call("task", {"tasks": [{}]}, tool_use_id="tu-task")
+    call = w.tool_call("subagent", {"tasks": [{}]}, tool_use_id="tu-task")
     w.write(SID, [user, call])
     child = w.user("child prompt", scope="tu-task", index=0)
     _, messages = await _live(
@@ -421,7 +421,7 @@ async def test_each_event_is_one_sse_message(session_logs):
     """All fragments for one event share one SSE message, so a cursor covers all of them."""
     w = session_logs
     user = w.user("go")
-    call = w.tool_call("task", {"tasks": [{}]}, tool_use_id="tu-task")
+    call = w.tool_call("subagent", {"tasks": [{}]}, tool_use_id="tu-task")
     w.write(SID, [user, call])
     child = w.assistant("child says", scope="tu-task", index=0)
     _, messages = await _live(
@@ -493,7 +493,7 @@ async def test_unreadable_log_ends_stream(session_logs):
 async def test_first_child_assistant_message_is_sent_once(session_logs):
     w = session_logs
     user = w.user("go")
-    call = w.tool_call("task", {"tasks": [{}]}, tool_use_id="tu-task")
+    call = w.tool_call("subagent", {"tasks": [{}]}, tool_use_id="tu-task")
     w.write(SID, [user, call])
     child = w.assistant("CHILDTEXT", scope="tu-task", index=0)
     _, messages = await _live(
@@ -508,7 +508,7 @@ async def test_first_child_assistant_message_is_sent_once(session_logs):
 async def test_resumed_child_stream_replaces_stale_group(session_logs):
     w = session_logs
     user = w.user("go")
-    call = w.tool_call("task", {"tasks": [{}]}, tool_use_id="tu-task")
+    call = w.tool_call("subagent", {"tasks": [{}]}, tool_use_id="tu-task")
     w.write(SID, [user, call])
     delta = json.dumps(
         {

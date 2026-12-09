@@ -487,7 +487,7 @@ def test_skill_body_references_and_already_loaded():
     )
 
 
-# --- question and task -----------------------------------------------------------------
+# --- question and subagent -------------------------------------------------------------
 
 QUESTION = {"question": "What kind of demonstration would you prefer?", "options": []}
 
@@ -508,23 +508,29 @@ def _tasks(n: int, agent: str) -> dict:
     return {"tasks": [{"agent": agent, "prompt": f"p{i}"} for i in range(n)]}
 
 
-def test_running_task_counts_finished_subagents():
+# "task" is the name in logs written before the tool was renamed; both render the same.
+LAUNCH_NAMES = pytest.mark.parametrize("name", ["subagent", "task"])
+
+
+@LAUNCH_NAMES
+def test_running_subagent_counts_finished_children(name):
     children = (
         SubagentNode(id="s0", scope="t", index=0, agent="archie-worker", status="complete"),
         SubagentNode(id="s1", scope="t", index=1, agent="archie-worker"),
     )
-    tool = _tool("task", _tasks(2, "archie-worker"), children=children)
-    _check(tool, "⠋ Task · 1 of 2 done\n╰ 2 × archie-worker")
+    tool = _tool(name, _tasks(2, "archie-worker"), children=children)
+    _check(tool, "⠋ Subagent · 1 of 2 done\n╰ 2 × archie-worker")
 
 
-def test_finished_and_cancelled_tasks():
+@LAUNCH_NAMES
+def test_finished_and_cancelled_subagents(name):
     _check(
-        _tool("task", _tasks(4, "archie-worker"), "all done", ms=155_000),
-        "● Task · 4 agents · 2m35s\n╰ 4 × archie-worker",
+        _tool(name, _tasks(4, "archie-worker"), "all done", ms=155_000),
+        "● Subagent · 4 agents · 2m35s\n╰ 4 × archie-worker",
     )
     _check(
-        _tool("task", _tasks(2, "default"), "cancelled", error=True, ms=900),
-        "✕ Task · cancelled\n╰ 2 × default",
+        _tool(name, _tasks(2, "default"), "cancelled", error=True, ms=900),
+        "✕ Subagent · cancelled\n╰ 2 × default",
     )
 
 

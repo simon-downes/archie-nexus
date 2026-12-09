@@ -19,7 +19,7 @@ Tree shape::
     SubagentNode.items
         (same kinds as a turn's items)
 
-Child events (non-null ``scope`` and ``subagent_index``) belong to the ``task`` tool
+Child events (non-null ``scope`` and ``subagent_index``) belong to the ``subagent`` tool
 call whose ``tool_use_id`` is their scope. Tool calls are grouped by
 ``(scope, subagent_index, turn, iteration)``: one group per provider response.
 """
@@ -155,7 +155,7 @@ class SubagentNode:
     context_tokens: int = 0
     error: str = ""
     activity: str = "Thinking..."
-    prompt: str = ""  # the task prompt from the launching task tool, when known
+    prompt: str = ""  # the prompt from the launching subagent call, when known
     items: list = field(default_factory=list)
     kind: str = "subagent"
 

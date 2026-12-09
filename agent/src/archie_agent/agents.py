@@ -340,7 +340,7 @@ def _resolve_child_model(
 
 
 def _agent_names(agent_catalog: dict[str, AgentEntry]) -> list[str]:
-    """Names accepted by the task tool: the built-in default plus discovered agents."""
+    """Names accepted by the subagent tool: the built-in default plus discovered agents."""
     return [DEFAULT_AGENT.name, *sorted(n for n in agent_catalog if n != DEFAULT_AGENT.name)]
 
 
@@ -355,8 +355,8 @@ def _describe_agent(entry: AgentEntry) -> str:
     return f"{entry.name} — {entry.description}{pin}"
 
 
-def _task_description(agent_catalog: dict[str, AgentEntry], max_concurrent: int) -> str:
-    """Build the task tool description from the discovered agent catalog."""
+def _subagent_description(agent_catalog: dict[str, AgentEntry], max_concurrent: int) -> str:
+    """Build the subagent tool description from the discovered agent catalog."""
     agents = "; ".join(
         _describe_agent(agent_catalog.get(name) or DEFAULT_AGENT)
         for name in _agent_names(agent_catalog)
@@ -374,7 +374,7 @@ def _task_description(agent_catalog: dict[str, AgentEntry], max_concurrent: int)
     )
 
 
-def create_task_tool(
+def create_subagent_tool(
     *,
     agent_catalog: dict[str, AgentEntry],
     skill_catalog: dict[str, SkillEntry],
@@ -394,7 +394,7 @@ def create_task_tool(
     live_children: dict[tuple[str, int], tuple[Any, asyncio.Event, Callable[[], None]]]
     | None = None,
 ) -> ToolSpec:
-    """Create the root task tool; launch context is injected internally.
+    """Create the root subagent tool; launch context is injected internally.
 
     ``tiers`` maps each tier to a ``model_catalog`` key. Without it every child runs on
     the session model (or its definition's ``model:``) and the tier is not checked.
@@ -477,7 +477,7 @@ def create_task_tool(
                     or not isinstance(task.get("prompt"), str)
                     or not task.get("prompt", "").strip()
                 ):
-                    raise ValueError("task requires non-empty string agent and prompt")
+                    raise ValueError("subagent requires non-empty string agent and prompt")
                 entry = agent_catalog.get(agent_name)
                 if entry is None and agent_name == DEFAULT_AGENT.name:
                     entry = DEFAULT_AGENT
@@ -516,7 +516,7 @@ def create_task_tool(
                 )
                 child_registry = create_registry()
                 child_registry.register(create_skill_tool(child_skills, loaded_content_keys))
-                # The child registry deliberately has no task registration.
+                # The child registry deliberately has no subagent registration.
                 dispatch = ChildDispatch(
                     child_registry,
                     exec_python=exec_python,
@@ -695,9 +695,9 @@ def create_task_tool(
         tasks=None, _launch_scope: str | None = None, _parent_turn: int | None = None, **kwargs
     ) -> str:
         if not isinstance(tasks, list) or not tasks:
-            return "Error: task requires one or more tasks"
+            return "Error: subagent requires one or more tasks"
         if not _launch_scope:
-            return "Error: task launch context is missing"
+            return "Error: subagent launch context is missing"
         semaphore = asyncio.Semaphore(max_concurrent)
         results = await asyncio.gather(
             *(
@@ -714,8 +714,8 @@ def create_task_tool(
         return "\n".join(results)
 
     return ToolSpec(
-        name="task",
-        description=_task_description(agent_catalog, max_concurrent),
+        name="subagent",
+        description=_subagent_description(agent_catalog, max_concurrent),
         schema={
             "type": "object",
             "properties": {

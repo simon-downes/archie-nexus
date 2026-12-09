@@ -892,7 +892,7 @@ async def _served_tools(url: str) -> set[str]:
 async def test_question_tool_is_root_only(harness, tmp_path):
     """091 D11: the root agent gets every Archie tool; the worker lists all but question."""
     served = await _served_tools(harness.mcp_url)
-    assert {"question", "shell", "exec"} <= served and not served & {"skill", "task"}
+    assert {"question", "shell", "exec"} <= served and not served & {"skill", "subagent"}
     agents = tmp_path / "kiro" / "agents"
     root = json.loads((agents / "archie.json").read_text())
     assert "@archie" in root["tools"]
