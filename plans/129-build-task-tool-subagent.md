@@ -179,12 +179,24 @@ only the user-visible tool name changes for new calls.
   the product requires historical aggregation under one display name.
 - Any external consumer that matches canonical tool names literally may need to accept `subagent`;
   the repository has no such consumer beyond the updated readers and tests.
+- Live native sessions during an upgrade: `persona/` is bind-mounted and the prompt is reread every
+  turn, but the tool registry is built when the agent starts. A native session that is running when
+  the host checkout is upgraded sees guidance for `subagent` while its registry still offers `task`.
+  A call to `subagent` there gets `Unknown tool: subagent` and costs one iteration. Restarting
+  native sessions after the upgrade clears it; the PR says so. Resumed sessions are not affected:
+  the native harness keeps turns in memory and doesn't rebuild provider history from the log.
 
 ## Review
 
 - Plan review: 1 pass. Fixed the missing display-label decision and requirement, expanded the persona/docs scope, listed native registry test seams, clarified that transcript child placement is name-independent, corrected the Kiro rationale, and removed redundant web-test verification.
-- Code review: pending.
-- Merge risk: pending.
+- Code review: `general` and `risk` (risk ran because the change renames a model-facing tool and a persisted `ToolCall.name` value with consumers in shared, orchestrator and cli), one round, no ❌.
+  - general ⚠️ no test went through the harness's `block.name == "subagent"` dispatch branch: fixed with `test_model_subagent_call_launches_child_under_its_tool_use_id` (a model-issued call through `handle_message`; it failed with the branch broken on purpose and passed when restored), plus `test_legacy_task_tool_name_is_not_registered`.
+  - general ℹ️ stale `task` wording in the `tests/conftest.py` fixture docstring, the `task` local in `test_compaction_harness.py` and the `TASK` constant in `test_tui_detail.py`: all renamed.
+  - general ❓ label coverage for both names in the web view: added a `row-label` `Subagent` assertion to the parametrised `test_detail_subagents_nest_under_launch`. The TUI renders the same `tool_row`, which `test_tool_rows.py` covers for both names.
+  - risk ⚠️ prompt/registry skew in live sessions during an upgrade: agreed; recorded under Risks and in the PR. Rejected the alternative of naming both tools in the delegation guidance, because it would keep `task` in the prompt indefinitely.
+  - risk ℹ️ stale conftest docstring: same fix as above.
+  - risk ❓ resumed sessions replaying `task` tool_use history: no such replay. `session.turns` lives in memory and is only replaced by compaction (`harness.py:553`); nothing in `agent/src` rebuilds turns from the log. Kiro replays its own history, which uses Kiro's tool names.
+- Merge risk: Medium: a native session running during the upgrade can waste an iteration on `Unknown tool: subagent` until it restarts; old logs keep rendering and indexing through the tested `task` aliases, and the rename reverts cleanly.
 
 ## Outcome
 

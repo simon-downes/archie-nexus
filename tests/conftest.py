@@ -158,7 +158,7 @@ def make_llm_request() -> Callable[..., LLMRequest]:
 
 @pytest.fixture
 def make_launch_tool_call() -> Callable[..., ToolCall]:
-    """Factory for a `task` `ToolCall` issued by ``parent_scope`` that launches
+    """Factory for a `subagent` `ToolCall` issued by ``parent_scope`` that launches
     ``child_scope`` (the child's ``tool_use_id``)."""
 
     def _make(

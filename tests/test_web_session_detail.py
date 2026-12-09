@@ -374,6 +374,7 @@ async def test_detail_subagents_nest_under_launch(session_logs, name):
     html = (await _get(f"/sessions/{SID}")).text
 
     task = _tool(html, "tu-task")
+    assert '<span class="row-label">Subagent</span>' in task
     assert task.count('class="subagent"') == 2
     assert 'id="sub-tu-task-0"' in task and 'id="sub-tu-task-1"' in task
     assert "child zero says hi" in task and "child one says hi" in task

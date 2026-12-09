@@ -855,6 +855,49 @@ async def test_subagent_error_result_is_flagged(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_model_subagent_call_launches_child_under_its_tool_use_id(tmp_path, monkeypatch):
+    """A model-issued ``subagent`` call goes through dispatch, which injects the launch scope."""
+    tasks = [{"agent": "default", "prompt": "look around", "tier": "light"}]
+    harness = _make_harness(
+        tmp_path,
+        responses=[
+            [
+                ToolUseStart(tool_use_id="tu_sub", name="subagent"),
+                ToolUseEvent(tool_use_id="tu_sub", name="subagent", input={"tasks": tasks}),
+                Usage(input_tokens=10, output_tokens=5),
+                Done(stop_reason="tool_use"),
+            ],
+            [TextDelta(text="done"), Usage(input_tokens=20, output_tokens=5), Done("end_turn")],
+        ],
+    )
+
+    async def child_loop(**kwargs):
+        yield AgentIterationStart(index=0)
+        yield AgentTextDelta(text="child report", request_id="child-request")
+        yield AgentTurnComplete(stop_reason="end_turn")
+
+    monkeypatch.setattr("archie_agent.agents.create_llm_client", lambda *args: object())
+    monkeypatch.setattr("archie_agent.agents.run_loop", child_loop)
+    await harness.handle_message("delegate")
+
+    events = _read_events(harness.log_path)
+    (call,) = [e for e in _of(events, ToolCall) if e.scope is None]
+    assert (call.name, call.input) == ("subagent", {"tasks": tasks})
+    child = [e for e in _of(events, TurnComplete) if e.scope == "tu_sub"]
+    assert [e.subagent_index for e in child] == [0]
+    (result,) = [e for e in _of(events, ToolResult) if e.tool_use_id == "tu_sub"]
+    assert result.is_error is False and "child report" in result.content
+
+
+@pytest.mark.asyncio
+async def test_legacy_task_tool_name_is_not_registered(tmp_path):
+    """``task`` is reserved for Archie's own task concept; only ``subagent`` delegates."""
+    harness = _make_harness(tmp_path, responses=[])
+    assert harness._registry.get("task") is None
+    assert "task" not in [tool["name"] for tool in harness._registry.to_tool_config()]
+
+
+@pytest.mark.asyncio
 async def test_tool_result_bytes_count_utf8_bytes(tmp_path):
     # 7 characters, 10 UTF-8 bytes ("é" is 2, "✓" is 3).
     result = await _tool_turn_result(tmp_path, "probe", "héllo ✓")
