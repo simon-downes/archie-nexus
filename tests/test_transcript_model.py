@@ -109,7 +109,7 @@ def test_indexes_link_nodes_to_their_containers(session_logs):
     b = build(
         [
             w.user("go"),
-            w.tool_call("task", {"tasks": [{"agent": "general"}]}, tool_use_id="tk"),
+            w.tool_call("subagent", {"tasks": [{"agent": "general"}]}, tool_use_id="tk"),
             w.tool_call("read", {"path": "a"}, tool_use_id="c1", scope="tk", index=0),
         ]
     )
@@ -169,7 +169,9 @@ def test_subagent_nests_under_task_with_agent_status_and_cost(session_logs):
     w = session_logs
     b = TranscriptBuilder()
     b.apply(w.user("go"))
-    b.apply(w.tool_call("task", {"tasks": [{"agent": "general", "prompt": "p"}]}, tool_use_id="tk"))
+    b.apply(
+        w.tool_call("subagent", {"tasks": [{"agent": "general", "prompt": "p"}]}, tool_use_id="tk")
+    )
     first = b.apply(w.user("child prompt", scope="tk", index=0))
     # One append for the new group (holding the prompt), preceded by a remove.
     assert [(c.kind, c.parent_id) for c in first] == [
@@ -197,7 +199,9 @@ def test_subagent_cost_sums_its_requests_and_context_is_the_latest(session_logs)
     w = session_logs
     b = TranscriptBuilder()
     b.apply(w.user("go"))
-    b.apply(w.tool_call("task", {"tasks": [{"agent": "general", "prompt": "p"}]}, tool_use_id="tk"))
+    b.apply(
+        w.tool_call("subagent", {"tasks": [{"agent": "general", "prompt": "p"}]}, tool_use_id="tk")
+    )
     b.apply(w.llm(scope="tk", index=0, cost_usd=0.25, context_tokens=900))
     b.apply(w.llm(scope="tk", index=0, iteration=2, cost_usd=0.5, context_tokens=1200))
     sub = b.subagents[("tk", 0)]
@@ -364,7 +368,9 @@ def test_subagent_activity_shows_the_description(session_logs):
     w = session_logs
     b = TranscriptBuilder()
     b.apply(w.user("go"))
-    b.apply(w.tool_call("task", {"tasks": [{"agent": "general", "prompt": "p"}]}, tool_use_id="tk"))
+    b.apply(
+        w.tool_call("subagent", {"tasks": [{"agent": "general", "prompt": "p"}]}, tool_use_id="tk")
+    )
     b.apply(w.user("child prompt", scope="tk", index=0))
     tool_input = {"description": "Check the tree", "command": "git status"}
     b.apply(w.tool_call("shell", tool_input, tool_use_id="c1", scope="tk", index=0))

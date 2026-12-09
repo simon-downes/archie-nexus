@@ -44,7 +44,7 @@ def db(session_logs, tmp_path):
                 context_tokens=500,
             ),
             w.tool_call(
-                "task",
+                "subagent",
                 {
                     "tasks": [
                         {"agent": "default", "prompt": "p"},
@@ -337,7 +337,7 @@ def test_session_detail_turn_cost_includes_children(db):
     assert turn1["errors"] == 2  # child error request + shell error
     assert turn2["status"] == "error" and turn2["error"] == "provider down"
     assert [r["context_tokens"] for r in data["requests"] if r["scope"] is None] == [500, 900]
-    assert {t["name"] for t in data["tools"]} == {"task", "skill", "shell"}
+    assert {t["name"] for t in data["tools"]} == {"subagent", "skill", "shell"}
     agents = {(a["agent"], a["status"]): a["cost"] for a in data["subagents"]}
     assert agents == {("default", "completed"): 0.2, ("research", "error"): 0.3}
 
@@ -432,7 +432,7 @@ def test_tools_stats_and_top_errors(db):
     data = insights.tools(db, ALL)
     rows = {t["name"]: t for t in data["tools"]}
     assert rows["shell"]["errors"] == 1 and rows["shell"]["error_pct"] == 100.0
-    assert rows["task"]["p50_ms"] == 9000
+    assert rows["subagent"]["p50_ms"] == 9000
     assert rows["read"]["calls"] == 1
     assert data["top_errors"] == [{"name": "shell", "error": "[exit: 1] boom", "count": 1}]
 

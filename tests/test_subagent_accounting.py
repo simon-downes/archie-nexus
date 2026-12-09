@@ -51,7 +51,7 @@ def _launch(
         scope=parent_scope,
         request_id="r1",
         tool_use_id=child_scope,
-        name="task",
+        name="subagent",
         input={},
     )
 
@@ -191,7 +191,7 @@ def test_cycle_guard_terminates():
             scope="b",
             request_id="r1",
             tool_use_id="a",
-            name="task",
+            name="subagent",
             input={},
         ),
         ToolCall(
@@ -201,7 +201,7 @@ def test_cycle_guard_terminates():
             scope="a",
             request_id="r1",
             tool_use_id="b",
-            name="task",
+            name="subagent",
             input={},
         ),
         _llm("a", 0.01),

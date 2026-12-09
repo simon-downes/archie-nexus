@@ -125,7 +125,7 @@ only the user-visible tool name changes for new calls.
 
 ## Milestones
 
-### [ ] M1 — Native subagent tool and compatibility readers
+### [x] M1 — Native subagent tool and compatibility readers
 
 - **Approach:** Rename the native factory, description, registry entry, placeholder, root dispatch,
   task-tool-specific tests and fixtures to `subagent`, while preserving the `tasks` schema and child
@@ -139,7 +139,7 @@ only the user-visible tool name changes for new calls.
   → new canonical name and same child scope; malformed child input → existing error result.
 - **Deliverable:** native sessions emit and execute `subagent`, while old logs remain readable.
 - **Verify:** `scripts/dev test tests/test_subagent_tool.py tests/test_harness.py tests/test_compaction_harness.py tests/test_tool_policy_live_exec.py tests/test_tool_rows.py tests/test_tool_summaries.py tests/test_orchestrator_metrics.py tests/test_insights.py tests/test_transcript_model.py tests/test_session_events.py tests/test_subagent_accounting.py` passes.
-- **Outcome:** pending
+- **Outcome:** `create_subagent_tool`/`_subagent_description` in `agents.py` register `subagent` with the unchanged `tasks` schema; the harness dispatches `block.name == "subagent"` and its placeholder is `_make_subagent_placeholder`. Error strings now say "subagent requires…". `tool_rows.py` maps both names to `_subagent` and the `Subagent` label; `tool_summaries.py` matches `"subagent" | "task"` and prints `Subagent · N agents`; `metrics.py` (`_subagent_agents`) indexes children for both names and keeps the stored name. `tests/test_task_tool.py` became `tests/test_subagent_tool.py`. Legacy coverage: parametrised rows (`test_tool_rows.py`), summaries (`test_tool_summaries.py`), web detail nesting (`test_web_session_detail.py`) and `test_legacy_task_calls_still_index_subagents`. Evidence: combined M1+M2 run, 671 passed in 76 s; ruff check clean.
 
 ### [ ] M2 — Kiro mapping, persona, and contract documentation
 

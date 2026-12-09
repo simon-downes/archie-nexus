@@ -153,13 +153,13 @@ def test_harness_passes_live_source_to_task_tool(tmp_path, monkeypatch):
     import archie_agent.harness as harness_module
 
     captured = {}
-    real = harness_module.create_task_tool
+    real = harness_module.create_subagent_tool
 
     def spy(**kwargs):
         captured["runner_context"] = kwargs["runner_context"]
         return real(**kwargs)
 
-    monkeypatch.setattr(harness_module, "create_task_tool", spy)
+    monkeypatch.setattr(harness_module, "create_subagent_tool", spy)
     harness = _harness(tmp_path, {"notion": {}})
     assert captured["runner_context"] == harness._current_runner_context
 

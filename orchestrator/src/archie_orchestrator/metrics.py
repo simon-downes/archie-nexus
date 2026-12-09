@@ -259,8 +259,8 @@ def _error_summary(text: str) -> str | None:
     return _clip(lines[0], ERROR_SUMMARY_CHARS)
 
 
-def _task_agents(tool_input: dict) -> list[str] | None:
-    """Agent names from a ``task`` input's ``tasks`` (a list or a JSON-encoded list)."""
+def _subagent_agents(tool_input: dict) -> list[str] | None:
+    """Agent names from a ``subagent`` input's ``tasks`` (a list or a JSON-encoded list)."""
     tasks = tool_input.get("tasks")
     if isinstance(tasks, str):
         try:
@@ -471,8 +471,8 @@ class _Folder:
                 skill,
             ),
         )
-        if event.name == "task":
-            agents = _task_agents(event.input)
+        if event.name in {"subagent", "task"}:
+            agents = _subagent_agents(event.input)
             for index, agent in enumerate(agents or []):
                 self.conn.execute(
                     "INSERT OR IGNORE INTO metrics_subagents (session_id, scope, subagent_index, "

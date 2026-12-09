@@ -76,7 +76,7 @@ def _result(tool_use_id, content, *, scope=None, index=None, is_error=False):
 
 
 USER = UserMessage(id="u1", turn=1, scope=None, content="go")
-TASK = _call("tk", "task", {"tasks": [{"agent": "general", "prompt": "look"}]})
+TASK = _call("tk", "subagent", {"tasks": [{"agent": "general", "prompt": "look"}]})
 CHILD_TEXT = AssistantMessage(
     id="ca",
     turn=1,
@@ -380,7 +380,7 @@ async def test_subagent_row_opens_a_live_transcript_with_clickable_tools():
         blocks = sub_view.view.query(IterationBlock)
         assert len(blocks) == 1
         assert "ls -la" in _text(blocks.first().query_one(ToolRow))
-        # The main transcript shows the child only as its row under the task tool.
+        # The main transcript shows the child only as its row under the subagent tool.
         assert len(app.query_one(Conversation).query(IterationBlock)) == 1
 
         # Its tools open a view one level deeper; the subagent view stays, hidden.
@@ -614,7 +614,7 @@ async def test_subagent_view_shows_its_prompt_collapsed_and_expandable():
     from archie_cli.tui.conversation import PromptMessage, PromptToggle
 
     prompt = "\n".join(f"step {n}" for n in range(14))
-    task = _call("tk", "task", {"tasks": [{"agent": "general", "prompt": prompt}]})
+    task = _call("tk", "subagent", {"tasks": [{"agent": "general", "prompt": prompt}]})
     app = _app()
     async with app.run_test(size=SIZE) as pilot:
         await _feed(app, pilot, USER, task, CHILD_TEXT)

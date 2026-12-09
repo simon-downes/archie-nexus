@@ -351,15 +351,14 @@ def test_kiro_compaction_text_has_no_token_figures():
 
 
 @pytest.mark.asyncio
-async def test_detail_subagents_nest_under_task(session_logs):
+@pytest.mark.parametrize("name", ["subagent", "task"])  # "task": logs from before the rename
+async def test_detail_subagents_nest_under_launch(session_logs, name):
     w = session_logs
     w.write(
         SID,
         [
             w.user("delegate"),
-            w.tool_call(
-                "task", {"tasks": [{"prompt": "a"}, {"prompt": "b"}]}, tool_use_id="tu-task"
-            ),
+            w.tool_call(name, {"tasks": [{"prompt": "a"}, {"prompt": "b"}]}, tool_use_id="tu-task"),
             w.user("child zero prompt", scope="tu-task", index=0),
             w.assistant("child zero says hi", scope="tu-task", index=0),
             w.user("child one prompt", scope="tu-task", index=1),
@@ -508,7 +507,7 @@ async def test_subagent_row_opens_dialog_holding_its_transcript(session_logs):
         SID,
         [
             w.user("go"),
-            w.tool_call("task", {"tasks": [{"agent": "general"}]}, tool_use_id="tk"),
+            w.tool_call("subagent", {"tasks": [{"agent": "general"}]}, tool_use_id="tk"),
             w.assistant("child text", scope="tk", index=0),
             w.tool_call("read", {"path": "c"}, tool_use_id="c1", scope="tk", index=0),
             w.llm(scope="tk", index=0, cost_usd=0.125),

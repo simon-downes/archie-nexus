@@ -176,7 +176,7 @@ def make_launch_tool_call() -> Callable[..., ToolCall]:
             scope=parent_scope,
             request_id=request_id,
             tool_use_id=child_scope,
-            name="task",
+            name="subagent",
             input={},
         )
 

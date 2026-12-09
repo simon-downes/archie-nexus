@@ -40,7 +40,7 @@ def _count(home, table, session_id=None):
 
 
 def _full_session(w):
-    """A root turn with a task launching two children, a skill, an error and a compaction."""
+    """A root turn with a subagent launching two children, a skill, an error and a compaction."""
     return [
         w.session_started(),
         w.user(f"Plan the work\nsecond line {MARKER}", turn=1),
@@ -57,7 +57,7 @@ def _full_session(w):
             cache_write_tokens=95,
         ),
         w.tool_call(
-            "task",
+            "subagent",
             {
                 "tasks": [
                     {"agent": "default", "prompt": MARKER},
@@ -157,7 +157,7 @@ def test_full_session_indexes_every_table(session_logs, tmp_path):
     assert tools["shell"]["error_summary"] == f"[exit: 1] command failed {MARKER}"
     assert tools["shell"]["timestamp"] == "2026-07-01T10:00:00+00:00"
     assert tools["shell"]["model_key"] == "m1"
-    assert tools["task"]["duration_ms"] == 5000
+    assert tools["subagent"]["duration_ms"] == 5000
 
     subagents = _rows(
         tmp_path,
@@ -310,19 +310,19 @@ def test_conflicting_duplicate_request_logs_error(session_logs, tmp_path, caplog
     assert "conflicting duplicate" in caplog.text
 
 
-def test_task_with_json_string_tasks_and_missing_tasks(session_logs, tmp_path):
+def test_subagent_with_json_string_tasks_and_missing_tasks(session_logs, tmp_path):
     w = session_logs
     w.write(
         SID,
         [
             w.llm(event_id="r1"),
             w.tool_call(
-                "task",
+                "subagent",
                 {"tasks": '[{"agent": "research", "prompt": "p"}, {"prompt": "q"}]'},
                 tool_use_id="tu-a",
                 request_id="r1",
             ),
-            w.tool_call("task", {"source": "x"}, tool_use_id="tu-b", request_id="r1"),
+            w.tool_call("subagent", {"source": "x"}, tool_use_id="tu-b", request_id="r1"),
         ],
     )
     _index(tmp_path).sync()
@@ -333,6 +333,32 @@ def test_task_with_json_string_tasks_and_missing_tasks(session_logs, tmp_path):
         )
     ]
     assert agents == ["research", "unknown"]
+
+
+def test_legacy_task_calls_still_index_subagents(session_logs, tmp_path):
+    """Logs written before the rename call the tool ``task``; both names launch children."""
+    w = session_logs
+    w.write(
+        SID,
+        [
+            w.llm(event_id="r1"),
+            w.tool_call("task", {"tasks": [{"agent": "old", "prompt": "p"}]}, tool_use_id="tu-old"),
+            w.tool_call(
+                "subagent", {"tasks": [{"agent": "new", "prompt": "p"}]}, tool_use_id="tu-new"
+            ),
+        ],
+    )
+    _index(tmp_path).sync()
+    subagents = _rows(tmp_path, "SELECT scope, agent FROM metrics_subagents ORDER BY scope")
+    assert subagents == [
+        {"scope": "tu-new", "agent": "new"},
+        {"scope": "tu-old", "agent": "old"},
+    ]
+    names = _rows(tmp_path, "SELECT tool_use_id, name FROM metrics_tool_calls ORDER BY tool_use_id")
+    assert names == [
+        {"tool_use_id": "tu-new", "name": "subagent"},
+        {"tool_use_id": "tu-old", "name": "task"},
+    ]
 
 
 def test_metrics_version_bump_rebuilds_metrics_and_keeps_sessions(
@@ -728,7 +754,7 @@ def test_kiro_backfill_leaves_tool_calls_that_resolved_to_a_request(session_logs
         [
             w.session_started(model_key="kiro/gpt-5.6-luna"),
             w.user("go", turn=1),
-            w.tool_call("task", {}, tool_use_id="k1", request_id="seg-0"),
+            w.tool_call("subagent", {}, tool_use_id="k1", request_id="seg-0"),
             w.llm(
                 event_id="child-req",
                 scope="k1",

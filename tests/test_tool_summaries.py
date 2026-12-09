@@ -139,6 +139,13 @@ def test_edit_diff_uses_text_colours_and_line_markers():
     assert "[on green]" not in summary
 
 
+@pytest.mark.parametrize("name", ["subagent", "task"])  # "task": logs from before the rename
+def test_subagent_summary_counts_agents(name):
+    tool_input = {"tasks": [{"agent": "a", "prompt": "p"}, {"agent": "b", "prompt": "q"}]}
+    assert format_tool_pending(name, tool_input) == "Subagent · 2 agents"
+    assert format_tool_complete(name, tool_input, "done", False) == "Subagent · 2 agents"
+
+
 def test_question_pending_shows_question():
     assert (
         format_tool_pending("question", {"question": "Which db?"}) == "Question [bold]Which db?[/]"
