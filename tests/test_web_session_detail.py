@@ -384,7 +384,7 @@ async def test_detail_subagents_nest_under_launch(session_logs, name):
 
 
 @pytest.mark.asyncio
-async def test_detail_child_without_task_row(session_logs):
+async def test_detail_child_without_launch_row(session_logs):
     w = session_logs
     w.write(SID, [w.user("x"), w.assistant("lonely child", scope="tu-missing", index=0)])
     html = (await _get(f"/sessions/{SID}")).text

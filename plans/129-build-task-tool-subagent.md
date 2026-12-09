@@ -1,6 +1,6 @@
 # 129 — Rename task tool to subagent
 
-Status: building
+Status: reviewing
 Branch: build-it/129-task-tool-subagent (base: main @ 91608ba)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/129-task-tool-subagent
 
@@ -153,7 +153,7 @@ only the user-visible tool name changes for new calls.
 - **Verify:** `scripts/dev test tests/test_kiro_*.py tests/test_prompt.py tests/test_prompt_structured.py tests/test_prompt_subagent.py tests/test_agents.py tests/test_kiro_agent_files.py` passes; `rg -n 'task tool|with task|`task` call|call task' persona docs CONTRIBUTING.md` reports only legacy-compatibility or unrelated domain/protocol text.
 - **Outcome:** `kiro/translate.py` maps `agent-subtask` dispatches to `tool_call subagent` with kind `subagent`; `kiro/mcp_server.py` excludes `{"skill", "subagent"}`. Persona: `delegation.md` (heading "Delegating with subagent") and the build-it, council, research and workflow-review skills now name `subagent`. Docs: architecture (child scopes, with a legacy-name note; `metrics_subagents`), kiro, session-protocol walkthrough, system-prompt, plugins, config, and CONTRIBUTING (test row, scope invariant, Naming exemptions). Docstrings in `prompt.py`, `tiers.py`, `transcript.py` and `transcript_view.py` updated. Evidence: the combined M1+M2 run (671 passed) and `rg -n 'task tool|with task|`task` call|call task|`task` description|`task`' persona docs plugins CONTRIBUTING.md README.md agent/src shared/src orchestrator/src cli/src` returns only the legacy-name notes and the CONTRIBUTING naming rule.
 
-### [ ] M3 — Repository sweep and full validation
+### [x] M3 — Repository sweep and full validation
 
 - **Approach:** Update remaining current test fixtures, docs, and test names that describe the
   delegation tool; retain only intentional legacy compatibility cases and unrelated task concepts.
@@ -165,11 +165,12 @@ only the user-visible tool name changes for new calls.
   persona, docs, and tests.
 - **Verify:** `scripts/dev test`, `scripts/dev ruff check .`, and `scripts/dev ruff format --check .` pass;
   `git diff --check` passes; `git status --short` contains only intended files.
-- **Outcome:** pending
+- **Outcome:** Renamed five test functions whose names described the tool (`test_kiro_mcp`, `test_kiro_translate`, `test_web_session_detail`, `test_tool_policy_live_exec`, `test_transcript_model`); names that refer to `tasks` payload items or the naming guard stay. `git diff --stat main -- uv.lock shared/src/archie_shared/events.py shared/src/archie_shared/commands.py` is empty. Evidence: `scripts/dev test` 7256 passed in 273 s (7250 baseline + 6 legacy-name cases); `ruff check .` clean; `ruff format --check .` 472 files formatted; `git diff --check main` clean.
 
 ## Deviations
 
-- None.
+- M2: the doc sweep also covered `docs/plugins.md`, `docs/config.md` and docstrings in
+  `transcript.py`/`transcript_view.py`, which the plan's file list missed. Same scope, more files.
 
 ## Risks
 

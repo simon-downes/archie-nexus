@@ -165,7 +165,7 @@ def test_duplicate_events_are_ignored(session_logs):
 # -- subagents ---------------------------------------------------------------
 
 
-def test_subagent_nests_under_task_with_agent_status_and_cost(session_logs):
+def test_subagent_nests_under_launch_with_agent_status_and_cost(session_logs):
     w = session_logs
     b = TranscriptBuilder()
     b.apply(w.user("go"))

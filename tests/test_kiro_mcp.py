@@ -49,7 +49,7 @@ async def _call(url: str, name: str, args: dict):
         return await s.call_tool(name, args)
 
 
-async def test_lists_registry_tools_without_skill_or_task(server):
+async def test_lists_registry_tools_without_skill_or_subagent(server):
     async with (
         streamable_http_client(server.url) as (read, write, _),
         ClientSession(read, write) as s,

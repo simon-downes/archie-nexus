@@ -149,7 +149,7 @@ def test_harness_wraps_dict_as_static(tmp_path):
     assert harness._tool_policy.refresh() == ({"notion": {}}, None)
 
 
-def test_harness_passes_live_source_to_task_tool(tmp_path, monkeypatch):
+def test_harness_passes_live_source_to_subagent_tool(tmp_path, monkeypatch):
     import archie_agent.harness as harness_module
 
     captured = {}
