@@ -204,7 +204,7 @@ The native delegation tool is now `subagent`, and Kiro dispatches are logged as 
 
 Evidence: `scripts/dev test` 7258 passed (7250 baseline + 8 new); `ruff check .` clean; `ruff format --check .` 472 files formatted; `git diff --check` clean. A deliberately broken dispatch branch made `test_model_subagent_call_launches_child_under_its_tool_use_id` fail. Not verified: the rendered page in a real browser (pages need first-run setup with a TOTP login; `test_detail_subagents_nest_under_launch` checks the rendered HTML instead), and a live model choosing the renamed tool.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/111
 
 ## Follow-ups
 
