@@ -1,6 +1,6 @@
 # 129 — Rename task tool to subagent
 
-Status: reviewing
+Status: done
 Branch: build-it/129-task-tool-subagent (base: main @ 91608ba)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/129-task-tool-subagent
 
@@ -200,7 +200,9 @@ only the user-visible tool name changes for new calls.
 
 ## Outcome
 
-Pending implementation and verification.
+The native delegation tool is now `subagent`, and Kiro dispatches are logged as `subagent` too. The `tasks` input is unchanged. Shared tool rows and summaries show `Subagent · N agents` for both `subagent` and legacy `task` events. The metrics index creates subagent rows for both names and stores each event's own name. Persona guidance, skills, docs and CONTRIBUTING name the new tool.
+
+Evidence: `scripts/dev test` 7258 passed (7250 baseline + 8 new); `ruff check .` clean; `ruff format --check .` 472 files formatted; `git diff --check` clean. A deliberately broken dispatch branch made `test_model_subagent_call_launches_child_under_its_tool_use_id` fail. Not verified: the rendered page in a real browser (pages need first-run setup with a TOTP login; `test_detail_subagents_nest_under_launch` checks the rendered HTML instead), and a live model choosing the renamed tool.
 
 PR: pending
 
