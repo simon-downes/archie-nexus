@@ -38,6 +38,7 @@ from archie_orchestrator.login_state import LoginState, login_state
 from archie_orchestrator.metrics import MetricsIndex, default_index
 from archie_orchestrator.proxy import get_active_ws_connections
 from archie_orchestrator.store import SessionStore, db_path
+from archie_orchestrator.tasks import TaskService
 from archie_orchestrator.titles import Titler
 from archie_orchestrator.tracker import DockerRuntime, SessionTracker
 
@@ -160,6 +161,11 @@ async def lifespan(app: Starlette):
         workspace_root=lambda: expand_workspace_root(config_source.latest()),
         scratch_workspace=lambda: config_source.latest().global_.scratch_workspace,
     )
+    # Task sessions report their turn ends and ends to the task service, which blocks a
+    # task left without an outcome; set before start so reconcile's ends are seen too.
+    task_service = TaskService(db, tracker=tracker)
+    tracker.task_hook = task_service.on_session_event
+    app.state.task_service = task_service
     await tracker.start()
     app.state.tracker = tracker
     log.info("Discovered %d running sessions", len(tracker.live_ids()))

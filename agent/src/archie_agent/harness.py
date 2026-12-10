@@ -111,8 +111,10 @@ class AgentHarness:
         compaction: CompactionConfig | None = None,
         compaction_llm: "LLMClient | None" = None,
         clock=time.monotonic,
+        task_mode: bool = False,
     ) -> None:
         self.session = session
+        self.task_mode = task_mode
         self._llm = llm_client
         self._model_name = model_name
         self._log_dir = log_dir
@@ -200,9 +202,11 @@ class AgentHarness:
                 live_children=self._children,
             )
         )
-        # Root-only: children and Kiro build their own registries without it.
+        # Root-only: children and Kiro build their own registries without it. A task
+        # session takes no input, so it gets no question tool (task mode).
         self._questions = QuestionBroker(on_change=self._emit_status)
-        self._registry.register(create_question_tool(self._questions))
+        if not task_mode:
+            self._registry.register(create_question_tool(self._questions))
         self._tool_config = self._registry.to_tool_config()
 
         # Active runner subprocess for cancellation

@@ -115,9 +115,18 @@ class PreparedStart:
     agent_token: str = field(default="", repr=False)
     scratch_dir: Path | None = None
     agents_md: Path | None = None
+    task_id: int | None = None
+    model: str | None = None
 
 
-def prepare_start(workspace: str, config: NexusConfig, *, backend: str = "native") -> PreparedStart:
+def prepare_start(
+    workspace: str,
+    config: NexusConfig,
+    *,
+    backend: str = "native",
+    task_id: int | None = None,
+    model: str | None = None,
+) -> PreparedStart:
     """Validate a session start and build its ID and ``docker run`` command.
 
     Synchronous and quick (one ``docker image inspect``); nothing is started.
@@ -208,6 +217,8 @@ def prepare_start(workspace: str, config: NexusConfig, *, backend: str = "native
         "-e",
         TOKEN_ENV,
         *(["-e", "ARCHIE_BACKEND=kiro"] if backend == "kiro" else []),
+        *(["-e", f"ARCHIE_TASK_ID={task_id}"] if task_id is not None else []),
+        *(["-e", f"ARCHIE_TASK_MODEL={model}"] if model else []),
         *(["-e", f"ARCHIE_BRAIN_DIR={configured_brain}"] if configured_brain else []),
         "-v",
         f"{agent_dir}:{CONTAINER_AGENT_DIR}:rw",
@@ -237,6 +248,8 @@ def prepare_start(workspace: str, config: NexusConfig, *, backend: str = "native
         container_name=cname,
         workspace=workspace,
         backend=backend,
+        task_id=task_id,
+        model=model,
         command=docker_cmd,
         nexus_home=nexus_home,
         agent_token=agent_token,

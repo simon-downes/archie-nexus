@@ -49,6 +49,7 @@ def test_task_session_can_finish_only_its_own_task():
         app.state.task_service = service
         task = service.submit({"title": "Title", "request": "Ask", "brief": "Brief"})
         service.store.set_session_task(SESSION, task.id)
+        service.store.transition(task.id, ("pending",), status="in_progress")
         try:
             forbidden = _post({"op": "submit", "title": "Other", "request": "x", "brief": "y"})
             assert forbidden.status_code == 403

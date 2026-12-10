@@ -596,6 +596,7 @@ def _from_row(row: sqlite3.Row) -> SessionDescriptor:
         last_activity_at=row["last_activity_at"],
         ended_at=row["ended_at"],
         location=location,
+        task_id=row["task_id"],
     )
 
 
@@ -648,6 +649,11 @@ class SessionStore:
                 conn.execute(
                     "UPDATE sessions SET owner_id = ? WHERE session_id = ?",
                     (owner_id, record.session_id),
+                )
+            if record.task_id is not None:
+                conn.execute(
+                    "UPDATE sessions SET task_id = ? WHERE session_id = ?",
+                    (record.task_id, record.session_id),
                 )
 
     def session_for_token_hash(self, agent_token_hash: str) -> str | None:
@@ -838,6 +844,14 @@ class TaskStore:
             ).fetchone()
         return None if row is None else row["task_id"]
 
+    def session_owner(self, session_id: str) -> str | None:
+        """Return the user who started a session, if any (for task attribution)."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT owner_id FROM sessions WHERE session_id = ?", (session_id,)
+            ).fetchone()
+        return None if row is None else row["owner_id"]
+
     def set_session_task(self, session_id: str, task_id: int) -> None:
         """Associate a session with a task."""
         with self._conn() as conn:
@@ -868,6 +882,33 @@ class TaskStore:
             row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         assert row is not None
         return _task_from_row(row)
+
+    def transition(
+        self, task_id: int, from_statuses: tuple[str, ...], **fields: object
+    ) -> TaskRecord | None:
+        """Update a task only while its status is one of ``from_statuses``.
+
+        Returns:
+            The updated task, or None when the task is in another status (nothing changes).
+
+        Raises:
+            KeyError: If there is no task with that ID.
+        """
+        allowed = set(TASK_COLUMNS) - {"id", "created_at"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Unknown task fields: {', '.join(sorted(unknown))}")
+        marks = ", ".join("?" for _ in from_statuses)
+        assignments = ", ".join(f"{column} = ?" for column in fields)
+        with self._conn() as conn:
+            cursor = conn.execute(
+                f"UPDATE tasks SET {assignments} WHERE id = ? AND status IN ({marks})",
+                (*fields.values(), task_id, *from_statuses),
+            )
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if row is None:
+            raise KeyError(task_id)
+        return _task_from_row(row) if cursor.rowcount else None
 
     def append(self, task_id: int, field: str, text: str, updated_at: str) -> TaskRecord:
         """Append one named Markdown entry to Journal or Review."""

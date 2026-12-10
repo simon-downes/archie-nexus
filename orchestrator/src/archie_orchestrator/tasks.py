@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import unicodedata
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -10,6 +13,20 @@ from typing import Any
 from archie_shared.tasks import TaskRecord
 
 from archie_orchestrator.store import TaskStore
+
+log = logging.getLogger(__name__)
+
+SESSION_NAME_MAX = 80
+"""A task session is named after its task; session names are at most 80 characters."""
+
+
+def session_name(task: TaskRecord) -> str:
+    """The session name for a task: its title without control characters, cut to fit."""
+    title = "".join(" " if unicodedata.category(c) == "Cc" else c for c in task.title)
+    title = " ".join(title.split()) or f"T-{task.id}"
+    if len(title) > SESSION_NAME_MAX:
+        title = title[: SESSION_NAME_MAX - 1].rstrip() + "…"
+    return title
 
 
 class TaskError(ValueError):
@@ -22,10 +39,17 @@ class TaskError(ValueError):
 
 
 class TaskService:
-    """Validate task operations and delegate durable writes to :class:`TaskStore`."""
+    """Validate task operations and delegate durable writes to :class:`TaskStore`.
 
-    def __init__(self, db: Path, *, now: Callable[[], str] | None = None) -> None:
+    ``tracker`` (set by the app) is used to stop task sessions once their outcome is
+    stored; without it nothing is stopped.
+    """
+
+    def __init__(
+        self, db: Path, *, now: Callable[[], str] | None = None, tracker: Any = None
+    ) -> None:
         self.store = TaskStore(db)
+        self.tracker = tracker
         self._now = now or (lambda: datetime.now(UTC).isoformat())
 
     def submit(self, data: Mapping[str, Any], *, created_by: str | None = None) -> TaskRecord:
@@ -66,6 +90,87 @@ class TaskService:
             created_at=now,
             updated_at=now,
         )
+
+    async def start(self, task_id: int, tracker: Any, config: Any) -> TaskRecord:
+        """Claim one pending task and start its task session.
+
+        The task is set to ``in_progress`` first, atomically, so two callers can't start
+        it twice. A start that fails blocks the task with the error; nothing retries.
+
+        Raises:
+            TaskError: If the task is unknown (404) or not pending (409).
+        """
+        task = await asyncio.to_thread(self.get, task_id)
+        claimed = await asyncio.to_thread(
+            self.store.transition,
+            task.id,
+            ("pending",),
+            status="in_progress",
+            status_reason=None,
+            updated_at=self._now(),
+        )
+        if claimed is None:
+            raise TaskError(
+                f"Task T-{task.id} is not pending ({task.status})", code="conflict", status=409
+            )
+        workspace = task.workspace or config.global_.scratch_workspace
+        try:
+            if not workspace:
+                raise ValueError("the task has no workspace and no scratch workspace is set")
+            await tracker.create(
+                workspace,
+                backend=task.backend or config.global_.backend,
+                name=session_name(task),
+                config=config,
+                task_id=task.id,
+                model=task.model,
+            )
+        except Exception as exc:  # noqa: BLE001 — a start failure blocks this task
+            blocked = await asyncio.to_thread(
+                self.store.transition,
+                task.id,
+                ("in_progress",),
+                status="blocked",
+                status_reason=f"task session failed to start: {exc or type(exc).__name__}",
+                updated_at=self._now(),
+            )
+            return blocked or await asyncio.to_thread(self.get, task.id)
+        return claimed
+
+    async def on_session_event(self, record: Any, reason: str) -> None:
+        """Block an in-progress task whose session ended a turn or stopped.
+
+        Called by the tracker's ``task_hook``. A task that already finished, blocked or
+        was cancelled is left alone, so the turn end that follows ``finish`` is a no-op.
+        A live session is stopped after the task is blocked.
+        """
+        task_id = record.task_id
+        if task_id is None:
+            return
+        try:
+            blocked = await asyncio.to_thread(
+                self.store.transition,
+                task_id,
+                ("in_progress",),
+                status="blocked",
+                status_reason=reason,
+                updated_at=self._now(),
+            )
+        except KeyError:
+            return
+        if blocked is not None:
+            log.info("Task T-%d blocked: %s", task_id, reason)
+        if not record.ended and self.tracker is not None:
+            await self.stop_session(record.session_id)
+
+    async def stop_session(self, session_id: str) -> None:
+        """Stop a task session; a failure is logged, the task outcome is already stored."""
+        if self.tracker is None:
+            return
+        try:
+            await self.tracker.stop(session_id)
+        except Exception as exc:  # noqa: BLE001 — the outcome is durable either way
+            log.info("Task session %s not stopped: %s", session_id, exc)
 
     def list(self) -> list[TaskRecord]:
         """List all tasks."""
@@ -116,12 +221,20 @@ class TaskService:
         return self._transition(task_id, status="done", status_reason=None, result=value)
 
     def _transition(self, task_id: int, **fields: object) -> TaskRecord:
+        """Finish or block: only an ``in_progress`` task, so an outcome is written once."""
         try:
-            return self.store.update(self._id(task_id), updated_at=self._now(), **fields)
+            updated = self.store.transition(
+                self._id(task_id), ("in_progress",), updated_at=self._now(), **fields
+            )
         except KeyError:
             raise TaskError(f"Task T-{task_id} not found", code="not_found", status=404) from None
-        except ValueError as exc:
-            raise TaskError(str(exc), code="conflict", status=409) from None
+        if updated is None:
+            current = self.store.get(task_id)
+            status = current.status if current is not None else "missing"
+            raise TaskError(
+                f"Task T-{task_id} is not in progress ({status})", code="conflict", status=409
+            )
+        return updated
 
     def _update_text(self, task_id: int, field: str, text: str) -> TaskRecord:
         value = self._text_value(text, field)

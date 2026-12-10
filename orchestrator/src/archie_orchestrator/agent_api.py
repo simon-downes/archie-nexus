@@ -169,8 +169,55 @@ async def sync(request: Request) -> Response:
     return _json(response)
 
 
+TASK_STOP_GRACE = 60.0
+"""Seconds a task session may run on after ``finish`` or ``block`` before it is stopped.
+
+The session is normally stopped when its turn ends (``TaskService.on_session_event``); this
+is the fallback for a turn that keeps going.
+"""
+_stops: set[asyncio.Task] = set()
+
+
+async def _stop_after_grace(service: TaskService, session_id: str, delay: float) -> None:
+    """Stop a task session ``delay`` seconds after its outcome, if it still runs."""
+    await asyncio.sleep(delay)
+    tracker = service.tracker
+    if tracker is not None and tracker.live(session_id) is not None:
+        await service.stop_session(session_id)
+
+
+def _schedule_stop(service: TaskService, session_id: str) -> None:
+    stopper = asyncio.create_task(
+        _stop_after_grace(service, session_id, TASK_STOP_GRACE), name=f"stop-{session_id}"
+    )
+    _stops.add(stopper)
+    stopper.add_done_callback(_stops.discard)
+
+
+def _task_service(app: Starlette) -> TaskService:
+    """The app's task service; one is made for the tracker's database when the lifespan
+    didn't run (tests)."""
+    service = getattr(app.state, "task_service", None)
+    tracker = app.state.tracker
+    if service is None or service.store.db != Path(tracker.store.db):
+        service = TaskService(tracker.store.db, tracker=tracker)
+        app.state.task_service = service
+    return service
+
+
 async def tasks_post(request: Request) -> Response:
-    """Handle one authenticated task operation from an agent container."""
+    """Handle one task operation from an agent container (``{"op": ..., ...}``).
+
+    The bearer token identifies the calling session; its ``task_id`` decides what it may
+    do. An interactive session (no ``task_id``) may submit, list and get; a task session
+    may list and get, and write only its own task. After ``finish`` or ``block`` the task
+    session is stopped.
+
+    Returns:
+        200 with the task (or a list of tasks); 400 for a bad request, 401 without a live
+        session's token, 403 for an operation the caller may not do, 404 for an unknown
+        task, 409 for a task in the wrong status, 500 when the store fails.
+    """
     session_id = await _authenticated_session(request)
     if session_id is None:
         return _json({"error": "unauthorized", "code": "unauthorized"}, 401)
@@ -182,16 +229,14 @@ async def tasks_post(request: Request) -> Response:
     if not isinstance(operation, str):
         return _json({"error": "missing task operation", "code": "invalid"}, 400)
 
-    tracker = request.app.state.tracker
-    service = getattr(request.app.state, "task_service", None)
-    if service is None:
-        service = TaskService(tracker.store.db)
+    service = _task_service(request.app)
     try:
         caller_task_id = await asyncio.to_thread(service.store.session_task_id, session_id)
         if operation == "submit":
             if caller_task_id is not None:
                 raise TaskError("task sessions cannot submit tasks", code="forbidden", status=403)
-            result = await asyncio.to_thread(service.submit, data)
+            owner = await asyncio.to_thread(service.store.session_owner, session_id)
+            result = await asyncio.to_thread(service.submit, data, created_by=owner)
         elif operation == "list":
             result = await asyncio.to_thread(service.list)
         elif operation == "get":
@@ -218,6 +263,8 @@ async def tasks_post(request: Request) -> Response:
             )
         else:
             raise TaskError(f"unknown task operation '{operation}'", code="invalid", status=400)
+        if operation in {"block", "finish"}:
+            _schedule_stop(service, session_id)
     except TaskError as exc:
         return _json({"error": str(exc), "code": exc.code}, exc.status)
     except (sqlite3.Error, OSError) as exc:

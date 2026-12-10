@@ -52,7 +52,10 @@ def test_task_service_writes_only_owner_and_final_is_immutable(tmp_path):
     task = service.submit({"title": "Do it", "request": "do", "brief": "brief"})
     with pytest.raises(TaskError, match="own task"):
         service.write_plan(task.id, 99, "plan")
+    with pytest.raises(TaskError, match="not in progress"):
+        service.finish(task.id, task.id, "too early")
 
+    service.store.transition(task.id, ("pending",), status="in_progress")
     done = service.finish(task.id, task.id, "Result")
     assert done.status == "done" and done.result == "Result"
     with pytest.raises(TaskError, match="final"):

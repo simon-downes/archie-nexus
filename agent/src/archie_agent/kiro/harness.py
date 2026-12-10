@@ -223,8 +223,10 @@ class KiroHarness:
         exec_python: str | None = None,
         exec_run_root: Path | None = None,
         startup_timeout: float = STARTUP_TIMEOUT_S,
+        task_mode: bool = False,
     ) -> None:
         self._config = config
+        self.task_mode = task_mode
         self._kiro = config.kiro
         self._log_dir = log_dir
         self._tool_policy = tool_policy
@@ -243,7 +245,9 @@ class KiroHarness:
         self._questions = QuestionBroker(self._emit_status)
         self._abandoned = AbandonedQuestions()
         registry = create_registry()
-        registry.register(kiro_question_tool(self._questions, self._abandoned))
+        # A task session takes no input, so it gets no question tool (task mode).
+        if not task_mode:
+            registry.register(kiro_question_tool(self._questions, self._abandoned))
         self._mcp = ArchieMcpServer(registry, self._current_runner_context, exec_kwargs=exec_kwargs)
         self._acp: AcpClient | None = None
         self._kiro_session_id: str | None = None

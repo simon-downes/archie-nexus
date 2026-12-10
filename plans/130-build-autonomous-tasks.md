@@ -168,14 +168,14 @@ Migration 10 is applied by normal orchestrator startup and stats/store callers. 
 - **Verify:** `scripts/dev test tests/test_session_migration.py tests/test_session_store.py tests/test_agent_sync_api.py tests/test_local_api.py tests/test_plugin_manifest.py tests/test_task_service.py plugins/tasks/tests` passes; `scripts/dev ruff check .` passes.
 - **Outcome:** Added migration 10 with `tasks` and `sessions.task_id`, `TaskStore`/`TaskService` validation and ownership checks, authenticated `/api/agent/tasks`, local-socket forwarding, manifest command metadata, and the always-enabled `tasks` plugin. Added storage, API, plugin transport and migration compatibility tests. Evidence: `scripts/dev test` passed 7,268 tests; `scripts/dev ruff check .`, `scripts/dev ruff format --check .`, and `git diff --check` passed.
 
-### [ ] M2 — Start one task session and enforce task mode
+### [x] M2 — Start one task session and enforce task mode
 
 - **Approach:** Add `task_id` to the session descriptor/store and `PreparedStart`, pass `ARCHIE_TASK_ID` and `ARCHIE_TASK_MODEL`, name task sessions from the task title, and disable auto-titling for them. Add a `TaskService.start(task_id)` trigger that M3's scheduler will call. Add tracker callbacks for task start/finish/block and live-session failure; startup reconciliation remains M3. Add native and Kiro task-mode startup: pull the task through the local API, build the task prompt, run one turn, apply the exact tool gates from D5, and reject every stream command while preserving orchestrator cancellation. Follow the existing `_backend_lifespan`, `AgentHarness.handle_message`, Kiro harness startup and stream dispatch patterns.
 - **Test seam:** `SessionTracker.create`/runtime fake plus agent `lifespan` and WebSocket stream tests.
 - **Edge cases:** task fetch failure → blocked; root terminal without task outcome → blocked; dead container → blocked; finish/block → stop once; client commands → rejected without a turn.
 - **Deliverable:** `TaskService.start(task_id)` can start a pending task once in an isolated task session, and that session cannot receive user input or ask a question.
 - **Verify:** `scripts/dev test tests/test_orchestrator_lifecycle.py tests/test_session_tracker.py tests/test_session_store.py tests/test_harness.py tests/test_kiro_harness.py tests/test_question_tool.py tests/test_ws_integration.py tests/test_task_service.py plugins/tasks/tests` passes; `scripts/dev ruff check .` passes.
-- **Outcome:**
+- **Outcome:** `SessionDescriptor.task_id` (stored by `insert`, read back by `_from_row`), `PreparedStart.task_id/model` and `ARCHIE_TASK_ID`/`ARCHIE_TASK_MODEL` on task containers only. `TaskService.start` claims a pending task atomically (`TaskStore.transition`), starts a session named after the task, and blocks the task if the start fails. The tracker's `task_hook` reports a task session's root `turn_complete`/`turn_error` and its end; `TaskService.on_session_event` blocks an in-progress task left without an outcome and stops the session. `finish`/`block` work only on an in-progress task; the session stops when its turn ends, with a 60 s fallback. Task sessions are never titled. The agent's `task_mode` module pulls the task through `host_config`, waits up to 30 s for the tracker to attach, then runs one turn with the Brief; an unreadable task is blocked. Both harnesses omit `question` in task mode, and the stream rejects every command with a `task_session` notice. Tests: `tests/test_task_session.py` (24 cases). Evidence: the full suite ran 7,294 passed and 2 failed (two test runtimes with the old `prepare` signature); the tracker now passes task options only for task sessions, and the affected files then passed (216 passed). `ruff check .` and `ruff format --check .` passed.
 
 ### [ ] M3 — Schedule ready tasks, chains and failures
 
@@ -215,7 +215,8 @@ Migration 10 is applied by normal orchestrator startup and stats/store callers. 
 
 ## Deviations
 
-- None yet.
+- M2: D5 said Kiro task mode drops `disclose_context`. It is kept: it only loads skills, which the task workflow needs (raise-pr, python and the other domain skills), and it offers no way to ask the user. Kiro task mode removes only the `question` MCP tool. Effect: none on the no-input rule.
+- M2: a task's one prompt is a user message holding the task and its artefacts (`task_mode.prompt`); the task-mode rules go into the system prompt in M4. The session still emits a normal `user_message`.
 
 ## Risks
 
