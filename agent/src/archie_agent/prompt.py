@@ -84,6 +84,23 @@ def _build_identity() -> str:
     return _load_prompt("identity.md")
 
 
+TASK_REFERENCES_TOKEN = "{{references}}"
+
+
+def task_references_dir() -> Path:
+    """Directory of the task-mode references (code, document, review and the rest)."""
+    return persona_dir() / "prompts" / "task-references"
+
+
+def _build_task_mode() -> str:
+    """Task-mode rules (persona/prompts/task.md) with the references directory filled in.
+
+    They follow the core rules because they replace one of them for task sessions: a
+    task acts on its Brief without asking.
+    """
+    return _load_prompt("task.md").replace(TASK_REFERENCES_TOKEN, str(task_references_dir()))
+
+
 def _build_soul() -> str:
     """Build the soul section: persona framing + user-owned brain ``SOUL.md``.
 
@@ -147,11 +164,18 @@ def _build_tools(*, delegation: bool = True) -> str:
 # ---------------------------------------------------------------------------
 
 
+SKILL_REFERENCE_RULE = (
+    'When the user writes `/name` and `name` is a skill here, they mean "use that skill": '
+    'load it ("use /datadog to investigate X", "/research topic").'
+)
+
+
 def _build_skills_catalog(catalog: dict[str, SkillEntry]) -> str:
     lines = ["<skills>", "Available skills (use the `skill` tool to load):"]
     for name in sorted(catalog):
         entry = catalog[name]
         lines.append(f"- {name}: {entry.description}")
+    lines.append(SKILL_REFERENCE_RULE)
     lines.append("</skills>")
     return "\n".join(lines)
 
@@ -198,6 +222,7 @@ def build_system_prompt_structured(
     catalog: dict[str, SkillEntry] | None = None,
     agents_context: str | None = None,
     dynamic_content: str | None = None,
+    task_mode: bool = False,
 ) -> SystemPrompt:
     """Assemble the static and dynamic system prompt sections.
 
@@ -206,12 +231,13 @@ def build_system_prompt_structured(
     compatibility builder reads AGENTS.md for this call; the harness passes an
     explicit session snapshot instead.
 
-    Order: identity (core rules) → soul (voice) → environment → tools →
-    brain → skills → AGENTS.md. Who Archie is and how it speaks lead the
-    prompt; workspace-specific project context comes last.
+    Order: identity (core rules) → task mode (task sessions only) → soul (voice)
+    → environment → tools → brain → skills → AGENTS.md. Who Archie is and how
+    it speaks lead the prompt; workspace-specific project context comes last.
     """
     static_sections = [
         _build_identity(),
+        _build_task_mode() if task_mode else "",
         _build_soul(),
         _build_environment(model_name, workspace_dir),
         _build_tools(),
@@ -305,14 +331,15 @@ def _build_kiro_tools() -> str:
     return _build_tools(delegation=False).replace("32,000 characters", KIRO_RESULT_CAP_TEXT)
 
 
-def build_kiro_prompt(workspace_dir: str = str(WORKSPACE)) -> str:
-    """Root prompt for the Kiro ``archie`` agent.
+def build_kiro_prompt(workspace_dir: str = str(WORKSPACE), *, task_mode: bool = False) -> str:
+    """Root prompt for the Kiro ``archie`` agent; ``task_mode`` adds the task-mode rules.
 
     Kiro injects ``AGENTS.md`` and lists skills itself, so neither the skills catalog
     nor ``<agents.md>`` is included; Kiro's own subagent tool replaces the native ``subagent``.
     """
     sections = [
         _build_identity(),
+        _build_task_mode() if task_mode else "",
         _build_soul(),
         _build_environment("", workspace_dir),
         _build_kiro_tools(),
