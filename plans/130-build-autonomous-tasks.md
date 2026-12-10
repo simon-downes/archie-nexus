@@ -1,6 +1,6 @@
 # 130 — Autonomous tasks
 
-Status: planning
+Status: building
 Branch: build-it/130-autonomous-tasks (base: main @ d30d3d2)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/130-autonomous-tasks
 
