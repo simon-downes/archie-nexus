@@ -1,6 +1,6 @@
 # 130 — Autonomous tasks
 
-Status: building
+Status: reviewing
 Branch: build-it/130-autonomous-tasks (base: main @ d30d3d2)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/130-autonomous-tasks
 
@@ -211,7 +211,7 @@ Migration 10 is applied by normal orchestrator startup and stats/store callers. 
 - **Edge cases:** duplicate external-write recovery, inherited branch, task review metrics, no question tool, no input acceptance and no relaxed must-have.
 - **Deliverable:** The implementation is documented, independently reviewed and ready for a PR.
 - **Verify:** `scripts/dev test` passes; `scripts/dev ruff check .` passes; `scripts/dev ruff format --check .` passes; `git diff --check` passes.
-- **Outcome:**
+- **Outcome:** Documented the feature in `docs/architecture.md` (an Autonomous tasks section, migration 10, the agent, operator, page and config routes, `ARCHIE_TASK_ID`/`ARCHIE_TASK_MODEL`, the local `/tasks` proxy, the TUI), `docs/plugins.md` (`commands`, slash commands, the always-enabled `tasks` plugin), `docs/config.md` (`tasks.max_running`, schedules), `docs/system-prompt.md`, `docs/event-spec.md` (`task_session`), `plugins/README.md` and `plugins/tasks/README.md`. `tests/test_task_evaluation.py` runs the code-chain hand-off, crash-after-external-write and resume, no-change-needed and blocked-question shapes end to end without a model; schedules, cancellation, reconciliation, the gates and the prompt rules are covered by the M2–M5 tests. While documenting, the plugin page turned out to offer Disable… and Tool access for `tasks`, neither of which has any effect; `ALWAYS_ENABLED` in `archie_shared.plugins.config` now drives both, the page says it is always enabled, and Disable answers 409. Evidence: `scripts/dev test` passed 7,476 tests; `scripts/dev ruff check .`, `scripts/dev ruff format --check .` and `git diff --check` passed.
 
 ## Deviations
 

@@ -69,6 +69,8 @@ agent:
     tokens: null                  # at least 64000; at most the Light model's context
 orchestrator:
   user_session_days: 30
+tasks:
+  max_running: 10                 # 0-25: task sessions at once; 0 starts none
 kiro: {}                          # see Kiro backend
 ```
 
@@ -77,7 +79,8 @@ document that contains one is rejected with "This is a host setting: set it in
 config.yaml."
 
 A `plugin:<id>` document holds the keys described under [Plugins](#plugins): `enabled`,
-`policy` and `settings`.
+`policy` and `settings`. A `schedule:<name>` document holds the keys described under
+[Schedules](#schedules).
 
 The settings pages group the keys like this, and the stray-key errors name the same pages:
 
@@ -255,22 +258,25 @@ Credentials aren't recorded.
 
 ## Changing the database keys through the API
 
-An admin can also read and change the `core` and `plugin:<id>` documents through the admin
+An admin can also read and change the `core`, `plugin:<id>` and `schedule:<name>` documents
+through the admin
 API. Any logged-in user can read; only an admin can write. Requests
 need a login like every other `/api` route: a browser session, or the bearer token that
 `archie login` stores.
 
 | Request | Answer |
 | --- | --- |
-| `GET /api/config` | `{"documents": [...]}`: `core`, then one document per plugin with a manifest, saved or not |
+| `GET /api/config` | `{"documents": [...]}`: `core`, then one document per plugin with a manifest, saved or not, then one per stored schedule |
 | `GET /api/config/core` | the `core` document |
 | `PUT /api/config/core` | save the `core` document |
 | `GET /api/config/plugins/<id>` | one plugin's document; 404 for an id with no plugin |
 | `PUT /api/config/plugins/<id>` | save one plugin's document |
+| `GET /api/config/schedules/<name>` | one schedule's document (revision 0 and `effective: null` when never saved); 404 for an invalid name |
+| `PUT /api/config/schedules/<name>` | create or save one schedule's document |
 
 A document object has these fields:
 
-- `document`: `core` or `plugin:<id>`.
+- `document`: `core`, `plugin:<id>` or `schedule:<name>`.
 - `revision`: 0 for a document that was never saved, otherwise the number of saves that
   changed it, starting at 1.
 - `value`: what is stored, only the keys that were set.
@@ -291,7 +297,7 @@ leave out goes back to its default. Possible answers:
   nothing and keeps the revision.
 - 400: the body isn't `{revision, value}`.
 - 403: the caller isn't an admin.
-- 404: no plugin has that id.
+- 404: no plugin has that id, or a schedule name isn't valid.
 - 409: the document changed since you read it. The body is `{error, revision}` with the
   current revision; read it again and retry.
 - 422: the value is invalid. The body is `{error, errors}`, where `errors` lists
@@ -402,6 +408,36 @@ On Kiro, `kiro` values are Kiro model ids. Each tier is a worker agent,
 description (see [kiro.md](kiro.md#prompt-tools-skills-and-subagents)). A tier model Kiro
 doesn't offer stops a Kiro session at startup. The ids need not be in `kiro.models`,
 which only limits model switching.
+
+## Schedules
+
+A schedule creates an [autonomous task](architecture.md#autonomous-tasks) each time its cron
+expression matches. Each is a `schedule:<name>` document, set on Settings › Schedules
+(`/settings/schedules/<name>`) or through `PUT /api/config/schedules/<name>`. A name is
+lower-case letters, digits, `-` and `_`, starts with a letter or digit and has at most 63
+characters. `cron`, `title` and `brief` are required and must not be blank; an unknown key is a
+validation error. Schedules are stored in `archie.db`, not the brain, because every session can
+write the brain and could otherwise set up recurring tasks by writing a file.
+
+```yaml
+# schedule:review-prs
+cron: "0 7 * * 1-5"        # minute hour day month weekday, in timezone
+timezone: Europe/London    # IANA zone name; default UTC
+title: Review open PRs     # the title of each run's task
+brief: |                   # what each run works from; say how to use earlier runs
+  Review the open pull requests in the api repo and ...
+enabled: true              # false stops new runs
+workspace: null            # null uses global.scratch_workspace
+backend: null              # native or kiro; null uses global.backend
+model: null                # null uses the backend's default model
+```
+
+`cron` has the five standard fields. Each takes `*`, a number, a range `a-b`, a step `*/n` or
+`a-b/n`, or a comma list of those; the weekday is 0 to 7 with 0 and 7 both Sunday, and when
+both day fields are restricted a time matches either of them. The orchestrator checks the
+schedules every 60 s, skips a run while the schedule's previous run is still `pending` or
+`in_progress`, and runs a missed run once after downtime. The Settings page lists each
+schedule's last run, which is kept in `meta`.
 
 ## Plugins
 

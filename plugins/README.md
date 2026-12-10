@@ -21,6 +21,7 @@ and how to run its tests.
 | [openai](openai/README.md) | API key for the OpenAI model backend; no code |
 | [scalr](scalr/README.md) | Credential and settings exported as env vars; no code |
 | [slack](slack/README.md) | REST tools, `slack` |
+| [tasks](tasks/README.md) | Always-enabled tools for autonomous tasks, `tasks`; the `/task` command; no credential |
 
 See [docs/plugins.md](../docs/plugins.md) for the manifest reference, the SDK, testing and
 the checklist for adding a plugin.

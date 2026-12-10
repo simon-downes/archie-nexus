@@ -142,11 +142,21 @@ def default_enabled(loaded: LoadedPlugin) -> bool:
     return loaded.manifest.credential is None
 
 
+ALWAYS_ENABLED = frozenset({"tasks"})
+"""Plugins that can't be disabled and have no tool policy: ``tasks`` is how a task session
+finishes or blocks, and the orchestrator authorizes every task operation itself."""
+
+
+def always_enabled(plugin_id: str) -> bool:
+    """Whether ``plugin_id`` is always enabled (:data:`ALWAYS_ENABLED`)."""
+    return plugin_id in ALWAYS_ENABLED
+
+
 def plugin_enabled(
     plugin_id: str, plugins: dict[str, PluginConfig], manifests: dict[str, LoadedPlugin]
 ) -> bool:
-    """Whether ``plugin_id`` is enabled; the control-plane tasks plugin is always on."""
-    if plugin_id == "tasks":
+    """Whether ``plugin_id`` is enabled; an :data:`ALWAYS_ENABLED` plugin always is."""
+    if always_enabled(plugin_id):
         return True
     config = plugins.get(plugin_id)
     if config is not None and config.enabled is not None:
@@ -196,7 +206,7 @@ def policy_snapshot(
     snapshot: dict[str, dict[str, dict[str, Any]]] = {}
     for pid in sorted(manifests):
         loaded = manifests[pid]
-        if pid == "tasks":
+        if always_enabled(pid):
             continue
         spec = loaded.policy
         config = plugins.get(pid) or PluginConfig()

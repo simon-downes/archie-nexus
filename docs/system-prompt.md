@@ -8,6 +8,7 @@ This document describes how the agent builds its system prompt: what goes in it,
 - [How it is built](#how-it-is-built)
 - [The Environment section](#the-environment-section)
 - [What varies](#what-varies)
+- [Task sessions](#task-sessions)
 - [Prompt caching](#prompt-caching)
 - [Changing the prompt](#changing-the-prompt)
 
@@ -18,14 +19,15 @@ The main agent's prompt has these sections, in this order. Sections are joined w
 | # | Section | Source | Why it is there |
 | --- | --- | --- | --- |
 | 1 | Identity and core rules | `persona/prompts/identity.md` | Who Archie is and the rules that override everything else |
-| 2 | Soul | `persona/prompts/soul.md` + the brain's `SOUL.md` | The user's voice and style; left out when `SOUL.md` is missing or empty |
-| 3 | Environment | `persona/prompts/environment.md`, filled by `environment.py` | Facts about the container the agent would otherwise guess at |
-| 4 | Available tools | `persona/prompts/tools-strategy.md` + `persona/prompts/delegation.md` + tool guidelines | How to choose between native tools and `exec`, and when to delegate with `subagent`. Child prompts omit `delegation.md` because children have no `subagent` tool |
-| 5 | Brain | `persona/prompts/brain.md` + the brain's `BRAIN.md` | How to use the curated knowledge store |
-| 6 | Skills catalog | discovered skills | One line per skill, so the agent knows what it can load |
-| 7 | Project context | the workspace's `AGENTS.md` | Rules for the repository being worked on |
+| 2 | Task mode | `persona/prompts/task.md`, `persona/prompts/task-references/` | Task sessions only (see [Task sessions](#task-sessions)); left out of every other prompt |
+| 3 | Soul | `persona/prompts/soul.md` + the brain's `SOUL.md` | The user's voice and style; left out when `SOUL.md` is missing or empty |
+| 4 | Environment | `persona/prompts/environment.md`, filled by `environment.py` | Facts about the container the agent would otherwise guess at |
+| 5 | Available tools | `persona/prompts/tools-strategy.md` + `persona/prompts/delegation.md` + tool guidelines | How to choose between native tools and `exec`, and when to delegate with `subagent`. Child prompts omit `delegation.md` because children have no `subagent` tool |
+| 6 | Brain | `persona/prompts/brain.md` + the brain's `BRAIN.md` | How to use the curated knowledge store |
+| 7 | Skills catalog | discovered skills | One line per skill, so the agent knows what it can load, and the rule for `/name` |
+| 8 | Project context | the workspace's `AGENTS.md` | Rules for the repository being worked on |
 
-The order runs from general to specific. Identity and the core rules come first, so they frame everything after them; `soul.md` says outright that the core rules win a conflict. Workspace-specific content comes last because it differs per workspace and is the least stable part of the prompt (see [Prompt caching](#prompt-caching)).
+The order runs from general to specific. Identity and the core rules come first, so they frame everything after them; task mode follows them because it replaces one of those rules for task sessions. `soul.md` says outright that the core rules win a conflict. Workspace-specific content comes last because it differs per workspace and is the least stable part of the prompt (see [Prompt caching](#prompt-caching)).
 
 User-owned files are wrapped in tags, so the agent can tell repository text from user text:
 
@@ -59,8 +61,11 @@ The skills catalog lists name and description only:
 <skills>
 Available skills (use the `skill` tool to load):
 - research: Research a topic by finding, ...
+When the user writes `/name` and `name` is a skill here, they mean "use that skill": load it ("use /datadog to investigate X", "/research topic").
 </skills>
 ```
+
+The last line is `SKILL_REFERENCE_RULE` in `prompt.py`. It makes `/name` for a skill's name an instruction to load that skill, so users can write `/datadog` or `/research topic` in any session. Subagent catalogs carry it too. Kiro lists skills itself, so `persona/prompts/kiro.md` has the same sentence. Plugin-declared commands such as `/task` are expanded by the agent instead (see [Slash commands](plugins.md#slash-commands)).
 
 A skill's body never goes into the system prompt. The `skill` tool returns it as a tool result, in a `<skill>` block, when the agent loads it.
 
@@ -124,6 +129,12 @@ the conversation that produced the work. Judge only what is on disk.
 ```
 
 **For compaction.** The compactor doesn't use any of this. It sends its own fixed `SYSTEM` prompt from `compaction_prompts.py`.
+
+## Task sessions
+
+A session the orchestrator started for an [autonomous task](architecture.md#autonomous-tasks) (`ARCHIE_TASK_ID` set) builds its prompt with `task_mode=True`, which adds the Task mode section right after identity and the core rules. `_build_task_mode()` reads `persona/prompts/task.md` and replaces `{{references}}` with the path of `persona/prompts/task-references/`. The section says that nobody is watching and the session takes no input, and that the Brief is the authority: the session takes the actions its Outcome and Scope imply, including externally visible ones, without asking. That replaces the core rule that asks first before destructive, externally visible, costly or hard-to-reverse actions, which is why the section comes after it. It then gives the procedure (plan, do the work, review in a fresh-context subagent, fix, deliver, then `tasks.finish` or `tasks.block`), the rules (decide, don't ask; done means verified; three failures; blocking is for what only the user can settle) and the Result format.
+
+The references (`code.md`, `document.md`, `actions.md`, `issues.md`, `decision.md`, `review.md`, `plan.md`) are files the session reads when its work needs them; only the path is in the prompt. The Kiro root prompt gets the same section (`build_kiro_prompt(task_mode=True)`). Subagents don't. A task session also has no `question` tool. Like the other prompt files, `task.md` is reread each turn on the native backend; the Kiro prompt is written once at session start.
 
 ## Prompt caching
 

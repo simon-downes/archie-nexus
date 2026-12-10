@@ -447,6 +447,18 @@ async def test_disable_is_confirmed_in_a_dialog(act_as):
     assert 'hx-post="/settings/plugins/jira/disable"' in dialog
 
 
+async def test_the_tasks_plugin_is_always_enabled_and_has_no_tool_access(act_as):
+    act_as("ADMIN")
+    html = (await _request("GET", "/settings/plugins/tasks")).text
+    assert "Always enabled: task sessions use it to finish or block." in html
+    assert 'data-dialog-open="disable-tasks"' not in html and "Tool access" not in html
+    response = await _request("POST", "/settings/plugins/tasks/disable", headers=HTMX)
+    assert response.status_code == 409
+    assert "is always enabled" in response.text
+    tab = (await _request("GET", "/settings/plugins")).text
+    assert 'href="/settings/plugins/tasks"' in tab
+
+
 async def test_disable_deletes_the_credential_and_keeps_the_settings(act_as):
     act_as("ADMIN")
     _store("datadog", {"enabled": True, "settings": {"site": "app.datadoghq.com"}})
