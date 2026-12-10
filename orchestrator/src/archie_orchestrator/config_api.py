@@ -1,10 +1,13 @@
 """Config documents over the API, under ``/api`` (plan 125); paths are relative to it.
 
-  GET    /config                      — ``{"documents": [...]}``: ``core``, then each plugin
+  GET    /config                      — ``{"documents": [...]}``: ``core``, each plugin, each
+                                         schedule
   GET    /config/core                 — the ``core`` document
   PUT    /config/core                 — save it (admin)
   GET    /config/plugins/{plugin_id}  — one plugin's document
   PUT    /config/plugins/{plugin_id}  — save it (admin)
+  GET    /config/schedules/{schedule} — one schedule's document (``schedule:<name>``)
+  PUT    /config/schedules/{schedule} — save it (admin); ``enabled: false`` turns it off
 
 Every logged-in user reads; only an ``ADMIN`` writes, refused before the body is read. A
 document object is ``{document, revision, value, effective, updated_at, updated_by}``:
@@ -37,7 +40,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
-from archie_orchestrator import access, config_store
+from archie_orchestrator import access, config_store, schedules
 from archie_orchestrator.store import db_path
 
 log = logging.getLogger(__name__)
@@ -73,6 +76,7 @@ def _list() -> list[dict[str, Any]]:
     stored = config_store.read_documents(db_path(home_dir()))
     manifests = load_manifests()
     names = [config_store.CORE] + [config_store.plugin_document(pid) for pid in sorted(manifests)]
+    names += sorted(name for name in stored if schedules.document_schedule(name) is not None)
     return [
         _document_json(stored.get(name) or config_store.StoredDocument(name, 0, {}), manifests)
         for name in names
@@ -85,7 +89,7 @@ def _unavailable(exc: Exception) -> Response:
 
 
 async def config_list(request: Request) -> Response:
-    """Every config document: ``core``, then each plugin's, saved or not."""
+    """Every config document: ``core``, each plugin's (saved or not), then each schedule."""
     try:
         documents = await asyncio.to_thread(_list)
     except (sqlite3.Error, ValueError) as exc:
@@ -94,7 +98,10 @@ async def config_list(request: Request) -> Response:
 
 
 def _document_name(request: Request) -> str | None:
-    """The document a route names, or None for an unknown plugin."""
+    """The document a route names, or None for an unknown plugin or a bad schedule name."""
+    schedule = request.path_params.get("schedule")
+    if schedule is not None:
+        return schedules.schedule_document(schedule) if schedules.valid_name(schedule) else None
     pid = request.path_params.get("plugin_id")
     if pid is None:
         return config_store.CORE
@@ -102,6 +109,11 @@ def _document_name(request: Request) -> str | None:
 
 
 def _no_plugin(request: Request) -> Response:
+    if "schedule" in request.path_params:
+        return _json(
+            {"error": "A schedule name is lower-case letters, digits, '-' and '_' (at most 63)"},
+            404,
+        )
     return _json({"error": f"No plugin named '{request.path_params['plugin_id']}'"}, 404)
 
 
@@ -167,4 +179,6 @@ routes = [
     Route("/config/core", document_put, methods=["PUT"]),
     Route("/config/plugins/{plugin_id}", document_get, methods=["GET"]),
     Route("/config/plugins/{plugin_id}", document_put, methods=["PUT"]),
+    Route("/config/schedules/{schedule}", document_get, methods=["GET"]),
+    Route("/config/schedules/{schedule}", document_put, methods=["PUT"]),
 ]

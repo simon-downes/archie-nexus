@@ -73,10 +73,17 @@ def call(operation: str, **payload: Any) -> Any:
 
 
 def load_task(identifier: int) -> dict[str, Any]:
-    """The task record, pulled from the orchestrator."""
+    """The task record, pulled from the orchestrator, with its predecessor if it has one.
+
+    The predecessor's Result names what the task builds on (a branch to stack on, a
+    document); it is under ``predecessor``.
+    """
     task = call("get", id=identifier)
     if not isinstance(task, dict):
         raise TaskModeError("the task service returned no task")
+    after = task.get("after_id")
+    if after is not None:
+        task = {**task, "predecessor": call("get", id=after)}
     return task
 
 
@@ -102,4 +109,10 @@ def prompt(task: dict[str, Any]) -> str:
     for field, heading in (("plan", "Plan"), ("journal", "Journal"), ("review", "Review")):
         if task.get(field):
             parts.append(f"\n## {heading} so far\n\n{task[field]}")
+    predecessor = task.get("predecessor")
+    if isinstance(predecessor, dict):
+        parts.append(
+            f"\n## Predecessor T-{predecessor.get('id')}: {predecessor.get('title')}\n\n"
+            f"This task follows it. Its Result:\n\n{predecessor.get('result') or '(none)'}"
+        )
     return "\n".join(parts)

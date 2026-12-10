@@ -42,7 +42,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
-from archie_orchestrator import access, config_store, forms, provider_checks
+from archie_orchestrator import access, config_store, forms, provider_checks, schedules
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
@@ -772,12 +772,20 @@ def _when(changed_at: str) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
+def _document_label(document: str) -> str:
+    """How the history names a document: the plugin, ``Schedule <name>`` or ``Core``."""
+    schedule = schedules.document_schedule(document)
+    if schedule is not None:
+        return f"Schedule {schedule}"
+    return config_store.document_plugin(document) or "Core"
+
+
 def _history_view(entries: list[config_store.HistoryEntry]) -> list[dict[str, Any]]:
     return [
         {
             "when": _when(entry.changed_at),
             "who": entry.username or "—",
-            "document": config_store.document_plugin(entry.document) or "Core",
+            "document": _document_label(entry.document),
             "changes": history_changes(entry),
         }
         for entry in entries

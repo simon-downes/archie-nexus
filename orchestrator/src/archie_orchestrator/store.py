@@ -829,12 +829,89 @@ class TaskStore:
 
     def list(self, *, limit: int | None = None) -> list[TaskRecord]:
         """Return tasks newest first."""
-        suffix = "" if limit is None else f" LIMIT {int(limit)}"
+        return self.query(limit=limit)
+
+    def query(
+        self,
+        *,
+        statuses: tuple[str, ...] = (),
+        source: str | None = None,
+        text: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[TaskRecord]:
+        """Tasks newest first, filtered by status, exact source and a text search.
+
+        ``text`` matches the title, request or Brief (case-insensitive substring).
+        """
+        where: list[str] = []
+        params: list[object] = []
+        if statuses:
+            where.append(f"status IN ({', '.join('?' for _ in statuses)})")
+            params += statuses
+        if source is not None:
+            where.append("source = ?")
+            params.append(source)
+        if text:
+            escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            where.append(
+                "(title LIKE ? ESCAPE '\\' OR request LIKE ? ESCAPE '\\' "
+                "OR brief LIKE ? ESCAPE '\\')"
+            )
+            params += [f"%{escaped}%"] * 3
+        sql = "SELECT * FROM tasks"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY created_at DESC, id DESC"
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params += [int(limit), int(offset)]
+        with self._conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [_task_from_row(row) for row in rows]
+
+    def ready(self) -> list[TaskRecord]:
+        """Pending tasks that may start (no predecessor, or a ``done`` one), oldest first."""
         with self._conn() as conn:
             rows = conn.execute(
-                "SELECT * FROM tasks ORDER BY created_at DESC, id DESC" + suffix
+                "SELECT t.* FROM tasks t LEFT JOIN tasks p ON p.id = t.after_id "
+                "WHERE t.status = 'pending' AND (t.after_id IS NULL OR p.status = 'done') "
+                "ORDER BY t.created_at, t.id"
             ).fetchall()
         return [_task_from_row(row) for row in rows]
+
+    def successors(self, task_id: int) -> list[TaskRecord]:
+        """The tasks that wait on ``task_id``."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM tasks WHERE after_id = ? ORDER BY id", (task_id,)
+            ).fetchall()
+        return [_task_from_row(row) for row in rows]
+
+    def task_sessions(self, task_id: int) -> list[str]:
+        """The IDs of a task's sessions, newest first."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT session_id FROM sessions WHERE task_id = ? "
+                "ORDER BY started_at DESC, session_id DESC",
+                (task_id,),
+            ).fetchall()
+        return [row["session_id"] for row in rows]
+
+    def get_meta(self, key: str) -> str | None:
+        """A ``meta`` value, or None."""
+        with self._conn() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return None if row is None else row["value"]
+
+    def set_meta(self, key: str, value: str) -> None:
+        """Set a ``meta`` value."""
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                (key, value),
+            )
 
     def session_task_id(self, session_id: str) -> int | None:
         """Return the task associated with a session, if any."""

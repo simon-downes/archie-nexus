@@ -52,6 +52,7 @@ from archie_shared.schemas import (
     split_raw,
 )
 
+from archie_orchestrator import schedules
 from archie_orchestrator.credential_store import adopt_client_ids
 from archie_orchestrator.store import MIGRATIONS, connect, db_path, migrate, now_iso, schema_version
 
@@ -277,6 +278,13 @@ def validate_document(document: str, value: object) -> dict[str, Any]:
         UnknownDocumentError: ``document`` isn't a config document.
         ConfigValidationError: The value doesn't validate; one error per problem found.
     """
+    if schedules.document_schedule(document) is not None:
+        if not isinstance(value, dict):
+            raise ConfigValidationError([FieldError("", "The config must be an object.")])
+        try:
+            return normalize(value, schedules.ScheduleConfig)
+        except msgspec.ValidationError as e:
+            raise ConfigValidationError(field_errors(e)) from None
     pid = check_document(document)
     if not isinstance(value, dict):
         raise ConfigValidationError([FieldError("", "The config must be an object.")])
@@ -312,6 +320,8 @@ def effective_value(
     """
     manifests = manifests if manifests is not None else load_manifests()
     try:
+        if schedules.document_schedule(document) is not None:
+            return msgspec.to_builtins(msgspec.convert(value, schedules.ScheduleConfig))
         pid = check_document(document, manifests)
         if pid is None:
             return msgspec.to_builtins(msgspec.convert(value, CoreConfig, strict=False))

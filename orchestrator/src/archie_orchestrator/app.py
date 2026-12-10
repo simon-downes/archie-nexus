@@ -24,7 +24,16 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from archie_orchestrator import access, api, config_store, configure_logging, pages, stopping, store
+from archie_orchestrator import (
+    access,
+    api,
+    config_store,
+    configure_logging,
+    docker,
+    pages,
+    stopping,
+    store,
+)
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.config_source import StoredConfigError, config_source
 from archie_orchestrator.credential_refresh import credential_refresh_loop
@@ -38,7 +47,7 @@ from archie_orchestrator.login_state import LoginState, login_state
 from archie_orchestrator.metrics import MetricsIndex, default_index
 from archie_orchestrator.proxy import get_active_ws_connections
 from archie_orchestrator.store import SessionStore, db_path
-from archie_orchestrator.tasks import TaskService
+from archie_orchestrator.tasks import TaskScheduler, TaskService, stored_schedules
 from archie_orchestrator.titles import Titler
 from archie_orchestrator.tracker import DockerRuntime, SessionTracker
 
@@ -169,6 +178,18 @@ async def lifespan(app: Starlette):
     await tracker.start()
     app.state.tracker = tracker
     log.info("Discovered %d running sessions", len(tracker.live_ids()))
+    # A task left in progress by a session that didn't survive the restart is blocked.
+    await asyncio.to_thread(task_service.reconcile)
+    scheduler = TaskScheduler(
+        task_service,
+        tracker,
+        config=config_source.latest,
+        memory=getattr(runtime, "memory", docker.memory_view),
+        schedule_source=lambda: stored_schedules(db),
+    )
+    task_service.on_change = scheduler.wake
+    tracker.add_listener(scheduler.wake)  # a session that ends frees a slot
+    app.state.task_scheduler = scheduler
     await asyncio.to_thread(_warn_legacy_credentials, db)
     await _backfill_hints(credentials)
 
@@ -196,6 +217,9 @@ async def lifespan(app: Starlette):
     purge_loop = asyncio.create_task(_user_session_purge_loop(state), name="user-session-purge")
     purge_loop.add_done_callback(_log_loop_exit)
 
+    scheduler_loop = asyncio.create_task(scheduler.run(), name="task-scheduler")
+    scheduler_loop.add_done_callback(_log_loop_exit)
+
     # The server sets this as its shutdown starts, which ends the SSE streams (plan 115).
     stopping.install(app)
     try:
@@ -203,7 +227,7 @@ async def lifespan(app: Starlette):
     finally:
         stopping.uninstall(app)
 
-    loops = (metrics_loop, refresh_loop, purge_loop)
+    loops = (metrics_loop, refresh_loop, purge_loop, scheduler_loop)
     for handle in loops:
         handle.cancel()
     for handle in loops:

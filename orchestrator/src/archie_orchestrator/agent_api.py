@@ -176,6 +176,9 @@ The session is normally stopped when its turn ends (``TaskService.on_session_eve
 is the fallback for a turn that keeps going.
 """
 _stops: set[asyncio.Task] = set()
+INTERACTIVE_ONLY = frozenset({"submit", "resume", "cancel"})
+"""Operations only an interactive session may call: a task never submits, resumes or
+cancels tasks, so tasks can't spawn tasks."""
 
 
 async def _stop_after_grace(service: TaskService, session_id: str, delay: float) -> None:
@@ -194,7 +197,7 @@ def _schedule_stop(service: TaskService, session_id: str) -> None:
     stopper.add_done_callback(_stops.discard)
 
 
-def _task_service(app: Starlette) -> TaskService:
+def task_service(app: Starlette) -> TaskService:
     """The app's task service; one is made for the tracker's database when the lifespan
     didn't run (tests)."""
     service = getattr(app.state, "task_service", None)
@@ -209,9 +212,9 @@ async def tasks_post(request: Request) -> Response:
     """Handle one task operation from an agent container (``{"op": ..., ...}``).
 
     The bearer token identifies the calling session; its ``task_id`` decides what it may
-    do. An interactive session (no ``task_id``) may submit, list and get; a task session
-    may list and get, and write only its own task. After ``finish`` or ``block`` the task
-    session is stopped.
+    do. An interactive session (no ``task_id``) may submit (one task or a ``chain``),
+    resume, cancel, list, query and get; a task session may list, query and get, and
+    write only its own task. After ``finish`` or ``block`` the task session is stopped.
 
     Returns:
         200 with the task (or a list of tasks); 400 for a bad request, 401 without a live
@@ -229,16 +232,27 @@ async def tasks_post(request: Request) -> Response:
     if not isinstance(operation, str):
         return _json({"error": "missing task operation", "code": "invalid"}, 400)
 
-    service = _task_service(request.app)
+    service = task_service(request.app)
     try:
         caller_task_id = await asyncio.to_thread(service.store.session_task_id, session_id)
+        if operation in INTERACTIVE_ONLY and caller_task_id is not None:
+            raise TaskError(f"a task session can't {operation} tasks", code="forbidden", status=403)
         if operation == "submit":
-            if caller_task_id is not None:
-                raise TaskError("task sessions cannot submit tasks", code="forbidden", status=403)
             owner = await asyncio.to_thread(service.store.session_owner, session_id)
-            result = await asyncio.to_thread(service.submit, data, created_by=owner)
+            if "chain" in data:
+                result = await asyncio.to_thread(
+                    service.submit_chain, data["chain"], created_by=owner
+                )
+            else:
+                result = await asyncio.to_thread(service.submit, data, created_by=owner)
+        elif operation == "resume":
+            result = await service.resume(data.get("id"), data.get("brief"))
+        elif operation == "cancel":
+            result = await service.cancel(data.get("id"))
         elif operation == "list":
             result = await asyncio.to_thread(service.list)
+        elif operation == "query":
+            result = await asyncio.to_thread(service.query, data)
         elif operation == "get":
             result = await asyncio.to_thread(service.get, data.get("id"))
         elif operation == "write_plan":
