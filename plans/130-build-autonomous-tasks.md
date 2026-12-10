@@ -159,14 +159,14 @@ Migration 10 is applied by normal orchestrator startup and stats/store callers. 
 
 ## Milestones
 
-### [ ] M1 — Persist and expose one task through the authenticated agent boundary
+### [x] M1 — Persist and expose one task through the authenticated agent boundary
 
 - **Approach:** Add the shared task payload/status types, migration 10, store CRUD/transition methods and `TaskService` operation authorization. Add `/api/agent/tasks` routes for interactive `submit` (one Brief only), `list`, `get`, and task-session `get`, read-only list, `write_plan`, `append_journal`, `append_review`, `block` and `finish`; `query`, `resume`, `cancel` and ordered chain submission are M3. Then proxy these routes through the agent local API and add the `plugins/tasks` client. Follow `agent_api.py` bearer validation, `store.py` migration conventions and existing plugin tests. Keep scheduling and session startup out of this tracer slice; the service can return pending rows.
 - **Test seam:** The local Unix-socket task client calling the Starlette agent API and the orchestrator's authenticated `/api/agent/tasks` routes against a migrated SQLite database.
 - **Edge cases:** final task write → 409; unknown task → 404; wrong caller/task → 403; malformed Brief/operation → 400; token not live → 401; store error → 500.
 - **Deliverable:** An interactive session can submit/list/get a task through `tasks`, and a task caller can append artefacts or finish/block only its own task.
 - **Verify:** `scripts/dev test tests/test_session_migration.py tests/test_session_store.py tests/test_agent_sync_api.py tests/test_local_api.py tests/test_plugin_manifest.py tests/test_task_service.py plugins/tasks/tests` passes; `scripts/dev ruff check .` passes.
-- **Outcome:**
+- **Outcome:** Added migration 10 with `tasks` and `sessions.task_id`, `TaskStore`/`TaskService` validation and ownership checks, authenticated `/api/agent/tasks`, local-socket forwarding, manifest command metadata, and the always-enabled `tasks` plugin. Added storage, API, plugin transport and migration compatibility tests. Evidence: `scripts/dev test` passed 7,268 tests; `scripts/dev ruff check .`, `scripts/dev ruff format --check .`, and `git diff --check` passed.
 
 ### [ ] M2 — Start one task session and enforce task mode
 
@@ -225,7 +225,7 @@ Migration 10 is applied by normal orchestrator startup and stats/store callers. 
 
 ## Review
 
-- Plan review: pending.
+- Plan review: 2 passes. The first pass's findings on milestone ownership, operator routes, per-task model transport, schedule configuration, slash commands, Docker memory calculation, Kiro task tools, and new test paths were resolved in the revised plan; the second pass's findings on block semantics, scheduled-run identity, cancellation ordering, exact views, and schema types were resolved before building.
 - Code review: pending.
 - Merge risk: pending.
 

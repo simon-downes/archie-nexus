@@ -165,6 +165,7 @@ class PluginManifest(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
     settings: dict[str, FieldSpec] = {}
     cache: CacheSpec = CacheSpec()
     context: list[str] = []
+    commands: list[str] = []
 
 
 @dataclass(frozen=True)
@@ -215,6 +216,11 @@ def _check(manifest: PluginManifest, plugin_dir: Path) -> None:
             fail(f"invalid namespace {ns!r}")
     if len(set(manifest.namespaces)) != len(manifest.namespaces):
         fail("duplicate namespaces")
+    for command in manifest.commands:
+        if not _NAME_RE.match(command):
+            fail(f"invalid command {command!r}")
+    if len(set(manifest.commands)) != len(manifest.commands):
+        fail("duplicate commands")
     prefix = f"{PLUGIN_PACKAGE}.{name}"
 
     def in_package(module: str) -> bool:

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -29,6 +30,7 @@ from starlette.routing import Route
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
 from archie_orchestrator.crypto import DecryptError
+from archie_orchestrator.tasks import TaskError, TaskService
 
 if TYPE_CHECKING:
     from archie_shared.schemas import NexusConfig
@@ -167,6 +169,64 @@ async def sync(request: Request) -> Response:
     return _json(response)
 
 
+async def tasks_post(request: Request) -> Response:
+    """Handle one authenticated task operation from an agent container."""
+    session_id = await _authenticated_session(request)
+    if session_id is None:
+        return _json({"error": "unauthorized", "code": "unauthorized"}, 401)
+    try:
+        data = msgspec.json.decode(await request.body(), type=dict)
+    except (msgspec.DecodeError, msgspec.ValidationError):
+        return _json({"error": "invalid task request", "code": "invalid"}, 400)
+    operation = data.pop("op", None)
+    if not isinstance(operation, str):
+        return _json({"error": "missing task operation", "code": "invalid"}, 400)
+
+    tracker = request.app.state.tracker
+    service = getattr(request.app.state, "task_service", None)
+    if service is None:
+        service = TaskService(tracker.store.db)
+    try:
+        caller_task_id = await asyncio.to_thread(service.store.session_task_id, session_id)
+        if operation == "submit":
+            if caller_task_id is not None:
+                raise TaskError("task sessions cannot submit tasks", code="forbidden", status=403)
+            result = await asyncio.to_thread(service.submit, data)
+        elif operation == "list":
+            result = await asyncio.to_thread(service.list)
+        elif operation == "get":
+            result = await asyncio.to_thread(service.get, data.get("id"))
+        elif operation == "write_plan":
+            result = await asyncio.to_thread(
+                service.write_plan, data.get("id"), caller_task_id, data.get("plan")
+            )
+        elif operation == "append_journal":
+            result = await asyncio.to_thread(
+                service.append_journal, data.get("id"), caller_task_id, data.get("journal")
+            )
+        elif operation == "append_review":
+            result = await asyncio.to_thread(
+                service.append_review, data.get("id"), caller_task_id, data.get("review")
+            )
+        elif operation == "block":
+            result = await asyncio.to_thread(
+                service.block, data.get("id"), caller_task_id, data.get("question")
+            )
+        elif operation == "finish":
+            result = await asyncio.to_thread(
+                service.finish, data.get("id"), caller_task_id, data.get("result")
+            )
+        else:
+            raise TaskError(f"unknown task operation '{operation}'", code="invalid", status=400)
+    except TaskError as exc:
+        return _json({"error": str(exc), "code": exc.code}, exc.status)
+    except (sqlite3.Error, OSError) as exc:
+        log.error("Task operation failed: %s", exc)
+        return _json({"error": "task store unavailable", "code": "store"}, 500)
+    return _json(result)
+
+
 routes = [
     Route("/sync", sync, methods=["POST"]),
+    Route("/tasks", tasks_post, methods=["POST"]),
 ]

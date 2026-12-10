@@ -40,6 +40,7 @@ import msgspec
 from archie_shared.events import PendingQuestion
 from archie_shared.kiro import KIRO_MODEL_PREFIX
 from archie_shared.session import SessionDescriptor, split_id
+from archie_shared.tasks import FINAL_TASK_STATUSES, TaskRecord
 from archie_shared.workspaces import SessionLocation
 
 from archie_orchestrator.session_index import session_start
@@ -425,6 +426,37 @@ def _migration_9(conn: sqlite3.Connection, sessions_dir: Path) -> None:
     conn.execute("ALTER TABLE oauth_clients ADD COLUMN secret_hint TEXT")
 
 
+def _migration_10(conn: sqlite3.Connection, sessions_dir: Path) -> None:
+    """Add the autonomous task records and their nullable session marker."""
+    del sessions_dir
+    conn.execute("ALTER TABLE sessions ADD COLUMN task_id INTEGER")
+    conn.execute("CREATE INDEX idx_sessions_task_id ON sessions(task_id)")
+    conn.execute(
+        """CREATE TABLE tasks (
+ id INTEGER PRIMARY KEY,
+ title TEXT NOT NULL,
+ status TEXT NOT NULL CHECK (status IN ('pending','in_progress','blocked','done','cancelled')),
+ status_reason TEXT,
+ after_id INTEGER,
+ source TEXT,
+ workspace TEXT,
+ backend TEXT CHECK (backend IS NULL OR backend IN ('native','kiro')),
+ model TEXT,
+ request TEXT NOT NULL,
+ brief TEXT NOT NULL,
+ plan TEXT,
+ journal TEXT,
+ review TEXT,
+ result TEXT,
+ created_by TEXT,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL)"""
+    )
+    conn.execute("CREATE INDEX idx_tasks_status ON tasks(status)")
+    conn.execute("CREATE INDEX idx_tasks_after_id ON tasks(after_id)")
+    conn.execute("CREATE INDEX idx_tasks_source ON tasks(source)")
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_1,
     _migration_2,
@@ -435,6 +467,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_7,
     _migration_8,
     _migration_9,
+    _migration_10,
 )
 """Canonical schema migrations; migration N brings ``user_version`` to N."""
 
@@ -716,3 +749,142 @@ class SessionStore:
         if row is None:
             raise KeyError(session_id)
         return _from_row(row)
+
+
+TASK_COLUMNS = (
+    "id",
+    "title",
+    "status",
+    "status_reason",
+    "after_id",
+    "source",
+    "workspace",
+    "backend",
+    "model",
+    "request",
+    "brief",
+    "plan",
+    "journal",
+    "review",
+    "result",
+    "created_by",
+    "created_at",
+    "updated_at",
+)
+
+
+def _task_from_row(row: sqlite3.Row) -> TaskRecord:
+    """Convert one SQLite task row to the shared wire record."""
+    return msgspec.convert(dict(row), TaskRecord)
+
+
+class TaskStore:
+    """Synchronous task persistence over the canonical database."""
+
+    def __init__(self, db: Path) -> None:
+        self.db = Path(db)
+
+    def migrate(self, sessions_dir: Path | None = None) -> int:
+        """Run canonical migrations before task access."""
+        return migrate(self.db, sessions_dir)
+
+    @contextmanager
+    def _conn(self) -> Iterator[sqlite3.Connection]:
+        with closing(connect(self.db)) as conn, conn:
+            yield conn
+
+    def create(self, **fields: object) -> TaskRecord:
+        """Insert a pending task and return it."""
+        allowed = set(TASK_COLUMNS) - {"id"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Unknown task fields: {', '.join(sorted(unknown))}")
+        missing = {"title", "request", "brief", "created_at", "updated_at"} - set(fields)
+        if missing:
+            raise ValueError(f"Missing task fields: {', '.join(sorted(missing))}")
+        values = dict(fields)
+        values.setdefault("status", "pending")
+        columns = [column for column in TASK_COLUMNS if column != "id" and column in values]
+        with self._conn() as conn:
+            cursor = conn.execute(
+                f"INSERT INTO tasks ({', '.join(columns)}) VALUES "
+                f"({', '.join('?' for _ in columns)})",
+                [values[column] for column in columns],
+            )
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (cursor.lastrowid,)).fetchone()
+        assert row is not None
+        return _task_from_row(row)
+
+    def get(self, task_id: int) -> TaskRecord | None:
+        """Return one task, or None when it is unknown."""
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        return _task_from_row(row) if row is not None else None
+
+    def list(self, *, limit: int | None = None) -> list[TaskRecord]:
+        """Return tasks newest first."""
+        suffix = "" if limit is None else f" LIMIT {int(limit)}"
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM tasks ORDER BY created_at DESC, id DESC" + suffix
+            ).fetchall()
+        return [_task_from_row(row) for row in rows]
+
+    def session_task_id(self, session_id: str) -> int | None:
+        """Return the task associated with a session, if any."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT task_id FROM sessions WHERE session_id = ?", (session_id,)
+            ).fetchone()
+        return None if row is None else row["task_id"]
+
+    def set_session_task(self, session_id: str, task_id: int) -> None:
+        """Associate a session with a task."""
+        with self._conn() as conn:
+            cursor = conn.execute(
+                "UPDATE sessions SET task_id = ? WHERE session_id = ?", (task_id, session_id)
+            )
+            if cursor.rowcount == 0:
+                raise KeyError(session_id)
+
+    def update(self, task_id: int, **fields: object) -> TaskRecord:
+        """Update task text or metadata, rejecting final rows."""
+        allowed = set(TASK_COLUMNS) - {"id", "created_at"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"Unknown task fields: {', '.join(sorted(unknown))}")
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if row is None:
+                raise KeyError(task_id)
+            if row["status"] in FINAL_TASK_STATUSES:
+                raise ValueError(f"Task T-{task_id} is final ({row['status']})")
+            if fields:
+                assignments = ", ".join(f"{column} = ?" for column in fields)
+                conn.execute(
+                    f"UPDATE tasks SET {assignments} WHERE id = ?",
+                    (*fields.values(), task_id),
+                )
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        assert row is not None
+        return _task_from_row(row)
+
+    def append(self, task_id: int, field: str, text: str, updated_at: str) -> TaskRecord:
+        """Append one named Markdown entry to Journal or Review."""
+        if field not in {"journal", "review"}:
+            raise ValueError(f"Can only append journal or review, not {field!r}")
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+            if row is None:
+                raise KeyError(task_id)
+            if row["status"] in FINAL_TASK_STATUSES:
+                raise ValueError(f"Task T-{task_id} is final ({row['status']})")
+            previous = row[field]
+            value = text if not previous else f"{previous}\n\n{text}"
+            conn.execute(
+                f"UPDATE tasks SET {field} = ?, updated_at = ? WHERE id = ?",
+                (value, updated_at, task_id),
+            )
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        assert row is not None
+        return _task_from_row(row)

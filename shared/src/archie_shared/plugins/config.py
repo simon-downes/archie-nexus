@@ -145,7 +145,9 @@ def default_enabled(loaded: LoadedPlugin) -> bool:
 def plugin_enabled(
     plugin_id: str, plugins: dict[str, PluginConfig], manifests: dict[str, LoadedPlugin]
 ) -> bool:
-    """Whether ``plugin_id`` is enabled: its stored ``enabled``, else the default."""
+    """Whether ``plugin_id`` is enabled; the control-plane tasks plugin is always on."""
+    if plugin_id == "tasks":
+        return True
     config = plugins.get(plugin_id)
     if config is not None and config.enabled is not None:
         return config.enabled
@@ -194,6 +196,8 @@ def policy_snapshot(
     snapshot: dict[str, dict[str, dict[str, Any]]] = {}
     for pid in sorted(manifests):
         loaded = manifests[pid]
+        if pid == "tasks":
+            continue
         spec = loaded.policy
         config = plugins.get(pid) or PluginConfig()
         if spec is None:
