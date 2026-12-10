@@ -1,0 +1,23 @@
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "tasks/_macros.html" as t %}
+{% set active_nav = "tasks" %}
+{% block title %}Tasks{% endblock %}
+{% block head %}
+    <meta http-equiv="refresh" content="5">
+{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/tasks/tasks.css">{% endblock %}
+{% block content %}
+{{ ui.page_header("Tasks", "Autonomous work, oldest first in each state. Updates every 5 seconds.") }}
+{%- for key, heading, tasks, empty_text in sections %}
+<section class="task-section" aria-labelledby="tasks-{{ key }}">
+    <h2 id="tasks-{{ key }}">{{ heading }} <span class="muted text-sm">{{ tasks | length }}</span></h2>
+    {%- if tasks %}
+    {{ t.task_table(tasks) }}
+    {%- else %}
+    {{ ui.empty("No " ~ heading | lower ~ " tasks", empty_text) }}
+    {%- endif %}
+</section>
+{%- endfor %}
+<p><a href="/tasks/all">Older tasks</a></p>
+{% endblock %}

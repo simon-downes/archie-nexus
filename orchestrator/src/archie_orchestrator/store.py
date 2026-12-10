@@ -870,6 +870,23 @@ class TaskStore:
             rows = conn.execute(sql, params).fetchall()
         return [_task_from_row(row) for row in rows]
 
+    def board(self, recent: int) -> list[TaskRecord]:
+        """Blocked, in-progress and pending tasks oldest first, then ``recent`` ended ones.
+
+        The ended tasks (done or cancelled) come most recently ended first.
+        """
+        with self._conn() as conn:
+            active = conn.execute(
+                "SELECT * FROM tasks WHERE status IN ('blocked', 'in_progress', 'pending') "
+                "ORDER BY created_at, id"
+            ).fetchall()
+            ended = conn.execute(
+                "SELECT * FROM tasks WHERE status IN ('done', 'cancelled') "
+                "ORDER BY updated_at DESC, id DESC LIMIT ?",
+                (recent,),
+            ).fetchall()
+        return [_task_from_row(row) for row in (*active, *ended)]
+
     def ready(self) -> list[TaskRecord]:
         """Pending tasks that may start (no predecessor, or a ``done`` one), oldest first."""
         with self._conn() as conn:

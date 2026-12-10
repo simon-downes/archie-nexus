@@ -1,0 +1,25 @@
+{#- Shared pieces of the task pages. Import with {% import "tasks/_macros.html" as t %}. -#}
+{%- import "ui/components.html" as ui -%}
+
+{#- A task's status as a badge. -#}
+{%- macro status_badge(status) -%}
+{%- set tones = {"blocked": "warn", "in_progress": "info", "pending": "neutral", "done": "ok", "cancelled": "neutral"} -%}
+{%- set labels = {"blocked": "Blocked", "in_progress": "In progress", "pending": "Pending", "done": "Done", "cancelled": "Cancelled"} -%}
+{{ ui.badge(labels.get(status, status), tones.get(status, "neutral")) }}
+{%- endmacro %}
+
+{#- A table of tasks. A blocked task shows its question or error under its title, and a
+    task in a chain shows the one it follows. -#}
+{%- macro task_table(tasks) -%}
+{%- set columns = [{"label": "Task"}, {"label": "Title"}, {"label": "Status"}, {"label": "Workspace"}, {"label": "Source"}, {"label": "Updated"}] -%}
+{%- call(task) ui.table(columns, tasks) %}
+    <td class="task-id"><a class="mono" href="/tasks/{{ task.id }}">T-{{ task.id }}</a></td>
+    <td class="task-title">{{ task.title }}
+        {%- if task.after_id %}<span class="task-note muted text-sm">after <a href="/tasks/{{ task.after_id }}">T-{{ task.after_id }}</a></span>{% endif %}
+        {%- if task.status == "blocked" and task.status_reason %}<span class="task-note task-reason text-sm">{{ task.status_reason }}</span>{% endif %}</td>
+    <td>{{ status_badge(task.status) }}</td>
+    <td>{{ task.workspace | dash }}</td>
+    <td>{{ task.source | dash }}</td>
+    <td class="task-when">{{ task.updated_at | when }}</td>
+{%- endcall %}
+{%- endmacro %}

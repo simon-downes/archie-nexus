@@ -20,6 +20,7 @@ import msgspec
 from archie_shared.protocol import API_PREFIX
 from archie_shared.schemas import CoreConfig
 from archie_shared.session import SessionBackend, SessionDefaults, SessionDescriptor
+from archie_shared.tasks import TaskBoard, TaskRecord
 from archie_shared.workspaces import Workspace
 
 from archie_cli import login
@@ -44,6 +45,9 @@ PATCH_TIMEOUT = 5.0
 
 SESSION_TIMEOUT = 5.0
 """Seconds allowed for reading one session record."""
+
+TASKS_TIMEOUT = 5.0
+"""Seconds allowed for reading the task board or one task."""
 
 FEED_CONNECT_TIMEOUT = 5.0
 """Seconds allowed for connecting to the sessions feed."""
@@ -82,6 +86,13 @@ type FeedEvent = (
 
 class _Snapshot(msgspec.Struct):
     sessions: list[SessionDescriptor]
+
+
+class TaskDetail(msgspec.Struct):
+    """A ``GET /api/tasks/{id}`` reply: the task and its session IDs, newest first."""
+
+    task: TaskRecord
+    sessions: list[str] = []
 
 
 class _ConfigDocument(msgspec.Struct):
@@ -200,6 +211,23 @@ class OrchestratorClient(Protocol):
 
     async def session(self, session_id: str) -> SessionDescriptor:
         """Return one session's record (live or ended).
+
+        Raises:
+            OrchestratorError: The request failed; ``status_code`` 404 for an unknown ID.
+        """
+        ...
+
+    async def task_board(self) -> TaskBoard:
+        """Return the task board: blocked, in progress, pending and recent tasks.
+
+        Raises:
+            OrchestratorError: The request failed; ``status_code`` 404 from an
+                orchestrator that has no tasks.
+        """
+        ...
+
+    async def task(self, task_id: int) -> TaskDetail:
+        """Return one task and its session IDs, newest first.
 
         Raises:
             OrchestratorError: The request failed; ``status_code`` 404 for an unknown ID.
@@ -374,6 +402,28 @@ class HttpOrchestrator:
             raise OrchestratorError(str(exc)) from exc
         _check(response, "session request", self.base_url)
         return _decode_record(response)
+
+    async def task_board(self) -> TaskBoard:
+        """Send ``GET /api/tasks/board`` and return the board."""
+        return await self._get_task("/tasks/board", "reading the task board", TaskBoard)
+
+    async def task(self, task_id: int) -> TaskDetail:
+        """Send ``GET /api/tasks/{id}`` and return the task with its sessions."""
+        return await self._get_task(f"/tasks/{task_id}", "reading the task", TaskDetail)
+
+    async def _get_task[T](self, path: str, what: str, kind: type[T]) -> T:
+        try:
+            async with self._client() as client:
+                response = await client.get(
+                    f"{self.base_url}{API_PREFIX}{path}", timeout=TASKS_TIMEOUT
+                )
+        except httpx.HTTPError as exc:
+            raise OrchestratorError(str(exc) or type(exc).__name__) from exc
+        _check(response, what, self.base_url)
+        try:
+            return msgspec.json.decode(response.content, type=kind)
+        except (msgspec.DecodeError, msgspec.ValidationError) as exc:
+            raise OrchestratorError(f"unexpected task reply: {exc}") from exc
 
 
 def _unauthorized(response: httpx.Response, base_url: str) -> None:

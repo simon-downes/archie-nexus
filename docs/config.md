@@ -85,8 +85,9 @@ The settings pages group the keys like this, and the stray-key errors name the s
 | --- | --- |
 | Settings › Agents | `global.backend`, `global.model`, `agent.*`, `kiro.*` |
 | Settings › Providers | `global.region` |
-| Settings › General | `global.scratch_workspace`, `orchestrator.user_session_days` |
+| Settings › General | `global.scratch_workspace`, `orchestrator.user_session_days`, `tasks.max_running` |
 | Settings › Plugins › `<id>` | the `plugin:<id>` document |
+| Settings › Schedules › `<name>` | the `schedule:<name>` document |
 
 ## First start after upgrading
 
@@ -213,10 +214,11 @@ for a broken `core` and a broken plugin disabled.
 
 | Tab | What it holds |
 | --- | --- |
-| General | `global.scratch_workspace`, `orchestrator.user_session_days` |
+| General | `global.scratch_workspace`, `orchestrator.user_session_days`, `tasks.max_running` (0–25, default 10) |
 | Agents | `global.backend`, `global.model`, `kiro.default_model`, the six tier models `agent.subagents.{native,kiro}.{light,standard,deep}`, `kiro.models`, `kiro.effort`, `kiro.credits.*`, `agent.turn_cost_limit`, `agent.subagents.max_concurrent`, `agent.compaction.*` |
 | Providers | `global.region`, and the credentials of Bedrock, Kiro and OpenAI |
 | Plugins | one card per plugin, and a page for each with its credential, `settings` and tool policy (`plugin:<id>`) |
+| Schedules | a list of the stored schedules with their last run, and a page for each (and a new-schedule form) editing its `schedule:<name>` document |
 | Host | the host keys of `config.yaml`, read-only for everyone |
 | History | every saved config change, newest first |
 

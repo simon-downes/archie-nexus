@@ -1,0 +1,23 @@
+{%- import "ui/components.html" as ui -%}
+{%- import "tasks/_macros.html" as t -%}
+<section id="results" class="results" aria-label="Tasks">
+    {%- for notice in notices %}
+    {{ ui.notice(notice, "warn", "status") }}
+    {%- endfor %}
+    {%- if tasks %}
+    {{ t.task_table(tasks) }}
+    {%- elif page > 1 %}
+    {{ ui.empty("No tasks on this page", "Go back to the previous page.") }}
+    {%- elif status or q %}
+    {{ ui.empty("No tasks match", "Try another status or fewer words.") }}
+    {%- else %}
+    {{ ui.empty("No tasks yet", "Tasks appear here once they are submitted.") }}
+    {%- endif %}
+    {%- if previous_url or next_url %}
+    <nav class="pager cluster" aria-label="Pages">
+        {%- if previous_url %}<a href="{{ previous_url }}" rel="prev">Previous</a>{% endif %}
+        <span class="muted">Page {{ page }}</span>
+        {%- if next_url %}<a href="{{ next_url }}" rel="next">Next</a>{% endif %}
+    </nav>
+    {%- endif %}
+</section>

@@ -1,11 +1,15 @@
 """The Settings pages: core config in ``archie.db``, edited in the browser (plan 126).
 
   GET  /settings                    — 303 to the General tab
-  GET  /settings/{tab}              — one tab: general, agents, providers, plugins, host,
-                                      history
+  GET  /settings/{tab}              — one tab: general, agents, providers, plugins,
+                                      schedules, host, history
   POST /settings/{general|agents|providers} — save that tab's form; admins
   GET  /settings/providers/{provider}/status — run its credential check (a fragment)
   POST /settings/providers/{provider}/remove — delete a provider's credential; admins
+  GET  /settings/schedules/_new     — the new-schedule form; admins
+  POST /settings/schedules/_new     — create a schedule; admins
+  GET  /settings/schedules/{name}   — one schedule's page
+  POST /settings/schedules/{name}   — save it; admins
 
 General, Agents and Providers are each one form (``templates/settings/settings.html``)
 that saves into the ``core`` document by the form conventions in ``forms.py``: a 422 page
@@ -19,6 +23,12 @@ hints, an empty secret keeps the stored value, and nothing is written unless the
 and every changed credential validate. Members see every tab read-only, and every POST
 needs ``ADMIN``. Host is read-only for everyone (``config.yaml``); History lists
 ``config_history``.
+
+Schedules (plan 130) lists the stored ``schedule:<name>`` documents with their last run
+(``meta``), and each schedule has its own page and form (``templates/settings/schedule.html``,
+fields in ``schedule_forms.py``), saved by the same conventions into its own document at
+the revision the form carries. A schedule is never deleted here; ``enabled`` off turns it
+off. ``_new`` can't be a schedule name, so its page never shadows one.
 """
 
 from __future__ import annotations
@@ -42,12 +52,19 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
 
-from archie_orchestrator import access, config_store, forms, provider_checks, schedules
+from archie_orchestrator import (
+    access,
+    config_store,
+    forms,
+    provider_checks,
+    schedule_forms,
+    schedules,
+)
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
 from archie_orchestrator.crypto import DecryptError
-from archie_orchestrator.store import db_path
+from archie_orchestrator.store import TaskStore, db_path
 from archie_orchestrator.web import _viewer_response
 
 log = logging.getLogger(__name__)
@@ -60,10 +77,16 @@ TABS: Final = (
     ("agents", "Agents"),
     ("providers", "Providers"),
     ("plugins", "Plugins"),
+    ("schedules", "Schedules"),
     ("host", "Host"),
     ("history", "History"),
 )
 TAB_LABELS: Final = dict(TABS)
+OWN_ROUTE_TABS: Final = ("plugins", "schedules")
+"""Tabs whose GET isn't ``_page``'s: Plugins is ``plugins_web``'s, Schedules is below."""
+
+SCHEDULE_TEMPLATE: Final = "settings/schedule.html"
+SCHEDULES_BASE: Final = schedule_forms.BASE
 
 LOCKED_NOTICE: Final = "The credentials key isn't set up yet, so credentials can't change."
 
@@ -140,6 +163,14 @@ GENERAL: Final = (
         "Login",
         (Field("orchestrator.user_session_days", "A login lasts (days)", input="number"),),
         description="Applies to new logins in the browser, CLI and TUI.",
+    ),
+    Section(
+        "tasks",
+        "Tasks",
+        (Field("tasks.max_running", "Task sessions at once", input="number"),),
+        description="Autonomous tasks start while fewer than this many task sessions run. "
+        "Interactive sessions don't count.",
+        hint="0 stops new task sessions from starting.",
     ),
 )
 
@@ -832,6 +863,8 @@ async def _context(
         entries = await asyncio.to_thread(config_store.read_history, _db())
         page["history"] = _history_view(entries)
         page["history_limit"] = config_store.HISTORY_LIMIT
+    if tab == "schedules":
+        page["schedules"] = await asyncio.to_thread(_schedule_rows)
     if tab == "providers":
         hints = await asyncio.to_thread(_credentials(request).hints)
         page["providers"] = _provider_views(page, hints, form)
@@ -1028,12 +1061,218 @@ async def provider_remove(request: Request) -> Response:
     return RedirectResponse(f"{BASE}/providers", status_code=303)
 
 
+# --- Schedules -----------------------------------------------------------------
+
+
+def _schedule_rows() -> list[dict[str, Any]]:
+    """The Schedules tab's rows, each last run as a time in UTC or None. Blocking."""
+    rows = schedule_forms.rows(_db())
+    for row in rows:
+        row["last_run"] = _when(row["last_run"]) if row["last_run"] else None
+    return rows
+
+
+async def _schedule_context(
+    request: Request,
+    name: str | None,
+    stored: config_store.StoredDocument,
+    *,
+    form: FormData | None = None,
+    revision: int | None = None,
+    notice: str | None = None,
+) -> dict[str, Any]:
+    """The context of one schedule's page; ``name`` None is the new-schedule form.
+
+    Args:
+        request: The request.
+        name: The schedule, or None for a new one.
+        stored: The document as stored (revision 0 and ``{}`` for a new one).
+        form: A submitted form whose values to show (a failed save), or None.
+        revision: The revision the form carries; None for the stored one.
+        notice: A message for the top of the page (an error).
+    """
+    user = access.current_user(request)
+    creating = name is None
+    effective = {} if creating else config_store.effective_value(stored.document, stored.value)
+    if effective is None:  # a stored value that no longer validates: show what is there
+        effective = stored.value
+    last_run = None
+    if not creating:
+        raw = await asyncio.to_thread(_last_run, name)
+        last_run = _when(raw) if raw else None
+    return {
+        "user": user,
+        "tab": "schedules",
+        "editable": user is not None and user.role == "ADMIN",
+        "schedule": {
+            "name": name,
+            "creating": creating,
+            "enabled": bool(effective.get("enabled", schedule_forms.DEFAULTS["enabled"])),
+            "last_run": last_run,
+            "sections": schedule_forms.sections(effective, form, creating=creating),
+        },
+        "action": f"{SCHEDULES_BASE}/{schedule_forms.NEW if creating else name}",
+        "revision": stored.revision if revision is None else revision,
+        "labels": schedule_forms.LABELS,
+        "notice": notice,
+        "errors": [],
+        "saved": False,
+    }
+
+
+def _last_run(name: str) -> str | None:
+    """The ``meta`` last-run time of a schedule, or None. Blocking."""
+    return TaskStore(_db()).get_meta(schedules.last_run_key(name))
+
+
+def _schedule_name(request: Request) -> str | None:
+    """The schedule a route names, or None for an invalid name."""
+    name = request.path_params["name"]
+    return name if schedules.valid_name(name) else None
+
+
+async def _schedule_response(request: Request, context: dict[str, Any], status: int = 200):
+    response = _viewer_response(request, SCHEDULE_TEMPLATE, context, status_code=status)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+async def schedules_tab(request: Request) -> Response:
+    """GET /settings/schedules — every stored schedule, with its last run."""
+    context = await _context(request, "schedules")
+    response = _viewer_response(request, TEMPLATE, context)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+async def schedule_new_page(request: Request) -> Response:
+    """GET /settings/schedules/_new — the empty form (admins)."""
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    blank = config_store.StoredDocument("", 0, {})
+    return await _schedule_response(request, await _schedule_context(request, None, blank))
+
+
+async def schedule_page(request: Request) -> Response:
+    """GET /settings/schedules/{name} — the schedule's page; 404 if it isn't stored."""
+    name = _schedule_name(request)
+    stored = None
+    if name is not None:
+        document = schedules.schedule_document(name)
+        stored = await asyncio.to_thread(config_store.read_document, _db(), document)
+    if stored is None or stored.revision == 0:
+        return await not_found(request)
+    context = await _schedule_context(request, name, stored)
+    context["saved"] = forms.just_saved(request)
+    return await _schedule_response(request, context)
+
+
+async def _schedule_save(request: Request, name: str | None) -> Response:
+    """Save the posted schedule form: ``name`` None creates the schedule the form names."""
+    form = await request.form()
+    creating = name is None
+    if creating:
+        name = schedule_forms.submitted_name(form)
+        errors = schedule_forms.name_errors(name)
+        revision = 0
+    else:
+        errors = []
+        revision = _revision(form)
+    valid = schedules.valid_name(name)
+    document = schedules.schedule_document(name if valid else "check")
+    db = _db()
+    stored = (
+        await asyncio.to_thread(config_store.read_document, db, document)
+        if valid
+        else config_store.StoredDocument(document, 0, {})
+    )
+    if creating and valid and stored.revision > 0:
+        errors.append(FieldError(schedule_forms.NAME, f"A schedule named '{name}' already exists."))
+    elif not creating and stored.revision == 0:
+        return await not_found(request)
+    value = schedule_forms.document_value(form, stored.value)
+    try:
+        await asyncio.to_thread(config_store.validate_document, document, value)
+    except ConfigValidationError as exc:
+        errors += exc.errors
+    url = f"{SCHEDULES_BASE}/{name}"
+
+    async def failed(found: list[FieldError]) -> Response:
+        context = await _schedule_context(
+            request, None if creating else name, stored, form=form, revision=revision
+        )
+        return forms.save_response(request, SCHEDULE_TEMPLATE, context, errors=found, redirect=url)
+
+    if errors:
+        return await failed(errors)
+    try:
+        saved = await asyncio.to_thread(
+            config_store.save_document,
+            db,
+            document,
+            value,
+            revision=revision,
+            **_user_fields(request),
+        )
+    except config_store.ConfigConflict:
+        if creating:  # someone created it between the check and the save
+            exists = FieldError(schedule_forms.NAME, f"A schedule named '{name}' already exists.")
+            return await failed([exists])
+        context = await _schedule_context(
+            request,
+            name,
+            await asyncio.to_thread(config_store.read_document, db, document),
+            notice=CONFLICT_NOTICE,
+        )
+        return await _schedule_response(request, context, status=409)
+    except ConfigValidationError as exc:  # not expected: the value was just validated
+        return await failed(exc.errors)
+    log.info("Saved the %s schedule from Settings", name)
+    response = forms.save_response(
+        request,
+        SCHEDULE_TEMPLATE,
+        await _schedule_context(request, name, saved),
+        errors=[],
+        redirect=url,
+    )
+    if creating and forms.is_htmx(request):
+        # The page now shows the saved schedule, so the address follows it.
+        response.headers["HX-Push-Url"] = url
+    return response
+
+
+async def schedule_create(request: Request) -> Response:
+    """POST /settings/schedules/_new — create the schedule the form names (admins)."""
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    return await _schedule_save(request, None)
+
+
+async def schedule_save(request: Request) -> Response:
+    """POST /settings/schedules/{name} — save the schedule's form (admins)."""
+    if (refused := access.require_admin(request)) is not None:
+        return refused
+    name = _schedule_name(request)
+    if name is None:
+        return await not_found(request)
+    return await _schedule_save(request, name)
+
+
 routes = [
     Route(BASE, settings_root, methods=["GET"]),
     # The Plugins tab and the plugin pages are plugins_web's (plan 127).
-    *(Route(f"{BASE}/{tab}", _page(tab), methods=["GET"]) for tab, _ in TABS if tab != "plugins"),
+    *(
+        Route(f"{BASE}/{tab}", _page(tab), methods=["GET"])
+        for tab, _ in TABS
+        if tab not in OWN_ROUTE_TABS
+    ),
     *(Route(f"{BASE}/{tab}", _save(tab), methods=["POST"]) for tab in FORM_TABS),
     Route(BASE + "/providers/{provider}/status", provider_status, methods=["GET"]),
     Route(BASE + "/providers/{provider}/remove", provider_remove, methods=["POST"]),
+    Route(SCHEDULES_BASE, schedules_tab, methods=["GET"]),
+    Route(f"{SCHEDULES_BASE}/{schedule_forms.NEW}", schedule_new_page, methods=["GET"]),
+    Route(f"{SCHEDULES_BASE}/{schedule_forms.NEW}", schedule_create, methods=["POST"]),
+    Route(SCHEDULES_BASE + "/{name}", schedule_page, methods=["GET"]),
+    Route(SCHEDULES_BASE + "/{name}", schedule_save, methods=["POST"]),
     Route(BASE + "/{rest:path}", not_found, methods=["GET"]),
 ]

@@ -22,6 +22,7 @@ UI_CSS = PACKAGE / "static" / "ui" / "ui.css"
 UI_TEMPLATES = PACKAGE / "templates" / "ui"
 NAV = [
     ("/", "Running"),
+    ("/tasks", "Tasks"),
     ("/sessions", "Logs"),
     ("/insights", "Insights"),
     ("/brain", "Brain"),
@@ -132,6 +133,7 @@ def test_active_nav_marks_only_that_link_current():
     html = _render('{% extends "ui/base.html" %}{% set active_nav = "insights" %}')
 
     assert [current for _, _, current in _primary_nav(html)] == [
+        False,
         False,
         False,
         True,

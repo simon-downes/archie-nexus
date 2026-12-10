@@ -1,0 +1,20 @@
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% set active_nav = "tasks" %}
+{% block title %}All tasks{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/tasks/tasks.css">{% endblock %}
+{% block content %}
+{{ ui.crumbs([("Tasks", "/tasks"), ("All tasks", none)]) }}
+{{ ui.page_header("All tasks", "Every task, newest first.") }}
+<form class="filter-bar compact" role="search" action="/tasks/all" method="get" aria-label="Filter tasks"
+      hx-get="/tasks/all" hx-trigger="input changed delay:250ms, change, search, submit"
+      hx-target="#results" hx-swap="outerHTML" hx-push-url="true">
+    {{ ui.field("status", "Status", type="select", options=status_options, value=status) }}
+    {{ ui.field("q", "Search", type="search", value=q, attrs={"autocomplete": "off", "spellcheck": "false"}) }}
+    <div class="filter-bar-actions">
+        <button type="submit">Apply</button>
+        <a href="/tasks/all">Reset</a>
+    </div>
+</form>
+{% include "tasks/_results.html" %}
+{% endblock %}

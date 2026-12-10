@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import msgspec
-from archie_shared.tasks import TaskRecord, TaskStatus
+from archie_shared.tasks import BOARD_RECENT, BOARD_STATUSES, TaskBoard, TaskRecord, TaskStatus
 
 from archie_orchestrator import config_store, schedules
 from archie_orchestrator.store import TaskStore
@@ -342,6 +342,14 @@ class TaskService:
             await self.tracker.stop(session_id)
         except Exception as exc:  # noqa: BLE001 — the outcome is durable either way
             log.info("Task session %s not stopped: %s", session_id, exc)
+
+    def board(self) -> TaskBoard:
+        """The tasks the web list and the TUI show, in their order (:class:`TaskBoard`)."""
+        groups: dict[str, list[TaskRecord]] = {status: [] for status in BOARD_STATUSES}
+        recent: list[TaskRecord] = []
+        for task in self.store.board(BOARD_RECENT):
+            groups.get(task.status, recent).append(task)
+        return TaskBoard(recent=recent, **groups)
 
     def list(self) -> list[TaskRecord]:
         """List all tasks."""

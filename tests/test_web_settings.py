@@ -30,7 +30,7 @@ from starlette.datastructures import FormData
 from tests.credential_fakes import TEST_KEY, credential_store, seed_credential
 
 HTMX = {"HX-Request": "true"}
-TABS = ("general", "agents", "providers", "plugins", "host", "history")
+TABS = ("general", "agents", "providers", "plugins", "schedules", "host", "history")
 FORM_TABS = ("general", "agents", "providers")
 
 
@@ -184,6 +184,45 @@ async def test_general_shows_the_effective_values():
     assert 'name="revision" value="1"' in html
     assert "data-save-form" in html
     assert 'min="1"' in _input(html, "orchestrator.user_session_days")
+
+
+@pytest.mark.asyncio
+async def test_general_has_the_task_limit_with_its_range():
+    html = (await _request("GET", "/settings/general")).text
+    assert _value(html, "tasks.max_running") == "10"
+    field = _input(html, "tasks.max_running")
+    assert 'min="0"' in field and 'max="25"' in field
+
+
+@pytest.mark.asyncio
+async def test_the_task_limit_saves_and_applies_without_a_restart():
+    response = await _request(
+        "POST", "/settings/general", data=_general(**{"tasks.max_running": "3"})
+    )
+    assert response.status_code == 303
+    assert _core().value["tasks"] == {"max_running": 3}
+    assert config_source.get().tasks.max_running == 3
+    assert _value((await _request("GET", "/settings/general")).text, "tasks.max_running") == "3"
+    # 0 is a valid limit: it stops new task sessions.
+    await _request(
+        "POST",
+        "/settings/general",
+        data=_general(**{"tasks.max_running": "0", "revision": str(_core().revision)}),
+    )
+    assert config_source.get().tasks.max_running == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["-1", "26"])
+async def test_a_task_limit_outside_0_to_25_is_a_field_error(value):
+    before = _core()
+    response = await _request(
+        "POST", "/settings/general", data=_general(**{"tasks.max_running": value})
+    )
+    assert response.status_code == 422
+    assert '<a href="#field-tasks.max_running">Task sessions at once</a>' in response.text
+    assert _value(response.text, "tasks.max_running") == value
+    assert _core() == before
 
 
 @pytest.mark.asyncio

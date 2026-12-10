@@ -18,6 +18,7 @@ are relative to the mount:
   GET    /workspaces                      — workspaces and their git repos
   GET    /workspaces/{name}               — one workspace and its git repos
   GET    /tasks                           — tasks (?status=&source=&q=&limit=&offset=)
+  GET    /tasks/board                     — blocked, in progress, pending, then the last 20 ended
   GET    /tasks/{task_id}                 — one task and its sessions
   POST   /tasks/{task_id}/resume          — resume a blocked task ({"brief"?})
   POST   /tasks/{task_id}/cancel          — cancel a task that hasn't ended
@@ -808,6 +809,21 @@ async def tasks_get(request: Request) -> Response:
     return _json(tasks)
 
 
+async def tasks_board(request: Request) -> Response:
+    """The task board: blocked, in progress and pending oldest first, then the last 20 ended.
+
+    Returns:
+        200 + ``{"blocked": [...], "in_progress": [...], "pending": [...], "recent": [...]}``;
+        500 if the store fails.
+    """
+    try:
+        board = await asyncio.to_thread(agent_api.task_service(request.app).board)
+    except sqlite3.Error as exc:
+        log.error("Task store read failed: %s", exc)
+        return JSONResponse({"error": "Task store unavailable"}, status_code=500)
+    return _json(board)
+
+
 async def task_get(request: Request) -> Response:
     """One task with its sessions, newest first: ``{"task": ..., "sessions": [ids]}``."""
     task_id = _task_id(request)
@@ -868,6 +884,7 @@ async def task_cancel(request: Request) -> Response:
 
 routes = [
     Route("/tasks", tasks_get, methods=["GET"]),
+    Route("/tasks/board", tasks_board, methods=["GET"]),  # before /tasks/{task_id}
     Route("/tasks/{task_id}", task_get, methods=["GET"]),
     Route("/tasks/{task_id}/resume", task_resume, methods=["POST"]),
     Route("/tasks/{task_id}/cancel", task_cancel, methods=["POST"]),
