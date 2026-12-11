@@ -1,6 +1,6 @@
 # 131 — Tasks: records of work, started by the operator
 
-Status: planning
+Status: building
 Branch: build-it/131-task-records (base: main @ d30d3d2)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/131-task-records
 
@@ -53,13 +53,13 @@ Codebase facts found during discovery:
 | # | Decision | Chosen | Rejected | Why | Source |
 |----|----------|--------|----------|-----|--------|
 | D1 | Scope of this build | Task records, session names, agent and operator APIs, the scheduler for `ready` tasks, plugin commands, the process skills, and web and TUI views | Everything including schedules; only the foundation; only session names | One reviewable PR that makes `/build` usable end to end; schedules build on it next | user Q1 |
-| D2 | Starting work later | No `--queue`. Refine always ends by asking "start in this session or a new session?" | `/build --queue`; a separate `/queue` command | `pending` and `ready` exist for tasks that need the operator's approval to start; every task is based on a Brief written by refine | user Q2 |
+| D2 | Starting work later | No `--queue`. Refine always ends by asking "start in this session or a new session?" | `/build --queue`; a separate `/queue` command | `pending` and `ready` exist for tasks that need the operator's approval to start; every task is based on a Brief written by refine, so refine runs before any task exists and `brief` is required (the design created the task first) | user Q2 |
 | D3 | State of a task created for a new session | `pending`; the operator clicks Start | `ready` straight away; `ready` after a verified answer | Agents must never cause a session to start; the orchestrator can't tell that the operator answered | user Q3 |
 | D4 | `/build` given an idea with no issue | Run without an issue; `sources` stays empty | Offer to create one; always create one | No outside-facing write without an issue the operator chose | user Q4 |
 | D5 | How plugin code reaches the orchestrator | The agent's Unix-socket local API gains `POST /tasks`, which forwards the body to `POST /api/agent/tasks` with the session token (PR #112's `HostConfig.request`) | Give the plugin the token; mount `archie.db` | The token is deliberately removed from subprocess environments (`host_config.py:108`); the local socket is the existing boundary for plugin calls | self |
 | D6 | Agent API shape | One route, `POST /api/agent/tasks`, with an `op` field | One REST route per operation | The local API forwards one body unchanged; the gateway already allows any `/api/agent/*` path | self |
 | D7 | First message for a session the orchestrator starts | The tracker sends it over the `/stream` WebSocket it already opens in `_follow`, once, right after connecting; a `SwitchModelCommand` goes first when the task names a model | An env var that makes the agent start its own turn (PR #112) | The tracker is attached before the turn starts, so it sees every event (PR #112 needed a 30 s attach wait); no agent-side change; commands on one socket are handled in order (`app.py:449-484`) | self |
-| D8 | Settings of a session started for a task | Workspace, backend and model are copied from the session that created the task; a NULL workspace means `global.scratch_workspace` | Global defaults; settings chosen in refine | The new session should work where and how the proposing session did; refine has no settings step | self |
+| D8 | Settings of a session started for a task | Workspace, backend and model are copied from the session that created the task: `record.workspace`, `record.backend`, and `record.model_key` (NULL when the agent hasn't reported one yet, meaning the backend default); the owner comes from a new `SessionStore.owner_id(session_id)` read. A task from a scratch session starts in a fresh scratch directory, so its Brief must carry the context. `workspace` is always set in this build; NULL is reserved for schedules | Global defaults; settings chosen in refine | The new session should work where and how the proposing session did; refine has no settings step | self |
 | D9 | Plugin slash commands | Manifest `commands:` maps a command name to a skill of the same plugin (`build: build`, `research: research-task`, `task: task`); `/compact` is matched first; expansion happens at each harness's `handle_message`, and the logged `UserMessage` keeps the typed text | Command name must equal skill name (PR #112); rewriting the user message | The persona already owns `research`, so `/research` must name a different skill; keeping the typed text keeps transcripts honest | self |
 | D10 | Where the process skills live | `plugins/tasks/skills/`: `refine`, `plan`, `build`, `review`, `raise-pr`, `research-task`, `task`; build-it, `workflow-*` and `review-plan` stay in persona unchanged | Neutral persona skills | The design ties these skills to `tasks.*` calls; build-it stays until the plugin's build has handled real work | self |
 | D11 | Working files for artefacts | `/tmp/archie-tasks/T-<id>/{brief,plan,review,result}.md`, owned by the plugin: `tasks.start` writes them from the record; `tasks.save` and `tasks.finish` read them | A path under `/workspace`; `~/.nexus` | `/tmp` is per container, outside every repo, and rehydration on start covers a container restart; `/workspace` changes with the workspace refactor | self |
@@ -67,19 +67,22 @@ Codebase facts found during discovery:
 | D13 | Which tasks a session may bind with `tasks.start(id)` | `pending`, `ready`, or a stalled `in_progress` task; never one bound to another live session | Only `pending`; anything | `/build T-42` in an open session doesn't start a session, so it needs no operator gate; binding a live session's task would make two sessions work on it | self |
 | D14 | A scheduler start that fails before a session exists (bad workspace, missing image) | The task goes back to `pending` and a warning is logged | Stay `ready` and retry every tick; a `blocked` status | Retrying a broken start every 5 s loops forever; the design has no `blocked`; the operator sees it pending again. A failure after the session exists leaves the task stalled, with the session's error on its page | self |
 | D15 | Resume | Starts a session at once, not through the capacity check | Back to `ready` | Resume is an explicit operator action, like starting a session by hand | self |
-| D16 | Worktree and PR scripts for the plugin's build | Copy `worktree.py` (plan-free, base stored in git config) and `pr.py` from branch `work-skills-rework` into the plugin's `build` and `raise-pr` skills; `worktree.py start` takes `--task <id>` and names the branch `task/<id>-<slug>`; build-it's scripts stay as they are | Reuse build-it's scripts | build-it's `pr.py` reads the base from a committed plan file (`pr.py:71-83`), and plans must not be in repos | self |
+| D16 | Worktree and PR scripts for the plugin's build | Copy `persona/skills/work/scripts/worktree.py` and `persona/skills/raise-pr/scripts/pr.py` from branch `work-skills-rework` (the plan-free pair; base stored in git config) into the plugin's `build` and `raise-pr` skills. Rename `BRANCH_PREFIX` to `task/`, `WORKTREES_DIR` to `task-worktrees` and `BASE_KEY` to `taskbase` in both; `worktree.py start` takes `--task <id>` and names the branch `task/<id>-<slug>`; `resume --task <id>` finds it. build-it's scripts stay as they are | Reuse build-it's scripts | build-it's `pr.py` reads the base from a committed plan file (`pr.py:71-83`), and plans must not be in repos | self |
 | D17 | Session names | Add an `agent` name source ranked above `llm` and below `user`; `tasks.start` and orchestrator-started sessions set the task title with it; a user rename wins; `PATCH name: null` resets to `id` as today | A `user` name for task sessions (PR #112) | A user name hides that the agent chose it, and the design ranks it below the user | self |
 | D18 | Tasks plugin enablement and policy | Disableable like any plugin; no read/write gates; the orchestrator authorizes each call against the caller | Always enabled (PR #112); write gate | The design says no `/build` when the plugin is off; tasks writes touch only Archie's own records | self |
 | D19 | Reviewer subagents in the plugin's skills | The `default` agent on the deep tier (`archie-worker-deep` on Kiro) | A new persona agent | Plugins can't ship agents (`agents.py:91` loads only `persona/agents`) | self |
 | D20 | TUI scope | Status-bar counts and the ctrl+t list; choosing a task opens its live session, or a dialog with its Brief and Start (pending) or Resume (stalled); no Delete in the TUI | Full parity with the web | Q3 promised Start in the TUI; Delete needs the confirmation the web page gives | self |
-| D21 | Capacity | `tasks.max_running` (0–25, default 10) counts `in_progress` tasks whose session is live; plus PR #112's Docker free-memory check | Count all sessions | The setting limits task work, not interactive sessions | self |
+| D21 | Capacity | `tasks.max_running` (0–25, default 10) counts every `in_progress` task whose session is live or starting, including tasks bound in place by `/build`; plus PR #112's Docker free-memory check | Count all sessions; count only orchestrator-started tasks | The setting limits concurrent task work; sessions with no task don't count. Counting in-place builds needs no record of who started a session | self |
 | D22 | Columns | The design's schema without `schedule` (no code reads it until schedules land); `skill` limited by CHECK to `build`, `research`, `task` | Keep `schedule` now | The design's rule: a field is a column only if code reads or filters it | self |
+| D23 | PR #112's task-mode rules and references | Carry them into the skills that use them: `code.md` into `build/references/`, `document.md` and `actions.md` into `task/references/`, `plan.md` merged into `plan`'s `PLAN-FORMAT.md`, `review.md` merged into `review`'s `LENSES.md`; the rules (check before repeating an external write and record its reference, never silently relax a MUST, an unsettled finding is a valid result, stop after three failed approaches) go in a `Rules` section of `build`, `task` and `research-task`. `issues.md`, `decision.md` and `task.md`'s no-question and block rules are dropped | Drop them | The design takes them; they are the rigour the design keeps. The dropped parts serve chains, decision records and headless sessions | self |
+| D24 | Issue handling in refine and build | Refine reads each source issue first and, if it is done, assigned to someone else or no longer needed, says so and creates no task; build re-checks when it picks up a task created earlier and finishes with "no change needed". The issue description is never edited. Several issues make one task with several `sources`: refine settles shared decisions and whether PRs stack or each target the base; the plan has a section per issue; each issue gets its own Brief comment and PR link; the Result lists every PR | Leave these to the model | The design specifies them, and they change what the skills say | self |
+| D25 | Guarding the start window | `TaskService` keeps an in-memory set of task ids it is starting; a task in that set is not stalled, so Resume and `tasks.start(id)` get 409 until `session_id` is stored | Create the session first and claim the task after | Claiming first means a failed claim never leaves a running session to clean up; the orchestrator is one process, so an in-memory guard is enough | self |
 
 ## Requirements
 
 - MUST store tasks in `archie.db` (migration 10) with id, title, status (`pending`, `ready`, `in_progress`, `done`), skill, sources, session_id, workspace, backend, model, request, brief, plan, review, result, created_by, created_at and updated_at.
   - AC: a store test migrates a version-9 database to 10, keeps its sessions, rejects an unknown status, and round-trips every field.
-- MUST let any session create a `pending` task from a Brief, copying its own workspace, backend, model and owner onto the task.
+- MUST let any session create a `pending` task from a Brief, copying its own workspace, backend, model (`model_key`) and owner onto the task.
   - AC: an agent-API test creates a task and reads back status `pending` and the caller's workspace, backend, model and owner.
 - MUST let a session start a new task bound to itself (`in_progress`), or bind a `pending`, `ready` or stalled task, and reject binding a task whose session is another live session (409).
   - AC: agent-API tests for each case, including the 409.
@@ -97,7 +100,7 @@ Codebase facts found during discovery:
   - AC: command tests for expansion, no expansion when the plugin is disabled, `/compact`, and an unknown `/name`; harness tests for native and Kiro.
 - MUST ship the refine, plan, build, review, raise-pr, research-task and task skills in the plugin, with refine ending in the "this session or a new session" question and calling `tasks.start` or `tasks.create`.
   - AC: skill layout tests pass (`tests/test_skills.py`, `tests/test_plugin_layout.py`); a skill test checks refine's final question and both calls; script tests cover `worktree.py start --task`, `resume` and `remove`, and `pr.py`'s base resolution and base-branch refusal.
-- MUST show tasks in the web UI: pending (with Brief, Start, Delete), stalled (Resume, Delete), in progress, ready in start order, the last 20 done, a filtered paged list, and a task page rendering the artefacts and linking to the session; deleting a started task asks for confirmation naming what stays behind.
+- MUST show tasks in the web UI: a board with pending (Brief, Start, Delete), stalled (Resume, Delete), in progress, ready in start order and the last 20 done; a filtered paged list; and a task page rendering the artefacts, linking to the session, and offering Delete for every status plus Start or Resume where they apply. Deleting an `in_progress` task (live or stalled) first shows a confirmation naming what stays behind.
   - AC: web tests for ordering, each action's redirect and effect, the confirmation step, and escaping of task text.
 - MUST show task counts in the TUI status bar and a ctrl+t list; choosing a task opens its live session, or shows its Brief with Start (pending) or Resume (stalled).
   - AC: TUI tests for counts, the list, and both dialog actions calling the operator API.
@@ -131,7 +134,7 @@ structs, `httpx` over the Unix socket (`local_api.py`), `websockets` (tracker), 
 - `shared/src/archie_shared/session/descriptor.py`: `NameSource` gains `agent`.
 - `shared/src/archie_shared/schemas.py`: `TasksConfig.max_running` on `CoreConfig` and `NexusConfig` (PR #112).
 - `shared/src/archie_shared/plugins/manifest.py`: `commands: dict[str, str]` validated against the plugin's skills.
-- `orchestrator/src/archie_orchestrator/store.py`: migration 10; `TaskStore` (create, get, list, update, transition compare-and-set, delete); `agent` in `NAME_SOURCES` and the `set_model_name` guard.
+- `orchestrator/src/archie_orchestrator/store.py`: migration 10; `TaskStore` (create, get, list, update, transition compare-and-set, delete); `SessionStore.owner_id`; `agent` in `NAME_SOURCES` and the `set_model_name` guard.
 - `orchestrator/src/archie_orchestrator/tasks.py` (new): `TaskService` (rules, caller checks, start/resume/delete through the tracker) and `TaskScheduler`.
 - `orchestrator/src/archie_orchestrator/agent_api.py`: `POST /agent/tasks`.
 - `orchestrator/src/archie_orchestrator/tasks_api.py` (new): operator routes, included in `api.routes`.
@@ -144,6 +147,7 @@ structs, `httpx` over the Unix socket (`local_api.py`), `websockets` (tracker), 
 - `agent/src/archie_agent/commands.py` (new), `harness.py`, `kiro/harness.py`, `prompt.py`, `persona/prompts/kiro.md`: command expansion and the `/name` prompt line (PR #112, adapted to D9).
 - `plugins/tasks/` (new): `plugin.yaml`, `__init__.py` (tools), `files.py` (working files), `README.md`, `skills/*`, `tests/`.
 - `cli/src/archie_cli/tui/tasks.py` (new), `client.py`, `status.py`, `app.py`, `dialogs.py`: TUI views (PR #112, adapted).
+- Tests (all new): `tests/test_task_store.py`, `tests/test_task_agent_api.py`, `tests/test_task_operator_api.py`, `tests/test_task_scheduler.py`, `tests/test_plugin_commands.py`, `tests/test_task_web.py`, `tests/test_tui_tasks.py`, `plugins/tasks/tests/test_tasks_tools.py`, `plugins/tasks/tests/test_tasks_skills.py`, `plugins/tasks/tests/test_tasks_scripts.py`.
 - Docs: `docs/architecture.md`, `docs/plugins.md`, `docs/config.md`, `docs/web-ui.md`, `plugins/README.md`, `CONTRIBUTING.md` test rows.
 
 ### Data model
@@ -174,8 +178,10 @@ CREATE INDEX idx_tasks_session_id ON tasks(session_id);
 
 Limits, enforced by `TaskService`: title 1–80 characters; request up to 64 KiB; each
 artefact up to 1 MiB (413 above); `sources` up to 20 strings of 1–200 characters. A task is
-**stalled** when `status = 'in_progress'` and `session_id` is NULL or not in
-`tracker.live_ids()`; it is computed, never stored.
+**stalled** when `status = 'in_progress'`, the task is not being started (D25), and
+`session_id` is NULL or not in `tracker.live_ids()`; it is computed, never stored, and
+reported as `stalled` on every record and summary the agent and operator APIs return.
+Lists are newest first (`created_at DESC, id DESC`).
 
 Agent operations (`POST /api/agent/tasks`, body `{"op": ..., ...}`):
 
@@ -191,7 +197,7 @@ Agent operations (`POST /api/agent/tasks`, body `{"op": ..., ...}`):
 Errors are `{"error": message, "code": status}` with 400, 401, 403, 404, 409, 413 or 500.
 
 Operator routes (logged in): `GET /api/tasks?status=&limit=&offset=` (summaries),
-`GET /api/tasks/{id}` (`{task, stalled}`), `POST /api/tasks/{id}/start`,
+`GET /api/tasks/{id}` (`{task}`), `POST /api/tasks/{id}/start`,
 `POST /api/tasks/{id}/resume`, `DELETE /api/tasks/{id}`.
 
 Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`,
@@ -212,11 +218,13 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
   task's page link and stops.
 - **Start.** The operator clicks Start: `pending` to `ready` and the scheduler wakes. Each
   tick (5 s, or on wake) it counts live `in_progress` tasks, reads the memory view, and for
-  the oldest `ready` task: compare-and-set `ready` to `in_progress`, then
+  the oldest `ready` task: add its id to the starting set (D25), compare-and-set `ready`
+  to `in_progress`, then
   `tracker.create(workspace, backend, name=title, name_source="agent", owner_id=created_by,
-  first_messages=[switch?, "/build T-42"])`, then store `session_id`. If `create` raises,
-  compare-and-set back to `pending` and log. The tracker sends the queued commands once,
-  right after its first successful `/stream` connect. The build skill sees `T-42`, calls
+  first_messages=[switch?, "/build T-42"])`, then store `session_id` and drop the id from
+  the starting set. If `create` raises, compare-and-set back to `pending` and log. The
+  tracker sends the queued commands once, right after the Handshake frame on its first
+  successful `/stream` connect. The build skill sees `T-42`, calls
   `tasks.start(id=42)` (already bound: idempotent; files rehydrated) and continues from the
   saved artefacts.
 - **Resume.** A stalled task's Resume starts a session the same way at once and replaces
@@ -236,9 +244,11 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 - Scheduler: a Docker or memory error starts nothing this tick and logs a warning; a
   `create` failure returns the task to `pending` (D14); a session that later fails or exits
   leaves the task stalled.
-- First message: if the stream closes before the commands are sent, they stay queued and
-  are sent on the next connect; after they are sent once they are dropped, so a reconnect
-  never repeats them. An orchestrator restart before sending loses them; the task's session
+- First message: the commands are sent after the agent's Handshake frame arrives. If the
+  stream closes before that, they stay queued for the next connect; once written they are
+  dropped, so a reconnect never repeats them. A rejected model switch (`unknown_model`)
+  doesn't stop the message: the session runs on the backend default. A `turn_active`
+  rejection can't happen on a new session; if it does, the operator can type the command. An orchestrator restart before sending loses them; the task's session
   is then idle and the operator can type the command.
 - `tasks.save` with a missing working file → `ToolError` naming the path; `finish` skips
   missing optional files and requires `result.md`.
@@ -247,7 +257,7 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 
 - Task ownership is checked against the caller's session id from its bearer token; agents
   can't move tasks to `ready`, resume or delete.
-- Artefact text is rendered with the existing `markdown()` helper, which escapes raw HTML;
+- Artefact text is rendered with the existing `markdown()` Jinja global (`web.py:82`, wrapping `transcript.render_markdown`), which escapes raw HTML;
   request and titles are escaped.
 - Working files are created with mode 0600 in a 0700 directory and opened with `O_NOFOLLOW`.
 - The agent gateway's 5 s upstream timeout and 10 MiB body cap bound each call; artefacts
@@ -264,81 +274,90 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 
 ### [ ] M1 — Create and read a task through the tasks plugin
 
-- **Approach:** Add `shared/.../tasks.py`, migration 10 and `TaskStore` in `store.py` (PR #112's `TaskStore` reworked to the schema above; keep its compare-and-set `transition`). Add `orchestrator/.../tasks.py` with `TaskService.create/get/list` and validation, and `POST /agent/tasks` in `agent_api.py` following `sync`'s pattern. Add `HostConfig.request` and the local `POST /tasks` route plus client `request()` from PR #112. Create `plugins/tasks/` with `plugin.yaml` (no credential, no policy), `__init__.py` with `create`, `get` and `list`, a README and a minimal `task` skill naming the tools. Update the tests that hard-code migration version 9.
+- **Approach:** Add `shared/.../tasks.py` (new), migration 10 and `TaskStore` in `store.py` (PR #112's `TaskStore` reworked to the schema above; keep its compare-and-set `transition`), and `SessionStore.owner_id`. Add `orchestrator/.../tasks.py` (new) with `TaskService.create/get/list` and validation, and `POST /agent/tasks` in `agent_api.py` following `sync`'s pattern. Add `HostConfig.request` and the local `POST /tasks` route plus client `request()` from PR #112. Create `plugins/tasks/` (new) with `plugin.yaml` (no credential, no policy), `__init__.py` with `create`, `get` and `list`, a README and a minimal `task` skill naming the tools (M6 replaces it). Update the tests that hard-code migration version 9 (`tests/test_session_store.py`, `test_users.py`, `test_credential_db.py`, `test_orchestrator_metrics.py`, found by `rg -n 'user_version' tests`).
 - **Test seam:** `POST /api/agent/tasks` through Starlette's TestClient with a token-bearing session; the local API's `/tasks` route with a fake host config; the plugin tools with `local_api.request` patched.
 - **Edge cases:** no token → 401; unknown op or bad field → 400; unknown id → 404; title over 80 or with a newline → 400.
 - **Deliverable:** a session can create a pending task and read it back with `tasks.get` and `tasks.list`.
 - **Verify:** `scripts/dev test tests/test_session_store.py tests/test_users.py tests/test_credential_db.py tests/test_orchestrator_metrics.py tests/test_task_store.py tests/test_task_agent_api.py tests/test_local_api.py tests/test_host_config.py plugins/tasks/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py` passes.
 - **Outcome:**
 
-### [ ] M2 — Work a task in the current session
+### [ ] M2 — Operator Start leads to a session that receives `/<skill> T-<id>`
 
-- **Approach:** Add `start` (new and bind, D13), `save` and `finish` to `TaskService` and the agent route. Add `agent` to `NameSource`, `NAME_SOURCES`, the `set_model_name` SQL guard and the tracker's title checks (`tracker.py:1000`, `:1034`), and `SessionTracker.set_agent_name`, which `start` calls. Add `files.py` to the plugin (write on start, read on save/finish) and the `start`, `save`, `finish` tools. Update `cli/.../tui/dialogs.py:283` for the new source.
-- **Test seam:** the agent route with a tracker holding live records; tracker title tests; plugin tools with a temp tasks dir.
-- **Edge cases:** bind a task live in another session → 409; save another session's task → 403; finish without a Result → 400; artefact over 1 MiB → 413; finish on `done` → 409; user-named session keeps its name.
+- **Approach:** Add `agent` to `NameSource`, `NAME_SOURCES`, the `set_model_name` SQL guard and the tracker's title checks (`tracker.py:1000`, `:1034`); update `cli/.../tui/dialogs.py:283`. Extend `tracker.create` with `name_source` and `first_messages`, sent in `_follow` after the Handshake frame, once. Add `TasksConfig` to `schemas.py` (PR #112). Add `TaskService.ready` (pending → ready), the starting set (D25), and `TaskScheduler` (5 s tick plus `wake()`, PR #112's loop without chains or the memory check) to `tasks.py`; wire both in `app.py`'s lifespan with the loop pattern at `app.py:174-208`. Add `tasks_api.py` (new) with `GET /api/tasks`, `GET /api/tasks/{id}` and `POST /api/tasks/{id}/start`, included in `api.routes`.
+- **Test seam:** operator routes via TestClient with a logged-in user; scheduler `start_ready()` with a fake tracker; tracker `_follow` against a fake agent WebSocket server; title tests.
+- **Edge cases:** start on a non-pending task → 409; no login → 401; `max_running` 0 → nothing starts; `create` raises → back to `pending`; stream reconnect doesn't resend; a title job leaves an `agent` name alone.
+- **Deliverable:** `POST /api/tasks/{id}/start` leads to a new session named after the task (source `agent`) that receives `/<skill> T-<id>`.
+- **Verify:** `scripts/dev test tests/test_task_operator_api.py tests/test_task_scheduler.py tests/test_session_tracker.py tests/test_session_titles.py tests/test_session_title_tracking.py tests/test_config_store.py tests/test_orchestrator_app.py` and the TUI dialog tests pass.
+- **Outcome:**
+
+### [ ] M3 — Work a task in the current session
+
+- **Approach:** Add `start` (new and bind, D13, D25), `save` and `finish` to `TaskService` and the agent route, and `SessionTracker.set_agent_name`, which `start` calls. Add `files.py` to the plugin (write on start, read on save/finish) and the `start`, `save`, `finish` tools.
+- **Test seam:** the agent route with a tracker holding live records; plugin tools with a temp tasks dir.
+- **Edge cases:** bind a task live in another session or being started → 409; save another session's task → 403; finish without a Result → 400; artefact over 1 MiB → 413; finish on `done` → 409; user-named session keeps its name.
 - **Deliverable:** a session can start a task, save its artefacts, and finish it, and takes the task title as its name.
-- **Verify:** `scripts/dev test tests/test_task_agent_api.py tests/test_task_store.py tests/test_session_titles.py tests/test_session_title_tracking.py tests/test_session_tracker.py plugins/tasks/tests` passes.
+- **Verify:** `scripts/dev test tests/test_task_agent_api.py tests/test_task_store.py tests/test_session_tracker.py plugins/tasks/tests` passes.
 - **Outcome:**
 
-### [ ] M3 — Operator start, resume and delete, and the scheduler
+### [ ] M4 — Resume, delete and the memory check
 
-- **Approach:** Add `TasksConfig` to `schemas.py` and the Settings field (PR #112). Add `memory_view` to `docker.py` (PR #112). Extend `tracker.create` with `name_source` and `first_messages`, sending them in `_follow` after connect. Add `TaskService.ready/resume/delete` and `TaskScheduler` (5 s tick plus `wake()`, PR #112's loop without chains) to `tasks.py`; wire both in `app.py`'s lifespan with the loop pattern at `app.py:174-208`. Add `tasks_api.py` with the operator routes and include it in `api.routes`.
-- **Test seam:** operator routes via TestClient with a logged-in user and a fake runtime; scheduler `start_ready()` with a fake tracker and memory view; tracker `_follow` against a fake agent WebSocket server.
-- **Edge cases:** start on a non-pending task → 409; resume on a live task → 409; delete with a failing stop → 502 and row kept; `max_running` 0 → nothing starts; memory short → nothing starts; `create` raises → back to `pending`; stream reconnect doesn't resend.
-- **Deliverable:** clicking Start (via the API) leads to a new session named after the task that receives `/build T-<id>`.
-- **Verify:** `scripts/dev test tests/test_task_operator_api.py tests/test_task_scheduler.py tests/test_session_tracker.py tests/test_orchestrator_docker.py tests/test_web_settings.py tests/test_config_store.py tests/test_orchestrator_app.py` passes.
+- **Approach:** Add `TaskService.resume/delete` and `POST /api/tasks/{id}/resume` and `DELETE /api/tasks/{id}` in `tasks_api.py`. Add `memory_view` to `docker.py` (PR #112) and the memory check to the scheduler. Add the `tasks.max_running` field to the Settings page (`settings_web.py` Limits section).
+- **Test seam:** operator routes via TestClient with a fake tracker; scheduler with a fake memory view; `memory_view` with a fake docker runner; the settings form.
+- **Edge cases:** resume a live or starting task → 409; delete with a failing stop → 502 and row kept; memory short or Docker error → nothing starts.
+- **Deliverable:** the operator can resume a stalled task and delete any task; starts wait for memory.
+- **Verify:** `scripts/dev test tests/test_task_operator_api.py tests/test_task_scheduler.py tests/test_orchestrator_docker.py tests/test_web_settings.py` passes.
 - **Outcome:**
 
-### [ ] M4 — Plugin slash commands
+### [ ] M5 — Plugin slash commands
 
-- **Approach:** Add `commands: dict[str, str]` to `PluginManifest` with name (`[a-z][a-z0-9_]*`) and skill-name checks. Add `agent/.../commands.py` from PR #112, resolving a command to the mapped skill only when that skill comes from the declaring plugin and the plugin is enabled; skip `compact` and duplicates. Hook `expand` into native `handle_message` and Kiro `handle_message` as PR #112 does, keeping the logged `UserMessage` as typed. Add the `/name` prompt line to `prompt.py`'s skills catalog and `persona/prompts/kiro.md`. Declare `build`, `research` and `task` in `plugins/tasks/plugin.yaml` (skills added in M5; until then the manifest check runs against the skills present, so M4 adds stub-free mapping only for `task`, and M5 adds the rest).
+- **Approach:** Add `commands: dict[str, str]` to `PluginManifest` with name (`[a-z][a-z0-9_]*`) and skill-name checks. Add `agent/.../commands.py` (new) from PR #112, resolving a command to the mapped skill only when that skill comes from the declaring plugin and the plugin is enabled; skip `compact` and duplicates. Hook `expand` into native `handle_message` and Kiro `handle_message` as PR #112 does, keeping the logged `UserMessage` as typed. Add the `/name` prompt line to `prompt.py`'s skills catalog and `persona/prompts/kiro.md`. Map only `task: task` in `plugins/tasks/plugin.yaml`; M6 adds `build` and `research`.
 - **Test seam:** `commands.expand` and `plugin_commands` unit tests; `AgentHarness.handle_message` and the Kiro harness's prompt text with a fake backend.
-- **Edge cases:** `/compact` never expands; `/tasks` doesn't match `/task`; disabled plugin → no expansion; a command mapping to a skill of another plugin → manifest error.
+- **Edge cases:** `/compact` never expands; `/tasks` doesn't match `/task`; disabled plugin → no expansion; a command mapping to a skill the plugin doesn't ship → manifest error.
 - **Deliverable:** typing `/task do X` makes the model load the `task` skill with the request, in both backends.
-- **Verify:** `scripts/dev test tests/test_commands.py tests/test_plugin_manifest.py tests/test_harness.py tests/test_kiro_harness.py tests/test_prompt.py` passes.
+- **Verify:** `scripts/dev test tests/test_plugin_commands.py tests/test_plugin_manifest.py tests/test_harness.py tests/test_kiro_harness.py tests/test_prompt.py` passes.
 - **Outcome:**
 
-### [ ] M5 — The process skills
+### [ ] M6 — The process skills
 
-- **Approach:** Write `plugins/tasks/skills/`:
-  - `refine` from PR #112's `persona/skills/refine` plus its Brief format and readiness test (`plugins/tasks/skills/task/SKILL.md` on that branch), ending with the D2 question and the `tasks.start`/`tasks.create` calls, and posting the Brief comment on each source issue.
-  - `plan` from `work-skills-rework`'s `plan` with `references/PLAN-FORMAT.md` and `PLAN-REVIEW.md`, made a living plan (per-milestone Outcome, Deviations) at the working-file path, saved with `tasks.save(id, "plan")`.
-  - `build` from build-it's `SKILL.md`, restructured to refine → plan → implement → review → raise-pr, with no plan in the repo, resume keyed by task id, and `scripts/worktree.py` from `work-skills-rework` plus `--task`.
-  - `review` from `work-skills-rework`'s `review` and `LENSES.md`, rounds kept in `review.md` and saved.
-  - `raise-pr` from `work-skills-rework` (`SKILL.md`, `references/PR-BODY.md`, `scripts/pr.py`), with the Journal references removed; build posts the PR link on each source issue.
+- **Approach:** Write `plugins/tasks/skills/` (all new; `task` replaces M1's stub):
+  - `refine` from PR #112's `persona/skills/refine` plus its Brief format and readiness test (`plugins/tasks/skills/task/SKILL.md` on that branch): read each source issue first (D24), interview, write the Brief, ask the D2 question, call `tasks.start` or `tasks.create`, and post the Brief comment on each source issue.
+  - `plan` from `work-skills-rework`'s `persona/skills/plan` with `references/PLAN-FORMAT.md` (merging PR #112's `task-references/plan.md`) and `PLAN-REVIEW.md`, made a living plan (per-milestone Outcome, Deviations, a section per issue when there are several) at the working-file path, saved with `tasks.save(id, "plan")`.
+  - `build` from build-it's `SKILL.md`, restructured to refine → plan → implement → review → raise-pr, with no plan in the repo, resume keyed by task id, the D23 rules, `references/code.md` from PR #112, and `scripts/worktree.py` per D16.
+  - `review` from `work-skills-rework`'s `persona/skills/review` and `LENSES.md` (merging PR #112's `task-references/review.md`), rounds kept in `review.md` and saved.
+  - `raise-pr` from `work-skills-rework`'s `persona/skills/raise-pr` (`SKILL.md`, `references/PR-BODY.md`, `scripts/pr.py` per D16), with the Journal references removed; build posts the PR link on each source issue.
   - `research-task` (the `/research` command): refine, then the persona `research` skill for legwork, the document in `result.md`, finish.
-  - `task` (the `/task` command): refine, plan, do, fresh-context review, fix, deliver, finish; plus the full `tasks.*` operations list.
-  Map `build` and `research` in `plugin.yaml`. Add `plugins/tasks/tests/test_tasks_skills.py` and script tests.
+  - `task` (the `/task` command): refine, plan, do, fresh-context review, fix, deliver, finish; `references/document.md` and `actions.md` from PR #112; the full `tasks.*` operations list.
+  Map `build: build` and `research: research-task` in `plugin.yaml`.
 - **Test seam:** the skill files (layout and content tests) and the scripts run as subprocesses against a temp git repo.
 - **Edge cases:** `worktree.py start` on a dirty base lists `uncommitted`; `remove` refuses a dirty worktree and the main checkout; `pr.py` refuses to push to the base or default branch.
 - **Deliverable:** `/build`, `/research` and `/task` load complete process skills that use the `tasks.*` tools.
-- **Verify:** `scripts/dev test plugins/tasks/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py` passes; `scripts/dev ruff check plugins/tasks` passes.
+- **Verify:** `scripts/dev test plugins/tasks/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_plugin_commands.py` passes; `scripts/dev ruff check plugins/tasks` passes.
 - **Outcome:**
 
-### [ ] M6 — Web views
+### [ ] M7 — Web views
 
-- **Approach:** Add `tasks_web.py`, `templates/tasks/` and `static/tasks/tasks.css` adapted from PR #112: `/tasks` board (pending with Brief, Start and Delete; stalled with Resume and Delete; in progress; ready in start order; last 20 done), `/tasks/all` (status filter, 50 per page), `/tasks/{id}` (facts, session link, artefacts rendered with `markdown()`), and `POST /tasks/{id}/{start,resume,delete}` with 303 redirects. Delete of an `in_progress` task without `confirm=1` renders a confirmation page. Add the nav entry in `templates/ui/base.html` and the routes in `pages.py`.
+- **Approach:** Add `tasks_web.py`, `templates/tasks/` and `static/tasks/tasks.css` (all new) adapted from PR #112: `/tasks` board (pending with Brief, Start and Delete; stalled with Resume and Delete; in progress; ready in start order; last 20 done), `/tasks/all` (status filter, 50 per page), `/tasks/{id}` (facts, session link, artefacts rendered with `markdown()`, Delete for every status, Start or Resume where they apply), and `POST /tasks/{id}/{start,resume,delete}` with 303 redirects. Delete of an `in_progress` task without `confirm=1` renders a confirmation page. Add the nav entry in `templates/ui/base.html` and the routes in `pages.py`.
 - **Test seam:** the pages through TestClient with a logged-in user.
 - **Edge cases:** unknown id → 404 page; bad page number → 400; HTML in a title or Brief is escaped.
 - **Deliverable:** the operator can review, start, resume and delete tasks in the browser.
-- **Verify:** `scripts/dev test tests/test_task_web.py tests/test_web_design.py tests/test_web_*.py` passes; browser evidence per PR-BODY.
+- **Verify:** `scripts/dev test tests/test_task_web.py tests/test_web_*.py` passes. Browser evidence: screenshots of the board with a pending and a stalled task, the delete confirmation page, and a task page with a rendered Plan.
 - **Outcome:**
 
-### [ ] M7 — TUI views
+### [ ] M8 — TUI views
 
-- **Approach:** Adapt PR #112's `tui/tasks.py`, `status.py` counts, `client.py` calls and `app.py` (ctrl+t, refresh loop) to the new statuses and D20; add `start` and `resume` client calls; drop the read-only pane change.
+- **Approach:** Adapt PR #112's `tui/tasks.py` (new here), `status.py` counts, `client.py` calls and `app.py` (ctrl+t, refresh loop) to the new statuses and D20; add `start` and `resume` client calls; drop the read-only pane change.
 - **Test seam:** Textual app tests with a fake client, following `tests/test_tui_window.py`.
 - **Edge cases:** orchestrator without `/api/tasks` (404) → no counts and no error; Start failure → notice.
 - **Deliverable:** the TUI shows task counts and lets the operator open, start or resume a task.
 - **Verify:** `scripts/dev test tests/test_tui_tasks.py tests/test_tui_*.py` passes.
 - **Outcome:**
 
-### [ ] M8 — Documentation
+### [ ] M9 — Documentation
 
 - **Approach:** Update `docs/architecture.md` (datastore, JSON API and pages tables, agent routes, session titles, a Tasks section), `docs/plugins.md` (`commands`), `docs/config.md` (`tasks.max_running`), `docs/web-ui.md` (Tasks page), `plugins/README.md` and `CONTRIBUTING.md` (test rows for tasks).
 - **Test seam:** none (docs).
 - **Deliverable:** docs match the code.
-- **Verify:** `rg -n 'api/agent/tasks|/api/tasks|max_running|commands:' docs` shows each documented; `scripts/dev test tests/test_plugin_layout.py` passes.
+- **Verify:** each pair matches with `rg`: `docs/architecture.md` has `/api/agent/tasks`, `/api/tasks`, `agent` as a name source and the `tasks` table; `docs/plugins.md` has `commands:` with `research: research-task`; `docs/config.md` has `tasks.max_running`; `docs/web-ui.md` has `/tasks`; `CONTRIBUTING.md` has `plugins/tasks/tests`. `scripts/dev test tests/test_plugin_layout.py` passes.
 - **Outcome:**
 
 ## Deviations
@@ -350,6 +369,8 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 - Kiro CLI might interpret a leading `/` itself; expansion replaces the text before it reaches Kiro, so only an unexpanded `/name` reaches it, as today.
 
 ## Review
+
+- Plan review: one pass (no ❌, so no second pass). Fixed every finding: moved the operator-Start-to-first-message path into M2 and split the old M3 (resume, delete, memory and Settings are M4); named the browser evidence and the M9 term pairs; marked the new test files and renamed `test_commands.py` to `test_plugin_commands.py`; placed Delete on the task page for every status; counted in-place builds in D21; added D23 (PR #112's rules and references), D24 (issue checks, multi-issue tasks, issue text never edited) and D25 (starting-set guard for the start window); named D16's exact source scripts and renamed constants; recorded why `brief` is required (D2); named the owner read and `model_key` (D8); stated that scratch-session tasks start in a fresh scratch directory; reported `stalled` on every record and newest-first order; named the `markdown()` global; fixed M4/M5 mapping text; stated that M6 replaces M1's stub skill. Checked `tests/test_cli_stats.py`: it sets `user_version` 99, so it needs no change.
 
 ## Outcome
 
