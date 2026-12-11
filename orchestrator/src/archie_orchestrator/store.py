@@ -821,6 +821,34 @@ class TaskStore:
         assert row is not None
         return _task_from_row(row)
 
+    def create_chain(
+        self, rows: list[dict[str, object]], *, after_id: int | None
+    ) -> list[TaskRecord]:
+        """Insert tasks that each wait on the one before, in one transaction.
+
+        The first waits on ``after_id``. Either every row is stored or none is.
+        """
+        created: list[TaskRecord] = []
+        with self._conn() as conn:
+            previous = after_id
+            for fields in rows:
+                values = {**fields, "after_id": previous}
+                unknown = set(values) - (set(TASK_COLUMNS) - {"id"})
+                if unknown:
+                    raise ValueError(f"Unknown task fields: {', '.join(sorted(unknown))}")
+                columns = [c for c in TASK_COLUMNS if c != "id" and c in values]
+                cursor = conn.execute(
+                    f"INSERT INTO tasks ({', '.join(columns)}) VALUES "
+                    f"({', '.join('?' for _ in columns)})",
+                    [values[column] for column in columns],
+                )
+                row = conn.execute(
+                    "SELECT * FROM tasks WHERE id = ?", (cursor.lastrowid,)
+                ).fetchone()
+                created.append(_task_from_row(row))
+                previous = cursor.lastrowid
+        return created
+
     def get(self, task_id: int) -> TaskRecord | None:
         """Return one task, or None when it is unknown."""
         with self._conn() as conn:

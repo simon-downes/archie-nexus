@@ -58,6 +58,7 @@ class TaskService:
         self.tracker = tracker
         self.on_change: Callable[[], None] | None = None
         self._now = now or (lambda: datetime.now(UTC).isoformat())
+        self._background: set[asyncio.Task] = set()
 
     def submit(self, data: Mapping[str, Any], *, created_by: str | None = None) -> TaskRecord:
         """Submit one pending task; ``after_id`` makes it wait on an existing task.
@@ -68,13 +69,7 @@ class TaskService:
         if "chain" in data:
             raise TaskError("use submit_chain for a chain")
         fields = self._fields(data)
-        after_id = data.get("after_id")
-        if after_id is not None:
-            predecessor = self.store.get(self._id(after_id))
-            if predecessor is None:
-                raise TaskError(f"after_id: there is no task T-{after_id}")
-            if predecessor.status == "cancelled":
-                raise TaskError(f"after_id: T-{after_id} was cancelled")
+        after_id = self._predecessor(data.get("after_id"))
         return self.create(fields, after_id=after_id, created_by=created_by)
 
     def submit_chain(self, items: object, *, created_by: str | None = None) -> list[TaskRecord]:
@@ -89,11 +84,34 @@ class TaskService:
         checked = [self._fields(item) for item in items]
         if any("after_id" in item for item in items[1:]):
             raise TaskError("only the first chain item may set after_id")
-        first = self.submit({**items[0]}, created_by=created_by)
-        created = [first]
-        for fields in checked[1:]:
-            created.append(self.create(fields, after_id=created[-1].id, created_by=created_by))
+        after_id = self._predecessor(items[0].get("after_id"))
+        now = self._now()
+        created = self.store.create_chain(
+            [
+                {
+                    **fields,
+                    "status": "pending",
+                    "created_by": created_by,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+                for fields in checked
+            ],
+            after_id=after_id,
+        )
+        self.wake()
         return created
+
+    def _predecessor(self, after_id: object) -> int | None:
+        """A checked ``after_id``: None, or an existing task that wasn't cancelled."""
+        if after_id is None:
+            return None
+        predecessor = self.store.get(self._id(after_id))
+        if predecessor is None:
+            raise TaskError(f"after_id: there is no task T-{after_id}")
+        if predecessor.status == "cancelled":
+            raise TaskError(f"after_id: T-{after_id} was cancelled")
+        return predecessor.id
 
     def _fields(self, data: Mapping[str, Any]) -> dict[str, Any]:
         workspace = data.get("workspace")
@@ -105,11 +123,15 @@ class TaskService:
         model = data.get("model")
         if model is not None and (not isinstance(model, str) or not model.strip()):
             raise TaskError("model must be a non-empty string or null")
+        source = self._optional_text(data, "source")
+        if source is not None and source.startswith(schedules.SOURCE_PREFIX):
+            # The scheduler's overlap check reads this source; only it may use it.
+            raise TaskError(f"source: '{schedules.SOURCE_PREFIX}' is reserved for schedules")
         return {
             "title": self._text(data, "title"),
             "request": self._text(data, "request"),
             "brief": self._text(data, "brief"),
-            "source": self._optional_text(data, "source"),
+            "source": source,
             "workspace": workspace.strip() if isinstance(workspace, str) else None,
             "backend": backend,
             "model": model.strip() if isinstance(model, str) else None,
@@ -210,8 +232,11 @@ class TaskService:
                 f"Task T-{task.id} has already ended ({task.status})", code="conflict", status=409
             )
         # Cancelled first, so the stopped session's end can't block it (on_session_event).
+        # The stops run in the background: a stop takes seconds, longer than an agent's
+        # request may wait, and the cancellation is already durable. A session still
+        # starting can't be stopped; its agent sees the cancelled task and exits.
         for session_id in self._live_sessions(task.id):
-            await self.stop_session(session_id)
+            self._spawn(self.stop_session(session_id), f"stop-{session_id}")
         for successor in await asyncio.to_thread(self.store.successors, task.id):
             await asyncio.to_thread(
                 self.store.transition,
@@ -318,21 +343,34 @@ class TaskService:
         task_id = record.task_id
         if task_id is None:
             return
-        try:
-            blocked = await asyncio.to_thread(
-                self.store.transition,
-                task_id,
-                ("in_progress",),
-                status="blocked",
-                status_reason=reason,
-                updated_at=self._now(),
-            )
-        except KeyError:
-            return
-        if blocked is not None:
-            log.info("Task T-%d blocked: %s", task_id, reason)
+        # Only the task's newest session speaks for it: an older one still winding down
+        # after the task was resumed mustn't block the new run.
+        if await asyncio.to_thread(self.is_current_session, task_id, record.session_id):
+            try:
+                blocked = await asyncio.to_thread(
+                    self.store.transition,
+                    task_id,
+                    ("in_progress",),
+                    status="blocked",
+                    status_reason=reason,
+                    updated_at=self._now(),
+                )
+            except KeyError:
+                return
+            if blocked is not None:
+                log.info("Task T-%d blocked: %s", task_id, reason)
         if not record.ended and self.tracker is not None:
             await self.stop_session(record.session_id)
+
+    def is_current_session(self, task_id: int, session_id: str) -> bool:
+        """Whether ``session_id`` is the task's newest session (the one that may write it)."""
+        sessions = self.store.task_sessions(task_id)
+        return bool(sessions) and sessions[0] == session_id
+
+    def _spawn(self, coroutine: Any, name: str) -> None:
+        job = asyncio.create_task(coroutine, name=name)
+        self._background.add(job)
+        job.add_done_callback(self._background.discard)
 
     async def stop_session(self, session_id: str) -> None:
         """Stop a task session; a failure is logged, the task outcome is already stored."""
@@ -352,8 +390,8 @@ class TaskService:
         return TaskBoard(recent=recent, **groups)
 
     def list(self) -> list[TaskRecord]:
-        """List all tasks."""
-        return self.store.list()
+        """The :data:`LIST_LIMIT` newest tasks (``query`` pages through the rest)."""
+        return self.store.list(limit=LIST_LIMIT)
 
     def get(self, task_id: int) -> TaskRecord:
         """Get a task or raise a structured not-found error."""
@@ -464,6 +502,8 @@ class TaskService:
 
 TICK_INTERVAL = 5.0
 """Seconds between scheduler passes when nothing wakes it sooner."""
+LIST_LIMIT = 50
+"""How many tasks the ``list`` operation returns, newest first."""
 SCHEDULE_INTERVAL = 60.0
 """Seconds between schedule checks; cron has minute resolution."""
 
@@ -518,15 +558,30 @@ class TaskScheduler:
         self._schedules = schedule_source or dict
         self._now = now
         self._wakeup = asyncio.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._checked: dict[str, datetime] = {}
         self._schedules_due = 0.0
 
     def wake(self, *_: object) -> None:
-        """Run a pass soon (safe to call from tracker listeners)."""
-        self._wakeup.set()
+        """Run a pass soon. Safe from any thread: task writes run in worker threads."""
+        loop = self._loop
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if loop is None or running is loop:
+            self._wakeup.set()
+        else:
+            loop.call_soon_threadsafe(self._wakeup.set)
+
+    def on_session(self, record: Any) -> None:
+        """Tracker listener: a session that ended frees a slot, so look again."""
+        if record.ended:
+            self.wake()
 
     async def run(self) -> None:
         """Pass after pass until cancelled; a failed pass is logged."""
+        self._loop = asyncio.get_running_loop()
         while True:
             self._wakeup.clear()
             try:
@@ -612,6 +667,8 @@ class TaskScheduler:
         [latest] = store.query(source=source, limit=1) or [None]
         if latest is not None and latest.status in ("pending", "in_progress"):
             log.info("Schedule %s: T-%d is still %s; skipped", name, latest.id, latest.status)
+            # Recorded as handled, so a restart doesn't make the skipped match a run.
+            store.set_meta(schedules.last_run_key(name), now.astimezone(UTC).isoformat())
             return None
         run = self.service.create(
             {

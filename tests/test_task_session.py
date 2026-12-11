@@ -216,6 +216,27 @@ async def test_a_dead_container_blocks_the_task():
 
 
 @pytest.mark.asyncio
+async def test_an_old_session_ending_after_a_resume_leaves_the_new_run_alone():
+    runtime = FakeRuntime()
+    tracker = make_tracker(runtime=runtime)
+    service = _service(tracker)
+    task, old = await _live_task(tracker, service)
+    service.block(task.id, task.id, "Which region?")
+    await service.resume(task.id)
+    service.store.transition(task.id, ("pending",), status="in_progress")
+    new = record("proj-01ktask0002", task_id=task.id, started_at="2999-01-01T00:00:00+00:00")
+    tracker.store.insert(new)
+    tracker._records[new.session_id] = new
+
+    await tracker._on_frame(old, _frame("turn_complete", stop_reason="end_turn"))
+    await _settle(tracker)
+
+    assert service.get(task.id).status == "in_progress"  # the new run carries on
+    assert runtime.stops == [old]  # the old session is still stopped
+    await tracker.close()
+
+
+@pytest.mark.asyncio
 async def test_an_interactive_session_never_reaches_the_task_hook():
     tracker = make_tracker()
     seen = []
@@ -373,9 +394,20 @@ class _Agent:
         self.messages.append(content)
 
 
+@pytest.fixture
+def shutdowns(monkeypatch):
+    """Record the agent's self-shutdowns instead of signalling the test process."""
+    calls = []
+    monkeypatch.setattr(app_module, "_shutdown_agent", lambda: calls.append(True))
+    return calls
+
+
+DONE = {**TASK, "status": "done"}
+
+
 @pytest.mark.asyncio
-async def test_the_task_turn_starts_once_a_client_attaches(monkeypatch):
-    host = _Host([(200, msgspec.json.encode(TASK))])
+async def test_the_task_turn_starts_once_a_client_attaches(monkeypatch, shutdowns):
+    host = _Host([(200, msgspec.json.encode(TASK)), (200, msgspec.json.encode(DONE))])
     monkeypatch.setattr(task_mode.host_config, "current", lambda: host)
     agent = _Agent()
     attached = asyncio.Event()
@@ -384,12 +416,25 @@ async def test_the_task_turn_starts_once_a_client_attaches(monkeypatch):
     assert host.calls == []  # still waiting for the tracker
     attached.set()
     await starter
-    await asyncio.gather(*app_module._active_turns)
     assert len(agent.messages) == 1 and "# Task T-5: Write the report" in agent.messages[0]
+    assert [call[2]["op"] for call in host.calls] == ["get", "get"]  # done: no block
+    assert shutdowns == []
 
 
 @pytest.mark.asyncio
-async def test_a_task_that_cant_be_read_is_blocked(monkeypatch):
+async def test_a_turn_that_ends_without_an_outcome_blocks_the_task(monkeypatch, shutdowns):
+    replies = [(200, msgspec.json.encode(TASK)), (200, msgspec.json.encode(TASK)), (200, b"{}")]
+    host = _Host(replies)
+    monkeypatch.setattr(task_mode.host_config, "current", lambda: host)
+    attached = asyncio.Event()
+    attached.set()
+    await app_module._run_task_turn(_Agent(), 5, attached)
+    block = host.calls[2][2]
+    assert (block["op"], block["question"]) == ("block", app_module.TURN_WITHOUT_OUTCOME)
+
+
+@pytest.mark.asyncio
+async def test_a_task_that_cant_be_read_is_blocked_and_the_agent_exits(monkeypatch, shutdowns):
     host = _Host([(500, b'{"error": "task store unavailable"}'), (200, b"{}")])
     monkeypatch.setattr(task_mode.host_config, "current", lambda: host)
     agent = _Agent()
@@ -399,3 +444,17 @@ async def test_a_task_that_cant_be_read_is_blocked(monkeypatch):
     assert agent.messages == []
     op, payload = host.calls[1][2]["op"], host.calls[1][2]
     assert op == "block" and "task store unavailable" in payload["question"]
+    assert shutdowns == [True]  # the container exits, so the slot is freed either way
+
+
+@pytest.mark.asyncio
+async def test_a_task_cancelled_while_its_session_started_runs_nothing(monkeypatch, shutdowns):
+    cancelled = {**TASK, "status": "cancelled"}
+    host = _Host([(200, msgspec.json.encode(cancelled))])
+    monkeypatch.setattr(task_mode.host_config, "current", lambda: host)
+    agent = _Agent()
+    attached = asyncio.Event()
+    attached.set()
+    await app_module._run_task_turn(agent, 5, attached)
+    assert agent.messages == [] and shutdowns == [True]
+    assert len(host.calls) == 1  # no block: the task already ended

@@ -188,7 +188,7 @@ async def lifespan(app: Starlette):
         schedule_source=lambda: stored_schedules(db),
     )
     task_service.on_change = scheduler.wake
-    tracker.add_listener(scheduler.wake)  # a session that ends frees a slot
+    tracker.add_listener(scheduler.on_session)  # a session that ends frees a slot
     app.state.task_scheduler = scheduler
     await asyncio.to_thread(_warn_legacy_credentials, db)
     await _backfill_hints(credentials)

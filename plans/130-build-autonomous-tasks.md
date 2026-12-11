@@ -1,6 +1,6 @@
 # 130 — Autonomous tasks
 
-Status: reviewing
+Status: done
 Branch: build-it/130-autonomous-tasks (base: main @ d30d3d2)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/130-autonomous-tasks
 
@@ -219,6 +219,7 @@ Migration 10 is applied by normal orchestrator startup and stats/store callers. 
 - M2: a task's one prompt is a user message holding the task and its artefacts (`task_mode.prompt`); the task-mode rules go into the system prompt in M4. The session still emits a normal `user_message`.
 
 - M4: command expansion changes only the model's copy of the message. The logged `user_message` stays as typed; after an agent restart the native transcript is rebuilt from the log and holds the typed `/task ...`, by then already acted on. Effect: none on the requirement that the user's message is never rewritten.
+- Review: the plan's "a `finish`/`block` call while the task session is starting or stopping returns a conflict" isn't implemented as a session-state check. The conditional status transition and the newest-session check already make a second or stale outcome a 409, and a session that is starting can't call the API yet.
 - M5: view tests are split by client (`tests/test_task_web.py`, `tests/test_tui_tasks.py`, `tests/test_settings_schedules.py`) with the shared board in `tests/test_task_views.py`. The new-schedule page is `/settings/schedules/_new`, because `new` is a valid schedule name and `_` can't start one. The TUI's task counts sit in the per-session status bar, so they show only while a session is on screen; `ctrl+t` works regardless.
 - M4: the "representative task workflow" test drives the `tasks` plugin through the authenticated agent API (submit, plan, journal, review, finish, write-once Result, no submission from a task session) instead of a scripted native harness, because a harness run would only exercise a fake of the same calls.
 
@@ -227,16 +228,21 @@ Migration 10 is applied by normal orchestrator startup and stats/store callers. 
 - The source design is broad and crosses host, container, shared protocol, prompt and UI boundaries; milestones are intentionally split so each can be verified before the next.
 - Docker free-memory and cron behavior need to be validated against the installed Docker CLI/runtime and may require a narrowly scoped implementation deviation while preserving the observable rules.
 - A real external-write evaluation cannot run in the build environment; action-task evaluation will use fakes and read-back assertions.
+- A task runs with full tools in whatever workspace its Brief names, under `workspace_root`, started by the orchestrator rather than by a logged-in request; the submitting interactive session is the acceptance.
+- No model-in-the-loop evaluation ran: the task-mode prompt, references and `/task` skill are verified by content and lifecycle tests only. The source design keeps build-it and the workflow skills until tasks pass a real evaluation.
 
 ## Review
 
 - Plan review: 2 passes. The first pass's findings on milestone ownership, operator routes, per-task model transport, schedule configuration, slash commands, Docker memory calculation, Kiro task tools, and new test paths were resolved in the revised plan; the second pass's findings on block semantics, scheduled-run identity, cancellation ordering, exact views, and schema types were resolved before building.
-- Code review: pending.
-- Merge risk: pending.
+- Code review: one pass each by independent general and risk reviewers on `d30d3d2...HEAD`.
+  - Fixed: an older session of a resumed task could block the new run or write it (only the task's newest session now writes it or counts for the failure policy); a task cancelled while its session started still ran (the agent runs nothing for a task that isn't `in_progress` and exits); a session that couldn't read its task sat idle forever (the agent shuts down so the container exits); `wake` set an `asyncio.Event` from worker threads (`call_soon_threadsafe`); every session record change woke the scheduler and its Docker calls (only an ended session does now); `tasks.list` was unbounded (50 newest); cancelling a running task outlived the agent's 5 s request timeout (stops run in the background); chains could be stored in part (one transaction); a skipped schedule match ran after a restart; `*/n` day fields didn't follow cron; one container without stats stopped every start; `schedule:` sources could be spoofed; a post-turn backstop blocks a task the tracker missed; missing agent-API, Kiro question-tool and plugin operation tests.
+  - Declined: none. Left as follow-ups: the TUI fetches the whole board for its counts.
+  - Answered: an interactive session may submit a task to any workspace under `workspace_root`; that is the design (the operator in the interactive session accepts the task), recorded under Risks.
+- Merge risk: medium. Migration 10 is additive and nothing runs until a task is submitted, but the change spans every package, and once tasks exist the orchestrator starts containers on its own.
 
 ## Outcome
 
-Pending implementation and verification.
+Autonomous tasks work end to end in the code: `/task` refines a request into a Brief and submits it (or a chain) through the always-enabled `tasks` plugin; the orchestrator stores tasks in `archie.db`, schedules them by capacity and Docker memory, starts isolated task sessions and owns their lifecycle with no retries; a task session pulls its task, follows the task-mode prompt and references, and ends only with `finish` or `block`; schedules create runs from Settings; the web, TUI and operator API show, resume and cancel tasks. Verified by `scripts/dev test` (7,493 passed), `scripts/dev ruff check .`, `scripts/dev ruff format --check .` and `git diff --check`. Not verified: a real task run with a model, real Docker memory figures, and the pages in a browser.
 
 PR: pending
 

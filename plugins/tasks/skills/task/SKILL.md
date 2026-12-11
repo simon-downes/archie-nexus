@@ -101,7 +101,7 @@ separate approval is needed.
   - `title`: a few words naming the outcome; it becomes the task session's name.
   - `request`: the user's request, verbatim.
   - `source`: the tracker reference when the work comes from an issue (`jira:FOO-123`,
-    `github:org/repo#12`); omit it otherwise.
+    `github:org/repo#12`); omit it otherwise. `schedule:` is reserved for schedules.
   - `workspace`: the workspace the work needs (omit for the default). `backend` and
     `model` only when the user asked for them.
 - **A chain:** `await tasks.submit_chain(chain=[{...}, {...}])`, each item with the same
@@ -148,7 +148,7 @@ Interactive sessions only:
 
 Any session (reads):
 
-- `tasks.list()`: every task, newest first.
+- `tasks.list()`: the 50 newest tasks; use `query` to filter or page.
 - `tasks.query(status=None, source=None, text=None, limit=50, offset=0)`: filtered, newest first.
 - `tasks.get(id)`: one task with its Brief, Plan, Journal, Review and Result.
 

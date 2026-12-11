@@ -55,7 +55,7 @@ async def submit_chain(chain: list[dict]) -> list[dict]:
 
 @tool(namespace="tasks")
 async def list() -> list[dict]:
-    """Every task, newest first."""
+    """The 50 newest tasks; ``query`` filters and pages through the rest."""
     return await _call("list")
 
 

@@ -434,9 +434,10 @@ model: null                # null uses the backend's default model
 
 `cron` has the five standard fields. Each takes `*`, a number, a range `a-b`, a step `*/n` or
 `a-b/n`, or a comma list of those; the weekday is 0 to 7 with 0 and 7 both Sunday, and when
-both day fields are restricted a time matches either of them. The orchestrator checks the
-schedules every 60 s, skips a run while the schedule's previous run is still `pending` or
-`in_progress`, and runs a missed run once after downtime. The Settings page lists each
+both day fields are restricted a time matches either of them (as in cron, a field starting
+with `*`, such as `*/2`, counts as unrestricted). The orchestrator checks the schedules every
+60 s, skips a run while the schedule's previous run is still `pending` or `in_progress` (a
+skipped match is not run later), and runs a missed run once after downtime. The Settings page lists each
 schedule's last run, which is kept in `meta`.
 
 ## Plugins

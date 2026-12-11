@@ -403,8 +403,8 @@ def memory_view() -> MemoryView:
     used = largest = 0
     for line in stats.splitlines():
         name, _, usage = line.partition("\t")
-        if not usage:
-            continue
+        if not usage or usage.strip().startswith("--"):
+            continue  # Docker prints "--" while a container's stats aren't available
         try:
             current = parse_size(usage.split("/", 1)[0])
         except ValueError:

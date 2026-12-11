@@ -88,8 +88,9 @@ class Cron:
             days=sets[2],
             months=sets[3],
             weekdays=weekdays,
-            any_day=parts[2] == "*",
-            any_weekday=parts[4] == "*",
+            # As in cron, a day field starting with "*" ("*", "*/2") counts as unrestricted.
+            any_day=parts[2].startswith("*"),
+            any_weekday=parts[4].startswith("*"),
         )
 
     def matches(self, when: datetime) -> bool:

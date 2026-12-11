@@ -177,6 +177,8 @@ is the fallback for a turn that keeps going.
 """
 _stops: set[asyncio.Task] = set()
 INTERACTIVE_ONLY = frozenset({"submit", "resume", "cancel"})
+TASK_WRITES = frozenset({"write_plan", "append_journal", "append_review", "block", "finish"})
+"""Operations that write the caller's own task; only its newest session may call them."""
 """Operations only an interactive session may call: a task never submits, resumes or
 cancels tasks, so tasks can't spawn tasks."""
 
@@ -237,6 +239,13 @@ async def tasks_post(request: Request) -> Response:
         caller_task_id = await asyncio.to_thread(service.store.session_task_id, session_id)
         if operation in INTERACTIVE_ONLY and caller_task_id is not None:
             raise TaskError(f"a task session can't {operation} tasks", code="forbidden", status=403)
+        if operation in TASK_WRITES and caller_task_id is not None:
+            current = await asyncio.to_thread(
+                service.is_current_session, caller_task_id, session_id
+            )
+            if not current:
+                # The task was resumed and a newer session runs it now.
+                raise TaskError("a newer session runs this task", code="conflict", status=409)
         if operation == "submit":
             owner = await asyncio.to_thread(service.store.session_owner, session_id)
             if "chain" in data:

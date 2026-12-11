@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import signal
 import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -145,9 +146,14 @@ def _begin_task(agent: "AgentHarness | KiroHarness", task: int | None) -> None:
 async def _run_task_turn(
     agent: "AgentHarness | KiroHarness", task: int, attached: asyncio.Event
 ) -> None:
-    """Pull the task, then run its one turn with the Brief as the prompt.
+    """Pull the task, run its one turn with the Brief as the prompt, then check the outcome.
 
-    A task that can't be read is blocked with the reason, so it doesn't sit in progress.
+    A session that can't run its task shuts the agent down, so the container exits and
+    frees its slot: a task that can't be read is blocked first (if the orchestrator
+    answers; otherwise the container's exit blocks it), and a task that is no longer in
+    progress (cancelled while the session started) runs nothing. A turn that ends without
+    ``finish`` or ``block`` blocks the task here too, in case the orchestrator missed the
+    turn's end.
     """
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(attached.wait(), TASK_ATTACH_WAIT_S)
@@ -156,13 +162,36 @@ async def _run_task_turn(
     except task_mode.TaskModeError as exc:
         log.error("Cannot read task T-%d: %s", task, exc)
         await asyncio.to_thread(task_mode.block, task, f"task session can't read its task: {exc}")
+        _shutdown_agent()
+        return
+    if record.get("status") != "in_progress":
+        log.info("Task T-%d is %s; not running it", task, record.get("status"))
+        _shutdown_agent()
         return
     if not agent.try_begin_turn():
         log.error("Task T-%d: a turn is already running", task)
+        _shutdown_agent()
         return
     turn = asyncio.create_task(agent.handle_message(task_mode.prompt(record)))
     turn.add_done_callback(lambda done: _active_turns.discard(done))
     _active_turns.add(turn)
+    await asyncio.wait([turn])
+    try:
+        after = await asyncio.to_thread(task_mode.call, "get", id=task)
+    except task_mode.TaskModeError as exc:
+        log.error("Cannot check task T-%d after its turn: %s", task, exc)
+        return
+    if isinstance(after, dict) and after.get("status") == "in_progress":
+        await asyncio.to_thread(task_mode.block, task, TURN_WITHOUT_OUTCOME)
+
+
+TURN_WITHOUT_OUTCOME = "task turn ended without finish or block"
+"""The block reason for a turn that ended with no outcome (the tracker uses the same)."""
+
+
+def _shutdown_agent() -> None:
+    """Ask uvicorn to shut down (as ``docker stop`` would), so the container exits."""
+    os.kill(os.getpid(), signal.SIGTERM)
 
 
 def _backend() -> str:

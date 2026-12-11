@@ -413,3 +413,110 @@ def test_max_running_is_0_to_25(value):
     with pytest.raises(msgspec.ValidationError):
         msgspec.convert({"tasks": {"max_running": value}}, CoreConfig)
     assert CoreConfig().tasks.max_running == 10
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: wakeups, chains, sources, list size, Docker output, cron, skips
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_submit_from_a_worker_thread_wakes_the_scheduler():
+    runtime, tracker, service, scheduler = _setup()
+    service.on_change = scheduler.wake
+    loop = asyncio.create_task(scheduler.run())
+    try:
+        await asyncio.sleep(0.05)  # the first pass found nothing
+        task = await asyncio.to_thread(service.submit, _item("a", workspace="proj"))
+        for _ in range(100):
+            if _status(service, task.id) == "in_progress":
+                break
+            await asyncio.sleep(0.01)
+    finally:
+        loop.cancel()
+    assert _status(service, task.id) == "in_progress"  # well before the 5 s tick
+    await tracker.close()
+
+
+def test_only_a_session_that_ended_wakes_the_scheduler():
+    _, _, _, scheduler = _setup()
+    scheduler.on_session(record("proj-01kactive01", status="working"))
+    assert not scheduler._wakeup.is_set()
+    scheduler.on_session(
+        record("proj-01kended001", status="exited", ended_at="2026-12-01T00:00:00")
+    )
+    assert scheduler._wakeup.is_set()
+
+
+def test_a_chain_is_stored_whole_or_not_at_all(tmp_path, monkeypatch):
+    _, _, service, _ = _setup()
+    real = service.store.create_chain
+
+    def failing(rows, *, after_id):
+        return real([*rows[:1], {**rows[1], "bogus": 1}], after_id=after_id)
+
+    monkeypatch.setattr(service.store, "create_chain", failing)
+    with pytest.raises(ValueError, match="Unknown task fields"):
+        service.submit_chain([_item("a"), _item("b")])
+    assert service.list() == []
+
+
+def test_a_schedule_source_is_reserved_for_the_scheduler():
+    _, _, service, _ = _setup()
+    with pytest.raises(TaskError, match="reserved for schedules"):
+        service.submit(_item("a", source="schedule:nightly"))
+    assert service.submit(_item("b", source="jira:FOO-1")).source == "jira:FOO-1"
+
+
+def test_list_returns_only_the_newest_tasks():
+    _, _, service, _ = _setup()
+    for n in range(55):
+        service.submit(_item(f"t{n}"))
+    listed = service.list()
+    assert len(listed) == 50 and listed[0].title == "t54"
+
+
+def test_memory_view_skips_containers_without_stats(monkeypatch):
+    from archie_orchestrator import docker
+
+    outputs = {
+        "info": "17179869184\n",
+        "stats": "proj-01kabc\t1GiB / 16GiB\nother\t-- / --\n",
+    }
+    monkeypatch.setattr(docker, "_docker", lambda cmd: outputs[cmd[1]])
+    view = docker.memory_view()
+    assert (view.total, view.used) == (16 * GB, 1 * GB)
+
+
+def test_a_stepped_day_field_counts_as_unrestricted():
+    cron = schedules.Cron.parse("0 0 */2 * 1")  # odd days that are Mondays, as in cron
+    assert cron.matches(datetime(2026, 12, 7, 0, 0))  # Monday the 7th
+    assert not cron.matches(datetime(2026, 12, 14, 0, 0))  # Monday the 14th
+    assert not cron.matches(datetime(2026, 12, 9, 0, 0))  # Wednesday the 9th
+
+
+@pytest.mark.asyncio
+async def test_a_skipped_match_is_not_run_after_a_restart():
+    start = datetime(2026, 12, 14, 8, 59, tzinfo=UTC)
+    clock = {"now": start}
+    schedule = _schedule(cron="0 9 * * *")
+    _, tracker, service, scheduler = _setup(
+        schedule_source=lambda: {"daily": schedule}, now=lambda: clock["now"]
+    )
+    await scheduler.run_schedules()  # 08:59: nothing due, the check time is noted
+    service.submit(_item("open run", workspace="proj"))
+    open_run = service.store.query(limit=1)[0]
+    service.store.update(open_run.id, source="schedule:daily")  # the open scheduled run
+    clock["now"] = start + timedelta(minutes=2)
+    assert await scheduler.run_schedules() == []  # 09:00 matched, skipped: a run is open
+    service.store.update(open_run.id, status="done")
+    restarted = TaskScheduler(
+        service,
+        tracker,
+        config=lambda: _config(),
+        memory=lambda: PLENTY,
+        schedule_source=lambda: {"daily": schedule},
+        now=lambda: clock["now"] + timedelta(minutes=1),
+    )
+    assert await restarted.run_schedules() == []  # the skipped 09:00 isn't run late
+    await tracker.close()
