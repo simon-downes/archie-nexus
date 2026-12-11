@@ -1,0 +1,60 @@
+/* Task pages: the board, the list of every task and one task. Components (tables,
+   badges, notices, facts, .prose) come from ui.css; these are the pages' own rules
+   (docs/web-ui.md). */
+
+@layer archie.pages {
+    .task-section {
+        margin-block: var(--ui-space-5);
+    }
+
+    .task-head h1 {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-2) var(--ui-space-3);
+        overflow-wrap: anywhere;
+    }
+
+    .task-id,
+    .task-when {
+        white-space: nowrap;
+    }
+
+    /* A line under a task's title: what it follows, or why it is blocked. */
+    .task-note {
+        display: block;
+        margin-block-start: var(--ui-space-1);
+        overflow-wrap: anywhere;
+    }
+
+    .task-reason {
+        white-space: pre-wrap;
+    }
+
+    .task-sessions {
+        margin: 0;
+        padding-inline-start: var(--ui-space-4);
+    }
+
+    .task-resume,
+    .task-cancel {
+        margin-block-end: var(--ui-space-4);
+    }
+
+    .task-resume textarea {
+        inline-size: 100%;
+        max-inline-size: var(--ui-reading-width);
+        font-family: var(--ui-mono);
+    }
+
+    /* The request exactly as submitted: wrapped, never rendered. */
+    .task-request {
+        max-inline-size: var(--ui-reading-width);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    .pager {
+        margin-block: var(--ui-space-4);
+    }
+}

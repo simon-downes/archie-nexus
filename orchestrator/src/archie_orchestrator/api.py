@@ -17,6 +17,11 @@ are relative to the mount:
   GET    /metrics                         — aggregate metrics
   GET    /workspaces                      — workspaces and their git repos
   GET    /workspaces/{name}               — one workspace and its git repos
+  GET    /tasks                           — tasks (?status=&source=&q=&limit=&offset=)
+  GET    /tasks/board                     — blocked, in progress, pending, then the last 20 ended
+  GET    /tasks/{task_id}                 — one task and its sessions
+  POST   /tasks/{task_id}/resume          — resume a blocked task ({"brief"?})
+  POST   /tasks/{task_id}/cancel          — cancel a task that hasn't ended
   GET    /auth/providers                  — provider definitions
   GET    /auth/status                     — redacted status of the stored credentials
   GET    /auth/flow/{flow_id}             — OAuth flow status (the caller's flows only)
@@ -39,6 +44,7 @@ are relative to the mount:
                                             (bearer token; :mod:`.device`)
   POST   /agent/sync                      — agent config and credential sync
                                             (bearer agent token; :mod:`.agent_api`)
+  POST   /agent/tasks                     — task operations for agents (bearer agent token)
 """
 
 import asyncio
@@ -66,6 +72,7 @@ from archie_orchestrator.credential_store import LOCKED_MESSAGE, CredentialsLock
 from archie_orchestrator.docker import DockerError
 from archie_orchestrator.lifecycle import BACKENDS
 from archie_orchestrator.proxy import proxy_events, proxy_stream
+from archie_orchestrator.tasks import TaskError
 from archie_orchestrator.tracker import FeedSubscription, SessionConflictError
 
 log = logging.getLogger(__name__)
@@ -754,7 +761,133 @@ async def auth_client_delete(request: Request) -> Response:
     return JSONResponse({"provider": provider, "deleted": deleted})
 
 
+# ---------------------------------------------------------------------------
+# Tasks (operators; agents use /agent/tasks)
+# ---------------------------------------------------------------------------
+
+
+TASK_QUERY_KEYS = frozenset({"status", "source", "q", "limit", "offset"})
+
+
+def _task_error(exc: TaskError) -> Response:
+    return JSONResponse({"error": str(exc), "code": exc.code}, status_code=exc.status)
+
+
+def _task_id(request: Request) -> int | None:
+    raw = request.path_params["task_id"]
+    return int(raw) if raw.isdigit() and int(raw) > 0 else None
+
+
+async def tasks_get(request: Request) -> Response:
+    """Tasks newest first: ``?status=`` (repeatable), ``source``, ``q`` (text), paging.
+
+    Returns:
+        200 + a JSON array of tasks; 400 for a bad filter; 500 if the store fails.
+    """
+    params = request.query_params
+    unknown = sorted(set(params) - TASK_QUERY_KEYS)
+    if unknown:
+        return JSONResponse({"error": f"Unknown parameters: {', '.join(unknown)}"}, 400)
+    query: dict[str, object] = {"status": params.getlist("status")}
+    if "source" in params:
+        query["source"] = params["source"]
+    if params.get("q"):
+        query["text"] = params["q"]
+    for key in ("limit", "offset"):
+        if key in params:
+            if not params[key].isdigit():
+                return JSONResponse({"error": f"Invalid '{key}': expected a number"}, 400)
+            query[key] = int(params[key])
+    service = agent_api.task_service(request.app)
+    try:
+        tasks = await asyncio.to_thread(service.query, query)
+    except TaskError as exc:
+        return _task_error(exc)
+    except sqlite3.Error as exc:
+        log.error("Task store read failed: %s", exc)
+        return JSONResponse({"error": "Task store unavailable"}, status_code=500)
+    return _json(tasks)
+
+
+async def tasks_board(request: Request) -> Response:
+    """The task board: blocked, in progress and pending oldest first, then the last 20 ended.
+
+    Returns:
+        200 + ``{"blocked": [...], "in_progress": [...], "pending": [...], "recent": [...]}``;
+        500 if the store fails.
+    """
+    try:
+        board = await asyncio.to_thread(agent_api.task_service(request.app).board)
+    except sqlite3.Error as exc:
+        log.error("Task store read failed: %s", exc)
+        return JSONResponse({"error": "Task store unavailable"}, status_code=500)
+    return _json(board)
+
+
+async def task_get(request: Request) -> Response:
+    """One task with its sessions, newest first: ``{"task": ..., "sessions": [ids]}``."""
+    task_id = _task_id(request)
+    if task_id is None:
+        return JSONResponse({"error": "task not found"}, status_code=404)
+    service = agent_api.task_service(request.app)
+    try:
+        task = await asyncio.to_thread(service.get, task_id)
+        sessions = await asyncio.to_thread(service.store.task_sessions, task_id)
+    except TaskError as exc:
+        return _task_error(exc)
+    except sqlite3.Error as exc:
+        log.error("Task store read failed: %s", exc)
+        return JSONResponse({"error": "Task store unavailable"}, status_code=500)
+    return _json({"task": task, "sessions": sessions})
+
+
+async def task_resume(request: Request) -> Response:
+    """Resume a blocked task: body ``{}`` or ``{"brief": "<revised Brief>"}``.
+
+    Returns:
+        200 + the ``pending`` task; 400 for a bad body; 404; 409 unless it is blocked.
+    """
+    task_id = _task_id(request)
+    if task_id is None:
+        return JSONResponse({"error": "task not found"}, status_code=404)
+    body = await request.body()
+    try:
+        data = msgspec.json.decode(body, type=dict) if body.strip() else {}
+    except msgspec.DecodeError:
+        return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+    if set(data) - {"brief"}:
+        return JSONResponse({"error": "Expected only 'brief'"}, status_code=400)
+    try:
+        task = await agent_api.task_service(request.app).resume(task_id, data.get("brief"))
+    except TaskError as exc:
+        return _task_error(exc)
+    except sqlite3.Error as exc:
+        log.error("Task store write failed: %s", exc)
+        return JSONResponse({"error": "Task store unavailable"}, status_code=500)
+    return _json(task)
+
+
+async def task_cancel(request: Request) -> Response:
+    """Cancel a task that hasn't ended; its session is stopped and successors blocked."""
+    task_id = _task_id(request)
+    if task_id is None:
+        return JSONResponse({"error": "task not found"}, status_code=404)
+    try:
+        task = await agent_api.task_service(request.app).cancel(task_id)
+    except TaskError as exc:
+        return _task_error(exc)
+    except sqlite3.Error as exc:
+        log.error("Task store write failed: %s", exc)
+        return JSONResponse({"error": "Task store unavailable"}, status_code=500)
+    return _json(task)
+
+
 routes = [
+    Route("/tasks", tasks_get, methods=["GET"]),
+    Route("/tasks/board", tasks_board, methods=["GET"]),  # before /tasks/{task_id}
+    Route("/tasks/{task_id}", task_get, methods=["GET"]),
+    Route("/tasks/{task_id}/resume", task_resume, methods=["POST"]),
+    Route("/tasks/{task_id}/cancel", task_cancel, methods=["POST"]),
     Route("/sessions", sessions_get, methods=["GET"]),
     Route("/sessions", sessions_post, methods=["POST"]),
     Route("/sessions/feed", sessions_feed, methods=["GET"]),  # before /sessions/{session_id}

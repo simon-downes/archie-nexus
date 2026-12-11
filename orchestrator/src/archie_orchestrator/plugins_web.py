@@ -39,6 +39,7 @@ import msgspec
 from archie_shared.config import home_dir
 from archie_shared.config_errors import ConfigValidationError, FieldError
 from archie_shared.credentials.providers import PROVIDERS, StaticProvider
+from archie_shared.plugins.config import always_enabled
 from archie_shared.plugins.manifest import CredentialField, LoadedPlugin, load_manifests
 from archie_shared.plugins.schema import FieldSpec, label_for
 from starlette.datastructures import FormData
@@ -569,7 +570,8 @@ async def _plugin_view(
         if spec is not None
         else (True, False)
     )
-    enabled = bool(effective.get("enabled"))
+    always = always_enabled(loaded.name)
+    enabled = always or bool(effective.get("enabled"))
     blocker = None
     if not enabled and not configured:
         blocker = (
@@ -582,7 +584,8 @@ async def _plugin_view(
     # The effective document with the stored policy blocks' defaults filled.
     shown = copy.deepcopy(effective)
     policy = []
-    for block, toggle, scope in policy_blocks(loaded):
+    # An always-enabled plugin has no tool policy to edit (it isn't in the snapshot).
+    for block, toggle, scope in [] if always else policy_blocks(loaded):
         if settings_web._get(shown, toggle.path) in (None, _MISSING):
             _set(shown, toggle.path, toggle.default)
         policy.append(
@@ -607,6 +610,7 @@ async def _plugin_view(
         "title": loaded.title,
         "summary": loaded.manifest.summary,
         "enabled": enabled,
+        "always": always,
         "client": client,
         "account_url": f"{BASE}/{loaded.name}/account",
         "badge": ("Enabled", "ok") if enabled else ("Disabled", "neutral"),
@@ -671,7 +675,9 @@ def plugin_cards(manifests: dict[str, LoadedPlugin]) -> list[dict[str, Any]]:
     for pid, loaded in manifests.items():
         document = config_store.plugin_document(pid)
         stored = documents.get(document)
-        enabled = _effective_enabled(document, stored.value if stored else {}, manifests)
+        enabled = always_enabled(pid) or _effective_enabled(
+            document, stored.value if stored else {}, manifests
+        )
         cards.append(
             {
                 "id": pid,
@@ -940,6 +946,9 @@ async def plugin_disable(request: Request) -> Response:
     if loaded is None:
         return await settings_web.not_found(request)
     title = loaded.title
+    if always_enabled(loaded.name):
+        notice = f"{title} is always enabled: task sessions use it to finish or block."
+        return await _answer(request, loaded, notice, tone="err", status=409)
     has_credential = loaded.manifest.credential is not None
     if has_credential:
         try:

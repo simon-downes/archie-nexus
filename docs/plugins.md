@@ -71,6 +71,7 @@ errors, and every error names the plugin directory.
 | `settings` | field map | `{}` | Values the plugin's code reads |
 | `cache.max_bytes` | int | `262144` | Size limit for the plugin's cache, `1`..`8388608` |
 | `context` | list[str] | `[]` | Brain entries the plugin's skills rely on, relative to the brain root, no `..` |
+| `commands` | list[str] | `[]` | Slash commands the plugin declares, each named `[a-z][a-z0-9_]*` and unique in the list. Each needs a skill of the same name in the plugin's own `skills/`; see [Slash commands](#slash-commands) |
 
 ### `credential`
 
@@ -221,7 +222,8 @@ or through `GET`/`PUT /api/config/plugins/<id>` (see
   An existing install keeps its state: a database upgrade writes `enabled: true` into every
   plugin document that has none (history user "Upgrade"), and the import of `config.yaml`
   writes every plugin's `enabled` (`true` unless the file said `false`). A fresh install with
-  no `config.yaml` stores nothing.
+  no `config.yaml` stores nothing. The `tasks` plugin is the exception: it is always enabled,
+  whatever is stored (see [The `tasks` plugin](#the-tasks-plugin)).
 - `policy`: `read` and `write` blocks, each `{enabled, scope}`, validated against the
   manifest's `policy`.
 - `settings`: values validated against the manifest's `settings`.
@@ -357,6 +359,42 @@ with its generated header.
 `exec.tools.get_all_tools()` is the core registry only; it feeds native specs, the exec
 description and guidelines. The runner adds plugin tools from
 `exec.plugin_loader.load_plugins()`.
+
+## Slash commands
+
+`commands` in `plugin.yaml` declares slash commands, such as `/task`. A command runs the skill
+of the same name, which must be one of the plugin's own skills (`skills/<name>/SKILL.md`). The
+agent builds the table at session start from the enabled plugins (`plugin_commands` in
+`agent/src/archie_agent/commands.py`). It skips, with a warning in the agent log, a command
+whose skill is missing or belongs to another plugin, a command another plugin already
+declared (the first plugin id in sort order wins), and any built-in name. `/compact` is
+built in and handled by the agent before a turn starts, so a plugin can't override it.
+
+When a message starts with `/name` for a usable command (leading whitespace is ignored, and
+`/name` must end at a space or the end of the message, so `/tasks` isn't `/task`), the agent
+sends the model an instruction instead of the text: load the skill and follow it with the rest
+of the message, verbatim, as the request. `/name` alone has the model reply "What do you
+want to do?" and use the next message as the request. The expansion changes only what the
+model receives. The logged `user_message` stays as typed, so the TUI and the web viewer show
+the user's own text. Native and Kiro sessions both expand commands.
+
+A command is not needed to use a skill by slash: the skills catalog (and the Kiro prompt) tell
+the model that `/name` for a skill's name means "use that skill". A declared command makes the
+agent do the expansion itself, so it doesn't depend on the model noticing.
+
+## The `tasks` plugin
+
+`plugins/tasks/` is the model's interface to [autonomous tasks](architecture.md#autonomous-tasks).
+It has no credential and no tool policy, and it is always enabled: `plugin_enabled` returns true
+for it whatever the stored `plugin:tasks` document says, and `policy_snapshot` leaves it out.
+Its functions in the `tasks` namespace send `POST /tasks` to the agent's local API, which
+forwards it with the session's agent token to `POST /api/agent/tasks`. The orchestrator, not
+the plugin, decides what the calling session may do: an interactive session submits, resumes
+and cancels, and a task session writes only its own task. It declares the `/task` command, run
+by its `task` skill, which uses the persona `refine` skill to settle the request before it
+submits. A task session loads the persona `raise-pr` skill to open pull requests
+(`persona/prompts/task-references/code.md`); [System prompt](system-prompt.md#sections-and-order)
+covers the rules task sessions follow.
 
 ## Testing
 

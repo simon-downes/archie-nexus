@@ -1,0 +1,10 @@
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% set active_nav = "tasks" %}
+{% block title %}Tasks unavailable{% endblock %}
+{% block content %}
+{{ ui.crumbs([("Tasks", "/tasks"), ("Unavailable", none)]) }}
+{{ ui.page_header("Tasks unavailable") }}
+{{ ui.notice(message, "err", "alert") }}
+<p><a href="/tasks">Back to tasks</a></p>
+{% endblock %}

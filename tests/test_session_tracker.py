@@ -1118,7 +1118,7 @@ def test_docker_runtime_delegates_to_docker_and_lifecycle():
         runtime.stop(SID)
     ls.assert_called_once_with()
     alive.assert_called_once_with(f"archie-{SID}")
-    prep.assert_called_once_with("proj", config, backend="kiro")
+    prep.assert_called_once_with("proj", config, backend="kiro", task_id=None, model=None)
     run.assert_called_once_with(prepared)
     stop.assert_called_once_with(SID)
 

@@ -90,10 +90,25 @@ async def plugin_settings(request: Request) -> Response:
     return _json(resolved_settings(plugin_id, config.plugins, manifests))
 
 
+async def task_request(request: Request) -> Response:
+    """Proxy one task operation through the agent's authenticated host connection."""
+    try:
+        status, body = await asyncio.to_thread(
+            host_config.current().request,
+            request.method,
+            "/api/agent/tasks",
+            await request.body(),
+        )
+    except (host_config.HostConfigError, ConfigError) as exc:
+        return _json({"error": str(exc)}, 503)
+    return Response(body, status_code=status, media_type="application/json")
+
+
 app = Starlette(
     routes=[
         Route("/credentials/{provider}", credential, methods=["GET"]),
         Route("/plugins/{plugin_id}/settings", plugin_settings, methods=["GET"]),
+        Route("/tasks", task_request, methods=["POST"]),
     ]
 )
 
@@ -168,6 +183,31 @@ def fetch(path: str) -> Any:
             reason = ""
         raise LocalApiError(f"the agent answered {path} with HTTP {reply.status_code} {reason}")
     return reply.json()
+
+
+def request(method: str, path: str, payload: object) -> Any:
+    """Send one JSON request to the agent's local task proxy."""
+    where = socket_path()
+    transport = httpx.HTTPTransport(uds=str(where))
+    try:
+        with httpx.Client(transport=transport, timeout=CLIENT_TIMEOUT) as client:
+            reply = client.request(
+                method,
+                f"http://agent{path}",
+                content=msgspec.json.encode(payload),
+                headers={"Content-Type": "application/json"},
+            )
+    except httpx.HTTPError as exc:
+        raise LocalApiError(f"can't reach the agent at {where}: {exc}") from None
+    try:
+        body = reply.json()
+    except ValueError:
+        body = {"error": reply.text}
+    if reply.status_code != 200:
+        raise LocalApiError(
+            f"the agent answered {path} with HTTP {reply.status_code} {body.get('error', '')}"
+        )
+    return body
 
 
 def get_credential[T](name: str, credential_type: type[T] | None = None) -> T | None:

@@ -52,6 +52,7 @@ from typing import Any
 import msgspec
 from archie_shared.schemas import KiroConfig
 from archie_shared.session import SessionBackend, SessionDescriptor, container_name
+from archie_shared.tasks import TaskBoard
 from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.binding import Binding
 from textual.command import CommandPalette
@@ -83,11 +84,19 @@ from archie_cli.tui.notices import NOTICE_TIMEOUT, Notice, Severity
 from archie_cli.tui.pane import SessionPane
 from archie_cli.tui.session import SessionController
 from archie_cli.tui.sidebar import SessionList, Sidebar
+from archie_cli.tui.tasks import TaskBriefDialog, TaskListDialog
 
 log = logging.getLogger(__name__)
 
 MAX_CONTROLLERS = 5
 """Controllers of visited sessions kept connected (084 D7)."""
+
+TASK_POLL_INTERVAL = 5.0
+"""Seconds between reads of the task board (the status bar's counts).
+
+The sessions feed carries only sessions, and a task changes state without one (it is
+created, resumed or cancelled while no session exists), so the board is also read on a
+timer. The feed's snapshots and the records of task sessions trigger an extra read."""
 
 FEED_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0)
 """Seconds between sessions-feed reconnects; the last repeats."""
@@ -116,6 +125,7 @@ _MAIN_SCREEN_ACTIONS = frozenset(
         "change_model",
         "focus_filter",
         "keys",
+        "tasks",
         "quit",
         "command_palette",
         "stop_session",
@@ -209,6 +219,7 @@ class ArchieApp(App):
         Binding("alt+m", "change_model", "Change model", show=False, priority=True),
         Binding("ctrl+f", "focus_filter", "Filter sessions", show=False, priority=True),
         Binding("f1", "keys", "Keys", show=False, priority=True),
+        Binding("ctrl+t", "tasks", "Tasks", show=False, priority=True),
         Binding("escape", "cancel", "Cancel", show=False),
         Binding("ctrl+c", "copy_block", "Copy Block", show=False),
         Binding("ctrl+g", "editor", "Editor", show=False),
@@ -260,6 +271,9 @@ class ArchieApp(App):
         self._seen_inflight: set[str] = set()  # sessions with an ``unseen`` PATCH running
         self._seen_sent: dict[str, SessionDescriptor] = {}  # the record each was sent for
         self.animation = AnimationClock()
+        self.task_board: TaskBoard | None = None  # None: no tasks to show (or unreadable)
+        self._tasks_reading = False
+        self._tasks_again = False
 
     # --- Layout -----------------------------------------------------------------------
 
@@ -275,6 +289,8 @@ class ArchieApp(App):
         """Start the animation and age timers and follow the sessions feed."""
         self.animation.start(self)
         self.set_interval(AGE_INTERVAL, self.sidebar.sessions.refresh_rows)
+        self.set_interval(TASK_POLL_INTERVAL, self.refresh_tasks)
+        self.refresh_tasks()
         self._feed_worker = self.run_worker(self._follow_feed(), group="feed", exit_on_error=False)
 
     async def on_unmount(self) -> None:
@@ -344,8 +360,11 @@ class ArchieApp(App):
     async def _on_feed(self, event: FeedEvent) -> None:
         if event[0] == "snapshot":
             await self._on_snapshot(event[1])
+            self.refresh_tasks()
         else:
             self._on_record(event[1])
+            if event[1].task_id is not None:
+                self.refresh_tasks()  # a task session started, ended or asked something
 
     async def _on_snapshot(self, sessions: list[SessionDescriptor]) -> None:
         """Replace every record and re-sync the controllers (no notices).
@@ -606,6 +625,7 @@ class ArchieApp(App):
             pane = SessionPane(record)
             await self._main.mount(pane)
             pane.attach(controller)
+            pane.status.task_counts = self._task_counts()
             self._pane = pane
             self._maybe_start(session_id, controller)
             self._evict()
@@ -902,6 +922,107 @@ class ArchieApp(App):
             self.notice("Not compacted", "Wait for the turn to finish.", "warning")
             return
         controller.submit(COMPACT_MESSAGE)
+
+    # Tasks
+
+    def _task_counts(self) -> dict[str, int]:
+        """The status bar's task counts: nonzero counts of the board, or none."""
+        return self.task_board.counts() if self.task_board is not None else {}
+
+    def refresh_tasks(self) -> None:
+        """Read the task board and show its counts in the status bar.
+
+        One read runs at a time; a request made while one runs makes it read again when
+        it ends, so the last answer is never older than the last request.
+        """
+        if self._shutting_down:
+            return
+        if self._tasks_reading:
+            self._tasks_again = True
+            return
+        self._tasks_reading = True
+        self._spawn(self._read_tasks())
+
+    async def _read_tasks(self) -> None:
+        try:
+            while True:
+                self._tasks_again = False
+                board = await self._board()
+                if self._shutting_down:
+                    return
+                self._show_board(board)
+                if not self._tasks_again:
+                    return
+        finally:
+            self._tasks_reading = False
+
+    async def _board(self) -> TaskBoard | None:
+        """The task board, or None when it can't be read.
+
+        An orchestrator without tasks answers 404, and a failed or unreadable reply must
+        not disturb the window either, so every failure but a refused login only means
+        "no counts".
+        """
+        try:
+            return await self._client.task_board()
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+        except Exception as exc:  # noqa: BLE001 — the counts are optional
+            log.debug("No task board: %s", exc)
+        return None
+
+    def _show_board(self, board: TaskBoard | None) -> None:
+        self.task_board = board
+        if self._pane is not None:
+            self._pane.status.task_counts = self._task_counts()
+
+    def action_tasks(self) -> None:
+        """ctrl+t: list the tasks; choosing one opens its session or its Brief."""
+        self._dialog(self._tasks())
+
+    async def _tasks(self) -> None:
+        try:
+            board = await self._client.task_board()
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return
+        except OrchestratorError as exc:
+            if exc.status_code == 404:
+                self.notice("No tasks", "This orchestrator has no tasks.", "warning")
+            else:
+                self.notice("Could not list tasks", str(exc), "error")
+            return
+        self._show_board(board)
+        task_id = await self.push_screen_wait(TaskListDialog(board))
+        if task_id is not None:
+            await self.open_task(task_id)
+
+    async def open_task(self, task_id: int) -> None:
+        """Show a task: its newest session read-only, or its Brief when it has no session.
+
+        Args:
+            task_id: The task to show.
+        """
+        try:
+            detail = await self._client.task(task_id)
+            if detail.sessions:
+                await self._open_task_session(detail.sessions[0])
+                return
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return
+        except OrchestratorError as exc:
+            self.notice(f"Could not open T-{task_id}", str(exc), "error")
+            return
+        await self.push_screen_wait(TaskBriefDialog(detail.task))
+
+    async def _open_task_session(self, session_id: str) -> None:
+        """Show a task's session, fetching its record when the feed doesn't list it (an
+        ended session). The pane keeps its input off: a task session takes no input."""
+        if session_id not in self.records:
+            self.records[session_id] = await self._client.session(session_id)
+            self._records_changed()
+        await self.switch_to(session_id)
 
     # Keys and quit
 

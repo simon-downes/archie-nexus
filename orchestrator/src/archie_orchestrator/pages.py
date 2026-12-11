@@ -9,6 +9,11 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET /sessions                         — session log viewer (list and search)
   GET /sessions/{session_id}            — session transcript
   GET /sessions/{session_id}/live       — live transcript fragments (SSE)
+  GET /tasks                            — task board: blocked, in progress, pending, recent (tasks_web)
+  GET /tasks/all[?status=&q=&page=]     — every task, newest first (tasks_web)
+  GET /tasks/{task_id}                  — one task and its sessions (tasks_web)
+  POST /tasks/{task_id}/resume          — resume a blocked task, with an optional revised Brief (tasks_web)
+  POST /tasks/{task_id}/cancel          — cancel a task that hasn't ended (tasks_web)
   GET /insights[/sessions[/{id}]|/models|/tools|/subagents|/errors] — usage insights
   GET /brain[?q=<terms>]                — brain browser: tree, landing or search results
   GET /brain/{path}                     — brain browser: one file or directory
@@ -24,6 +29,7 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET|POST /admin/key                   — set up the credentials key; admins (admin_web)
   GET /settings[/{tab}], POST /settings/{general|agents|providers} — Settings (settings_web)
   POST /settings/providers/{provider}/remove — remove a provider credential (settings_web)
+  GET|POST /settings/schedules[/_new|/{name}] — Schedules (settings_web)
   GET /settings/plugins, GET|POST /settings/plugins/{plugin} — plugin pages (plugins_web)
   POST /settings/plugins/{plugin}/{enable|disable} — enable or disable a plugin (plugins_web)
   GET /settings/plugins/{plugin}/account — an OAuth plugin's connected account (plugins_web)
@@ -52,6 +58,7 @@ from archie_orchestrator import (
     login_web,
     plugins_web,
     settings_web,
+    tasks_web,
 )
 from archie_orchestrator.auth import AuthError, AuthFlow
 from archie_orchestrator.credential_store import CredentialsLocked
@@ -186,6 +193,7 @@ routes = [
     Route("/design/example/reset", design_web.design_reset, methods=["POST"]),
     Route("/auth", credentials_moved, methods=["GET"]),
     Route("/auth/callback/{provider}", auth_callback, methods=["GET"]),
+    *tasks_web.routes,
     *login_web.routes,
     *admin_web.routes,
     *plugins_web.routes,  # before settings_web's catch-all 404

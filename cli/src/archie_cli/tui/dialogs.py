@@ -427,6 +427,7 @@ KEYS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("alt+1 … alt+9", "show a session by its place in the sidebar"),
             ("ctrl+n", "new session"),
             ("ctrl+f", "filter the sessions (esc clears, enter goes to the list)"),
+            ("ctrl+t", "task list: open a task's session (read-only) or its Brief"),
             ("tab / shift+tab", "move between filter, sessions, transcript and input"),
         ),
     ),

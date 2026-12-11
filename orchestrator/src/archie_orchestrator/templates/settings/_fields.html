@@ -155,7 +155,9 @@
     {%- if p.summary %}
     <p class="muted">{{ p.summary }}</p>
     {%- endif %}
-    {%- if editable %}
+    {%- if p.always %}
+    <p class="muted text-sm">Always enabled: task sessions use it to finish or block.</p>
+    {%- elif editable %}
     {%- if p.enabled %}
     {{ ui.button("Disable…", "link-button danger", attrs={"data-dialog-open": "disable-" ~ p.id}) }}
     {%- elif p.blocker %}

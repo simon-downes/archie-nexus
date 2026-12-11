@@ -9,6 +9,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import subprocess
 import time
 import urllib.error
@@ -320,3 +321,95 @@ def list_sessions() -> list[RunningContainer]:
             )
         )
     return sessions
+
+
+# ---------------------------------------------------------------------------
+# Memory (the task scheduler's start check)
+# ---------------------------------------------------------------------------
+
+MEMORY_TIMEOUT_S = 20.0
+_UNITS = {
+    "b": 1,
+    "kb": 1000,
+    "mb": 1000**2,
+    "gb": 1000**3,
+    "tb": 1000**4,
+    "kib": 1024,
+    "mib": 1024**2,
+    "gib": 1024**3,
+    "tib": 1024**4,
+}
+_SIZE_RE = re.compile(r"^\s*([0-9]*\.?[0-9]+)\s*([a-zA-Z]+)\s*$")
+
+
+class MemoryView(msgspec.Struct, frozen=True):
+    """Docker's memory, in bytes.
+
+    Attributes:
+        total: The daemon's memory (``docker info`` ``MemTotal``); on Docker Desktop that is
+            the VM's, not the host's.
+        used: What every running container uses now (``docker stats``).
+        largest_session: The most any running archie session uses now; 0 when none runs.
+    """
+
+    total: int
+    used: int
+    largest_session: int
+
+    @property
+    def free(self) -> int:
+        return max(self.total - self.used, 0)
+
+
+def parse_size(text: str) -> int:
+    """Bytes from a ``docker stats`` size such as ``1.5GiB`` or ``312kB``.
+
+    Raises:
+        ValueError: Not a size.
+    """
+    match = _SIZE_RE.match(text)
+    if match is None or match.group(2).lower() not in _UNITS:
+        raise ValueError(f"not a size: {text!r}")
+    return int(float(match.group(1)) * _UNITS[match.group(2).lower()])
+
+
+def _docker(cmd: list[str]) -> str:
+    try:
+        result = subprocess.run(
+            cmd, capture_output=True, text=True, check=False, timeout=MEMORY_TIMEOUT_S
+        )
+    except subprocess.TimeoutExpired:
+        raise DockerError(cmd[:2], f"timed out after {MEMORY_TIMEOUT_S:.0f} s", -1) from None
+    if result.returncode != 0:
+        raise DockerError(cmd[:2], result.stderr or "", result.returncode)
+    return result.stdout
+
+
+def memory_view() -> MemoryView:
+    """Docker's total memory and what running containers use now.
+
+    Raises:
+        DockerError: A docker command failed or its output can't be read.
+        OSError: The docker CLI can't be executed.
+    """
+    total_text = _docker(["docker", "info", "--format", "{{.MemTotal}}"]).strip()
+    try:
+        total = int(total_text)
+    except ValueError:
+        raise DockerError(
+            ["docker", "info"], f"MemTotal isn't a number: {total_text!r}", 1
+        ) from None
+    stats = _docker(["docker", "stats", "--no-stream", "--format", "{{.Name}}\t{{.MemUsage}}"])
+    used = largest = 0
+    for line in stats.splitlines():
+        name, _, usage = line.partition("\t")
+        if not usage or usage.strip().startswith("--"):
+            continue  # Docker prints "--" while a container's stats aren't available
+        try:
+            current = parse_size(usage.split("/", 1)[0])
+        except ValueError:
+            raise DockerError(["docker", "stats"], f"unreadable usage {usage!r}", 1) from None
+        used += current
+        if parse_container_name(name.strip()) is not None:
+            largest = max(largest, current)
+    return MemoryView(total=total, used=used, largest_session=largest)

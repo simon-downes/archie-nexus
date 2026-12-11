@@ -1525,3 +1525,10 @@ async def test_lifespan_reports_unexpected_startup_error(home, tmp_path, monkeyp
     reason = (home / "logs" / "kiro" / "kirotest-01.startup-error").read_text()
     assert reason.startswith("OSError: disk full near [redacted]")
     assert SECRET not in reason
+
+
+def test_a_kiro_task_session_serves_no_question_tool(home, tmp_path):
+    task = _harness(home, tmp_path / "task", task_mode=True)
+    interactive = _harness(home, tmp_path / "interactive")
+    assert "question" not in task._mcp.tool_names()
+    assert "question" in interactive._mcp.tool_names()

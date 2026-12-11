@@ -1,0 +1,6 @@
+name: tasks
+title: Autonomous tasks
+summary: Submit and manage Archie's autonomous task work.
+namespaces: [tasks]
+commands: [task]
+entry: archie_plugins.tasks

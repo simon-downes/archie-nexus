@@ -1,7 +1,8 @@
 {#- Settings (settings_web.py): one tab per page load. General, Agents and Providers are
     one form each (ui.edit_form in the settings-main swap region), saved into the core
     document; members get the same values read-only. Plugins lists a card per plugin
-    (plugins_web.py, which renders this tab); Host and History are read-only for
+    (plugins_web.py, which renders this tab); Schedules lists the stored schedules (each
+    has schedule.html); Host and History are read-only for
     everyone. -#}
 {% extends "ui/base.html" %}
 {% import "ui/components.html" as ui %}
@@ -50,6 +51,21 @@
     <li>{{ ui.empty("No plugins", "Plugins are the directories under plugins/ with a plugin.yaml.") }}</li>
     {%- endfor %}
 </ul>
+{%- elif tab == "schedules" %}
+<p class="muted tab-intro">Each schedule creates a task from its Brief whenever its cron expression matches. A run missed while the orchestrator was down happens once.</p>
+{%- if editable %}
+<p>{{ ui.button("New schedule", "primary", href="/settings/schedules/_new") }}</p>
+{%- endif %}
+{%- call(s) ui.table([{"label": "Name"}, {"label": "Title"}, {"label": "Cron"}, {"label": "Time zone"}, {"label": "Enabled"}, {"label": "Last run"}], schedules, empty="No schedules yet.") %}
+<td><a href="{{ s.url }}">{{ s.name }}</a></td>
+{%- if s.valid %}
+<td>{{ s.title }}</td><td class="mono">{{ s.cron }}</td><td class="mono">{{ s.timezone }}</td>
+<td>{{ ui.badge("Enabled", "ok") if s.enabled else ui.badge("Disabled") }}</td>
+{%- else %}
+<td colspan="4">{{ ui.badge("Invalid", "err") }} <span class="muted">The stored schedule doesn't validate. Open it to fix it.</span></td>
+{%- endif %}
+<td>{{ s.last_run or "never" }}</td>
+{%- endcall %}
 {%- elif tab == "host" %}
 <div class="settings-rows">
 {%- call sf.row("host", "Host", "These touch the host's files and network, so they are set in the host's config file and can't change here.") %}

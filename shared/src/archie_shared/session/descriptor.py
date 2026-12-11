@@ -92,6 +92,7 @@ class SessionDescriptor(msgspec.Struct):
     last_activity_at: str | None = None
     ended_at: str | None = None
     location: SessionLocation | None = None
+    task_id: int | None = None
     container_name: str | None = None
 
     def __post_init__(self) -> None:

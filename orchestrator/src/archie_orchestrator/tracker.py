@@ -260,7 +260,15 @@ class Runtime(Protocol):
         """Running archie containers; raises ``DockerError`` or ``OSError`` on failure."""
         ...
 
-    def prepare(self, workspace: str, config: NexusConfig, backend: str) -> PreparedStart:
+    def prepare(
+        self,
+        workspace: str,
+        config: NexusConfig,
+        backend: str,
+        *,
+        task_id: int | None = None,
+        model: str | None = None,
+    ) -> PreparedStart:
         """Validate a start (``ValueError``/``RuntimeError`` on bad input or no image)."""
         ...
 
@@ -291,8 +299,18 @@ class DockerRuntime:
     def list_running(self) -> list[RunningContainer]:
         return docker.list_sessions()
 
-    def prepare(self, workspace: str, config: NexusConfig, backend: str) -> PreparedStart:
-        return lifecycle.prepare_start(workspace, config, backend=backend)
+    def prepare(
+        self,
+        workspace: str,
+        config: NexusConfig,
+        backend: str,
+        *,
+        task_id: int | None = None,
+        model: str | None = None,
+    ) -> PreparedStart:
+        return lifecycle.prepare_start(
+            workspace, config, backend=backend, task_id=task_id, model=model
+        )
 
     def run(self, prepared: PreparedStart) -> int:
         return lifecycle.run_start(prepared)
@@ -395,6 +413,14 @@ class SessionTracker:
         self._location_scan: set[str] = set()
         self._location_states: dict[str, LocationState] = {}
         self._location_buffers: dict[str, list[ToolCall | ToolResult]] = {}
+        # Called for a task session's root turn end and for its end, with a reason; the
+        # task service blocks a task whose session stopped without finish or block.
+        self.task_hook: Callable[[SessionDescriptor, str], Coroutine] | None = None
+
+    def _task_event(self, record: SessionDescriptor, reason: str) -> None:
+        if record.task_id is None or self.task_hook is None:
+            return
+        self._run_in_background(self.task_hook(record, reason))
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -657,6 +683,8 @@ class SessionTracker:
         name: str | None,
         config: NexusConfig,
         owner_id: str | None = None,
+        task_id: int | None = None,
+        model: str | None = None,
     ) -> SessionDescriptor:
         """Record a new ``starting`` session and start its container in the background.
 
@@ -676,7 +704,12 @@ class SessionTracker:
             RuntimeError: The image is missing.
             sqlite3.Error: The row could not be inserted (nothing is started).
         """
-        prepared = await asyncio.to_thread(self.runtime.prepare, workspace, config, backend)
+        # Task options only for a task session, so an interactive start calls prepare as
+        # before.
+        options = {} if task_id is None else {"task_id": task_id, "model": model}
+        prepared = await asyncio.to_thread(
+            self.runtime.prepare, workspace, config, backend, **options
+        )
         session_id = prepared.session_id
         record = SessionDescriptor(
             session_id=session_id,
@@ -686,6 +719,7 @@ class SessionTracker:
             name_source="user" if name is not None else "id",
             status="starting",
             started_at=now_iso(),
+            task_id=task_id,
         )
         token = prepared.agent_token
         await asyncio.to_thread(
@@ -897,11 +931,16 @@ class SessionTracker:
             await self._update(session_id, **changes)
         elif session_id in self._pending_activity:
             await self._note_activity(session_id)
-        if root and isinstance(event, UserMessage) and event.turn == 1:
+        if root and isinstance(event, (TurnComplete, TurnError)):
+            if isinstance(event, TurnError):
+                self._task_event(record, f"task turn failed: {event.message}")
+            else:
+                self._task_event(record, "task turn ended without finish or block")
+        if root and isinstance(event, UserMessage) and event.turn == 1 and not record.task_id:
             self.request_title(session_id)
         elif root and isinstance(event, TurnComplete):
             current = self._records.get(session_id, record)
-            if title_due(event.turn) or current.name_source == "id":
+            if not current.task_id and (title_due(event.turn) or current.name_source == "id"):
                 self.request_title(session_id)
 
     async def _still_running(self, session_id: str) -> bool:
@@ -927,6 +966,8 @@ class SessionTracker:
 
     def request_title(self, session_id: str) -> None:
         """Start a title job for the session, or have the running one run again."""
+        if self._records.get(session_id, None) is not None and self._records[session_id].task_id:
+            return
         if self.titler is None:
             return
         running = self._title_jobs.get(session_id)
@@ -952,6 +993,8 @@ class SessionTracker:
         (from memory, else the store) in a background job, so a page or API response
         never waits for it.
         """
+        if self._records.get(session_id, None) is not None and self._records[session_id].task_id:
+            return
         if self.titler is None:
             return
         running = self._title_jobs.get(session_id)
@@ -1224,8 +1267,12 @@ class SessionTracker:
         raised as well.
         """
         session_id = record.session_id
+        previous = self._records.get(session_id)
         self._records[session_id] = record
         if record.ended:
+            if previous is not None and not previous.ended:
+                reason = record.error or f"task session {record.status}"
+                self._task_event(record, reason)
             self._ports.pop(session_id, None)
             self._portless.discard(session_id)
             self._turn_failed.discard(session_id)

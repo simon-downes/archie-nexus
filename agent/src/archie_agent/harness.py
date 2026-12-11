@@ -35,6 +35,8 @@ from archie_shared.types import ImageBlock, TextBlock, ToolResultBlock, ToolUseB
 from ulid import ULID
 
 from archie_agent.agents import AgentEntry, create_subagent_tool, discover_agents
+from archie_agent.commands import expand as expand_command
+from archie_agent.commands import plugin_commands
 from archie_agent.compaction import Compactor, build_replacement, effective_limit, estimate_tokens
 from archie_agent.event_factory import EventFactory, now_utc
 from archie_agent.exec.tool import create_registry, format_result, run_exec
@@ -111,8 +113,10 @@ class AgentHarness:
         compaction: CompactionConfig | None = None,
         compaction_llm: "LLMClient | None" = None,
         clock=time.monotonic,
+        task_mode: bool = False,
     ) -> None:
         self.session = session
+        self.task_mode = task_mode
         self._llm = llm_client
         self._model_name = model_name
         self._log_dir = log_dir
@@ -170,6 +174,7 @@ class AgentHarness:
         # Agent and skill catalogs are session-constant.
         self._agent_catalog: dict[str, AgentEntry] = discover_agents()
         self._skill_catalog = discover_skills(self._tool_policy.enabled)
+        self._commands = plugin_commands(self._skill_catalog, self._tool_policy.enabled)
         self._loaded_content_keys: set[tuple[str, str]] = set()
         # Project rules are session-constant. Loaded skill bodies remain dynamic.
         self._agents_context = read_agents_context()
@@ -200,9 +205,11 @@ class AgentHarness:
                 live_children=self._children,
             )
         )
-        # Root-only: children and Kiro build their own registries without it.
+        # Root-only: children and Kiro build their own registries without it. A task
+        # session takes no input, so it gets no question tool (task mode).
         self._questions = QuestionBroker(on_change=self._emit_status)
-        self._registry.register(create_question_tool(self._questions))
+        if not task_mode:
+            self._registry.register(create_question_tool(self._questions))
         self._tool_config = self._registry.to_tool_config()
 
         # Active runner subprocess for cancellation
@@ -247,6 +254,7 @@ class AgentHarness:
             self._model_name,
             catalog=self._skill_catalog if self._skill_catalog else None,
             agents_context=self._agents_context,
+            task_mode=self.task_mode,
         )
 
     def switch_model(self, model_key: str, model: "ModelEntry", llm_client: "LLMClient") -> None:
@@ -666,8 +674,10 @@ class AgentHarness:
         )
         await self._emit_status()
 
-        # Add user message to in-memory transcript
-        merged = self.session.add_turn(role="user", content=content, turn_index=turn_index)
+        # Add user message to in-memory transcript; a plugin command (``/task ...``)
+        # reaches the model expanded, while the logged message stays as typed.
+        model_text = expand_command(content, self._commands) or content
+        merged = self.session.add_turn(role="user", content=model_text, turn_index=turn_index)
         if merged.compacted:
             # The message joined an existing compacted turn, which the baseline
             # already counts, so turn-count slicing would miss the new text.

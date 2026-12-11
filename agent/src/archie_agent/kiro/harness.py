@@ -46,6 +46,8 @@ from archie_shared.session.log import LogAppendError, SessionLog
 from ulid import ULID
 
 from archie_agent.agents import DEFAULT_AGENT
+from archie_agent.commands import expand as expand_command
+from archie_agent.commands import plugin_commands
 from archie_agent.event_factory import now_utc
 from archie_agent.exec.tool import create_registry
 from archie_agent.kiro import agent_files
@@ -223,8 +225,10 @@ class KiroHarness:
         exec_python: str | None = None,
         exec_run_root: Path | None = None,
         startup_timeout: float = STARTUP_TIMEOUT_S,
+        task_mode: bool = False,
     ) -> None:
         self._config = config
+        self.task_mode = task_mode
         self._kiro = config.kiro
         self._log_dir = log_dir
         self._tool_policy = tool_policy
@@ -243,7 +247,9 @@ class KiroHarness:
         self._questions = QuestionBroker(self._emit_status)
         self._abandoned = AbandonedQuestions()
         registry = create_registry()
-        registry.register(kiro_question_tool(self._questions, self._abandoned))
+        # A task session takes no input, so it gets no question tool (task mode).
+        if not task_mode:
+            registry.register(kiro_question_tool(self._questions, self._abandoned))
         self._mcp = ArchieMcpServer(registry, self._current_runner_context, exec_kwargs=exec_kwargs)
         self._acp: AcpClient | None = None
         self._kiro_session_id: str | None = None
@@ -273,6 +279,7 @@ class KiroHarness:
         self._restart_job: asyncio.Task | None = None
         self._restarts: deque[float] = deque()  # monotonic times of recent restarts (D8)
         self._resume_note: str | None = None  # prefix for the next prompt after a cut-off turn
+        self._commands: dict[str, str] = {}  # plugin slash commands, set in start()
         self._dead_reason: str | None = None  # why the backend is dead, for the user
         self._interrupted_wait = False  # ESC dropped a message waiting for a restart (D17)
 
@@ -326,10 +333,11 @@ class KiroHarness:
 
         mcp_url = await self._mcp.start()
         skills = discover_skills(self._tool_policy.enabled)
+        self._commands = plugin_commands(skills, self._tool_policy.enabled)
         agent_files.write_agent_files(
             self._kiro_home,
             mcp_url=mcp_url,
-            root_prompt=build_kiro_prompt(self._workspace),
+            root_prompt=build_kiro_prompt(self._workspace, task_mode=self.task_mode),
             worker_prompt=build_kiro_worker_prompt(DEFAULT_AGENT.body, self._workspace),
             worker_models=msgspec.structs.asdict(self._config.agent.subagents.kiro),
             skill_paths=[entry.path for entry in skills.values()],
@@ -814,10 +822,11 @@ class KiroHarness:
         await self._event_bus.emit(
             UserMessage(id=str(ULID()), turn=turn, scope=None, content=content)
         )
-        prompt_text = content
+        # A plugin command (``/task ...``) reaches Kiro expanded; the log keeps it as typed.
+        prompt_text = expand_command(content, self._commands) or content
         if self._resume_note is not None:
             # Tell Kiro the previous turn was cut off; the logged user_message stays as typed.
-            prompt_text = f"{self._note_text(self._resume_note)}\n\n{content}"
+            prompt_text = f"{self._note_text(self._resume_note)}\n\n{prompt_text}"
             self._resume_note = None
         translator = TurnTranslator(self.log_path, self.session.model_id, turn)
         self._translator = translator

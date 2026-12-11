@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import signal
 import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -41,7 +42,7 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 from ulid import ULID
 
-from archie_agent import host_config, local_api
+from archie_agent import host_config, local_api, task_mode
 from archie_agent.compaction import is_compact_command
 from archie_agent.exec.plugin_loader import PluginLoadError, run_startup_hooks
 from archie_agent.harness import AgentHarness
@@ -106,6 +107,8 @@ async def _end_active_turn(agent: "AgentHarness | KiroHarness", grace: float) ->
     cancelled, and its own cleanup writes a fallback terminal event.
     """
     turns = [turn for turn in _active_turns if not turn.done()]
+    for starter in list(_starters):  # a task turn not started yet won't be
+        starter.cancel()
     if not turns:
         return
     log.info("Interrupting the active turn before shutdown")
@@ -116,6 +119,79 @@ async def _end_active_turn(agent: "AgentHarness | KiroHarness", grace: float) ->
         for turn in pending:
             turn.cancel()
         await asyncio.wait(pending, timeout=1.0)
+
+
+TASK_ATTACH_WAIT_S = 30.0
+"""How long a task session waits for its first stream client (the orchestrator's tracker)
+before it starts its turn anyway, so the tracker sees the turn's terminal event."""
+
+# Set when the first stream client connects; made by _begin_task in a task session.
+_first_client: asyncio.Event | None = None
+_starters: set[asyncio.Task] = set()
+
+
+def _begin_task(agent: "AgentHarness | KiroHarness", task: int | None) -> None:
+    """In a task session, schedule its one turn (task mode); otherwise do nothing."""
+    global _first_client
+    if task is None:
+        return
+    _first_client = asyncio.Event()
+    starter = asyncio.create_task(
+        _run_task_turn(agent, task, _first_client), name=f"task-turn-{task}"
+    )
+    _starters.add(starter)
+    starter.add_done_callback(_starters.discard)
+
+
+async def _run_task_turn(
+    agent: "AgentHarness | KiroHarness", task: int, attached: asyncio.Event
+) -> None:
+    """Pull the task, run its one turn with the Brief as the prompt, then check the outcome.
+
+    A session that can't run its task shuts the agent down, so the container exits and
+    frees its slot: a task that can't be read is blocked first (if the orchestrator
+    answers; otherwise the container's exit blocks it), and a task that is no longer in
+    progress (cancelled while the session started) runs nothing. A turn that ends without
+    ``finish`` or ``block`` blocks the task here too, in case the orchestrator missed the
+    turn's end.
+    """
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(attached.wait(), TASK_ATTACH_WAIT_S)
+    try:
+        record = await asyncio.to_thread(task_mode.load_task, task)
+    except task_mode.TaskModeError as exc:
+        log.error("Cannot read task T-%d: %s", task, exc)
+        await asyncio.to_thread(task_mode.block, task, f"task session can't read its task: {exc}")
+        _shutdown_agent()
+        return
+    if record.get("status") != "in_progress":
+        log.info("Task T-%d is %s; not running it", task, record.get("status"))
+        _shutdown_agent()
+        return
+    if not agent.try_begin_turn():
+        log.error("Task T-%d: a turn is already running", task)
+        _shutdown_agent()
+        return
+    turn = asyncio.create_task(agent.handle_message(task_mode.prompt(record)))
+    turn.add_done_callback(lambda done: _active_turns.discard(done))
+    _active_turns.add(turn)
+    await asyncio.wait([turn])
+    try:
+        after = await asyncio.to_thread(task_mode.call, "get", id=task)
+    except task_mode.TaskModeError as exc:
+        log.error("Cannot check task T-%d after its turn: %s", task, exc)
+        return
+    if isinstance(after, dict) and after.get("status") == "in_progress":
+        await asyncio.to_thread(task_mode.block, task, TURN_WITHOUT_OUTCOME)
+
+
+TURN_WITHOUT_OUTCOME = "task turn ended without finish or block"
+"""The block reason for a turn that ended with no outcome (the tracker uses the same)."""
+
+
+def _shutdown_agent() -> None:
+    """Ask uvicorn to shut down (as ``docker stop`` would), so the container exits."""
+    os.kill(os.getpid(), signal.SIGTERM)
 
 
 def _backend() -> str:
@@ -179,16 +255,32 @@ async def lifespan(app):
 
 @asynccontextmanager
 async def _backend_lifespan(backend: str, config: "NexusConfig"):
-    """Initialize the agent loop for ``backend``."""
+    """Initialize the agent loop for ``backend``; a task session then starts its turn."""
     global _agent, _catalog, _config
 
+    try:
+        task = task_mode.task_id()
+    except ValueError as exc:
+        _startup_failed(backend, str(exc))
+    override = task_mode.task_model() if task is not None else None
     _config = config
     _catalog = load_models()
     if backend == "kiro":
-        async with _kiro_lifespan(_config):
+        if override is not None:
+            if override not in _config.kiro.models:
+                _startup_failed(backend, f"The task's Kiro model {override!r} isn't configured")
+            _config = msgspec.structs.replace(
+                _config, kiro=msgspec.structs.replace(_config.kiro, default_model=override)
+            )
+        async with _kiro_lifespan(_config, task):
             yield
         return
-    model = get_model(_catalog, _config.global_.model)
+    model_key = override or _config.global_.model
+    try:
+        model = get_model(_catalog, model_key)
+    except KeyError:
+        log.error("Unknown model: %s", model_key)
+        sys.exit(1)
     # Also the compaction model check: compaction runs on the native light tier (plan 122).
     tier_errors = unknown_native_tiers(
         msgspec.structs.asdict(_config.agent.subagents.native), _catalog
@@ -210,7 +302,7 @@ async def _backend_lifespan(backend: str, config: "NexusConfig"):
     sessions_dir = home_dir() / "sessions"
 
     session = Session(
-        model_id=_config.global_.model,
+        model_id=model_key,
         model=model,
         session_id=session_id,
     )
@@ -235,6 +327,7 @@ async def _backend_lifespan(backend: str, config: "NexusConfig"):
         ),
         turn_cost_limit=_config.agent.turn_cost_limit,
         compaction=_config.agent.compaction,
+        task_mode=task is not None,
     )
 
     if not _agent.event_bus.log.read():
@@ -250,19 +343,21 @@ async def _backend_lifespan(backend: str, config: "NexusConfig"):
     log.info(
         "Agent started",
         extra={
-            "model": _config.global_.model,
+            "model": model_key,
             "region": _config.global_.region,
             "session": session_id,
+            "task": task,
         },
     )
     async with _periodic_sync():
+        _begin_task(_agent, task)
         yield
     log.info("Agent shutting down")
     await _end_active_turn(_agent, SHUTDOWN_GRACE_S)
 
 
 @asynccontextmanager
-async def _kiro_lifespan(config: "NexusConfig"):
+async def _kiro_lifespan(config: "NexusConfig", task: int | None = None):
     """Start a Kiro-backed session (077 D19): no native model or LLM client setup."""
     global _agent
 
@@ -288,6 +383,7 @@ async def _kiro_lifespan(config: "NexusConfig"):
         tool_policy=LiveToolPolicy(
             policy_snapshot(config.plugins, manifests), settings=settings, enabled=enabled
         ),
+        task_mode=task is not None,
     )
     try:
         await harness.start()
@@ -315,6 +411,7 @@ async def _kiro_lifespan(config: "NexusConfig"):
             extra={"backend": "kiro", "model": harness.session.model_id, "session": session_id},
         )
         async with _periodic_sync():
+            _begin_task(harness, task)
             yield
     finally:
         log.info("Agent shutting down")
@@ -444,6 +541,8 @@ async def stream(websocket: WebSocket) -> None:
             _agent.status_event(),
         ),
     )
+    if _first_client is not None:
+        _first_client.set()
 
     try:
         while True:
@@ -454,6 +553,14 @@ async def stream(websocket: WebSocket) -> None:
                 log.warning("Malformed WS message: %s", e)
                 continue
 
+            if getattr(_agent, "task_mode", False):
+                # A task session takes no input of any kind; the gate is here, not only in
+                # the orchestrator's proxy, because the container port is reachable directly.
+                await _agent.event_bus.emit(
+                    ErrorNotice(id=str(ULID()), kind="task_session", message=task_mode.NO_INPUT),
+                    target=websocket,
+                )
+                continue
             if isinstance(command, MessageCommand):
                 if _agent.try_begin_turn():
                     # Keep a reference so the turn isn't garbage-collected;

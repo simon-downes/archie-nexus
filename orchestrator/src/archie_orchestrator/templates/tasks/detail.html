@@ -1,0 +1,79 @@
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "tasks/_macros.html" as t %}
+{% set active_nav = "tasks" %}
+{% block title %}T-{{ task.id }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/viewer/pygments.css">
+    <link rel="stylesheet" href="/static/tasks/tasks.css">{% endblock %}
+{% block content %}
+{{ ui.crumbs([("Tasks", "/tasks"), ("T-" ~ task.id, none)]) }}
+<header class="task-head">
+    <h1><span class="mono">T-{{ task.id }}</span> {{ task.title }} {{ t.status_badge(task.status) }}</h1>
+</header>
+
+{% if notice %}
+{{ ui.notice(notice, "err", "alert") }}
+{% endif %}
+{% if task.status_reason %}
+{% call ui.notice(tone="warn" if task.status == "blocked" else "info") %}
+<p class="task-reason"><strong>{{ "Waiting for an answer" if task.status == "blocked" else "Status" }}:</strong> {{ task.status_reason }}</p>
+{% endcall %}
+{% endif %}
+
+<dl class="facts">
+    {%- if task.after_id %}
+    <dt>Follows</dt><dd><a href="/tasks/{{ task.after_id }}">T-{{ task.after_id }}</a></dd>
+    {%- endif %}
+    <dt>Source</dt><dd>{{ task.source | dash }}</dd>
+    <dt>Workspace</dt><dd>{{ task.workspace | dash }}</dd>
+    <dt>Backend</dt><dd>{{ task.backend | dash }}</dd>
+    <dt>Model</dt><dd>{{ task.model | dash }}</dd>
+    <dt>Created</dt><dd>{{ task.created_at | when }}</dd>
+    <dt>Updated</dt><dd>{{ task.updated_at | when }}</dd>
+</dl>
+
+<section class="task-section" aria-labelledby="task-sessions">
+    <h2 id="task-sessions">Sessions</h2>
+    {%- if sessions %}
+    <ul class="task-sessions">
+        {%- for session_id in sessions %}
+        <li><a class="mono" href="/sessions/{{ session_id }}">{{ session_id }}</a>{% if loop.first %} <span class="muted text-sm">latest</span>{% endif %}</li>
+        {%- endfor %}
+    </ul>
+    {%- else %}
+    {{ ui.empty("No session yet", "A session starts when the task does.") }}
+    {%- endif %}
+</section>
+
+{% if can_resume or can_cancel %}
+<section class="task-section" aria-labelledby="task-actions">
+    <h2 id="task-actions">Actions</h2>
+    {%- if can_resume %}
+    <form class="task-resume" method="post" action="/tasks/{{ task.id }}/resume" autocomplete="off">
+        {{ ui.field("brief", "Brief", type="textarea", value=draft, attrs={"rows": 12},
+                    hint="Answer the question above by editing the Brief, or resume it as it is.") }}
+        <button type="submit">Resume task</button>
+    </form>
+    {%- endif %}
+    {%- if can_cancel %}
+    <form class="task-cancel" method="post" action="/tasks/{{ task.id }}/cancel">
+        <button type="submit" class="danger outline">Cancel task</button>
+    </form>
+    {%- endif %}
+</section>
+{% endif %}
+
+{%- for heading, text in (("Brief", task.brief), ("Plan", task.plan), ("Journal", task.journal), ("Review", task.review), ("Result", task.result)) %}
+{%- if text %}
+<section class="task-section" aria-labelledby="task-{{ heading | lower }}">
+    <h2 id="task-{{ heading | lower }}">{{ heading }}</h2>
+    <div class="prose">{{ markdown(text) }}</div>
+</section>
+{%- endif %}
+{%- endfor %}
+
+<section class="task-section" aria-labelledby="task-request">
+    <h2 id="task-request">Request</h2>
+    <pre class="task-request">{{ task.request }}</pre>
+</section>
+{% endblock %}

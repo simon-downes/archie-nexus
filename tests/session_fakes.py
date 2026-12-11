@@ -131,7 +131,15 @@ class FakeRuntime:
             raise self.list_error
         return list(self.containers)
 
-    def prepare(self, workspace: str, config, backend: str) -> PreparedStart:
+    def prepare(
+        self,
+        workspace: str,
+        config,
+        backend: str,
+        *,
+        task_id: int | None = None,
+        model: str | None = None,
+    ) -> PreparedStart:
         self.prepared.append((workspace, backend))
         if self.prepare_error is not None:
             raise self.prepare_error
@@ -143,6 +151,8 @@ class FakeRuntime:
             backend=backend,
             command=["docker", "run"],
             nexus_home=home_dir(),
+            task_id=task_id,
+            model=model,
         )
 
     def run(self, prepared: PreparedStart) -> int:

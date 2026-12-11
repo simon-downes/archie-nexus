@@ -1,0 +1,42 @@
+{#- One schedule's page, or the new-schedule form (settings_web.py, fields in
+    schedule_forms.py): its status, then the Schedule, Run and Brief rows as one
+    ui.edit_form in the schedule-main swap region. Members get the same values read-only. -#}
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "settings/_fields.html" as sf %}
+{% set active_nav = "settings" %}
+{% set s = schedule %}
+{% block title %}{{ "New schedule" if s.creating else s.name }} — Schedules — Settings{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/settings/settings.css">{% endblock %}
+{% block content %}
+{{ ui.crumbs([("Settings", "/settings"), ("Schedules", "/settings/schedules"), ("New schedule" if s.creating else s.name, none)]) }}
+{{ ui.page_header("New schedule" if s.creating else s.name) }}
+{% call ui.swap_region("schedule-main") %}
+{%- if notice %}
+{{ ui.notice(notice, tone="err", role="alert") }}
+{%- endif %}
+{%- if not s.creating %}
+<div class="plugin-status" id="schedule-status">
+    <div class="status-line">{{ ui.badge("Enabled", "ok") if s.enabled else ui.badge("Disabled") }}</div>
+    <p class="muted text-sm">Last run: {{ s.last_run or "never" }}</p>
+</div>
+{%- endif %}
+{%- if editable %}
+{% call ui.edit_form(action, errors=errors, labels=labels, saved=saved, back=("Back to schedules", "/settings/schedules")) %}
+<input type="hidden" name="revision" value="{{ revision }}">
+<div class="settings-rows">
+    {%- for r in s.sections %}
+    {%- call sf.row("section-" ~ r.key, r.title, r.description) %}{{ sf.field_list(r.fields, true, errors) }}{% endcall %}
+    {%- endfor %}
+</div>
+{% endcall %}
+{%- else %}
+<div class="settings-rows">
+    {%- for r in s.sections %}
+    {%- call sf.row("section-" ~ r.key, r.title, r.description) %}{{ sf.field_list(r.fields, false, []) }}{% endcall %}
+    {%- endfor %}
+</div>
+<p class="back-link"><a href="/settings/schedules">Back to schedules</a></p>
+{%- endif %}
+{% endcall %}
+{% endblock %}

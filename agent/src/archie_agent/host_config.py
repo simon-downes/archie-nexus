@@ -58,10 +58,14 @@ class HostConfigError(ValueError):
 
 
 class Source(Protocol):
-    """Where syncs are answered: the orchestrator in production, a fake in tests."""
+    """Where syncs and task requests are answered: the orchestrator or a fake."""
 
     def sync(self, request: SyncRequest) -> SyncResponse:
         """Answer one sync; raise :class:`HostConfigError` when it can't."""
+        ...
+
+    def request(self, method: str, path: str, body: bytes) -> tuple[int, bytes]:
+        """Forward one authenticated agent request and return status/body."""
         ...
 
 
@@ -75,7 +79,8 @@ class HttpSource:
     """
 
     def __init__(self, base_url: str, token: str, *, client: httpx.Client | None = None) -> None:
-        self._url = base_url.rstrip("/") + SYNC_PATH
+        self._base_url = base_url.rstrip("/")
+        self._url = self._base_url + SYNC_PATH
         self._headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
         self._client = client if client is not None else httpx.Client(timeout=REQUEST_TIMEOUT)
 
@@ -94,6 +99,21 @@ class HttpSource:
             return msgspec.json.decode(reply.content, type=SyncResponse)
         except (msgspec.DecodeError, msgspec.ValidationError) as exc:
             raise HostConfigError(f"the orchestrator's sync reply can't be read: {exc}") from None
+
+    def request(self, method: str, path: str, body: bytes) -> tuple[int, bytes]:
+        """Forward one authenticated agent request to the orchestrator."""
+        try:
+            reply = self._client.request(
+                method,
+                self._base_url + path,
+                content=body,
+                headers=self._headers,
+            )
+        except httpx.HTTPError as exc:
+            raise HostConfigError(
+                f"can't reach the orchestrator at {self._base_url}: {exc}"
+            ) from None
+        return reply.status_code, reply.content
 
 
 def source_from_env() -> Source:
@@ -256,6 +276,10 @@ class HostConfig:
                     credentials.setdefault(name, None)
                 request = SyncRequest(config=self._config_version, credentials=credentials)
             return self._apply(self._source.sync(request), request)
+
+    def request(self, method: str, path: str, body: bytes) -> tuple[int, bytes]:
+        """Forward one authenticated request through the held orchestrator source."""
+        return self._source.request(method, path, body)
 
     def _apply(self, response: SyncResponse, request: SyncRequest) -> dict[str, str]:
         with self._lock:

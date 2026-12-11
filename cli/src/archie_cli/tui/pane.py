@@ -11,6 +11,9 @@ here assumes that. Tool and subagent views open on a per-pane stack in the
 transcript's place (084 D13): the transcript is hidden, not unmounted, so popping the
 last view shows it where it was, and the pane feeds every open view its model changes.
 The stack goes with the pane, so a session switched back to opens at its transcript.
+
+A task session (``record.task_id``) is read-only, like an ended one: its input is disabled,
+because the agent takes no messages in a task session.
 """
 
 from __future__ import annotations
@@ -260,7 +263,9 @@ class SessionPane(Vertical):
             return
         # The activity line describes the main conversation: blank while a view is open.
         self.activity.show(None if self._views else controller.activity)
-        self.input.disabled = controller.input_locked or self.record.ended
+        self.input.disabled = (
+            controller.input_locked or self.record.ended or self.record.task_id is not None
+        )
 
     # --- SessionListener ----------------------------------------------------------
 
