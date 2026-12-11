@@ -58,15 +58,23 @@ class HostConfigError(ValueError):
 
 
 class Source(Protocol):
-    """Where syncs are answered: the orchestrator in production, a fake in tests."""
+    """Where syncs and task calls are answered: the orchestrator in production, a fake in tests."""
 
     def sync(self, request: SyncRequest) -> SyncResponse:
         """Answer one sync; raise :class:`HostConfigError` when it can't."""
         ...
 
+    def request(self, method: str, path: str, body: bytes) -> tuple[int, bytes]:
+        """Send one authenticated request to ``path``; return its status and body.
+
+        Raise :class:`HostConfigError` when the orchestrator can't be reached.
+        """
+        ...
+
 
 class HttpSource:
-    """Syncs over ``POST /api/agent/sync`` with the session's bearer token.
+    """Syncs over ``POST /api/agent/sync`` with the session's bearer token, and forwards
+    other agent requests (task calls) with the same token.
 
     Args:
         base_url: The orchestrator's URL as seen from the container.
@@ -75,7 +83,8 @@ class HttpSource:
     """
 
     def __init__(self, base_url: str, token: str, *, client: httpx.Client | None = None) -> None:
-        self._url = base_url.rstrip("/") + SYNC_PATH
+        self._base_url = base_url.rstrip("/")
+        self._url = self._base_url + SYNC_PATH
         self._headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
         self._client = client if client is not None else httpx.Client(timeout=REQUEST_TIMEOUT)
 
@@ -94,6 +103,18 @@ class HttpSource:
             return msgspec.json.decode(reply.content, type=SyncResponse)
         except (msgspec.DecodeError, msgspec.ValidationError) as exc:
             raise HostConfigError(f"the orchestrator's sync reply can't be read: {exc}") from None
+
+    def request(self, method: str, path: str, body: bytes) -> tuple[int, bytes]:
+        """Send one request with the session's token to ``<base_url><path>``."""
+        try:
+            reply = self._client.request(
+                method, self._base_url + path, content=body, headers=self._headers
+            )
+        except httpx.HTTPError as exc:
+            raise HostConfigError(
+                f"can't reach the orchestrator at {self._base_url}: {exc}"
+            ) from None
+        return reply.status_code, reply.content
 
 
 def source_from_env() -> Source:
@@ -256,6 +277,17 @@ class HostConfig:
                     credentials.setdefault(name, None)
                 request = SyncRequest(config=self._config_version, credentials=credentials)
             return self._apply(self._source.sync(request), request)
+
+    def request(self, method: str, path: str, body: bytes) -> tuple[int, bytes]:
+        """Forward one authenticated request through the source (task calls, plan 131).
+
+        Returns:
+            The orchestrator's status and body, whatever the status.
+
+        Raises:
+            HostConfigError: If the orchestrator can't be reached.
+        """
+        return self._source.request(method, path, body)
 
     def _apply(self, response: SyncResponse, request: SyncRequest) -> dict[str, str]:
         with self._lock:

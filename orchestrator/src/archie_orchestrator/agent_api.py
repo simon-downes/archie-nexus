@@ -3,6 +3,7 @@
 Agents don't read ``config.yaml`` or the credential store; they sync them from here:
 
   POST   /sync    — the agent's held versions in, what changed out
+  POST   /tasks   — one task operation (``{"op": ...}``, plan 131)
 
 Every request needs ``Authorization: Bearer <ARCHIE_AGENT_TOKEN>``. The token hashes to
 one session's ``agent_token_hash``, and that session must still be live. A token
@@ -14,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -29,6 +31,7 @@ from starlette.routing import Route
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
 from archie_orchestrator.crypto import DecryptError
+from archie_orchestrator.tasks import TaskError, TaskService
 
 if TYPE_CHECKING:
     from archie_shared.schemas import NexusConfig
@@ -167,6 +170,60 @@ async def sync(request: Request) -> Response:
     return _json(response)
 
 
+def task_service(app: Starlette) -> TaskService:
+    """The app's task service, made on first use for the app's tracker and kept on
+    ``app.state`` (a new one when the tracker changes, as between tests)."""
+    tracker = app.state.tracker
+    service = getattr(app.state, "task_service", None)
+    if service is None or service.tracker is not tracker:
+        service = TaskService(Path(tracker.store.db), tracker)
+        app.state.task_service = service
+    return service
+
+
+async def tasks_post(request: Request) -> Response:
+    """Run one task operation for the calling session: ``{"op": ..., ...}``.
+
+    Operations: ``create``, ``get`` and ``list`` (plan 131). The bearer token names the
+    caller; ``create`` copies the caller's workspace, backend, model and owner.
+
+    Returns:
+        200 with ``{"task": ...}`` or ``{"tasks": [...]}``; otherwise
+        ``{"error": message, "code": status}`` with 400 for a bad body, op or field, 401
+        without a live session's token, 404 for an unknown task, 413 for an oversized
+        artefact and 500 when the store fails.
+    """
+    session_id = await _authenticated_session(request)
+    if session_id is None:
+        return _task_error("unauthorized", 401)
+    try:
+        data = msgspec.json.decode(await request.body(), type=dict[str, Any])
+    except (msgspec.DecodeError, msgspec.ValidationError):
+        return _task_error("the body must be a JSON object", 400)
+    operation = data.pop("op", None)
+    service = task_service(request.app)
+    try:
+        if operation == "create":
+            result: dict[str, Any] = {"task": await service.create(data, session_id=session_id)}
+        elif operation == "get":
+            result = {"task": await service.get(data)}
+        elif operation == "list":
+            result = {"tasks": await service.list(data)}
+        else:
+            return _task_error(f"unknown op {operation!r}", 400)
+    except TaskError as exc:
+        return _task_error(str(exc), exc.status)
+    except sqlite3.Error as exc:
+        log.error("Task %s for %s failed: %s", operation, session_id, exc)
+        return _task_error("the task store can't be used", 500)
+    return _json(result)
+
+
+def _task_error(message: str, status: int) -> Response:
+    return _json({"error": message, "code": status}, status)
+
+
 routes = [
     Route("/sync", sync, methods=["POST"]),
+    Route("/tasks", tasks_post, methods=["POST"]),
 ]

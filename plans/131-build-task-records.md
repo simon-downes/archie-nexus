@@ -272,14 +272,14 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 
 ## Milestones
 
-### [ ] M1 — Create and read a task through the tasks plugin
+### [x] M1 — Create and read a task through the tasks plugin
 
 - **Approach:** Add `shared/.../tasks.py` (new), migration 10 and `TaskStore` in `store.py` (PR #112's `TaskStore` reworked to the schema above; keep its compare-and-set `transition`), and `SessionStore.owner_id`. Add `orchestrator/.../tasks.py` (new) with `TaskService.create/get/list` and validation, and `POST /agent/tasks` in `agent_api.py` following `sync`'s pattern. Add `HostConfig.request` and the local `POST /tasks` route plus client `request()` from PR #112. Create `plugins/tasks/` (new) with `plugin.yaml` (no credential, no policy), `__init__.py` with `create`, `get` and `list`, a README and a minimal `task` skill naming the tools (M6 replaces it). Update the tests that hard-code migration version 9 (`tests/test_session_store.py`, `test_users.py`, `test_credential_db.py`, `test_orchestrator_metrics.py`, found by `rg -n 'user_version' tests`).
 - **Test seam:** `POST /api/agent/tasks` through Starlette's TestClient with a token-bearing session; the local API's `/tasks` route with a fake host config; the plugin tools with `local_api.request` patched.
 - **Edge cases:** no token → 401; unknown op or bad field → 400; unknown id → 404; title over 80 or with a newline → 400.
 - **Deliverable:** a session can create a pending task and read it back with `tasks.get` and `tasks.list`.
 - **Verify:** `scripts/dev test tests/test_session_store.py tests/test_users.py tests/test_credential_db.py tests/test_orchestrator_metrics.py tests/test_task_store.py tests/test_task_agent_api.py tests/test_local_api.py tests/test_host_config.py plugins/tasks/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py` passes.
-- **Outcome:**
+- **Outcome:** Migration 10, `TaskStore`, `SessionStore.owner_id`, `TaskService.create/get/list`, `POST /api/agent/tasks`, the local `POST /tasks` forwarder and `HostConfig.request`, and the `tasks` plugin with `create`, `get`, `list`. The Verify command passed (452 tests); a full run showed 5 failures in tests that assumed no credential-free plugin is enabled by default (D18), which were updated and then passed (163 tests in those four files). The agent API requires `skill`; the plugin defaults it to `build`. The service is made on first use in `agent_api.task_service`; M2 wires it in the lifespan.
 
 ### [ ] M2 — Operator Start leads to a session that receives `/<skill> T-<id>`
 

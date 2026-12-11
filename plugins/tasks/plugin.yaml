@@ -1,0 +1,5 @@
+name: tasks
+title: Tasks
+summary: Create and read Archie's task records (Brief, Plan, Review and Result).
+namespaces: [tasks]
+entry: archie_plugins.tasks

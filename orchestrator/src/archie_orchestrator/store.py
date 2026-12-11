@@ -13,7 +13,8 @@ adds the ``users`` and ``user_sessions`` tables (read and written by
 (for attribution only). Migration 6 adds the encrypted ``credentials`` and
 ``oauth_clients`` tables. Migration 7 adds the ``config`` documents and their
 ``config_history`` (read and written by :mod:`archie_orchestrator.config_store`), and
-``credentials.hints``. ``agent_token_hash`` and
+``credentials.hints``. Migration 10 adds the ``tasks`` table (plan 131, :class:`TaskStore`).
+``agent_token_hash`` and
 ``owner_id`` aren't part of ``SessionDescriptor``, so they aren't in :data:`COLUMNS` and
 record writes leave them alone.
 
@@ -40,6 +41,7 @@ import msgspec
 from archie_shared.events import PendingQuestion
 from archie_shared.kiro import KIRO_MODEL_PREFIX
 from archie_shared.session import SessionDescriptor, split_id
+from archie_shared.tasks import TaskRecord
 from archie_shared.workspaces import SessionLocation
 
 from archie_orchestrator.session_index import session_start
@@ -425,6 +427,38 @@ def _migration_9(conn: sqlite3.Connection, sessions_dir: Path) -> None:
     conn.execute("ALTER TABLE oauth_clients ADD COLUMN secret_hint TEXT")
 
 
+def _migration_10(conn: sqlite3.Connection, sessions_dir: Path) -> None:
+    """Add the ``tasks`` table (plan 131), read and written by :class:`TaskStore`.
+
+    ``sources`` is a JSON list of strings. ``session_id`` is the latest session bound to
+    the task; like every other reference in this database it is not a foreign key.
+    """
+    del sessions_dir
+    conn.execute(
+        """CREATE TABLE tasks (
+  id          INTEGER PRIMARY KEY,
+  title       TEXT NOT NULL,
+  status      TEXT NOT NULL CHECK (status IN ('pending','ready','in_progress','done')),
+  skill       TEXT NOT NULL CHECK (skill IN ('build','research','task')),
+  sources     TEXT NOT NULL DEFAULT '[]',
+  session_id  TEXT,
+  workspace   TEXT,
+  backend     TEXT CHECK (backend IS NULL OR backend IN ('native','kiro')),
+  model       TEXT,
+  request     TEXT NOT NULL,
+  brief       TEXT NOT NULL,
+  plan        TEXT,
+  review      TEXT,
+  result      TEXT,
+  created_by  TEXT,
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+)"""
+    )
+    conn.execute("CREATE INDEX idx_tasks_status ON tasks(status)")
+    conn.execute("CREATE INDEX idx_tasks_session_id ON tasks(session_id)")
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_1,
     _migration_2,
@@ -435,6 +469,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_7,
     _migration_8,
     _migration_9,
+    _migration_10,
 )
 """Canonical schema migrations; migration N brings ``user_version`` to N."""
 
@@ -626,6 +661,14 @@ class SessionStore:
             ).fetchone()
         return row["session_id"] if row is not None else None
 
+    def owner_id(self, session_id: str) -> str | None:
+        """The ID of the user who started a session, or None (no owner or no row)."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT owner_id FROM sessions WHERE session_id = ?", (session_id,)
+            ).fetchone()
+        return row["owner_id"] if row is not None else None
+
     def save(self, record: SessionDescriptor) -> None:
         """Write a whole record, inserting it if it has no row yet."""
         with self._conn() as conn:
@@ -716,3 +759,169 @@ class SessionStore:
         if row is None:
             raise KeyError(session_id)
         return _from_row(row)
+
+
+# ---------------------------------------------------------------------------
+# Task rows (plan 131)
+# ---------------------------------------------------------------------------
+
+TASK_COLUMNS = (
+    "id",
+    "title",
+    "status",
+    "skill",
+    "sources",
+    "session_id",
+    "workspace",
+    "backend",
+    "model",
+    "request",
+    "brief",
+    "plan",
+    "review",
+    "result",
+    "created_by",
+    "created_at",
+    "updated_at",
+)
+"""Every column of ``tasks``; ``stalled`` is computed by the task service, never stored."""
+
+_TASK_REQUIRED = frozenset({"title", "skill", "request", "brief", "created_at", "updated_at"})
+_TASK_WRITABLE = frozenset(TASK_COLUMNS) - {"id", "created_at"}
+
+
+def _task_value(column: str, value: object) -> object:
+    if column == "sources":
+        return json.dumps(list(value or ()))
+    return value
+
+
+def _task_from_row(row: sqlite3.Row) -> TaskRecord:
+    """Convert one ``tasks`` row to the shared record (``stalled`` left False)."""
+    values = dict(row)
+    values["sources"] = json.loads(values["sources"] or "[]")
+    return msgspec.convert(values, TaskRecord)
+
+
+def _check_task_fields(fields: dict[str, object], allowed: frozenset[str]) -> None:
+    unknown = set(fields) - allowed
+    if unknown:
+        raise ValueError(f"Unknown task fields: {', '.join(sorted(unknown))}")
+
+
+class TaskStore:
+    """Reads and writes ``tasks`` rows; the database must already be migrated.
+
+    It stores what it is given: the task service validates fields and decides which
+    transitions are allowed. Lists are newest first (``created_at DESC, id DESC``).
+    """
+
+    def __init__(self, db: Path) -> None:
+        self.db = Path(db)
+
+    def migrate(self, sessions_dir: Path | None = None) -> int:
+        """Run :func:`migrate` on this store's database."""
+        return migrate(self.db, sessions_dir)
+
+    @contextmanager
+    def _conn(self) -> Iterator[sqlite3.Connection]:
+        with closing(connect(self.db)) as conn, conn:
+            yield conn
+
+    def create(self, **fields: object) -> TaskRecord:
+        """Insert a task (``pending`` unless ``status`` is given) and return it.
+
+        Raises:
+            ValueError: If a field isn't a column or a required one is missing.
+            sqlite3.IntegrityError: If a value breaks a CHECK (an unknown status or skill).
+        """
+        _check_task_fields(fields, frozenset(TASK_COLUMNS) - {"id"})
+        missing = _TASK_REQUIRED - set(fields)
+        if missing:
+            raise ValueError(f"Missing task fields: {', '.join(sorted(missing))}")
+        values = {"status": "pending", **fields}
+        columns = [column for column in TASK_COLUMNS if column in values]
+        with self._conn() as conn:
+            cursor = conn.execute(
+                f"INSERT INTO tasks ({', '.join(columns)}) "
+                f"VALUES ({', '.join('?' for _ in columns)})",
+                [_task_value(column, values[column]) for column in columns],
+            )
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (cursor.lastrowid,)).fetchone()
+        return _task_from_row(row)
+
+    def get(self, task_id: int) -> TaskRecord | None:
+        """Return one task, or None when there is no row."""
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        return _task_from_row(row) if row is not None else None
+
+    def list(
+        self, *, statuses: tuple[str, ...] = (), limit: int | None = None, offset: int = 0
+    ) -> list[TaskRecord]:
+        """Return tasks newest first, only those in ``statuses`` when it is given."""
+        sql = "SELECT * FROM tasks"
+        params: list[object] = []
+        if statuses:
+            sql += f" WHERE status IN ({', '.join('?' for _ in statuses)})"
+            params += statuses
+        sql += " ORDER BY created_at DESC, id DESC"
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params += [int(limit), int(offset)]
+        with self._conn() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [_task_from_row(row) for row in rows]
+
+    def update(self, task_id: int, **fields: object) -> TaskRecord:
+        """Change some fields of one task, whatever its status, and return it.
+
+        Raises:
+            KeyError: If there is no task with that ID.
+            ValueError: If a field isn't a writable column.
+        """
+        _check_task_fields(fields, _TASK_WRITABLE)
+        with self._conn() as conn:
+            if fields:
+                assignments = ", ".join(f"{column} = ?" for column in fields)
+                conn.execute(
+                    f"UPDATE tasks SET {assignments} WHERE id = ?",
+                    (*(_task_value(c, v) for c, v in fields.items()), task_id),
+                )
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if row is None:
+            raise KeyError(task_id)
+        return _task_from_row(row)
+
+    def transition(
+        self, task_id: int, from_statuses: tuple[str, ...], **fields: object
+    ) -> TaskRecord | None:
+        """Update a task only while its status is one of ``from_statuses`` (compare-and-set).
+
+        Returns:
+            The updated task, or None when it is in another status (nothing changes).
+
+        Raises:
+            KeyError: If there is no task with that ID.
+            ValueError: If a field isn't a writable column, or no field or status is given.
+        """
+        _check_task_fields(fields, _TASK_WRITABLE)
+        if not fields or not from_statuses:
+            raise ValueError("transition needs fields and from_statuses")
+        marks = ", ".join("?" for _ in from_statuses)
+        assignments = ", ".join(f"{column} = ?" for column in fields)
+        with self._conn() as conn:
+            cursor = conn.execute(
+                f"UPDATE tasks SET {assignments} WHERE id = ? AND status IN ({marks})",
+                (*(_task_value(c, v) for c, v in fields.items()), task_id, *from_statuses),
+            )
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if row is None:
+            raise KeyError(task_id)
+        return _task_from_row(row) if cursor.rowcount else None
+
+    def delete(self, task_id: int) -> bool:
+        """Delete one task; False when there was no row."""
+        with self._conn() as conn:
+            cursor = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        return cursor.rowcount > 0

@@ -107,6 +107,10 @@ class FileSource:
             lookup=store.get,
         )
 
+    def request(self, method, path, body):
+        """No orchestrator routes here; tests of task calls install their own source."""
+        raise host_config.HostConfigError(f"no orchestrator for {method} {path} in tests")
+
 
 _REAL_SOURCE_FROM_ENV = host_config.source_from_env
 

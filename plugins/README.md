@@ -21,6 +21,7 @@ and how to run its tests.
 | [openai](openai/README.md) | API key for the OpenAI model backend; no code |
 | [scalr](scalr/README.md) | Credential and settings exported as env vars; no code |
 | [slack](slack/README.md) | REST tools, `slack` |
+| [tasks](tasks/README.md) | Archie's task records through the agent's local socket, `tasks` |
 
 See [docs/plugins.md](../docs/plugins.md) for the manifest reference, the SDK, testing and
 the checklist for adding a plugin.

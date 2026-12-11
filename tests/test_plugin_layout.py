@@ -167,7 +167,7 @@ def test_skill_names_are_unique_across_persona_and_plugins():
 
 # Plugins whose code takes credentials/policy/settings only from ``context()`` (M6+);
 # append on each conversion.
-CONVERTED = ["datadog", "aws", "incident_io", "jira", "notion", "slack", "google"]
+CONVERTED = ["datadog", "aws", "incident_io", "jira", "notion", "slack", "google", "tasks"]
 
 # Built by concatenation so this file does not match its own patterns.
 FORBIDDEN_READS = (
