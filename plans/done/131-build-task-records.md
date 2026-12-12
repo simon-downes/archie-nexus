@@ -369,6 +369,7 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 
 - Sessions running when the host checkout updates to this change can't parse `plugins/tasks/plugin.yaml` (new `commands` key; `PluginManifest` forbids unknown fields), so plugin settings reads fail in those sessions until they restart. Restart running sessions after merging.
 - An older TUI decodes the session feed as one list, so a single session with name source `agent` makes it drop the whole snapshot. Update the CLI with the orchestrator.
+- `pr.py open` reported a file-list mismatch (3 test files missing from the PR's list). The PR has 103 files and GitHub's file list API returns at most 100 per page, so this is likely a listing limit, not a missing change (not verified).
 
 ## Review
 
@@ -381,7 +382,7 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 
 Delivered task records end to end, without schedules: the `tasks` table (migration 10), the agent API and plugin tools (`create`, `start`, `get`, `list`, `save`, `finish`) with working files under `/tmp/archie-tasks/`, the operator API and web pages (Start, Resume, Delete with confirmation), the scheduler (capacity, memory check, one start per pass) with the tracker sending `/<skill> T-<id>` after the Handshake, the `agent` name source, plugin slash commands (`/build`, `/research`, `/task`), seven process skills with their scripts, TUI counts and dialogs, and docs. Evidence: `scripts/dev test` 7,698 passed; Ruff check and format clean; screenshots of the board, the delete confirmation and a task page from the real app with a fake tracker. Not verified: a real Docker session started by the scheduler, and a real `/build` run through the skills (the design's Evaluation).
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/113
 
 ## Follow-ups
 
