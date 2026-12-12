@@ -294,7 +294,16 @@ def test_task_text_is_escaped_and_markdown_html_is_not_run(service):
 
 
 @pytest.mark.parametrize(
-    "path", ["/tasks/999", "/tasks/abc", "/tasks/0", "/tasks/-1", "/tasks/T-1"]
+    "path",
+    [
+        "/tasks/999",
+        "/tasks/abc",
+        "/tasks/0",
+        "/tasks/-1",
+        "/tasks/T-%C2%B2",
+        "/tasks/%C2%B2",
+        "/tasks/" + "1" * 20,
+    ],
 )
 def test_an_unknown_or_non_numeric_task_is_a_404_page(service, path):
     _task(service, 1)
@@ -303,11 +312,17 @@ def test_an_unknown_or_non_numeric_task_is_a_404_page(service, path):
     assert "Task not found" in reply.text
 
 
+def test_a_t_id_opens_the_task(service):
+    item = _task(service, 1)
+    assert _get(f"/tasks/T-{item.id}").status_code == 200
+
+
 def test_actions_on_an_unknown_task_are_404(service):
     for action in ("start", "resume", "delete"):
         assert _post(f"/tasks/999/{action}").status_code == 404
         assert _post(f"/tasks/abc/{action}").status_code == 404
     assert _post("/tasks/" + "9" * 30 + "/delete").status_code == 404
+    assert _post("/tasks/T-%C2%B2/start").status_code == 404
 
 
 def test_every_task_page_marks_tasks_in_the_nav(service):

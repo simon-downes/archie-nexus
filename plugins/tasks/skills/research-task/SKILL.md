@@ -27,8 +27,8 @@ review rounds go in `review.md`. Store them with `tasks.save(id, "<artefact>")`;
 
 ## 1. Start the task
 
-- **`T-<id>`**: call `tasks.start(id=<id>)`, which binds it to this session and writes the
-  working files from the record. Read them. If the Brief's source issue is done or the
+- **`T-<id>`**: call `tasks.start(id=<id>)`, which binds it to this session and writes any
+  missing working file from the record (it never replaces one). Read them. If the Brief's source issue is done or the
   question is already answered, write `result.md` with `Outcome: No change needed` and the
   evidence, call `tasks.finish(id)`, and stop. Otherwise continue from the first step not done.
 - **A question**: load the `refine` skill and follow it with skill `research`. The Brief's
@@ -70,7 +70,9 @@ the task id.
 # Rules
 
 - **External writes.** Before repeating one (a brain entry, an issue comment), check whether it
-  already happened. Record its location in the Result as soon as it succeeds.
+  already happened. Record its location in the Result as soon as it succeeds. A
+  `tasks.create` or `tasks.start` error that says the outcome is unknown may have succeeded:
+  check `tasks.list` or `tasks.get` before calling it again.
 - **Must-haves.** A must-have in the Brief is never silently relaxed: follow its Fallback line,
   or stop and ask the operator.
 - **Inconclusive evidence is a result.** When the sources can't settle the question, say what

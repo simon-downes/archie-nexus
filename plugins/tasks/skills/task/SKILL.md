@@ -32,7 +32,7 @@ more. Never write them into a repo or the brain.
 
 ## 1. Start the task
 
-- **`T-<id>`**: call `tasks.start(id=<id>)` and read the working files it writes. Re-check
+- **`T-<id>`**: call `tasks.start(id=<id>)` and read the working files. Re-check
   each source issue as refine does: if it is done, assigned to someone else or no longer
   needed, write `result.md` with `Outcome: No change needed` and the evidence, call
   `tasks.finish(id)`, and stop. Otherwise continue from the first step not done: no Plan
@@ -87,7 +87,9 @@ outcome in two to four sentences, with the task id.
 - **Done means verified.** A step is done when you saw its check pass.
 - **External writes.** Before repeating one, check whether it already happened. Record its
   reference in the Plan as soon as it succeeds. If its outcome can't be established, ask the
-  operator instead of repeating it.
+  operator instead of repeating it. A `tasks.create` or `tasks.start` error that says the
+  outcome is unknown may have succeeded: check `tasks.list` or `tasks.get` before calling it
+  again.
 - **Must-haves.** Preferences may be traded off; record the trade. A must-have is never
   silently relaxed: follow the Brief's Fallback line, or stop and ask the operator.
 - **Inconclusive evidence is a result.** When the evidence can't settle a question, say what
@@ -121,22 +123,24 @@ A task with nothing to change finishes with `Outcome: No change needed` and the 
 Call these from `exec`. `id` is `42` or `"T-42"`. A rejected call raises `TasksError` with the
 orchestrator's reason (a bad field, an unknown task, a task bound to another live session, or
 the orchestrator being unreachable): fix the field and retry, or report it; don't retry an
-unknown id.
+unknown id. A `create` or `start` that got no answer says the outcome is unknown: check
+`tasks.list` or `tasks.get` before retrying it.
 
 - `tasks.create(title, request, brief, skill="build", sources=None)`: a new `pending` task with
   this session's workspace, backend and model; it runs only after the operator clicks Start.
 - `tasks.start(id=None, title=None, request=None, brief=None, skill="build", sources=None)`: with
   `id`, bind that `pending`, `ready` or stalled task to this session (unchanged if already
   bound here); otherwise create one from the fields, bound here. It renames the session to the
-  title, writes the working files and returns the task with `files`.
+  title, writes each working file that is missing from the record (never replacing one, so it
+  is safe to call again) and returns the task with `files`.
 - `tasks.get(id)`: one task with its Brief, Plan, Review and Result.
 - `tasks.list(status=None, limit=20)`: summaries newest first; `status` is `pending`, `ready`,
   `in_progress`, `done` or a list of them; `stalled` marks an `in_progress` task no live
   session is working on.
 - `tasks.save(id, artefact)`: store the `brief`, `plan`, `review` or `result` working file of
   this session's own task.
-- `tasks.finish(id)`: store every working file present, which must include `result.md`, and
-  mark this session's task `done`.
+- `tasks.finish(id)`: store every working file present and not blank, which must include
+  `result.md`, and mark this session's task `done`.
 
 `title` is one line of 1-80 characters; `request` is the operator's ask, verbatim; `brief` is
 required; `skill` is `build`, `research` or `task`; `sources` lists issue references such as

@@ -1,8 +1,8 @@
 """Task records: the Brief, Plan, Review and Result of one piece of work (plan 131).
 
 A task lives in the orchestrator's ``tasks`` table. Sessions read and write it through
-``POST /api/agent/tasks``; these structs are what that route (and later the operator
-routes) return. ``stalled`` is computed by the orchestrator, never stored.
+``POST /api/agent/tasks`` and operators through ``/api/tasks``; these structs are what those
+routes return. ``stalled`` is computed by the orchestrator, never stored.
 """
 
 from typing import Literal
@@ -14,6 +14,32 @@ TaskStatus = Literal["pending", "ready", "in_progress", "done"]
 
 TaskSkill = Literal["build", "research", "task"]
 """The process skill a session started for the task runs (``/<skill> T-<id>``)."""
+
+TASK_ID_MAX_DIGITS = 18
+"""Digits in the longest task id accepted; every such number fits SQLite's 64-bit integers."""
+
+
+def parse_task_id(value: object) -> int:
+    """A task id from ``42``, ``"42"`` or ``"T-42"`` (surrounding spaces allowed).
+
+    A string's number must be 1-18 ASCII digits and an int must be from 1 to 18 digits long,
+    so the id can always be looked up; a bool is refused.
+
+    Raises:
+        ValueError: For anything else.
+    """
+    if isinstance(value, str):
+        text = value.strip()
+        if text[:2] in {"T-", "t-"}:
+            text = text[2:]
+        if not (text.isascii() and text.isdigit() and len(text) <= TASK_ID_MAX_DIGITS):
+            raise ValueError(f"not a task id: {value!r}")
+        value = int(text)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"not a task id: {value!r}")
+    if not 1 <= value < 10**TASK_ID_MAX_DIGITS:
+        raise ValueError(f"not a task id: {value!r}")
+    return value
 
 
 class TaskRecord(msgspec.Struct, frozen=True, forbid_unknown_fields=True):

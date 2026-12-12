@@ -420,8 +420,8 @@ bound the task itself (`/build` in an open session). Sessions with no task don't
 the count is at the limit, `ready` tasks wait; with `0` the orchestrator starts none. It limits
 only the scheduler: Resume, `tasks.start` in an open session and starting a session by hand
 ignore it. The scheduler also waits while Docker's free memory is below what the largest
-running session uses. It reads the value on every pass (every 5 s), so a change applies
-without a restart.
+running session uses, and starts at most one task a pass. It reads the value on every pass
+(every 5 s), so a change applies without a restart.
 
 ## Plugins
 

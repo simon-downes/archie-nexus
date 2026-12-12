@@ -143,3 +143,49 @@ def test_skills_loaded_by_name_exist():
         loaded |= set(re.findall(r"`([a-z][a-z0-9-]*)` skill", skill_text(name)))
     assert loaded
     assert not loaded - known, f"unknown skills: {sorted(loaded - known)}"
+
+
+def test_build_starts_a_task_with_no_branch_and_resumes_one_with_a_branch():
+    """A task refine created for a new session has no ``task/<id>-*`` branch yet, so
+    ``worktree.py resume`` fails; the flow must go to ``worktree.py start`` instead."""
+    text = prose("build")
+    entry = text[text.index("**`T-<id>`**") : text.index("**Issue references")]
+    assert "worktree.py resume --repo <repo> --task <id>" in entry
+    assert "no branch for the task" in entry and "stage 2, step 2" in entry
+    assert "Resuming below" in entry
+    resuming = text[text.index("# Resuming") : text.index("# Rules")]
+    assert "no branch for the task, go to stage 2, step 2" in resuming
+
+
+@pytest.mark.parametrize("name", ("build", "task", "research-task", "plan", "review", "refine"))
+def test_no_skill_warns_that_start_replaces_working_files(name):
+    text = prose(name).lower()
+    for stale in ("replaces unsaved", "don't call it while they exist", "writes them again"):
+        assert stale not in text
+    if name == "build":
+        assert "never replaces an existing file, so it is always safe to call" in text
+
+
+def test_the_reviewer_prompt_allows_no_plan():
+    text = skill_text("review")
+    prompt = text[text.index("You are an independent reviewer") :]
+    assert 'plan.md, or "none"' in prompt[: prompt.index("```")]
+
+
+def test_build_finds_brief_comments_by_their_marker():
+    """A session started for a task didn't post the Brief and can't know its URL."""
+    build = prose("build")
+    finish = build[build.index("## 6. Finish") : build.index("# Resuming")]
+    assert "`Brief for Archie task T-<id>`" in finish
+    refine = prose("refine")
+    assert "finds the comment by its `Brief for Archie task T-<id>` first line" in refine
+
+
+@pytest.mark.parametrize("name", ("build", "task", "research-task"))
+def test_rules_check_before_retrying_an_unknown_task_write(name):
+    text = prose(name)
+    rules = text[text.index("# Rules") :]
+    writes = rules[rules.index("**External writes.**") :]
+    writes = writes[: writes.index("- **", 1)]
+    assert "outcome is unknown" in writes
+    assert "`tasks.list` or `tasks.get`" in writes

@@ -150,6 +150,43 @@ async def test_request_to_a_missing_socket_raises(monkeypatch, tmp_path):
         await asyncio.to_thread(local_api.request, "POST", "/tasks", {"op": "list"})
 
 
+def test_the_task_request_outwaits_the_agents_upstream_timeout():
+    """The plugin must get the agent's 503 before its own timeout, or a retried create
+    could duplicate a task the orchestrator committed meanwhile."""
+    assert local_api.REQUEST_TIMEOUT >= 2 * host_config.REQUEST_TIMEOUT
+    assert local_api.CLIENT_TIMEOUT == 5.0  # fetch keeps its own
+
+
+@pytest.mark.parametrize("timeout", [None, 1.5])
+def test_request_uses_its_timeout(monkeypatch, tmp_path, timeout):
+    import httpx
+
+    seen = []
+    real = httpx.Client
+
+    def client(*args, **kwargs):
+        seen.append(kwargs["timeout"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(local_api.httpx, "Client", client)
+    monkeypatch.setenv("ARCHIE_AGENT_SOCKET", str(tmp_path / "none.sock"))
+    extra = {} if timeout is None else {"timeout": timeout}
+    with pytest.raises(LocalApiError) as raised:
+        local_api.request("POST", "/tasks", {"op": "list"}, **extra)
+    assert seen == [local_api.REQUEST_TIMEOUT if timeout is None else timeout]
+    assert raised.value.status is None
+
+
+async def test_an_error_answer_carries_its_status(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(host_config.current(), "_source", _Down())
+    async with local_api.serve_local():
+        with pytest.raises(LocalApiError) as raised:
+            await asyncio.to_thread(local_api.request, "POST", "/tasks", {"op": "create"})
+    assert raised.value.status == 503
+
+
 def test_the_agents_tcp_app_has_no_local_routes(monkeypatch):
     from unittest.mock import MagicMock, patch
 

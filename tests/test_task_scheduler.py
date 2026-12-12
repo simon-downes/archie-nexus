@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from unittest.mock import patch
 
 import pytest
@@ -91,17 +92,18 @@ def _task(service: TaskService, n: int, *, status: str = "ready", **fields):
     return service.store.create(status=status, **values)
 
 
-async def test_starts_ready_tasks_oldest_first_up_to_the_limit():
+async def test_starts_ready_tasks_oldest_first_one_a_pass_up_to_the_limit():
     tracker = FakeTracker()
     service = _service(tracker)
     newest = _task(service, 3)
     oldest = _task(service, 1)
     middle = _task(service, 2)
     _task(service, 4, status="pending")
+    scheduler = TaskScheduler(service, config=lambda: _config(2))
 
-    started = await TaskScheduler(service, config=lambda: _config(2)).start_ready()
+    started = [await scheduler.start_ready() for _ in range(3)]
 
-    assert [t.id for t in started] == [oldest.id, middle.id]
+    assert [[t.id for t in found] for found in started] == [[oldest.id], [middle.id], []]
     assert [kwargs["name"] for _, kwargs in tracker.calls] == ["Task 1", "Task 2"]
     for task_id in (oldest.id, middle.id):
         stored = service.store.get(task_id)
@@ -147,8 +149,10 @@ async def test_create_gets_the_task_settings_and_its_first_messages():
     modelled = _task(service, 1, model="kiro/claude-sonnet", backend="kiro", created_by="u-1")
     plain = _task(service, 2, workspace=None, backend=None, skill="research")
     config = _config(scratch_workspace="chat", backend="native")
+    scheduler = TaskScheduler(service, config=lambda: config)
 
-    await TaskScheduler(service, config=lambda: config).start_ready()
+    await scheduler.start_ready()
+    await scheduler.start_ready()
 
     (ws1, first), (ws2, second) = tracker.calls
     assert (ws1, first["backend"], first["owner_id"]) == ("proj", "kiro", "u-1")
@@ -298,12 +302,12 @@ def _memory(view):
     [
         (MemoryView(total=8 * GB, used=7 * GB, largest_session=2 * GB), 0),  # 1 GB free < 2
         (MemoryView(total=8 * GB, used=6 * GB, largest_session=2 * GB), 1),  # equal passes once
-        (MemoryView(total=8 * GB, used=2 * GB, largest_session=2 * GB), 3),  # 6 GB: three fit
-        (MemoryView(total=8 * GB, used=8 * GB, largest_session=0), 4),  # no session runs
+        (MemoryView(total=8 * GB, used=2 * GB, largest_session=2 * GB), 1),  # three fit: one a pass
+        (MemoryView(total=8 * GB, used=8 * GB, largest_session=0), 1),  # no session runs
     ],
     ids=["short", "equal", "three-fit", "no-sessions"],
 )
-async def test_the_memory_check_subtracts_the_need_after_each_start(view, starts):
+async def test_the_memory_check_starts_one_when_the_largest_session_fits(view, starts):
     tracker = FakeTracker()
     service = _service(tracker)
     for n in range(1, 5):
@@ -352,3 +356,44 @@ async def test_a_task_a_session_is_binding_is_skipped():
     assert [t.id for t in started] == [other.id]
     assert service.store.get(held.id).status == "ready"
     assert service.starting == {held.id}
+
+
+async def test_an_idle_host_starts_one_task_a_pass():
+    """No session runs, so the memory check always passes: one a pass keeps a full room from
+    starting at once."""
+    tracker = FakeTracker()
+    service = _service(tracker)
+    for n in range(1, 6):
+        _task(service, n)
+    memory = _memory(MemoryView(total=64 * GB, used=0, largest_session=0))
+    scheduler = TaskScheduler(service, config=lambda: _config(25), memory=memory)
+    for passes in range(1, 6):
+        assert len(await scheduler.start_ready()) == 1
+        assert len(tracker.calls) == passes
+    assert await scheduler.start_ready() == []
+
+
+async def test_a_failed_session_id_write_is_logged_and_the_next_pass_goes_on(caplog, monkeypatch):
+    tracker = FakeTracker()
+    service = _service(tracker)
+    first = _task(service, 1)
+    second = _task(service, 2)
+    scheduler = TaskScheduler(service, config=_config)
+    update = service.store.update
+
+    def locked(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(service.store, "update", locked)
+    with caplog.at_level(logging.WARNING, logger="archie_orchestrator.tasks"):
+        [claimed] = await scheduler.start_ready()
+    [session_id] = tracker.live_ids()
+    assert (claimed.id, claimed.status, claimed.session_id) == (first.id, "in_progress", None)
+    assert service.starting == set()
+    assert any(
+        f"T-{first.id}" in r.getMessage() and session_id in r.getMessage() for r in caplog.records
+    )
+
+    monkeypatch.setattr(service.store, "update", update)
+    [started] = await scheduler.start_ready()
+    assert started.id == second.id and started.session_id in tracker.live_ids()

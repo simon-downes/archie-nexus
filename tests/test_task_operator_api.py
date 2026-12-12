@@ -88,7 +88,17 @@ def test_list_and_get_report_stalled(service):
 
 @pytest.mark.parametrize(
     "query",
-    ["status=bogus", "status=pending,nope", "limit=0", "limit=101", "limit=x", "offset=-1"],
+    [
+        "status=bogus",
+        "status=pending,nope",
+        "limit=0",
+        "limit=101",
+        "limit=x",
+        "offset=-1",
+        "offset=%C2%B2",  # a superscript two: a digit to str.isdigit, not to int()
+        "limit=%C2%B2",
+        "offset=" + "9" * 19,  # past SQLite's 64-bit integers
+    ],
 )
 def test_bad_list_parameters_are_400(service, query):
     reply = _get(f"/api/tasks?{query}")
@@ -115,6 +125,19 @@ def test_get_returns_the_whole_task(service):
 def test_get_unknown_is_404_and_a_bad_id_400(service):
     assert _body(_get("/api/tasks/999")) == {"error": "there is no task T-999", "code": 404}
     assert _get("/api/tasks/nope").status_code == 400
+
+
+@pytest.mark.parametrize("task_id", ["T-%C2%B2", "%C2%B2", "1" * 20])
+@pytest.mark.parametrize("method", ["get", "start", "resume", "delete"])
+def test_an_id_that_isnt_ascii_digits_or_is_too_long_is_400(service, task_id, method):
+    if method == "get":
+        reply = _get(f"/api/tasks/{task_id}")
+    elif method == "delete":
+        reply = _delete(f"/api/tasks/{task_id}")
+    else:
+        reply = _post(f"/api/tasks/{task_id}/{method}")
+    assert reply.status_code == 400
+    assert _body(reply) == {"error": "id must be a task id such as 42 or T-42", "code": 400}
 
 
 # --- POST /api/tasks/{id}/start ---------------------------------------------

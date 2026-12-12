@@ -12,11 +12,11 @@ All are exec-only and documented for the model in `skills/task/SKILL.md` (Operat
 | Function | Kind | What it does |
 | --- | --- | --- |
 | `tasks.create(title, request, brief, skill="build", sources=None)` | write | Creates a `pending` task with the calling session's workspace, backend, model and owner |
-| `tasks.start(id=None, title=None, request=None, brief=None, skill="build", sources=None)` | write | Binds a new task, or a `pending`, `ready` or stalled one by id, to the calling session as `in_progress`; renames the session to the title and writes the working files |
+| `tasks.start(id=None, title=None, request=None, brief=None, skill="build", sources=None)` | write | Binds a new task, or a `pending`, `ready` or stalled one by id, to the calling session as `in_progress`; renames the session to the title and writes each missing working file from the record (an existing one is never replaced, so it is safe to call again) |
 | `tasks.get(id)` | read | One task with its text; `id` is `42` or `"T-42"` |
 | `tasks.list(status=None, limit=20)` | read | Summaries newest first, optionally only some statuses |
 | `tasks.save(id, artefact)` | write | Stores the `brief`, `plan`, `review` or `result` working file of the session's own task |
-| `tasks.finish(id)` | write | Stores every working file present (`result.md` required) and marks the task `done` |
+| `tasks.finish(id)` | write | Stores every working file present and not blank (a non-blank `result.md` required) and marks the task `done` |
 
 Working files live at `/tmp/archie-tasks/T-<id>/{brief,plan,review,result}.md`, outside every
 repo. Agents can't move a task to `ready`, resume or delete one; the operator does that on the
@@ -55,7 +55,10 @@ No skill creates a tracker issue or writes a plan into a repo or the brain.
 `archie_agent.local_api.request`). The agent forwards the body to the orchestrator's
 `POST /api/agent/tasks` with the session's agent token, which plugin code never sees.
 A non-200 answer raises `TasksError` (a `ToolError`) carrying the orchestrator's
-`error` message; an unreachable orchestrator is a 503 from the agent.
+`error` message; an unreachable orchestrator is a 503 from the agent. The plugin waits 15 s,
+longer than the agent's 5 s wait upstream; a `create` or `start` that gets a 503, a timeout or
+no socket says the outcome is unknown and to check `tasks.list` or `tasks.get` before retrying.
+Task ids are parsed by `archie_shared.tasks.parse_task_id` (1-18 ASCII digits).
 
 The orchestrator's `TaskService` (`orchestrator/src/archie_orchestrator/tasks.py`) checks
 the limits: title 1-80 characters without control characters, request up to 64 KiB,

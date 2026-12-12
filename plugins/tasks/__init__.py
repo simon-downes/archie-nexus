@@ -5,7 +5,8 @@ the orchestrator's ``POST /api/agent/tasks`` with the session's token. The orche
 decides what the calling session may do; this module never sees the token.
 
 A task being worked keeps its artefacts in working files (:mod:`.files`): ``start``
-writes them from the record, and ``save`` and ``finish`` send what they hold.
+writes the ones missing from the record (never replacing a file), and ``save`` and
+``finish`` send what they hold.
 """
 
 # Annotations stay strings: this module's ``list`` tool shadows the builtin.
@@ -16,6 +17,7 @@ from typing import Any
 
 from archie_agent import local_api
 from archie_agent.exec.plugin import ToolError, tool
+from archie_shared.tasks import parse_task_id
 
 from . import files
 
@@ -30,15 +32,17 @@ def task_id(value: int | str) -> int:
     Raises:
         TasksError: For anything else.
     """
-    if isinstance(value, str):
-        text = value.strip()
-        if text[:2] in {"T-", "t-"}:
-            text = text[2:]
-        if text.isdigit():
-            value = int(text)
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise TasksError(f"not a task id: {value!r} (use 42 or 'T-42')")
-    return value
+    try:
+        return parse_task_id(value)
+    except ValueError:
+        raise TasksError(f"not a task id: {value!r} (use 42 or 'T-42')") from None
+
+
+UNKNOWN_OUTCOME = (
+    "the outcome is unknown: the orchestrator may have done it; check tasks.list or "
+    "tasks.get before retrying"
+)
+"""Added to a failed ``create`` or ``start`` that got no answer from the orchestrator."""
 
 
 async def _call(operation: str, **payload: Any) -> Any:
@@ -47,7 +51,12 @@ async def _call(operation: str, **payload: Any) -> Any:
             local_api.request, "POST", "/tasks", {"op": operation, **payload}
         )
     except local_api.LocalApiError as exc:
-        raise TasksError(f"tasks.{operation} failed: {exc}") from None
+        message = f"tasks.{operation} failed: {exc}"
+        # 503 (the agent couldn't get an answer), a timeout or no socket: the write may
+        # have committed, and repeating a create would make a second task.
+        if operation in {"create", "start"} and exc.status in {None, 503}:
+            message += f"; {UNKNOWN_OUTCOME}"
+        raise TasksError(message) from None
 
 
 @tool(namespace="tasks")
@@ -94,7 +103,8 @@ async def start(
 
     Binding takes a ``pending`` or ``ready`` task, a stalled one, or one already bound
     here. Either way the task becomes ``in_progress``, this session is named after it
-    (unless the user named it), and its artefacts are written to working files.
+    (unless the user named it), and each artefact without a working file gets one from the
+    record. An existing working file is never replaced, so calling it again is safe.
 
     Args:
         id: The task to bind, 42 or ``"T-42"``; leave out to create a new task.
@@ -142,10 +152,10 @@ async def save(id: int | str, artefact: str) -> dict:
 
 @tool(namespace="tasks")
 async def finish(id: int | str) -> dict:
-    """Mark this session's task ``done``, sending every working file that exists.
+    """Mark this session's task ``done``, sending every working file that has text.
 
-    ``result.md`` must exist; ``brief.md``, ``plan.md`` and ``review.md`` are sent when
-    present.
+    ``result.md`` must exist and not be blank; ``brief.md``, ``plan.md`` and ``review.md``
+    are sent when present and not blank.
 
     Returns:
         The task record.
@@ -154,10 +164,11 @@ async def finish(id: int | str) -> dict:
     found: dict[str, Any] = {}
     for name in files.ARTEFACTS:
         text = await asyncio.to_thread(files.read, number, name)
-        if text is not None:
+        if text is not None and text.strip():
             found[name] = text
     if "result" not in found:
-        raise TasksError(f"write the Result to {files.paths(number)['result']} first")
+        path = files.paths(number)["result"]
+        raise TasksError(f"write the Result to {path} first (it is missing or blank)")
     return (await _call("finish", id=number, **found))["task"]
 
 

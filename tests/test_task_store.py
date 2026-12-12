@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from contextlib import closing
 
@@ -164,3 +165,27 @@ def test_a_summary_has_no_text(tasks):
     for field in ("request", "brief", "plan", "review", "result"):
         assert not hasattr(summary, field)
     assert (summary.title, summary.stalled) == ("Title", False)
+
+
+def test_summaries_read_no_text_columns(tasks, monkeypatch):
+    """Lists polled every 5 s must not load up to five large text columns per row."""
+    first = _new(tasks, "first", NOW, plan="P" * 1000, result="R")
+    second = _new(tasks, "second", LATER, status="done")
+    statements: list[str] = []
+    connect = store_module.connect
+
+    def tracing(*args, **kwargs):
+        conn = connect(*args, **kwargs)
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    monkeypatch.setattr(store_module, "connect", tracing)
+    found = tasks.summaries()
+    assert found == [summarize(second), summarize(first)]
+    assert [t.id for t in tasks.summaries(statuses=("done",), limit=1)] == [second.id]
+    selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    assert selects
+    for sql in selects:
+        assert "*" not in sql
+        for column in store_module.TASK_TEXT_COLUMNS:
+            assert not re.search(rf"\b{column}\b", sql), sql

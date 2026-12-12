@@ -79,7 +79,9 @@ async def test_get_accepts_a_number_or_a_t_id(calls, value):
     assert calls == [("POST", "/tasks", {"op": "get", "id": 42})]
 
 
-@pytest.mark.parametrize("value", ["T-", "abc", 0, -1, True, "T-4x", 4.0])
+@pytest.mark.parametrize(
+    "value", ["T-", "abc", 0, -1, True, "T-4x", 4.0, "T-\u00b2", "1" * 20, 2**63]
+)
 async def test_get_rejects_a_bad_id_without_calling(calls, value):
     with pytest.raises(plugin.TasksError, match="not a task id"):
         await plugin.get(value)
@@ -147,16 +149,20 @@ async def test_start_by_id_writes_the_present_artefacts_with_private_modes(calls
     assert (_mode(tasks_dir), _mode(folder), _mode(folder / "plan.md")) == (0o700, 0o700, 0o600)
 
 
-async def test_start_keeps_a_local_file_the_record_has_no_text_for(calls, tasks_dir):
+async def test_start_never_replaces_an_existing_working_file(calls, tasks_dir):
+    """In one container the local file is the newest copy; only missing files are written."""
     folder = tasks_dir / "T-42"
     folder.mkdir(parents=True)
     (folder / "review.md").write_text("local review")
-    (folder / "plan.md").write_text("stale plan")
+    (folder / "plan.md").write_text("unsaved plan edits")  # the record has "# Plan"
     os.chmod(folder, 0o755)
     await plugin.start(42)
     assert (folder / "review.md").read_text() == "local review"
-    assert (folder / "plan.md").read_text() == "# Plan"
+    assert (folder / "plan.md").read_text() == "unsaved plan edits"
+    assert (folder / "brief.md").read_text() == "# Brief"  # missing, so written
     assert _mode(folder) == 0o700
+    await plugin.start(42)  # safe to call again
+    assert (folder / "plan.md").read_text() == "unsaved plan edits"
 
 
 async def test_start_without_id_sends_the_new_tasks_fields(calls):
@@ -251,3 +257,54 @@ async def test_finish_requires_result_md(calls, tasks_dir):
     with pytest.raises(plugin.TasksError, match=str(tasks_dir / "T-42" / "result.md")):
         await plugin.finish(42)
     assert calls == []
+
+
+async def test_finish_skips_blank_optional_files(calls, tasks_dir):
+    """The orchestrator refuses a blank artefact (400), so an empty brief, plan or review
+    isn't sent."""
+    _working(tasks_dir, brief="", plan="  \n", review="Round 1", result="R")
+    await plugin.finish(42)
+    assert calls == [
+        ("POST", "/tasks", {"op": "finish", "id": 42, "review": "Round 1", "result": "R"})
+    ]
+
+
+async def test_finish_refuses_a_blank_result_naming_its_path(calls, tasks_dir):
+    _working(tasks_dir, plan="P", result=" \n")
+    with pytest.raises(plugin.TasksError, match="missing or blank") as raised:
+        await plugin.finish(42)
+    assert str(tasks_dir / "T-42" / "result.md") in str(raised.value)
+    assert calls == []
+
+
+@pytest.mark.parametrize("status", [None, 503])
+@pytest.mark.parametrize("operation", ["create", "start"])
+async def test_a_create_or_start_without_an_answer_says_the_outcome_is_unknown(
+    monkeypatch, operation, status
+):
+    """A timeout, no socket or the agent's 503: the write may have committed upstream."""
+
+    def lost(method, path, payload):
+        raise plugin.local_api.LocalApiError("timed out", status)
+
+    monkeypatch.setattr(plugin.local_api, "request", lost)
+    call = plugin.create("t", "r", "b") if operation == "create" else plugin.start(42)
+    with pytest.raises(plugin.TasksError, match="outcome is unknown") as raised:
+        await call
+    assert "tasks.list" in str(raised.value) and "tasks.get" in str(raised.value)
+
+
+@pytest.mark.parametrize(("operation", "status"), [("create", 400), ("start", 409), ("get", 503)])
+async def test_other_failures_dont_claim_an_unknown_outcome(monkeypatch, operation, status):
+    def refuse(method, path, payload):
+        raise plugin.local_api.LocalApiError(f"HTTP {status}: no", status)
+
+    monkeypatch.setattr(plugin.local_api, "request", refuse)
+    calls = {
+        "create": lambda: plugin.create("t", "r", "b"),
+        "start": lambda: plugin.start(42),
+        "get": lambda: plugin.get(1),
+    }
+    with pytest.raises(plugin.TasksError) as raised:
+        await calls[operation]()
+    assert "outcome is unknown" not in str(raised.value)

@@ -13,9 +13,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import sqlite3
 import typing
 import unicodedata
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -24,7 +25,7 @@ import msgspec
 from archie_shared.commands import ClientCommand, MessageCommand, SwitchModelCommand
 from archie_shared.config import ConfigError
 from archie_shared.session import SessionDescriptor
-from archie_shared.tasks import TaskRecord, TaskSkill, TaskStatus, TaskSummary, summarize
+from archie_shared.tasks import TaskRecord, TaskSkill, TaskStatus, TaskSummary, parse_task_id
 
 from archie_orchestrator.store import SessionStore, TaskStore
 from archie_orchestrator.tracker import SessionConflictError
@@ -77,8 +78,11 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+type AnyTask = TaskRecord | TaskSummary
+
+
 class TaskService:
-    """Validated task operations for sessions (and, later, operators).
+    """Validated task operations for sessions and operators.
 
     Args:
         db: The canonical database (``archie.db``), already migrated.
@@ -270,19 +274,19 @@ class TaskService:
         _known(data, LIST_FIELDS)
         statuses = _statuses(data.get("status"))
         limit = _limit(data.get("limit", LIST_DEFAULT))
-        found = await asyncio.to_thread(self.store.list, statuses=statuses, limit=limit)
+        found = await asyncio.to_thread(self.store.summaries, statuses=statuses, limit=limit)
         live = self.tracker.live_ids()
-        return [summarize(self._with_stalled(item, live)) for item in found]
+        return [self._with_stalled(item, live) for item in found]
 
     async def page(
         self, *, statuses: tuple[str, ...] = (), limit: int = LIST_DEFAULT, offset: int = 0
     ) -> list[TaskSummary]:
         """Summaries newest first for the operator, already-checked filter and paging."""
         found = await asyncio.to_thread(
-            self.store.list, statuses=statuses, limit=limit, offset=offset
+            self.store.summaries, statuses=statuses, limit=limit, offset=offset
         )
         live = self.tracker.live_ids()
-        return [summarize(self._with_stalled(item, live)) for item in found]
+        return [self._with_stalled(item, live) for item in found]
 
     async def ready(self, task_id: int) -> TaskRecord:
         """Operator Start: move a ``pending`` task to ``ready`` and wake the scheduler.
@@ -426,7 +430,7 @@ class TaskService:
         finally:
             self.starting.discard(task_id)
 
-    def running_count(self, in_progress: list[TaskRecord]) -> int:
+    def running_count(self, in_progress: Iterable[AnyTask]) -> int:
         """How many of these ``in_progress`` tasks have a live or starting session (D21)."""
         live = self.tracker.live_ids()
         return sum(
@@ -437,7 +441,7 @@ class TaskService:
 
     # -- stalled -------------------------------------------------------------
 
-    def is_stalled(self, record: TaskRecord, live_ids: set[str]) -> bool:
+    def is_stalled(self, record: AnyTask, live_ids: set[str]) -> bool:
         """``in_progress``, not being started, and no live session bound to it."""
         return (
             record.status == "in_progress"
@@ -445,7 +449,7 @@ class TaskService:
             and (record.session_id is None or record.session_id not in live_ids)
         )
 
-    def _with_stalled(self, record: TaskRecord, live_ids: set[str]) -> TaskRecord:
+    def _with_stalled[T: (TaskRecord, TaskSummary)](self, record: T, live_ids: set[str]) -> T:
         return msgspec.structs.replace(record, stalled=self.is_stalled(record, live_ids))
 
 
@@ -467,12 +471,13 @@ def first_messages(record: TaskRecord) -> list[ClientCommand]:
 class TaskScheduler:
     """Start a session for each ``ready`` task while capacity allows (plan 131).
 
-    A pass starts ``ready`` tasks oldest first while fewer than ``tasks.max_running``
-    ``in_progress`` tasks have a live or starting session (D21) and Docker's free memory
-    is at least what the largest running session uses now (always true when none runs).
-    Each start takes that much off the free memory for the rest of the pass, since
-    nothing measures the new session yet. It runs every :data:`TICK_INTERVAL` seconds
-    and whenever :meth:`wake` is called (a task became ``ready`` or a session ended).
+    A pass starts at most one ``ready`` task, the oldest that starts, while fewer than
+    ``tasks.max_running`` ``in_progress`` tasks have a live or starting session (D21) and
+    Docker's free memory is at least what the largest running session uses now (always
+    true when none runs). One a pass lets the next pass measure the new session before
+    another starts, so an idle host doesn't start every ready task at once. It runs every
+    :data:`TICK_INTERVAL` seconds and whenever :meth:`wake` is called (a task became
+    ``ready`` or a session ended).
 
     Args:
         service: The task service; its tracker starts the sessions.
@@ -528,18 +533,18 @@ class TaskScheduler:
                 await asyncio.wait_for(self._wakeup.wait(), TICK_INTERVAL)
 
     async def start_ready(self) -> list[TaskRecord]:
-        """One pass: start what may start. Returns the tasks given a session."""
+        """One pass: start the oldest ``ready`` task that may start. Returns the task given
+        a session (at most one)."""
         try:
             config = self._config()
         except ConfigError as exc:
             log.warning("Not starting tasks: the config is invalid: %s", exc)
             return []
         service = self.service
-        in_progress = await asyncio.to_thread(service.store.list, statuses=("in_progress",))
-        room = config.tasks.max_running - service.running_count(in_progress)
-        if room <= 0:
+        in_progress = await asyncio.to_thread(service.store.summaries, statuses=("in_progress",))
+        if service.running_count(in_progress) >= config.tasks.max_running:
             return []
-        ready = await asyncio.to_thread(service.store.list, statuses=("ready",))
+        ready = await asyncio.to_thread(service.store.summaries, statuses=("ready",))
         if not ready:
             return []
         free = need = 0
@@ -550,28 +555,26 @@ class TaskScheduler:
                 log.warning("Not starting tasks: Docker memory unknown: %s", exc)
                 return []
             free, need = view.free, view.largest_session
-        started: list[TaskRecord] = []
+        if free < need:
+            log.info(
+                "Not starting T-%d: Docker has %d bytes free, a session uses up to %d",
+                ready[-1].id,
+                free,
+                need,
+            )
+            return []
         for item in reversed(ready):  # oldest first: (created_at, id) ascending
-            if len(started) >= room:
-                break
-            if free < need:
-                log.info(
-                    "Not starting T-%d: Docker has %d bytes free, a session uses up to %d",
-                    item.id,
-                    free,
-                    need,
-                )
-                break
             bound = await self._start(item, config)
             if bound is not None:
-                started.append(bound)
-                free -= need  # the new session will use about as much; nothing measures it yet
-        return started
+                return [bound]  # one a pass; the next pass measures this session
+        return []
 
-    async def _start(self, record: TaskRecord, config: NexusConfig) -> TaskRecord | None:
+    async def _start(self, record: TaskSummary, config: NexusConfig) -> TaskRecord | None:
         """Claim one ``ready`` task and start its session; None when it didn't start.
 
-        A ``create`` that raises returns the task to ``pending`` (D14).
+        A ``create`` that raises returns the task to ``pending`` (D14). A store failure
+        after the session started is logged and the claimed task returned: the session
+        binds it with ``tasks.start`` when it runs ``/<skill> T-<id>``.
         """
         service = self.service
         if record.id in service.starting:
@@ -588,7 +591,7 @@ class TaskScheduler:
             if claimed is None:
                 return None  # changed meanwhile (deleted or moved by someone else)
             try:
-                session = await service.launch(record, config)
+                session = await service.launch(claimed, config)
             except Exception as exc:  # noqa: BLE001 — a failed start returns the task (D14)
                 log.warning("Task T-%d not started: %s", record.id, exc or type(exc).__name__)
                 await asyncio.to_thread(
@@ -600,12 +603,21 @@ class TaskScheduler:
                 )
                 return None
             log.info("Task T-%d started in session %s", record.id, session.session_id)
-            return await asyncio.to_thread(
-                service.store.update,
-                record.id,
-                session_id=session.session_id,
-                updated_at=service._now(),
-            )
+            try:
+                return await asyncio.to_thread(
+                    service.store.update,
+                    record.id,
+                    session_id=session.session_id,
+                    updated_at=service._now(),
+                )
+            except sqlite3.Error as exc:
+                log.warning(
+                    "Task T-%d started in session %s, but its session_id wasn't stored: %s",
+                    record.id,
+                    session.session_id,
+                    exc,
+                )
+                return claimed
         except KeyError:
             return None  # deleted meanwhile
         finally:
@@ -632,19 +644,15 @@ def _utf8_size(text: str) -> int:
 
 
 def parse_id(value: object) -> int:
-    """A task id: a positive integer, as ``42`` or ``"T-42"``.
+    """A task id: a positive integer of up to 18 digits, as ``42`` or ``"T-42"``.
 
     Raises:
         TaskError: 400 when it is neither.
     """
-    if isinstance(value, str):
-        text = value.strip()
-        if text[:2] in {"T-", "t-"}:
-            text = text[2:]
-        value = int(text) if text.isdigit() else None
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise TaskError("id must be a task id such as 42 or T-42")
-    return value
+    try:
+        return parse_task_id(value)
+    except ValueError:
+        raise TaskError("id must be a task id such as 42 or T-42") from None
 
 
 def _title(value: object) -> str:

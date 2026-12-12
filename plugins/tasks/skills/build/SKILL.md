@@ -62,10 +62,13 @@ The input after `/build` is one of:
 
 - **`T-<id>`** (a task created earlier, or the orchestrator's first message): call
   `tasks.start(id=<id>)`. It binds the task to this session (or returns it unchanged if it is
-  already bound here) and writes the working files from the record. Read them, then re-check
-  each source issue as refine does: if it is now done, assigned to someone else or no longer
-  needed, write `result.md` with `Outcome: No change needed` and the evidence, call
-  `tasks.finish(id)`, and stop. Otherwise continue from Resuming below.
+  already bound here) and writes each missing working file from the record. Read them, then
+  re-check each source issue as refine does: if it is now done, assigned to someone else or no
+  longer needed, write `result.md` with `Outcome: No change needed` and the evidence, call
+  `tasks.finish(id)`, and stop. Otherwise find the repo (stage 2, step 1) and run
+  `worktree.py resume --repo <repo> --task <id>`. If it reports no branch for the task,
+  nothing was built yet (refine created it for a new session): continue with stage 2, step 2.
+  Otherwise continue from Resuming below.
 - **Issue references, an idea, or both**: load the `refine` skill and follow it with skill
   `build`. Its last line decides what happens:
   - `Refined: started T-<id>`: continue with stage 2.
@@ -139,19 +142,22 @@ For each issue's branch (one PR for a task without several issues):
 ## 6. Finish
 
 Write `result.md` in the format below, call `tasks.finish(id)`, and give the operator the
-Final report.
+Final report. For Issue comments, take each Brief comment's URL from the source issue: it is
+the comment starting `Brief for Archie task T-<id>` (a session that didn't post it can't
+know its URL otherwise).
 
 ---
 
 # Resuming
 
 After a compaction, re-read this file with `read` at `<skill-dir>/SKILL.md` (reloading the
-skill may return only a "content already loaded" notice), then the working files. If they are
-missing (a restarted container), `tasks.start(id=<id>)` writes them again from the record;
-don't call it while they exist, because it replaces unsaved edits.
+skill may return only a "content already loaded" notice), then the working files. If any are
+missing (a new container), `tasks.start(id=<id>)` writes them from the record. It never
+replaces an existing file, so it is always safe to call.
 
-Run `worktree.py resume --repo <repo> --task <id>` (`--branch` when the task has several), and
-redo setup if it returns `"recreated": true`. Reconcile the Plan with `git log`: a milestone is
+Run `worktree.py resume --repo <repo> --task <id>` (`--branch` when the task has several). If
+it reports no branch for the task, go to stage 2, step 2. Redo setup if it returns
+`"recreated": true`. Reconcile the Plan with `git log`: a milestone is
 done only if a commit subject ends with its name and its Verify passes now. Keep uncommitted
 work you find, and verify it before committing. Then continue from the earliest incomplete
 point:
@@ -165,7 +171,9 @@ point:
 # Rules
 
 - **External writes.** Before repeating one (a push, a PR, an issue comment), check whether it
-  already happened. Record its reference (the URL) in the Plan as soon as it succeeds.
+  already happened. Record its reference (the URL) in the Plan as soon as it succeeds. A
+  `tasks.create` or `tasks.start` error that says the outcome is unknown may have succeeded:
+  check `tasks.list` or `tasks.get` before calling it again.
 - **Must-haves.** Preferences may be traded off; record the trade as a ruling. A must-have is
   never silently relaxed: follow the Brief's Fallback line, or stop and ask the operator.
 - **Inconclusive evidence is a result.** When the evidence can't settle a question, say what

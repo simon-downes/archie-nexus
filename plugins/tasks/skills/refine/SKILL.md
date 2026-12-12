@@ -176,7 +176,8 @@ several issues (`#123 +2 <outcome>`), or a few words naming the outcome for an i
   Start, which starts a new session for it. Then stop: do none of the work in this session.
 
 A rejected call raises an error with the orchestrator's reason; fix the field it names and
-call again, or tell the operator.
+call again, or tell the operator. An error that says the outcome is unknown may have created
+the task: check `tasks.list` for it before calling again.
 
 ## 7. Post the Brief on each source issue
 
@@ -191,8 +192,9 @@ description, title, labels or assignees.
   T-<id>`, don't post again.
 - GitHub: write the body to a temp file outside every repo and run `gh issue comment <n>
   --repo <owner>/<repo> --body-file <file>`. Jira: add the comment with the `jira` skill.
-- Note each comment's link; it goes in the task's Result. If a post fails, tell the operator;
-  the task stands.
+- Note each comment's link; it goes in the task's Result. A session started later for the
+  task finds the comment by its `Brief for Archie task T-<id>` first line. If a post fails,
+  tell the operator; the task stands.
 
 ## 8. Report
 

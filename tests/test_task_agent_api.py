@@ -153,6 +153,10 @@ def test_an_ended_sessions_token_is_401(tracker):
         ({"op": "finish", "id": 1, "result": "r", "status": "done"}, "unknown field: status"),
         ({"op": "get", "id": "forty"}, "id must be"),
         ({"op": "get", "id": True}, "id must be"),
+        ({"op": "get", "id": "T-\u00b2"}, "id must be"),
+        ({"op": "get", "id": "1" * 20}, "id must be"),
+        ({"op": "get", "id": 2**63}, "id must be"),
+        ({"op": "start", "id": "T-\u00b2"}, "id must be"),
         ({"op": "get", "id": 1, "extra": 1}, "unknown field: extra"),
         ({"op": "list", "limit": 0}, "limit must be"),
         ({"op": "list", "limit": 101}, "limit must be"),
@@ -225,7 +229,7 @@ def test_a_store_failure_is_500(tracker, monkeypatch):
     def broken(*args, **kwargs):
         raise sqlite3.OperationalError("disk I/O error")
 
-    monkeypatch.setattr(service.store, "list", broken)
+    monkeypatch.setattr(service.store, "summaries", broken)
     reply = _post({"op": "list"})
     assert reply.status_code == 500
     assert _body(reply) == {"error": "the task store can't be used", "code": 500}

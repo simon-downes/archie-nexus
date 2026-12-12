@@ -36,6 +36,8 @@ are relative to the mount:
   GET    /tasks                           — task summaries, newest first (:mod:`.tasks_api`)
   GET    /tasks/{task_id}                 — one task
   POST   /tasks/{task_id}/start           — move a pending task to ready
+  POST   /tasks/{task_id}/resume          — start a new session for a stalled task
+  DELETE /tasks/{task_id}                 — delete a task, stopping its live session first
   POST   /device/code                     — start a device login (public; :mod:`.device`)
   POST   /device/token                    — poll a device login for its token (public)
   POST   /logout                          — log out: delete the caller's user session

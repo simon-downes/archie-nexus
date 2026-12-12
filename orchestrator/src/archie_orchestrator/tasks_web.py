@@ -27,7 +27,7 @@ from urllib.parse import urlencode
 
 import msgspec
 from archie_shared.config import ConfigError
-from archie_shared.tasks import TaskRecord, TaskSummary, summarize
+from archie_shared.tasks import TaskRecord, TaskSummary, parse_task_id
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 from starlette.routing import Route
@@ -42,8 +42,6 @@ log = logging.getLogger(__name__)
 PAGE_SIZE = 50
 MAX_PAGE_DIGITS = 6
 """A page number longer than this is refused, which keeps the offset far from SQLite's limit."""
-MAX_ID_DIGITS = 18
-"""A task id longer than this can't be a row id (SQLite integers are 64-bit)."""
 DONE_SHOWN = 20
 """Done tasks on the board, the latest to end first."""
 
@@ -65,10 +63,10 @@ def _service(request: Request) -> TaskService:
 
 
 def _task_id(request: Request) -> int | None:
-    raw = request.path_params["task_id"]
-    if not (raw.isascii() and raw.isdigit()) or len(raw) > MAX_ID_DIGITS or int(raw) < 1:
+    try:
+        return parse_task_id(request.path_params["task_id"])
+    except ValueError:
         return None
-    return int(raw)
 
 
 def _page(request: Request, template: str, context: dict, status_code: int = 200) -> Response:
@@ -89,7 +87,9 @@ def _not_found(request: Request) -> Response:
     return _page(request, "tasks/not_found.html", {}, status_code=404)
 
 
-def _marked(service: TaskService, records: list[TaskRecord], live: set[str]) -> list[TaskRecord]:
+def _marked[T: (TaskRecord, TaskSummary)](
+    service: TaskService, records: list[T], live: set[str]
+) -> list[T]:
     """``records`` with ``stalled`` set as the service computes it."""
     return [
         msgspec.structs.replace(item, stalled=service.is_stalled(item, live)) for item in records
@@ -101,13 +101,17 @@ def _marked(service: TaskService, records: list[TaskRecord], live: set[str]) -> 
 # ---------------------------------------------------------------------------
 
 
-def _board_rows(service: TaskService) -> tuple[list[TaskRecord], ...]:
+def _board_rows(
+    service: TaskService,
+) -> tuple[list[TaskRecord], list[TaskSummary], list[TaskSummary], list[TaskSummary]]:
+    """The board's rows: the pending tasks in full (the board shows their Briefs), the rest
+    as summaries."""
     store = service.store
     return (
         store.list(statuses=("pending",)),
-        store.list(statuses=("in_progress",)),
-        store.list(statuses=("ready",)),
-        store.list(statuses=("done",), limit=DONE_SHOWN, by_updated=True),
+        store.summaries(statuses=("in_progress",)),
+        store.summaries(statuses=("ready",)),
+        store.summaries(statuses=("done",), limit=DONE_SHOWN, by_updated=True),
     )
 
 
@@ -163,9 +167,9 @@ async def _list_rows(service: TaskService, status: str, offset: int) -> list[Tas
         return await service.page(statuses=statuses, limit=PAGE_SIZE + 1, offset=offset)
     # stalled is computed, so these two filter every in_progress task (few: each is a
     # session, or one that ended before its task did).
-    records = await asyncio.to_thread(service.store.list, statuses=("in_progress",))
+    records = await asyncio.to_thread(service.store.summaries, statuses=("in_progress",))
     marked = _marked(service, records, service.tracker.live_ids())
-    wanted = [summarize(item) for item in marked if item.stalled == (status == "stalled")]
+    wanted = [item for item in marked if item.stalled == (status == "stalled")]
     return wanted[offset : offset + PAGE_SIZE + 1]
 
 

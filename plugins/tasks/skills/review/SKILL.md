@@ -47,7 +47,8 @@ absolute paths:
 ```
 You are an independent reviewer. Read <skill-dir>/references/LENSES.md and follow it.
 Lens: <general | risk>. Scope: <base sha>..HEAD in <worktree>, and/or <the outputs' paths>.
-Brief: /tmp/archie-tasks/T-<id>/brief.md. Plan: /tmp/archie-tasks/T-<id>/plan.md.
+Brief: /tmp/archie-tasks/T-<id>/brief.md.
+Plan: /tmp/archie-tasks/T-<id>/plan.md, or "none" (research-task has no Plan).
 Earlier rounds: /tmp/archie-tasks/T-<id>/review.md, or "none".
 Report findings only: don't edit, stage, commit, push or send messages. Return only the
 reference's output format.

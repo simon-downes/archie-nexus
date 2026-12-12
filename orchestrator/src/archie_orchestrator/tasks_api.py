@@ -26,6 +26,7 @@ import sqlite3
 
 import msgspec
 from archie_shared.config import ConfigError
+from archie_shared.tasks import TASK_ID_MAX_DIGITS
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
@@ -48,8 +49,9 @@ def _error(message: str, status: int) -> Response:
 def _whole(value: str | None, name: str, default: int, low: int, high: int | None) -> int:
     if value is None:
         return default
-    if not value.isdigit() or int(value) < low or (high is not None and int(value) > high):
-        top = f" to {high}" if high is not None else " or more"
+    whole = value.isascii() and value.isdigit() and len(value) <= TASK_ID_MAX_DIGITS
+    if not whole or int(value) < low or (high is not None and int(value) > high):
+        top = f" to {high}" if high is not None else f" of up to {TASK_ID_MAX_DIGITS} digits"
         raise TaskError(f"{name} must be a whole number from {low}{top}")
     return int(value)
 

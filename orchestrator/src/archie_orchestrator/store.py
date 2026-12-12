@@ -41,7 +41,7 @@ import msgspec
 from archie_shared.events import PendingQuestion
 from archie_shared.kiro import KIRO_MODEL_PREFIX
 from archie_shared.session import SessionDescriptor, split_id
-from archie_shared.tasks import TaskRecord
+from archie_shared.tasks import TaskRecord, TaskSummary
 from archie_shared.workspaces import SessionLocation
 
 from archie_orchestrator.session_index import session_start
@@ -789,6 +789,11 @@ TASK_COLUMNS = (
 )
 """Every column of ``tasks``; ``stalled`` is computed by the task service, never stored."""
 
+TASK_TEXT_COLUMNS = ("request", "brief", "plan", "review", "result")
+"""The task's text: up to 64 KiB for the request and 1 MiB for each artefact."""
+TASK_SUMMARY_COLUMNS = tuple(c for c in TASK_COLUMNS if c not in TASK_TEXT_COLUMNS)
+"""What :meth:`TaskStore.summaries` reads: every column but the text."""
+
 _TASK_REQUIRED = frozenset({"title", "skill", "request", "brief", "created_at", "updated_at"})
 _TASK_WRITABLE = frozenset(TASK_COLUMNS) - {"id", "created_at"}
 
@@ -799,11 +804,20 @@ def _task_value(column: str, value: object) -> object:
     return value
 
 
-def _task_from_row(row: sqlite3.Row) -> TaskRecord:
-    """Convert one ``tasks`` row to the shared record (``stalled`` left False)."""
+def _task_values(row: sqlite3.Row) -> dict[str, object]:
     values = dict(row)
     values["sources"] = json.loads(values["sources"] or "[]")
-    return msgspec.convert(values, TaskRecord)
+    return values
+
+
+def _task_from_row(row: sqlite3.Row) -> TaskRecord:
+    """Convert one ``tasks`` row to the shared record (``stalled`` left False)."""
+    return msgspec.convert(_task_values(row), TaskRecord)
+
+
+def _summary_from_row(row: sqlite3.Row) -> TaskSummary:
+    """Convert one row of :data:`TASK_SUMMARY_COLUMNS` to a summary (``stalled`` False)."""
+    return msgspec.convert(_task_values(row), TaskSummary)
 
 
 def _check_task_fields(fields: dict[str, object], allowed: frozenset[str]) -> None:
@@ -867,12 +881,35 @@ class TaskStore:
         offset: int = 0,
         by_updated: bool = False,
     ) -> list[TaskRecord]:
-        """Return tasks newest first, only those in ``statuses`` when it is given.
+        """Return tasks with their text newest first, only those in ``statuses`` when given.
 
         ``by_updated`` orders by ``updated_at`` instead of ``created_at`` (the web board's
         latest ``done`` tasks: a done task is never changed again, so that is when it ended).
         """
-        sql = "SELECT * FROM tasks"
+        rows = self._select("*", statuses, limit, offset, by_updated)
+        return [_task_from_row(row) for row in rows]
+
+    def summaries(
+        self,
+        *,
+        statuses: tuple[str, ...] = (),
+        limit: int | None = None,
+        offset: int = 0,
+        by_updated: bool = False,
+    ) -> list[TaskSummary]:
+        """As :meth:`list`, without reading the text columns (:data:`TASK_TEXT_COLUMNS`)."""
+        rows = self._select(", ".join(TASK_SUMMARY_COLUMNS), statuses, limit, offset, by_updated)
+        return [_summary_from_row(row) for row in rows]
+
+    def _select(
+        self,
+        columns: str,
+        statuses: tuple[str, ...],
+        limit: int | None,
+        offset: int,
+        by_updated: bool,
+    ) -> list[sqlite3.Row]:
+        sql = f"SELECT {columns} FROM tasks"
         params: list[object] = []
         if statuses:
             sql += f" WHERE status IN ({', '.join('?' for _ in statuses)})"
@@ -883,8 +920,7 @@ class TaskStore:
             sql += " LIMIT ? OFFSET ?"
             params += [int(limit), int(offset)]
         with self._conn() as conn:
-            rows = conn.execute(sql, params).fetchall()
-        return [_task_from_row(row) for row in rows]
+            return conn.execute(sql, params).fetchall()
 
     def update(self, task_id: int, **fields: object) -> TaskRecord:
         """Change some fields of one task, whatever its status, and return it.

@@ -1,9 +1,11 @@
 """Working files for a task's artefacts (plan 131 D11).
 
 Each task the session works has a directory ``T-<id>`` under :data:`TASKS_DIR` holding
-``brief.md``, ``plan.md``, ``review.md`` and ``result.md``. ``tasks.start`` writes them from
-the stored record, so a restarted container gets them back; the skills edit them; and
-``tasks.save`` and ``tasks.finish`` read them and send their text to the orchestrator.
+``brief.md``, ``plan.md``, ``review.md`` and ``result.md``. ``tasks.start`` writes the missing
+ones from the stored record, so a new container gets them back; the skills edit them; and
+``tasks.save`` and ``tasks.finish`` read them and send their text to the orchestrator. An
+existing file is never replaced: in one container it is the newest copy (it may hold edits
+not saved yet), and a new container starts with none.
 
 The directories are mode 0700 and the files 0600. Every file is opened with
 ``O_NOFOLLOW`` and a directory that is a symlink, or isn't this user's, is refused, so
@@ -56,10 +58,10 @@ def _private_dir(path: Path) -> None:
 
 
 def write(record: Mapping[str, object]) -> dict[str, str]:
-    """Write the record's non-empty artefacts to its task directory.
+    """Write each of the record's non-empty artefacts that has no working file yet.
 
-    An artefact the record doesn't have leaves any file already there alone, so work
-    saved only locally isn't lost.
+    A file already there is kept as it is, even when the record's text differs, so work
+    not saved yet isn't lost.
 
     Returns:
         Every artefact's path (see :func:`paths`).
@@ -82,8 +84,20 @@ def write(record: Mapping[str, object]) -> dict[str, str]:
 
 
 def _write_file(path: Path, text: str) -> None:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-    fd = os.open(path, flags, 0o600)
+    """Create ``path`` with ``text``; leave an existing regular file alone.
+
+    ``O_EXCL`` refuses any existing entry, a symlink included, so nothing is followed.
+
+    Raises:
+        OSError: ``path`` exists and isn't a regular file (a symlink, say), or can't be made.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    try:
+        fd = os.open(path, flags, 0o600)
+    except FileExistsError:
+        if stat.S_ISREG(path.lstat().st_mode):
+            return
+        raise OSError(f"{path} exists and is not a regular file") from None
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         os.fchmod(fd, 0o600)
         handle.write(text)
