@@ -290,23 +290,23 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 - **Verify:** `scripts/dev test tests/test_task_operator_api.py tests/test_task_scheduler.py tests/test_session_tracker.py tests/test_session_titles.py tests/test_session_title_tracking.py tests/test_config_store.py tests/test_orchestrator_app.py` and the TUI dialog tests pass.
 - **Outcome:** `agent` name source (store guard, tracker title checks, TUI rename dialog); `tracker.create(name_source=, first_messages=)` sending queued commands once after the Handshake; `TasksConfig.max_running`; `TaskService.ready`, the starting set and `TaskScheduler` wired in the lifespan; `tasks_api.py` with list, get and start. Verify set plus agent-API, store, sessions-API, naming and TUI app tests: 532 passed; run together with M5's tests: 842 passed. Includes an end-to-end scheduler test with a real tracker and a fake agent socket receiving the model switch then `/build T-<id>`. If storing `session_id` fails after the session exists, the task is left stalled (logged).
 
-### [ ] M3 — Work a task in the current session
+### [x] M3 — Work a task in the current session
 
 - **Approach:** Add `start` (new and bind, D13, D25), `save` and `finish` to `TaskService` and the agent route, and `SessionTracker.set_agent_name`, which `start` calls. Add `files.py` to the plugin (write on start, read on save/finish) and the `start`, `save`, `finish` tools.
 - **Test seam:** the agent route with a tracker holding live records; plugin tools with a temp tasks dir.
 - **Edge cases:** bind a task live in another session or being started → 409; save another session's task → 403; finish without a Result → 400; artefact over 1 MiB → 413; finish on `done` → 409; user-named session keeps its name.
 - **Deliverable:** a session can start a task, save its artefacts, and finish it, and takes the task title as its name.
 - **Verify:** `scripts/dev test tests/test_task_agent_api.py tests/test_task_store.py tests/test_session_tracker.py plugins/tasks/tests` passes.
-- **Outcome:**
+- **Outcome:** Agent ops `start` (new, or bind a pending, ready or stalled task; idempotent for the caller; 409 when live elsewhere or held), `save` and `finish`; `SessionTracker.set_agent_name` (keeps a `user` name); `plugins/tasks/files.py` (0700 dir, 0600 files, `O_NOFOLLOW`, symlinked or foreign-owned dirs refused, 1 MiB cap before sending) and the `start`, `save`, `finish` tools. Verify plus naming: 210 passed. `start` with `id` plus other fields is 400; a blank `save` is 400; a `done` task is 409 before the ownership check. `tasks.py` and `tracker.py` are committed here with M4's changes in them.
 
-### [ ] M4 — Resume, delete and the memory check
+### [x] M4 — Resume, delete and the memory check
 
 - **Approach:** Add `TaskService.resume/delete` and `POST /api/tasks/{id}/resume` and `DELETE /api/tasks/{id}` in `tasks_api.py`. Add `memory_view` to `docker.py` (PR #112) and the memory check to the scheduler. Add the `tasks.max_running` field to the Settings page (`settings_web.py` Limits section).
 - **Test seam:** operator routes via TestClient with a fake tracker; scheduler with a fake memory view; `memory_view` with a fake docker runner; the settings form.
 - **Edge cases:** resume a live or starting task → 409; delete with a failing stop → 502 and row kept; memory short or Docker error → nothing starts.
 - **Deliverable:** the operator can resume a stalled task and delete any task; starts wait for memory.
 - **Verify:** `scripts/dev test tests/test_task_operator_api.py tests/test_task_scheduler.py tests/test_orchestrator_docker.py tests/test_web_settings.py` passes.
-- **Outcome:**
+- **Outcome:** `TaskService.resume` (stalled only; 502 and unchanged when the session can't be created) and `delete` (stops a live session first; 502 keeps the row; 409 while starting or stopping), sharing `launch()` with the scheduler; Delete and Resume hold the id in the starting set while they run. `POST /api/tasks/{id}/resume`, `DELETE /api/tasks/{id}` (200 `{"deleted": id}`). `MemoryView`/`memory_view` from PR #112, `DockerRuntime.memory()`, and the scheduler's memory check. "Task sessions at once" in Settings › Agents › Limits, with `_SETTINGS_PAGES` moved to Agents to match. Verify: 155 passed; wider focused rows: 1,297 passed; M3, M4 and M6 tests together: 720 passed.
 
 ### [x] M5 — Plugin slash commands
 
@@ -317,7 +317,7 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 - **Verify:** `scripts/dev test tests/test_plugin_commands.py tests/test_plugin_manifest.py tests/test_harness.py tests/test_kiro_harness.py tests/test_prompt.py` passes.
 - **Outcome:** `commands: dict[str, str]` in the manifest, validated at load (name pattern, `compact` reserved, the skill must exist in the plugin as a single path segment); `agent/.../commands.py` (`parse`, `plugin_commands`, `expand`); expansion in both harnesses with the typed text logged; the `/name` rule in the skills catalog and `kiro.md`; `task: task` mapped; a `commands` row in `docs/plugins.md`. Verify set plus skills, layout, naming and plugin tests: 399 passed. `RESERVED_COMMANDS` lives in the shared manifest module so the loader and the agent share it.
 
-### [ ] M6 — The process skills
+### [x] M6 — The process skills
 
 - **Approach:** Write `plugins/tasks/skills/` (all new; `task` replaces M1's stub):
   - `refine` from PR #112's `persona/skills/refine` plus its Brief format and readiness test (`plugins/tasks/skills/task/SKILL.md` on that branch): read each source issue first (D24), interview, write the Brief, ask the D2 question, call `tasks.start` or `tasks.create`, and post the Brief comment on each source issue.
@@ -332,7 +332,7 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 - **Edge cases:** `worktree.py start` on a dirty base lists `uncommitted`; `remove` refuses a dirty worktree and the main checkout; `pr.py` refuses to push to the base or default branch.
 - **Deliverable:** `/build`, `/research` and `/task` load complete process skills that use the `tasks.*` tools.
 - **Verify:** `scripts/dev test plugins/tasks/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_plugin_commands.py` passes; `scripts/dev ruff check plugins/tasks` passes.
-- **Outcome:**
+- **Outcome:** Seven skills (`refine` 213 lines, `plan` 123 + references, `build` 231 + `code.md` + `worktree.py`, `review` 127 + `LENSES.md`, `raise-pr` 114 + `PR-BODY.md` + `pr.py`, `research-task` 103, `task` 155 + `document.md`, `actions.md`), the three commands mapped, README updated, and skill and script tests. Verify: 295 passed. `.gitignore`'s `build/` rule ignored the build skill, so an exception was added. Scripts use `os.putenv` because the layout test bans `os.environ` in plugin code. `worktree.py` also takes `--base` (stacked PRs) and `resume --branch` for a task with several branches. Plan asks the operator one question instead of a blocked Plan. Brief comments start `Brief for Archie task T-<id>` and are checked for before posting.
 
 ### [ ] M7 — Web views
 

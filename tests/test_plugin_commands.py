@@ -145,8 +145,9 @@ def test_a_disabled_plugin_does_not_shadow_a_duplicate(tmp_path):
     assert plugin_commands(_catalog(manifests), ["beta"], manifests) == {"go": "two"}
 
 
-def test_the_repository_tasks_plugin_declares_task():
+def test_the_repository_tasks_plugin_declares_its_commands():
     manifests = {"tasks": load_manifest(Path(__file__).resolve().parents[1] / "plugins" / "tasks")}
-    assert manifests["tasks"].manifest.commands == {"task": "task"}
+    expected = {"build": "build", "research": "research-task", "task": "task"}
+    assert manifests["tasks"].manifest.commands == expected
     catalog = discover_skills(["tasks"])
-    assert plugin_commands(catalog, ["tasks"], manifests) == {"task": "task"}
+    assert plugin_commands(catalog, ["tasks"], manifests) == expected
