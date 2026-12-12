@@ -336,7 +336,7 @@ _SETTINGS_PAGES: dict[tuple[str, ...], str] = {
     ("orchestrator", "user_session_days"): _GENERAL,
     ("agent",): _AGENTS,
     ("kiro",): _AGENTS,
-    ("tasks",): _GENERAL,
+    ("tasks",): _AGENTS,
 }
 """The web UI page that sets each database-owned key (plan 125 D16; ``kiro`` moved to
 Agents in plan 126)."""

@@ -281,6 +281,7 @@ AGENT_FIELDS = {
     "kiro.credits.overage_rate_usd": "0.04",
     "agent.turn_cost_limit": "12.5",
     "agent.subagents.max_concurrent": "5",
+    "tasks.max_running": "10",
     "agent.compaction.percent": "80",
     "agent.compaction.tokens": "",
     "agent.compaction.cold_cost_threshold": "0.5",
@@ -359,6 +360,7 @@ async def test_agents_saves_every_key():
         "kiro.credits.overage_rate_usd": "0.05",
         "agent.turn_cost_limit": "20",
         "agent.subagents.max_concurrent": "3",
+        "tasks.max_running": "4",
         "agent.compaction.percent": "70",
         "agent.compaction.tokens": "100000",
         "agent.compaction.cold_cost_threshold": "1.25",
@@ -380,6 +382,7 @@ async def test_agents_saves_every_key():
     )
     assert (tiers.kiro.light, tiers.kiro.standard, tiers.kiro.deep) == ("gpt-5.6-sol",) * 3
     assert tiers.max_concurrent == 3 and config.agent.turn_cost_limit == 20
+    assert config.tasks.max_running == 4
     compaction = config.agent.compaction
     assert (compaction.percent, compaction.tokens, compaction.cold_cost_threshold) == (
         70,
@@ -398,11 +401,28 @@ async def test_changing_one_agents_field_stores_only_it():
 
 
 @pytest.mark.asyncio
+async def test_agents_shows_and_saves_task_sessions_at_once():
+    """Plan 131 D21: ``tasks.max_running`` is in Agents › Limits."""
+    html = (await _request("GET", "/settings/agents")).text
+    assert _value(html, "tasks.max_running") == "10"
+    assert "Task sessions at once" in html
+    field = _input(html, "tasks.max_running")
+    assert 'min="0"' in field and 'max="25"' in field
+    response = await _request(
+        "POST", "/settings/agents", data=_agents(**{"tasks.max_running": "0"})
+    )
+    assert response.status_code == 303
+    assert _core().value["tasks"] == {"max_running": 0}
+    assert config_source.get().tasks.max_running == 0
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
         ("agent.compaction.percent", "120", "Enter a whole number of at most 95."),
         ("agent.subagents.max_concurrent", "x", "Enter a whole number."),
+        ("tasks.max_running", "26", "Enter a whole number of at most 25."),
         ("global.model", "nope", "&#39;nope&#39; isn&#39;t a model in the catalogue."),
         ("agent.compaction.tokens", "2000000", "Enter at most 1,000,000"),
         ("kiro.default_model", "claude-haiku-9", "isn&#39;t one of the Kiro models."),

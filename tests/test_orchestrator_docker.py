@@ -5,14 +5,20 @@ import subprocess
 from unittest.mock import MagicMock, patch
 
 import pytest
+from archie_orchestrator import docker
 from archie_orchestrator.docker import (
     DockerError,
+    MemoryView,
     RunningContainer,
     container_running,
     list_sessions,
+    memory_view,
+    parse_size,
     run_container,
     wait_for_ready,
 )
+
+GB = 1024**3
 
 
 def _make_run_result(stdout: str = "", returncode: int = 0) -> MagicMock:
@@ -257,3 +263,72 @@ def test_run_failure_error_never_includes_the_token():
             ["docker", "run", "-e", "ARCHIE_AGENT_TOKEN"], env={"ARCHIE_AGENT_TOKEN": "s3cret"}
         )
     assert "s3cret" not in str(exc.value)
+
+
+# --- memory_view (plan 131 M4, from PR #112) ---
+
+
+def _fake_docker(monkeypatch, info: str, stats: str) -> list[list[str]]:
+    """Answer ``docker info`` and ``docker stats`` without Docker; return the commands."""
+    seen: list[list[str]] = []
+
+    def run(cmd, **kwargs):
+        seen.append(cmd)
+        return _make_run_result(stdout=info if cmd[1] == "info" else stats)
+
+    monkeypatch.setattr(docker.subprocess, "run", run)
+    return seen
+
+
+def test_memory_view_sums_usage_and_finds_the_largest_session(monkeypatch):
+    stats = (
+        "archie-proj-01abc12345\t1GiB / 16GiB\n"
+        "archie-other-01def67890\t512MiB / 16GiB\n"
+        "postgres\t3GiB / 16GiB\n"
+        "archie-new-01fed00001\t-- / --\n"
+    )
+    seen = _fake_docker(monkeypatch, f"{16 * GB}\n", stats)
+    view = memory_view()
+    assert view == MemoryView(total=16 * GB, used=4 * GB + 512 * 1024**2, largest_session=1 * GB)
+    assert view.free == 16 * GB - view.used
+    assert [cmd[:2] for cmd in seen] == [["docker", "info"], ["docker", "stats"]]
+
+
+def test_memory_view_with_no_session_has_no_largest(monkeypatch):
+    _fake_docker(monkeypatch, f"{8 * GB}", "postgres\t9GiB / 8GiB\n")
+    view = memory_view()
+    assert (view.largest_session, view.free) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    ("info", "stats"),
+    [("lots", ""), (str(GB), "archie-proj-01abc12345\tlots / 16GiB\n")],
+)
+def test_memory_view_unreadable_output_is_a_docker_error(monkeypatch, info, stats):
+    _fake_docker(monkeypatch, info, stats)
+    with pytest.raises(DockerError):
+        memory_view()
+
+
+def test_memory_view_docker_failure_and_timeout_are_docker_errors(monkeypatch):
+    monkeypatch.setattr(
+        docker.subprocess, "run", lambda cmd, **kwargs: _make_run_result(returncode=1)
+    )
+    with pytest.raises(DockerError):
+        memory_view()
+
+    def hang(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(docker.subprocess, "run", hang)
+    with pytest.raises(DockerError, match="timed out"):
+        memory_view()
+
+
+def test_parse_size():
+    assert parse_size("1.5GiB") == int(1.5 * GB)
+    assert parse_size("312kB") == 312_000
+    assert parse_size("0B") == 0
+    for bad in ("--", "12", "3 parsecs"):
+        with pytest.raises(ValueError):
+            parse_size(bad)

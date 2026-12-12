@@ -6,12 +6,17 @@
   GET    /tasks/{task_id}    — ``{"task": ...}``; the id is ``42`` or ``T-42``
   POST   /tasks/{task_id}/start — ``pending`` to ``ready``; the scheduler starts a session
                                when capacity allows (``{"task": ...}``)
+  POST   /tasks/{task_id}/resume — a stalled task gets a new session at once
+                               (``{"task": ...}``)
+  DELETE /tasks/{task_id}    — remove a task, stopping its live session first
+                               (``{"deleted": id}``)
 
 Any logged-in user may call them (D12): :class:`~archie_orchestrator.access.AccessMiddleware`
 refuses a caller who isn't logged in (401) and a write with neither an allowed ``Origin``
 nor a bearer login (403). Every record and summary reports ``stalled``. Errors are
 ``{"error": message, "code": status}``: 400 for a bad parameter, 404 for an unknown task,
-409 for a task in the wrong status and 500 when the store fails.
+409 for a task in the wrong status (or being started), 500 when the store or the config
+fails, and 502 when a session can't be started (Resume) or stopped (Delete).
 """
 
 from __future__ import annotations
@@ -20,11 +25,13 @@ import logging
 import sqlite3
 
 import msgspec
+from archie_shared.config import ConfigError
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
 
 from archie_orchestrator.agent_api import task_service
+from archie_orchestrator.config_source import config_source
 from archie_orchestrator.tasks import LIST_DEFAULT, LIST_MAX, TASK_STATUSES, TaskError, parse_id
 
 log = logging.getLogger(__name__)
@@ -98,8 +105,44 @@ async def task_start(request: Request) -> Response:
     return _json({"task": moved})
 
 
+async def task_resume(request: Request) -> Response:
+    """Operator Resume: a stalled ``in_progress`` task gets a new session at once (D15).
+
+    409 unless the task is stalled; 502 (the task unchanged) when the session can't be
+    created; 500 for an invalid config.
+    """
+    try:
+        task_id = parse_id(request.path_params["task_id"])
+        config = config_source.get()
+        resumed = await task_service(request.app).resume(task_id, config)
+    except TaskError as exc:
+        return _error(str(exc), exc.status)
+    except ConfigError as exc:
+        return _error(str(exc) or "the config is invalid", 500)
+    except sqlite3.Error as exc:
+        log.error("Resuming a task failed: %s", exc)
+        return _error("the task store can't be used", 500)
+    return _json({"task": resumed})
+
+
+async def task_delete(request: Request) -> Response:
+    """Operator Delete: remove a task; an ``in_progress`` task's live session is stopped
+    first, and a failed stop (502) or a session starting or stopping (409) keeps it."""
+    try:
+        task_id = parse_id(request.path_params["task_id"])
+        await task_service(request.app).delete(task_id)
+    except TaskError as exc:
+        return _error(str(exc), exc.status)
+    except sqlite3.Error as exc:
+        log.error("Deleting a task failed: %s", exc)
+        return _error("the task store can't be used", 500)
+    return _json({"deleted": task_id})
+
+
 routes = [
     Route("/tasks", tasks_get, methods=["GET"]),
     Route("/tasks/{task_id}", task_get, methods=["GET"]),
+    Route("/tasks/{task_id}", task_delete, methods=["DELETE"]),
     Route("/tasks/{task_id}/start", task_start, methods=["POST"]),
+    Route("/tasks/{task_id}/resume", task_resume, methods=["POST"]),
 ]

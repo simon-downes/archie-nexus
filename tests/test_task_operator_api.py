@@ -1,4 +1,4 @@
-"""Operator task routes: ``GET /api/tasks``, ``GET /api/tasks/{id}``, Start (plan 131 M2)."""
+"""Operator task routes: list, get and Start (plan 131 M2); Resume and Delete (M4)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from archie_orchestrator.app import app
 from archie_orchestrator.users import User
 from starlette.testclient import TestClient
 
-from tests.session_fakes import serve
+from tests.session_fakes import record, serve
 
 LIVE = "proj-01live00001"
 
@@ -41,6 +41,10 @@ def _get(path: str, **kwargs):
 
 def _post(path: str, **kwargs):
     return TestClient(app).post(path, **kwargs)
+
+
+def _delete(path: str, **kwargs):
+    return TestClient(app).delete(path, **kwargs)
 
 
 def _body(reply):
@@ -142,6 +146,153 @@ def test_start_unknown_is_404(service):
     assert _post("/api/tasks/999/start").status_code == 404
 
 
+# --- POST /api/tasks/{id}/resume --------------------------------------------
+
+
+@pytest.fixture
+def creates(service, monkeypatch):
+    """Replace ``tracker.create`` with one that records its call and makes a live record."""
+    tracker = service.tracker
+    seen = []
+
+    async def create(workspace, **kwargs):
+        seen.append((workspace, kwargs))
+        made = record(f"{workspace}-01knew{len(seen):05d}", status="starting")
+        tracker._records[made.session_id] = made
+        return made
+
+    monkeypatch.setattr(tracker, "create", create)
+    return seen
+
+
+@pytest.mark.parametrize("bound_to", [None, "gone-01k0000001"])
+def test_resume_starts_a_session_for_a_stalled_task_at_once(service, creates, bound_to):
+    item = _task(service, 1, status="in_progress", session_id=bound_to, workspace="proj")
+
+    reply = _post(f"/api/tasks/T-{item.id}/resume")
+
+    assert reply.status_code == 200, reply.text
+    task = _body(reply)["task"]
+    [(workspace, kwargs)] = creates
+    assert (workspace, kwargs["name"], kwargs["name_source"]) == ("proj", "Task 1", "agent")
+    assert [c.content for c in kwargs["first_messages"]] == [f"/build T-{item.id}"]
+    assert (task["status"], task["session_id"], task["stalled"]) == (
+        "in_progress",
+        "proj-01knew00001",
+        False,
+    )
+    assert service.store.get(item.id).session_id == "proj-01knew00001"
+    assert service.starting == set()
+
+
+def test_resume_ignores_the_capacity_limit(service, creates, monkeypatch):
+    from archie_orchestrator import config_source as source_module
+    from archie_shared.schemas import NexusConfig, TasksConfig
+
+    full = NexusConfig(tasks=TasksConfig(max_running=0))
+    monkeypatch.setattr(source_module.config_source, "get", lambda: full)
+    item = _task(service, 1, status="in_progress", workspace="proj")
+    assert _post(f"/api/tasks/{item.id}/resume").status_code == 200
+    assert creates[0][1]["config"] is full
+
+
+@pytest.mark.parametrize("status", ["pending", "ready", "done"])
+def test_resume_of_a_task_not_in_progress_is_409(service, creates, status):
+    item = _task(service, 1, status=status)
+    reply = _post(f"/api/tasks/{item.id}/resume")
+    assert reply.status_code == 409
+    assert _body(reply)["error"] == f"T-{item.id} is not in progress ({status})"
+    assert creates == []
+
+
+def test_resume_of_a_live_or_starting_task_is_409(service, creates):
+    live = _task(service, 1, status="in_progress", session_id=LIVE)
+    starting = _task(service, 2, status="in_progress")
+    service.starting.add(starting.id)
+    reply = _post(f"/api/tasks/{live.id}/resume")
+    assert reply.status_code == 409
+    assert _body(reply)["error"] == f"T-{live.id} is being worked in session {LIVE}"
+    reply = _post(f"/api/tasks/{starting.id}/resume")
+    assert reply.status_code == 409
+    assert "is being started" in _body(reply)["error"]
+    assert creates == []
+    assert starting.id in service.starting  # the starter still holds it
+    assert _post("/api/tasks/999/resume").status_code == 404
+
+
+def test_a_failed_resume_is_502_and_leaves_the_task_stalled(service, monkeypatch):
+    async def refuse(workspace, **kwargs):
+        raise RuntimeError("image missing")
+
+    monkeypatch.setattr(service.tracker, "create", refuse)
+    item = _task(service, 1, status="in_progress", session_id="gone-01k0000001", workspace="p")
+
+    reply = _post(f"/api/tasks/{item.id}/resume")
+
+    assert reply.status_code == 502
+    assert _body(reply) == {"error": f"T-{item.id} not resumed: image missing", "code": 502}
+    stored = service.store.get(item.id)
+    assert (stored.status, stored.session_id) == ("in_progress", "gone-01k0000001")
+    assert _body(_get(f"/api/tasks/{item.id}"))["task"]["stalled"] is True
+    assert service.starting == set()
+
+
+# --- DELETE /api/tasks/{id} --------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "bound_to"),
+    [("pending", None), ("ready", None), ("done", LIVE), ("in_progress", "gone-01k0000001")],
+)
+def test_delete_removes_a_task_without_a_live_session(service, status, bound_to):
+    item = _task(service, 1, status=status, session_id=bound_to)
+    reply = _delete(f"/api/tasks/T-{item.id}")
+    assert reply.status_code == 200, reply.text
+    assert _body(reply) == {"deleted": item.id}
+    assert service.store.get(item.id) is None
+    assert service.tracker.runtime.stops == []  # a done task's session is left alone
+    assert service.tracker.live(LIVE) is not None
+
+
+def test_delete_stops_a_live_session_then_removes_the_row(service):
+    item = _task(service, 1, status="in_progress", session_id=LIVE)
+    reply = _delete(f"/api/tasks/{item.id}")
+    assert reply.status_code == 200, reply.text
+    assert service.tracker.runtime.stops == [LIVE]
+    assert service.tracker.live(LIVE) is None
+    assert service.store.get(item.id) is None
+
+
+def test_delete_with_a_failing_stop_is_502_and_keeps_the_row(service):
+    service.tracker.runtime.stop_error = RuntimeError("docker hung")
+    item = _task(service, 1, status="in_progress", session_id=LIVE)
+    reply = _delete(f"/api/tasks/{item.id}")
+    assert reply.status_code == 502
+    assert _body(reply)["error"] == (
+        f"T-{item.id} not deleted: session {LIVE} can't be stopped: docker hung"
+    )
+    assert service.store.get(item.id).session_id == LIVE
+    assert service.tracker.live(LIVE).status == "idle"  # the tracker restored it
+    assert service.starting == set()
+
+
+def test_delete_while_the_session_is_starting_or_the_task_is_being_started_is_409(service):
+    service.tracker._records[LIVE] = record(LIVE, status="starting")
+    bound = _task(service, 1, status="in_progress", session_id=LIVE)
+    reply = _delete(f"/api/tasks/{bound.id}")
+    assert reply.status_code == 409
+    assert "still starting" in _body(reply)["error"]
+    claimed = _task(service, 2, status="in_progress")
+    service.starting.add(claimed.id)
+    assert _delete(f"/api/tasks/{claimed.id}").status_code == 409
+    assert {t.id for t in service.store.list()} == {bound.id, claimed.id}
+    assert service.tracker.runtime.stops == []
+
+
+def test_delete_unknown_is_404(service):
+    assert _body(_delete("/api/tasks/999")) == {"error": "there is no task T-999", "code": 404}
+
+
 # --- Access -----------------------------------------------------------------
 
 
@@ -170,6 +321,8 @@ def test_without_login_every_route_is_401(service, monkeypatch):
     assert _get("/api/tasks").status_code == 401
     assert _get(f"/api/tasks/{item.id}").status_code == 401
     assert _post(f"/api/tasks/{item.id}/start").status_code == 401
+    assert _post(f"/api/tasks/{item.id}/resume").status_code == 401
+    assert _delete(f"/api/tasks/{item.id}").status_code == 401
     assert service.store.get(item.id).status == "pending"
 
 

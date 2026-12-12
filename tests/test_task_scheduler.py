@@ -1,4 +1,5 @@
-"""``TaskScheduler``: sessions for ``ready`` tasks, oldest first, within capacity (plan 131 M2)."""
+"""``TaskScheduler``: sessions for ``ready`` tasks, oldest first, within capacity (plan 131 M2)
+and Docker's free memory (M4)."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from archie_orchestrator import tasks as tasks_module
+from archie_orchestrator.docker import DockerError, MemoryView
 from archie_orchestrator.store import db_path
 from archie_orchestrator.tasks import TaskScheduler, TaskService
 from archie_shared.commands import MessageCommand, SwitchModelCommand, decode_command
@@ -25,6 +27,7 @@ from tests.session_fakes import (
 )
 
 LIVE = "proj-01live00001"
+GB = 1024**3
 
 
 class FakeTracker:
@@ -271,3 +274,81 @@ async def test_the_started_session_is_named_after_the_task_and_receives_the_comm
         MessageCommand(content=f"/build T-{item.id}"),
     ]
     assert service.store.get(item.id).status == "in_progress"
+
+
+# --- the memory check (M4) ----------------------------------------------------
+
+
+def _memory(view):
+    """A memory view callable: returns ``view``, or raises it when it is an exception."""
+    calls = []
+
+    def read():
+        calls.append(True)
+        if isinstance(view, Exception):
+            raise view
+        return view
+
+    read.calls = calls
+    return read
+
+
+@pytest.mark.parametrize(
+    ("view", "starts"),
+    [
+        (MemoryView(total=8 * GB, used=7 * GB, largest_session=2 * GB), 0),  # 1 GB free < 2
+        (MemoryView(total=8 * GB, used=6 * GB, largest_session=2 * GB), 1),  # equal passes once
+        (MemoryView(total=8 * GB, used=2 * GB, largest_session=2 * GB), 3),  # 6 GB: three fit
+        (MemoryView(total=8 * GB, used=8 * GB, largest_session=0), 4),  # no session runs
+    ],
+    ids=["short", "equal", "three-fit", "no-sessions"],
+)
+async def test_the_memory_check_subtracts_the_need_after_each_start(view, starts):
+    tracker = FakeTracker()
+    service = _service(tracker)
+    for n in range(1, 5):
+        _task(service, n)
+    scheduler = TaskScheduler(service, config=_config, memory=_memory(view))
+    started = await scheduler.start_ready()
+    assert [t.title for t in started] == [f"Task {n}" for n in range(1, starts + 1)]
+    assert len(service.store.list(statuses=("ready",))) == 4 - starts
+
+
+@pytest.mark.parametrize(
+    "error", [OSError("docker not found"), DockerError(["docker", "stats"], "boom", 1)]
+)
+async def test_unknown_memory_starts_nothing_and_warns(caplog, error):
+    tracker = FakeTracker()
+    service = _service(tracker)
+    item = _task(service, 1)
+    scheduler = TaskScheduler(service, config=_config, memory=_memory(error))
+    with caplog.at_level(logging.WARNING, logger="archie_orchestrator.tasks"):
+        assert await scheduler.start_ready() == []
+    assert tracker.calls == []
+    assert service.store.get(item.id).status == "ready"
+    assert any("Docker memory unknown" in r.getMessage() for r in caplog.records)
+
+
+async def test_memory_is_read_only_when_something_may_start():
+    tracker = FakeTracker()
+    service = _service(tracker)
+    memory = _memory(MemoryView(total=8 * GB, used=0, largest_session=0))
+    assert await TaskScheduler(service, config=_config, memory=memory).start_ready() == []
+    _task(service, 1)
+    assert (
+        await TaskScheduler(service, config=lambda: _config(0), memory=memory).start_ready() == []
+    )
+    assert memory.calls == []
+
+
+async def test_a_task_a_session_is_binding_is_skipped():
+    """D25: ``tasks.start(id)`` holds the id in ``starting``; the scheduler leaves it."""
+    tracker = FakeTracker()
+    service = _service(tracker)
+    held = _task(service, 1)
+    other = _task(service, 2)
+    service.starting.add(held.id)
+    started = await TaskScheduler(service, config=_config).start_ready()
+    assert [t.id for t in started] == [other.id]
+    assert service.store.get(held.id).status == "ready"
+    assert service.starting == {held.id}

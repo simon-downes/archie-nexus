@@ -164,11 +164,13 @@ async def lifespan(app: Starlette):
     await tracker.start()
     app.state.tracker = tracker
     log.info("Discovered %d running sessions", len(tracker.live_ids()))
-    # Tasks (plan 131): the scheduler starts sessions for ready tasks; Start and an ended
-    # session wake it.
+    # Tasks (plan 131): the scheduler starts sessions for ready tasks while capacity and
+    # Docker's memory allow; Start and an ended session wake it.
     task_service = TaskService(db, tracker)
     app.state.task_service = task_service
-    scheduler = TaskScheduler(task_service, config=config_source.get)
+    scheduler = TaskScheduler(
+        task_service, config=config_source.get, memory=getattr(runtime, "memory", None)
+    )
     task_service.on_ready = scheduler.wake
     tracker.add_listener(scheduler.on_session)
     await asyncio.to_thread(_warn_legacy_credentials, db)
