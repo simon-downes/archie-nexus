@@ -130,6 +130,17 @@ Every editing page follows these rules, so pages behave the same. `/design#c-for
 - **Host and History** are read-only for everyone. History lists the latest 200 `config_history` rows, newest first, with one line per changed setting.
 - **Plugins.** The tab is a card per plugin (title, Enabled or Disabled pill, summary, a Configure button, View for a member), and each plugin has its own page at `/settings/plugins/{id}`, with Enable and Disable… beside its status. The routes are registered before `settings_web`'s, so `/settings/plugins` never reaches its tab loop; the templates are `templates/settings/plugin.html` and `_plugin_account.html`, and `static/settings/plugin.js` runs the OAuth Connect flow. A page is one `edit_form` with a Credential row, a Settings row and a Tool access row, and its form names are the `plugin:<id>` document paths (`settings.<field>`, `policy.<read|write>.enabled`, `policy.<read|write>.scope[.<sub>]`), plus `credentials.<id>.<field>` and `oauth_client.*`. Each control is generated from the manifest field's type, and its number limits from the compiled struct through `constraint_attrs`. Enable posts straight to `/settings/plugins/{id}/enable`, and Disable… is a confirmation dialog that posts `/settings/plugins/{id}/disable`; both sit in the swap region, outside the edit form. Members read the same pages with no form, and every POST needs an admin. See [Plugin pages](plugins.md#plugin-pages) for what the page shows and does.
 
+## Tasks pages
+
+`/tasks` is the operator's view of the task records (see [Tasks](architecture.md#tasks)). The handlers are in `tasks_web.py`, the templates in `templates/tasks/` and the styles in `static/tasks/tasks.css`. They call `TaskService`, the service behind `/api/tasks`, so the pages and the API agree. Any logged-in user may use them, and every action is a POST that answers with a 303 when it succeeds (the access middleware checks the Origin).
+
+- **Board (`/tasks`).** Sections in this order: Pending (oldest first; each card shows the Brief rendered as Markdown, with Start and Delete), Stalled (an `in_progress` task with no live session; a table with Resume and Delete, shown only when there is one), In progress (with a link to the session), Ready (in the order the scheduler starts them, oldest first) and the last 20 Done (latest finished first). "All tasks" links to the list.
+- **All tasks (`/tasks/all`).** Every task, newest first, 50 a page, with a Status filter (`pending`, `ready`, `in_progress`, `stalled`, `done` or any). Here `in_progress` means a task a live or starting session works, and `stalled` is the rest. The filter is an htmx form that swaps `#results` (`HX-Request` gets the fragment, a history restore the whole page); an unknown status or a page that isn't a whole number from 1 is a 400 page.
+- **A task (`/tasks/{id}`).** The facts (status, skill, sources, workspace, backend, model, session link, created, updated), the request as plain text, then the Brief, Plan, Review and Result that exist, rendered with the `markdown()` global, which escapes raw HTML. Titles, sources and the request are escaped like any template value. Start shows for a pending task, Resume for a stalled one, Delete for every status. An unknown or non-numeric id is a 404 page.
+- **Actions.** `POST /tasks/{id}/start` and `/resume` redirect to the task. A refused action (409, or 502 when Resume can't create the session) re-renders the task with the reason in an alert and that status. `POST /tasks/{id}/delete` redirects to the board. For an `in_progress` task, live or stalled, it first shows a confirmation page that names what stays behind (the Brief comment on each source, the `task/<id>-…` branches and worktrees, any PR) and, for a live session, says that it will be stopped; its form posts `confirm=1`. A session that can't be stopped keeps the task (502).
+
+The Tasks entry in the top navigation sets `active_nav` to `tasks`.
+
 ## Dialog or page
 
 Use a dialog to edit one thing with a few fields, over the list it belongs to. Use a page when the settings need more room, have several sections, or link to further pages, as a plugin's do: Settings › Plugins lists cards, and each plugin has its own page.
@@ -147,7 +158,7 @@ Use a dialog to edit one thing with a few fields, over the list it belongs to. U
 ## Moving a page onto the shell
 
 1. Extend `ui/base.html`, or `ui/minimal.html` before login.
-2. Set `active_nav` (`running`, `logs`, `insights`, `brain` or `settings`) in the child template.
+2. Set `active_nav` (`running`, `tasks`, `logs`, `insights`, `brain` or `settings`) in the child template.
 3. Render with `web._viewer_response`, passing `user`.
 4. Build the page from the macros. Put what is left in the page's stylesheet under `@layer archie.pages`, linked from the `styles` block.
 5. Drop the page's old stylesheet once nothing else uses it.

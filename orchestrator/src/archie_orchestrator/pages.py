@@ -9,6 +9,11 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET /sessions                         — session log viewer (list and search)
   GET /sessions/{session_id}            — session transcript
   GET /sessions/{session_id}/live       — live transcript fragments (SSE)
+  GET /tasks                            — task board: pending, stalled, in progress, ready, done (tasks_web)
+  GET /tasks/all[?status=&page=]        — every task, newest first, 50 a page (tasks_web)
+  GET /tasks/{task_id}                  — one task: facts, request, artefacts, actions (tasks_web)
+  POST /tasks/{task_id}/{start|resume}  — Start a pending task, Resume a stalled one (tasks_web)
+  POST /tasks/{task_id}/delete          — delete a task; in progress needs confirm=1 (tasks_web)
   GET /insights[/sessions[/{id}]|/models|/tools|/subagents|/errors] — usage insights
   GET /brain[?q=<terms>]                — brain browser: tree, landing or search results
   GET /brain/{path}                     — brain browser: one file or directory
@@ -52,6 +57,7 @@ from archie_orchestrator import (
     login_web,
     plugins_web,
     settings_web,
+    tasks_web,
 )
 from archie_orchestrator.auth import AuthError, AuthFlow
 from archie_orchestrator.credential_store import CredentialsLocked
@@ -172,6 +178,7 @@ routes = [
     Route("/sessions", session_list_page, methods=["GET"]),
     Route("/sessions/{session_id}", session_detail_page, methods=["GET"]),
     Route("/sessions/{session_id}/live", session_live, methods=["GET"]),
+    *tasks_web.routes,
     Route("/insights", insights_web.overview_page, methods=["GET"]),
     Route("/insights/sessions", insights_web.sessions_page, methods=["GET"]),
     Route("/insights/sessions/{session_id}", insights_web.session_page, methods=["GET"]),

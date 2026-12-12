@@ -377,7 +377,7 @@ def test_policy_snapshot_defaults_and_overrides(tmp_path):
 
     config = _load(tmp_path, PLUGINS_YAML)
     snapshot = policy_snapshot(config.plugins, load_manifests())
-    assert set(snapshot) == {"datadog", "google", "incident_io", "jira", "notion", "slack"}
+    assert set(snapshot) == {"datadog", "google", "incident_io", "jira", "notion", "slack", "tasks"}
     assert snapshot["jira"] == {
         "read": {"enabled": True, "scope": ["PLAT"]},
         "write": {"enabled": True, "scope": ["PLAT"]},

@@ -1,0 +1,68 @@
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "tasks/_macros.html" as t %}
+{% set active_nav = "tasks" %}
+{% block title %}Tasks{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/viewer/pygments.css">
+    <link rel="stylesheet" href="/static/tasks/tasks.css">{% endblock %}
+{% block content %}
+{% call ui.page_header("Tasks", "Work recorded by sessions: what waits for you first, then what is under way.") %}
+    {{ ui.button("All tasks", "secondary outline", href="/tasks/all") }}
+{% endcall %}
+
+<section class="task-section" aria-labelledby="tasks-pending">
+    <h2 id="tasks-pending">Pending <span class="muted text-sm">{{ pending | length }}</span></h2>
+    {%- for task in pending %}
+    <article class="task-card" aria-labelledby="task-{{ task.id }}-title">
+        <header class="task-card-head">
+            <h3 id="task-{{ task.id }}-title"><a class="mono" href="/tasks/{{ task.id }}">T-{{ task.id }}</a> {{ task.title }}</h3>
+            <p class="muted text-sm">{{ task.skill }} · {{ task.workspace | dash }} · created {{ task.created_at | when }}</p>
+        </header>
+        <div class="prose task-brief">{{ markdown(task.brief) }}</div>
+        <div class="cluster task-actions">
+            {{ t.action(task, "start", "Start", "secondary") }}
+            {{ t.action(task, "delete", "Delete", "danger outline") }}
+        </div>
+    </article>
+    {%- else %}
+    {{ ui.empty("No pending tasks", "A session leaves a task here when it should start in a new session.") }}
+    {%- endfor %}
+</section>
+
+{%- if stalled %}
+<section class="task-section" aria-labelledby="tasks-stalled">
+    <h2 id="tasks-stalled">Stalled <span class="muted text-sm">{{ stalled | length }}</span></h2>
+    <p class="muted">In progress, but no session is working on them. Resume starts a new session.</p>
+    {{ t.task_table(stalled, status=false, session=true, actions=true) }}
+</section>
+{%- endif %}
+
+<section class="task-section" aria-labelledby="tasks-in-progress">
+    <h2 id="tasks-in-progress">In progress <span class="muted text-sm">{{ in_progress | length }}</span></h2>
+    {%- if in_progress %}
+    {{ t.task_table(in_progress, status=false, session=true) }}
+    {%- else %}
+    {{ ui.empty("No task in progress") }}
+    {%- endif %}
+</section>
+
+<section class="task-section" aria-labelledby="tasks-ready">
+    <h2 id="tasks-ready">Ready <span class="muted text-sm">{{ ready | length }}</span></h2>
+    {%- if ready %}
+    <p class="muted">Started in this order as capacity allows.</p>
+    {{ t.task_table(ready, status=false, when="created") }}
+    {%- else %}
+    {{ ui.empty("No task waiting to start") }}
+    {%- endif %}
+</section>
+
+<section class="task-section" aria-labelledby="tasks-done">
+    <h2 id="tasks-done">Done <span class="muted text-sm">latest {{ done_shown }}</span></h2>
+    {%- if done %}
+    {{ t.task_table(done, status=false, session=true) }}
+    {%- else %}
+    {{ ui.empty("No task done yet") }}
+    {%- endif %}
+</section>
+<p><a href="/tasks/all">All tasks</a></p>
+{% endblock %}

@@ -46,7 +46,7 @@ def _config(text: str):
 def test_plugins_that_declare_a_credential_are_off_until_enabled():
     config = _config("")
     manifests = load_manifests()
-    assert enabled_plugins(config.plugins, manifests) == set()
+    assert enabled_plugins(config.plugins, manifests) == {"tasks"}  # tasks has no credential
     assert is_enabled("jira", config) is False
     assert is_enabled("bedrock", config) is True  # core provider, not a plugin
     assert is_enabled("not-a-provider", config) is True

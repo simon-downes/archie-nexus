@@ -307,7 +307,7 @@ class _Socket:
         self.agent = agent
         self.frames = frames
 
-    async def send(self, msg):  # pragma: no cover - the tracker never sends
+    async def send(self, msg):  # the tracker sends only a session's first messages
         self.agent.sent.append(msg)
 
     def __aiter__(self):

@@ -22,6 +22,7 @@ UI_CSS = PACKAGE / "static" / "ui" / "ui.css"
 UI_TEMPLATES = PACKAGE / "templates" / "ui"
 NAV = [
     ("/", "Running"),
+    ("/tasks", "Tasks"),
     ("/sessions", "Logs"),
     ("/insights", "Insights"),
     ("/brain", "Brain"),
@@ -134,6 +135,7 @@ def test_active_nav_marks_only_that_link_current():
     assert [current for _, _, current in _primary_nav(html)] == [
         False,
         False,
+        False,
         True,
         False,
         False,
@@ -176,6 +178,7 @@ def test_shell_templates_have_no_inline_styles_or_scripts():
     paths = [*UI_TEMPLATES.glob("*.html"), templates_dir / "sessions.html"]
     paths += (templates_dir / "login").glob("*.html")
     paths += (templates_dir / "settings").glob("*.html")
+    paths += (templates_dir / "tasks").glob("*.html")
     for path in paths:
         text = path.read_text()
         assert "style=" not in text, path.name

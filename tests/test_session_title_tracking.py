@@ -167,16 +167,29 @@ async def test_titles_follow_the_agent_stream(log):
 # ---------------------------------------------------------------------------
 
 
-async def test_a_user_named_session_is_never_titled(log):
+@pytest.mark.parametrize("source", ["user", "agent"])
+async def test_a_user_or_task_named_session_is_never_titled(log, source):
+    """Plan 131 D17: a task's (``agent``) name stands like a user's."""
     titler = FakeTitler()
-    tracker = _tracker(titler, record(SID, name="Mine", name_source="user"))
+    tracker = _tracker(titler, record(SID, name="Mine", name_source=source))
 
     await tracker._on_frame(SID, user_frame(turn=1))
     await tracker._on_frame(SID, turn_frame("complete", turn=1))
     await idle(tracker)
 
     assert titler.calls == []
-    assert tracker.live(SID).name == "Mine"
+    assert (tracker.live(SID).name, tracker.live(SID).name_source) == ("Mine", source)
+    await tracker.close()
+
+
+async def test_a_task_name_set_during_the_call_wins(log):
+    """A title that arrives after the session took its task's name is dropped."""
+    tracker = _tracker(FakeTitler(), record(SID, name="Fix the parser", name_source="agent"))
+
+    await tracker._apply_title(SID, "Model title")
+
+    current = tracker.live(SID)
+    assert (current.name, current.name_source) == ("Fix the parser", "agent")
     await tracker.close()
 
 
@@ -268,10 +281,11 @@ async def test_an_ended_session_is_titled_in_the_store(log):
     await tracker.close()
 
 
-def test_set_model_name_never_overwrites_a_user_name():
-    tracker = make_tracker(records=[record(SID, name="Mine", name_source="user")])
+@pytest.mark.parametrize("source", ["user", "agent"])
+def test_set_model_name_never_overwrites_a_user_or_task_name(source):
+    tracker = make_tracker(records=[record(SID, name="Mine", name_source=source)])
     assert tracker.store.set_model_name(SID, "Model title") is None
-    assert tracker.store.get(SID).name == "Mine"
+    assert (tracker.store.get(SID).name, tracker.store.get(SID).name_source) == ("Mine", source)
     assert tracker.store.set_model_name("proj-01kx77jkz9", "Nobody") is None
 
 

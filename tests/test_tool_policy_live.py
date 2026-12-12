@@ -34,21 +34,26 @@ def test_load_policy_snapshot_reads_config(home):
 
 
 POLICY_PLUGINS = {"datadog", "google", "incident_io", "jira", "notion", "slack"}
+"""Plugins with a tool policy that declare a credential."""
+NO_CREDENTIAL = {"tasks"}
+"""Plugins with tools but no credential: enabled by default, reads only."""
 
 
 def test_missing_config_yields_manifest_defaults(home):
     """Plugins that declare a credential are off until enabled (plan 127)."""
     snapshot = load_policy_snapshot()
-    assert set(snapshot) == POLICY_PLUGINS
+    assert set(snapshot) == POLICY_PLUGINS | NO_CREDENTIAL
     off = {"enabled": False, "scope": None}
-    for entry in snapshot.values():
-        assert entry == {"read": off, "write": off}
+    for pid in POLICY_PLUGINS:
+        assert snapshot[pid] == {"read": off, "write": off}
+    for pid in NO_CREDENTIAL:
+        assert snapshot[pid] == {"read": {"enabled": True, "scope": None}, "write": off}
 
 
 def test_enabled_plugins_yield_manifest_defaults(home):
     _write(home, "plugins:\n" + "".join(f"  {pid}: {{enabled: true}}\n" for pid in POLICY_PLUGINS))
     snapshot = load_policy_snapshot()
-    assert set(snapshot) == POLICY_PLUGINS
+    assert set(snapshot) == POLICY_PLUGINS | NO_CREDENTIAL
     for entry in snapshot.values():
         assert entry == {
             "read": {"enabled": True, "scope": None},

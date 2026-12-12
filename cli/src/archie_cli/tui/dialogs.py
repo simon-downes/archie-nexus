@@ -280,7 +280,7 @@ class RenameDialog(Dialog[Rename]):
         """
         super().__init__(over=over)
         self.record = record
-        named = record.name_source in ("user", "llm")
+        named = record.name_source in ("user", "agent", "llm")
         self.input = Input(
             value=record.name if named else "", placeholder=record.session_id, id="name"
         )
@@ -427,6 +427,7 @@ KEYS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("alt+1 … alt+9", "show a session by its place in the sidebar"),
             ("ctrl+n", "new session"),
             ("ctrl+f", "filter the sessions (esc clears, enter goes to the list)"),
+            ("ctrl+t", "task list: open a task's session, or Start / Resume it"),
             ("tab / shift+tab", "move between filter, sessions, transcript and input"),
         ),
     ),

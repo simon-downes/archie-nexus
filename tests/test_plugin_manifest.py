@@ -401,3 +401,57 @@ def test_constraint_rejections(tmp_path, field, match):
 def test_client_hint_is_oauth_only(tmp_path):
     body = "name: demo\ncredential: {kind: static, fields: [k], client_hint: nope}\n"
     _rejects(_plugin(tmp_path, "demo", body), "cannot set client_hint")
+
+
+# --- commands ---
+
+
+def _with_skills(tmp_path, body: str, *skills: str) -> Path:
+    d = _plugin(tmp_path, "demo", body)
+    for skill in skills:
+        (d / "skills" / skill).mkdir(parents=True)
+        (d / "skills" / skill / "SKILL.md").write_text("---\nname: x\ndescription: x\n---\n")
+    return d
+
+
+def test_commands_map_a_name_to_a_skill_of_the_plugin(tmp_path):
+    body = "name: demo\ncommands: {build: build-it, research_2: research-task}\n"
+    d = _with_skills(tmp_path, body, "build-it", "research-task")
+    assert load_manifest(d).manifest.commands == {
+        "build": "build-it",
+        "research_2": "research-task",
+    }
+
+
+def test_commands_default_to_none(tmp_path):
+    assert load_manifest(_plugin(tmp_path, "demo")).manifest.commands == {}
+
+
+@pytest.mark.parametrize(
+    ("body", "match"),
+    [
+        ("name: demo\ncommands: {Bad: one}\n", "invalid command"),
+        ("name: demo\ncommands: {1up: one}\n", "invalid command"),
+        ("name: demo\ncommands: {bad-name: one}\n", "invalid command"),
+        ("name: demo\ncommands: {compact: one}\n", "built in"),
+        ("name: demo\ncommands: {go: missing}\n", "names skill 'missing'"),
+        ("name: demo\ncommands: {go: ../one}\n", "must name a skill"),
+        ("name: demo\ncommands: {go: a/b}\n", "must name a skill"),
+        ("name: demo\ncommands: {go: ''}\n", "must name a skill"),
+        ("name: demo\ncommands: [go]\n", "invalid plugin.yaml"),
+        ("name: demo\ncommands: {go: 1}\n", "invalid plugin.yaml"),
+    ],
+)
+def test_command_rejections(tmp_path, body, match):
+    _rejects(_with_skills(tmp_path, body, "one"), match)
+
+
+def test_a_command_needs_the_skill_file_not_just_the_directory(tmp_path):
+    d = _plugin(tmp_path, "demo", "name: demo\ncommands: {go: one}\n")
+    (d / "skills" / "one").mkdir(parents=True)
+    _rejects(d, "names skill 'one'")
+
+
+def test_unknown_fields_are_still_rejected_next_to_commands(tmp_path):
+    body = "name: demo\ncommands: {go: one}\nbogus: 1\n"
+    _rejects(_with_skills(tmp_path, body, "one"), "invalid plugin.yaml")

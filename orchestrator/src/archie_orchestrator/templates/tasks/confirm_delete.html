@@ -1,0 +1,31 @@
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% set active_nav = "tasks" %}
+{% block title %}Delete T-{{ task.id }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/tasks/tasks.css">{% endblock %}
+{% block content %}
+{{ ui.crumbs([("Tasks", "/tasks"), ("T-" ~ task.id, "/tasks/" ~ task.id), ("Delete", none)]) }}
+<div class="task-confirm stack">
+    {{ ui.page_header("Delete T-" ~ task.id ~ "?", task.title) }}
+    {%- if not task.stalled and task.session_id %}
+    {% call ui.notice(tone="warn") %}
+    <p>Session <a class="mono" href="/sessions/{{ task.session_id | urlencode }}">{{ task.session_id }}</a> is working on this task. Deleting it stops that session first.</p>
+    {% endcall %}
+    {%- endif %}
+    <p>Deleting removes the task record: its request, Brief, Plan, Review and Result. The work done outside Archie stays behind, and you clean it up yourself:</p>
+    <ul class="task-leftovers">
+        {%- for source in task.sources %}
+        <li>The Brief comment on <span class="mono">{{ source }}</span></li>
+        {%- endfor %}
+        <li>The task's branches (<span class="mono">task/{{ task.id }}-…</span>) and their worktrees{% if task.workspace %} in <span class="mono">{{ task.workspace }}</span>{% endif %}</li>
+        <li>Any pull request opened from those branches, which stays open</li>
+    </ul>
+    <div class="cluster task-actions">
+        <form class="task-action" method="post" action="/tasks/{{ task.id }}/delete">
+            <input type="hidden" name="confirm" value="1">
+            {{ ui.button("Delete task", "danger", type="submit") }}
+        </form>
+        {{ ui.button("Cancel", "secondary outline", href="/tasks/" ~ task.id) }}
+    </div>
+</div>
+{% endblock %}

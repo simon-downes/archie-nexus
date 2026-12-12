@@ -33,12 +33,19 @@ are relative to the mount:
   PUT    /config/core                     — save it (admin)
   GET    /config/plugins/{plugin_id}      — one plugin's config document
   PUT    /config/plugins/{plugin_id}      — save it (admin)
+  GET    /tasks                           — task summaries, newest first (:mod:`.tasks_api`)
+  GET    /tasks/{task_id}                 — one task
+  POST   /tasks/{task_id}/start           — move a pending task to ready
+  POST   /tasks/{task_id}/resume          — start a new session for a stalled task
+  DELETE /tasks/{task_id}                 — delete a task, stopping its live session first
   POST   /device/code                     — start a device login (public; :mod:`.device`)
   POST   /device/token                    — poll a device login for its token (public)
   POST   /logout                          — log out: delete the caller's user session
                                             (bearer token; :mod:`.device`)
   POST   /agent/sync                      — agent config and credential sync
                                             (bearer agent token; :mod:`.agent_api`)
+  POST   /agent/tasks                     — one task operation for the calling session
+                                            (bearer agent token)
 """
 
 import asyncio
@@ -59,7 +66,16 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route, WebSocketRoute
 
-from archie_orchestrator import access, agent_api, config_api, device, stopping, store, workspaces
+from archie_orchestrator import (
+    access,
+    agent_api,
+    config_api,
+    device,
+    stopping,
+    store,
+    tasks_api,
+    workspaces,
+)
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import LOCKED_MESSAGE, CredentialsLocked
@@ -779,6 +795,7 @@ routes = [
     Route("/auth/clients/{provider}", auth_client_put, methods=["PUT"]),
     Route("/auth/clients/{provider}", auth_client_delete, methods=["DELETE"]),
     *config_api.routes,
+    *tasks_api.routes,
     *device.routes,
     Mount("/agent", routes=agent_api.routes),
 ]

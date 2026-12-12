@@ -1,0 +1,9 @@
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% set active_nav = "tasks" %}
+{% block title %}Not found{% endblock %}
+{% block content %}
+{{ ui.crumbs([("Tasks", "/tasks"), ("Not found", none)]) }}
+{{ ui.page_header("Task not found", "No task has that number. It may have been deleted.") }}
+<p><a href="/tasks">Back to tasks</a></p>
+{% endblock %}

@@ -146,6 +146,44 @@ def test_http_source_unreadable_reply_raises():
         HttpSource("http://o", TOKEN, client=client).sync(host_config.SyncRequest())
 
 
+def test_request_forwards_with_the_token_and_returns_any_status():
+    with serve(orchestrator_app) as tracker:
+        _live_token(tracker)
+        host = HostConfig(_http_source())
+        listed = host.request("POST", "/api/agent/tasks", b'{"op":"list"}')
+        unknown = host.request("POST", "/api/agent/tasks", b'{"op":"get","id":7}')
+        refused = HostConfig(_http_source("wrong")).request(
+            "POST", "/api/agent/tasks", b'{"op":"list"}'
+        )
+    assert listed == (200, b'{"tasks":[]}')
+    assert unknown[0] == 404
+    assert msgspec.json.decode(unknown[1]) == {"error": "there is no task T-7", "code": 404}
+    assert refused[0] == 401
+
+
+def test_request_sends_the_bearer_token_to_the_path():
+    seen = []
+
+    def answer(request):
+        seen.append((request.method, str(request.url), request.headers["authorization"]))
+        return httpx.Response(409, content=b'{"error":"x"}')
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    source = HttpSource("http://o:7600/", TOKEN, client=client)
+    assert source.request("POST", "/api/agent/tasks", b"{}") == (409, b'{"error":"x"}')
+    assert seen == [("POST", "http://o:7600/api/agent/tasks", f"Bearer {TOKEN}")]
+
+
+def test_request_unreachable_raises_without_the_token():
+    def refuse(request):
+        raise httpx.ConnectError("connection refused")
+
+    client = httpx.Client(transport=httpx.MockTransport(refuse))
+    with pytest.raises(HostConfigError, match="can't reach the orchestrator") as caught:
+        HttpSource("http://o", TOKEN, client=client).request("POST", "/api/agent/tasks", b"{}")
+    assert TOKEN not in str(caught.value)
+
+
 # ---------------------------------------------------------------------------
 # HostConfig
 # ---------------------------------------------------------------------------

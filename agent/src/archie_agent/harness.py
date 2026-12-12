@@ -35,6 +35,8 @@ from archie_shared.types import ImageBlock, TextBlock, ToolResultBlock, ToolUseB
 from ulid import ULID
 
 from archie_agent.agents import AgentEntry, create_subagent_tool, discover_agents
+from archie_agent.commands import expand as expand_command
+from archie_agent.commands import plugin_commands
 from archie_agent.compaction import Compactor, build_replacement, effective_limit, estimate_tokens
 from archie_agent.event_factory import EventFactory, now_utc
 from archie_agent.exec.tool import create_registry, format_result, run_exec
@@ -170,6 +172,7 @@ class AgentHarness:
         # Agent and skill catalogs are session-constant.
         self._agent_catalog: dict[str, AgentEntry] = discover_agents()
         self._skill_catalog = discover_skills(self._tool_policy.enabled)
+        self._commands = plugin_commands(self._skill_catalog, self._tool_policy.enabled)
         self._loaded_content_keys: set[tuple[str, str]] = set()
         # Project rules are session-constant. Loaded skill bodies remain dynamic.
         self._agents_context = read_agents_context()
@@ -666,8 +669,10 @@ class AgentHarness:
         )
         await self._emit_status()
 
-        # Add user message to in-memory transcript
-        merged = self.session.add_turn(role="user", content=content, turn_index=turn_index)
+        # Add user message to in-memory transcript; a plugin command (``/task ...``)
+        # reaches the model expanded, while the logged message stays as typed.
+        model_text = expand_command(content, self._commands) or content
+        merged = self.session.add_turn(role="user", content=model_text, turn_index=turn_index)
         if merged.compacted:
             # The message joined an existing compacted turn, which the baseline
             # already counts, so turn-count slicing would miss the new text.

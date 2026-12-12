@@ -7,8 +7,12 @@ shows it.
 
 The bar lays itself out from its own width: when everything does not fit, fields are
 dropped in order of ``DROP_ORDER`` (the session ID first, then the cache numbers, the
-token counts, the branch and the context), and then the model name is shortened. The
-cost always stays.
+token counts, the branch, the task counts and the context), and then the model name is
+shortened. The cost always stays.
+
+Task counts (``task_counts``) sit before the cost: a coloured dot and a count per state
+with tasks (dim pending, blue ready, green in progress, red stalled). With none, nothing
+shows.
 
 Token counts are session totals (lifetime, only climb). Updated from
 Usage wire events which carry per-request values (accumulated client-side).
@@ -20,10 +24,38 @@ from textual.widget import Widget
 
 from archie_cli.tui import theme
 
-DROP_ORDER = ("session_id", "cache", "tokens", "branch", "context")
+DROP_ORDER = ("session_id", "cache", "tokens", "branch", "tasks", "context")
 """Fields dropped, first to last, until the bar fits."""
 
+TASK_STATE_COLOURS: dict[str, str] = {
+    "pending": theme.MUTED,
+    "ready": theme.PRIMARY,
+    "in_progress": theme.SUCCESS,
+    "stalled": theme.ERROR,
+}
+"""The dot colour of each task state the bar counts, in the order it shows them.
+
+``stalled`` is an ``in_progress`` task with no live session; it is not counted as in progress."""
+
 _SEPARATOR = " │ "
+
+
+def task_counts_text(counts: dict[str, int]) -> Text:
+    """``● 1  ● 2  ● 4``: a coloured dot and a count per task state, zero counts left out.
+
+    Pending is dim, ready blue, in progress green and stalled red. Empty when no state
+    has tasks.
+    """
+    text = Text()
+    for state, colour in TASK_STATE_COLOURS.items():
+        count = counts.get(state, 0)
+        if count <= 0:
+            continue
+        if text:
+            text.append("  ")
+        text.append("●", style=colour)
+        text.append(f" {count}")
+    return text
 
 
 class StatusBar(Widget):
@@ -54,6 +86,9 @@ class StatusBar(Widget):
     supports_cache: reactive[bool] = reactive(True)
     context_pct_only: reactive[bool] = reactive(False)  # Kiro: no token count (089 D9)
     pricing_label: reactive[str] = reactive("$0.0000")
+
+    # Task counts by state (see ``TASK_STATE_COLOURS``); empty shows nothing.
+    task_counts: reactive[dict[str, int]] = reactive(dict)
 
     def render(self) -> Text:
         """The bar for the current width (see the module docstring)."""
@@ -87,6 +122,9 @@ class StatusBar(Widget):
             parts.append(self._tokens_text(with_cache="cache" not in dropped))
         if "context" not in dropped:
             parts.append(self._context_text())
+        tasks = task_counts_text(self.task_counts)
+        if tasks and "tasks" not in dropped:
+            parts.append(tasks)
         parts.append(Text(self.pricing_label, style=theme.COST))
 
         line = Text(" ", no_wrap=True)

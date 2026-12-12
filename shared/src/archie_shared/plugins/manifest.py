@@ -15,6 +15,8 @@ from archie_shared.plugins.schema import FieldSpec, compile_struct, compile_type
 PLUGIN_PACKAGE = "archie_plugins"
 MANIFEST_FILE = "plugin.yaml"
 MAX_CACHE_BYTES = 8 * 1024 * 1024
+RESERVED_COMMANDS = frozenset({"compact"})
+"""Slash commands the agent handles itself; a plugin can't declare these."""
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _HOOK_RE = re.compile(r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")
@@ -165,6 +167,8 @@ class PluginManifest(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
     settings: dict[str, FieldSpec] = {}
     cache: CacheSpec = CacheSpec()
     context: list[str] = []
+    # Slash command name -> a skill the plugin ships (plans/131 D9).
+    commands: dict[str, str] = {}
 
 
 @dataclass(frozen=True)
@@ -215,6 +219,16 @@ def _check(manifest: PluginManifest, plugin_dir: Path) -> None:
             fail(f"invalid namespace {ns!r}")
     if len(set(manifest.namespaces)) != len(manifest.namespaces):
         fail("duplicate namespaces")
+    for command, skill in manifest.commands.items():
+        if not _NAME_RE.match(command):
+            fail(f"invalid command {command!r}")
+        if command in RESERVED_COMMANDS:
+            fail(f"command {command!r} is built in and can't be declared")
+        skill_path = PurePosixPath(skill)
+        if not skill or len(skill_path.parts) != 1 or skill in (".", "..") or "\\" in skill:
+            fail(f"command {command!r} must name a skill, not {skill!r}")
+        if not (plugin_dir / "skills" / skill / "SKILL.md").is_file():
+            fail(f"command {command!r} names skill {skill!r}, which skills/{skill}/SKILL.md lacks")
     prefix = f"{PLUGIN_PACKAGE}.{name}"
 
     def in_package(module: str) -> bool:

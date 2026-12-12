@@ -45,6 +45,7 @@ from typing import Protocol
 import msgspec
 import websockets
 from archie_shared.agent_sync import token_hash
+from archie_shared.commands import ClientCommand, encode_command
 from archie_shared.config import ConfigError
 from archie_shared.events import (
     ErrorNotice,
@@ -60,7 +61,13 @@ from archie_shared.events import (
 )
 from archie_shared.kiro import KIRO_MODEL_PREFIX
 from archie_shared.schemas import NexusConfig
-from archie_shared.session import SessionBackend, SessionDescriptor, container_name, split_id
+from archie_shared.session import (
+    NameSource,
+    SessionBackend,
+    SessionDescriptor,
+    container_name,
+    split_id,
+)
 from archie_shared.workspaces import SessionLocation
 from websockets.exceptions import WebSocketException
 
@@ -300,6 +307,10 @@ class DockerRuntime:
     def is_running(self, session_id: str) -> bool:
         return docker.container_running(container_name(session_id))
 
+    def memory(self) -> docker.MemoryView:
+        """Docker's memory for the task scheduler's start check (plan 131 D21)."""
+        return docker.memory_view()
+
     def stop(self, session_id: str) -> bool:
         """``docker stop`` by name (no ``docker ps``), then drop a log with no prompt (D19).
 
@@ -362,6 +373,9 @@ class SessionTracker:
         # Every record that hasn't ended, plus ended ones whose terminal write is pending.
         self._records: dict[str, SessionDescriptor] = {}
         self._ports: dict[str, int] = {}
+        self._first_messages: dict[str, list[ClientCommand]] = {}
+        """Commands to send once, after the agent's Handshake on the first ``/stream``
+        connect (plan 131 D7); popped when written so a reconnect never repeats them."""
         self._runners: dict[str, asyncio.Task] = {}
         self._background: set[asyncio.Task] = set()
         self._write_locks: dict[str, asyncio.Lock] = {}
@@ -657,6 +671,8 @@ class SessionTracker:
         name: str | None,
         config: NexusConfig,
         owner_id: str | None = None,
+        name_source: NameSource | None = None,
+        first_messages: list[ClientCommand] | None = None,
     ) -> SessionDescriptor:
         """Record a new ``starting`` session and start its container in the background.
 
@@ -667,6 +683,10 @@ class SessionTracker:
             config: Config as of the request.
             owner_id: ID of the user who started the session, stored on its row for
                 attribution only; None leaves the row unowned.
+            name_source: Where ``name`` came from; None means ``user`` when a name is
+                given, else ``id``. The scheduler passes ``agent`` (plan 131 D17).
+            first_messages: Commands sent to the agent once, in order, right after its
+                Handshake on the first ``/stream`` connect (plan 131 D7).
 
         Returns:
             The ``starting`` record.
@@ -683,7 +703,7 @@ class SessionTracker:
             workspace=split_id(session_id)[0],
             backend="kiro" if backend == "kiro" else "native",
             name=name if name is not None else session_id,
-            name_source="user" if name is not None else "id",
+            name_source=name_source or ("user" if name is not None else "id"),
             status="starting",
             started_at=now_iso(),
         )
@@ -695,6 +715,8 @@ class SessionTracker:
             owner_id=owner_id,
         )
         self._records[session_id] = record
+        if first_messages:
+            self._first_messages[session_id] = list(first_messages)
         self._publish(record)
         self._spawn(session_id, self._start(prepared))
         return record
@@ -814,6 +836,27 @@ class SessionTracker:
             self.request_title(session_id)  # the model may name it again (083 D9)
         return updated
 
+    async def set_agent_name(self, session_id: str, name: str) -> SessionDescriptor | None:
+        """Name a live session after the task it works (name source ``agent``, plan 131 D17).
+
+        A ``user`` name is kept, and so is the same ``agent`` name; title jobs leave an
+        ``agent`` name alone. A failed write is logged and retried, like other live changes.
+
+        Args:
+            session_id: The session.
+            name: The task's title (1-80 characters, no control characters).
+
+        Returns:
+            The current record, or None when the session isn't live.
+        """
+        record = self.live(session_id)
+        if record is None:
+            return None
+        # No await between this check and the in-memory change in ``_update``.
+        if record.name_source == "user" or (record.name_source == "agent" and record.name == name):
+            return record
+        return await self._update(session_id, name=name, name_source="agent")
+
     # -- following the agent stream ------------------------------------------
 
     async def _follow(self, session_id: str) -> None:
@@ -821,7 +864,8 @@ class SessionTracker:
 
         When the stream closes or can't be opened, the session ends if its container has
         gone; otherwise it is followed again after :func:`resubscribe_delay` (D14).
-        Cancellation (:meth:`close`) skips that check.
+        Cancellation (:meth:`close`) skips that check. Queued first messages are sent
+        after the first frame (the agent's Handshake) of a connect, then dropped.
         """
         attempt = 0
         while True:
@@ -838,12 +882,27 @@ class SessionTracker:
                         attempt = 0
                         if isinstance(frame, str):
                             await self._on_frame(session_id, frame)
+                        await self._send_first_messages(session_id, backend)
             except _STREAM_ERRORS as exc:
                 log.info("Session %s stream closed: %s", session_id, exc)
             if not await self._still_running(session_id):
                 return
             await asyncio.sleep(resubscribe_delay(attempt))
             attempt += 1
+
+    async def _send_first_messages(
+        self, session_id: str, backend: websockets.ClientConnection
+    ) -> None:
+        """Write the session's queued first messages to its stream, once (plan 131 D7).
+
+        Each command is dropped from the queue as it is written, so a stream that closes
+        part way keeps only the unsent ones, and a reconnect never repeats one.
+        """
+        queued = self._first_messages.get(session_id)
+        while queued:
+            await backend.send(encode_command(queued[0]))
+            queued.pop(0)
+        self._first_messages.pop(session_id, None)
 
     async def _on_frame(self, session_id: str, frame: str) -> None:
         """Apply one agent event to the record (D10) and note activity (D11).
@@ -997,7 +1056,7 @@ class SessionTracker:
         if titler is None:
             return
         record = await self.get(session_id)
-        if record is None or record.name_source == "user":
+        if record is None or record.name_source in ("user", "agent"):
             return
         current = record.name if record.name_source == "llm" else None
         try:
@@ -1027,11 +1086,14 @@ class SessionTracker:
         self._title_failed_at.pop(session_id, None)
 
     async def _apply_title(self, session_id: str, title: str) -> None:
-        """Write a model title unless the user has named the session meanwhile (083 D17)."""
+        """Write a model title unless the user or its task named the session meanwhile.
+
+        Plan 083 D17; a task's (``agent``) name stands too (plan 131 D17).
+        """
         record = self._records.get(session_id)
         if record is not None:
             # No await between this check and the in-memory change in ``_update``.
-            if record.name_source == "user" or (
+            if record.name_source in ("user", "agent") or (
                 record.name_source == "llm" and record.name == title
             ):
                 return
@@ -1227,6 +1289,7 @@ class SessionTracker:
         self._records[session_id] = record
         if record.ended:
             self._ports.pop(session_id, None)
+            self._first_messages.pop(session_id, None)
             self._portless.discard(session_id)
             self._turn_failed.discard(session_id)
             self._activity_written.pop(session_id, None)

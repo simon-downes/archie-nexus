@@ -138,6 +138,17 @@ class AgentConfig(msgspec.Struct, forbid_unknown_fields=True):
     compaction: CompactionConfig = msgspec.field(default_factory=CompactionConfig)
 
 
+class TasksConfig(msgspec.Struct, forbid_unknown_fields=True):
+    """Tasks (plan 131).
+
+    Attributes:
+        max_running: Most ``in_progress`` tasks with a live or starting session at once;
+            sessions with no task don't count. 0 stops the orchestrator starting any.
+    """
+
+    max_running: Annotated[int, msgspec.Meta(ge=0, le=25)] = 10
+
+
 class OrchestratorProfile(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A single orchestrator target (host + port)."""
 
@@ -279,6 +290,7 @@ class NexusConfig(msgspec.Struct, forbid_unknown_fields=True):
     plugins: dict[str, PluginConfig] = msgspec.field(default_factory=dict)
     mounts: tuple[MountConfig, ...] = ()
     kiro: KiroConfig = msgspec.field(default_factory=KiroConfig)
+    tasks: TasksConfig = msgspec.field(default_factory=TasksConfig)
 
 
 class CoreConfig(msgspec.Struct, forbid_unknown_fields=True):
@@ -288,6 +300,7 @@ class CoreConfig(msgspec.Struct, forbid_unknown_fields=True):
     agent: AgentConfig = msgspec.field(default_factory=AgentConfig)
     orchestrator: CoreOrchestratorConfig = msgspec.field(default_factory=CoreOrchestratorConfig)
     kiro: KiroConfig = msgspec.field(default_factory=KiroConfig)
+    tasks: TasksConfig = msgspec.field(default_factory=TasksConfig)
 
 
 class HostConfig(msgspec.Struct, forbid_unknown_fields=True):
@@ -323,6 +336,7 @@ _SETTINGS_PAGES: dict[tuple[str, ...], str] = {
     ("orchestrator", "user_session_days"): _GENERAL,
     ("agent",): _AGENTS,
     ("kiro",): _AGENTS,
+    ("tasks",): _AGENTS,
 }
 """The web UI page that sets each database-owned key (plan 125 D16; ``kiro`` moved to
 Agents in plan 126)."""
