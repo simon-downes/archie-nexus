@@ -1,10 +1,31 @@
-"""The tasks plugin's tools against a fake local API (plan 131 M1)."""
+"""The tasks plugin's tools against a fake local API (plan 131 M1, M3)."""
+
+import os
+import stat
 
 import pytest
 from archie_agent.exec.plugin import ToolError
 from archie_plugins import tasks as plugin
+from archie_plugins.tasks import files
 
 TASK = {"id": 42, "title": "Fix it", "status": "pending"}
+BOUND = {
+    "id": 42,
+    "title": "Fix it",
+    "status": "in_progress",
+    "brief": "# Brief",
+    "plan": "# Plan",
+    "review": None,
+    "result": None,
+}
+
+
+@pytest.fixture(autouse=True)
+def tasks_dir(tmp_path, monkeypatch):
+    """Working files go to a per-test directory, never ``/tmp/archie-tasks``."""
+    folder = tmp_path / "archie-tasks"
+    monkeypatch.setattr(files, "TASKS_DIR", folder)
+    return folder
 
 
 @pytest.fixture
@@ -14,7 +35,9 @@ def calls(monkeypatch):
 
     def request(method, path, payload):
         seen.append((method, path, payload))
-        return {"tasks": [TASK]} if payload["op"] == "list" else {"task": TASK}
+        if payload["op"] == "list":
+            return {"tasks": [TASK]}
+        return {"task": BOUND if payload["op"] == "start" else TASK}
 
     monkeypatch.setattr(plugin.local_api, "request", request)
     return seen
@@ -88,4 +111,143 @@ def test_the_tools_are_registered_in_the_tasks_namespace():
     from archie_agent.exec.plugin import plugin_tools
 
     names = {key for key in plugin_tools() if key.startswith("tasks.")}
-    assert names == {"tasks.create", "tasks.get", "tasks.list"}
+    assert names == {
+        "tasks.create",
+        "tasks.start",
+        "tasks.get",
+        "tasks.list",
+        "tasks.save",
+        "tasks.finish",
+    }
+
+
+# ---------------------------------------------------------------------------
+# start, save, finish and the working files (M3)
+# ---------------------------------------------------------------------------
+
+
+def _mode(path):
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+async def test_start_by_id_writes_the_present_artefacts_with_private_modes(calls, tasks_dir):
+    result = await plugin.start("T-42")
+    assert calls == [("POST", "/tasks", {"op": "start", "id": 42})]
+    folder = tasks_dir / "T-42"
+    assert result == {
+        **BOUND,
+        "files": {
+            name: str(folder / f"{name}.md") for name in ("brief", "plan", "review", "result")
+        },
+    }
+    assert (folder / "brief.md").read_text() == "# Brief"
+    assert (folder / "plan.md").read_text() == "# Plan"
+    assert not (folder / "review.md").exists()
+    assert not (folder / "result.md").exists()
+    assert (_mode(tasks_dir), _mode(folder), _mode(folder / "plan.md")) == (0o700, 0o700, 0o600)
+
+
+async def test_start_keeps_a_local_file_the_record_has_no_text_for(calls, tasks_dir):
+    folder = tasks_dir / "T-42"
+    folder.mkdir(parents=True)
+    (folder / "review.md").write_text("local review")
+    (folder / "plan.md").write_text("stale plan")
+    os.chmod(folder, 0o755)
+    await plugin.start(42)
+    assert (folder / "review.md").read_text() == "local review"
+    assert (folder / "plan.md").read_text() == "# Plan"
+    assert _mode(folder) == 0o700
+
+
+async def test_start_without_id_sends_the_new_tasks_fields(calls):
+    await plugin.start(title="Fix it", request="Please", brief="B", sources=["s"])
+    assert calls[0][2] == {
+        "op": "start",
+        "title": "Fix it",
+        "request": "Please",
+        "brief": "B",
+        "skill": "build",
+        "sources": ["s"],
+    }
+
+
+async def test_start_with_an_id_and_new_task_fields_is_refused(calls):
+    with pytest.raises(plugin.TasksError, match="id alone"):
+        await plugin.start(42, title="Fix it")
+    assert calls == []
+
+
+async def test_start_refuses_a_symlink_at_a_working_file_path(calls, tasks_dir, tmp_path):
+    folder = tasks_dir / "T-42"
+    folder.mkdir(parents=True, mode=0o700)
+    target = tmp_path / "elsewhere.md"
+    target.write_text("keep me")
+    (folder / "plan.md").symlink_to(target)
+    with pytest.raises(ToolError, match="cannot write the working files"):
+        await plugin.start(42)
+    assert target.read_text() == "keep me"
+
+
+async def test_start_refuses_a_symlinked_task_directory(calls, tasks_dir, tmp_path):
+    tasks_dir.mkdir(mode=0o700)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (tasks_dir / "T-42").symlink_to(elsewhere)
+    with pytest.raises(ToolError, match="not a directory of this user's"):
+        await plugin.start(42)
+    assert list(elsewhere.iterdir()) == []
+
+
+def _working(tasks_dir, **texts):
+    folder = tasks_dir / "T-42"
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for name, text in texts.items():
+        (folder / f"{name}.md").write_text(text)
+    return folder
+
+
+async def test_save_sends_the_working_files_text(calls, tasks_dir):
+    _working(tasks_dir, plan="## Milestones\n\n- one")
+    assert await plugin.save("T-42", "plan") == TASK
+    assert calls == [
+        (
+            "POST",
+            "/tasks",
+            {"op": "save", "id": 42, "artefact": "plan", "text": "## Milestones\n\n- one"},
+        )
+    ]
+
+
+async def test_save_without_the_file_names_its_path(calls, tasks_dir):
+    with pytest.raises(plugin.TasksError, match=str(tasks_dir / "T-42" / "review.md")):
+        await plugin.save(42, "review")
+    with pytest.raises(plugin.TasksError, match="artefact must be one of"):
+        await plugin.save(42, "notes")
+    assert calls == []
+
+
+async def test_save_refuses_a_symlink_and_an_oversized_file(calls, tasks_dir, tmp_path):
+    folder = _working(tasks_dir, review="x" * (1024 * 1024 + 1))
+    secret = tmp_path / "secret"
+    secret.write_text("secret")
+    (folder / "plan.md").symlink_to(secret)
+    with pytest.raises(ToolError, match="cannot read"):
+        await plugin.save(42, "plan")
+    with pytest.raises(ToolError, match="over 1 MiB"):
+        await plugin.save(42, "review")
+    assert calls == []
+
+
+async def test_finish_sends_every_present_file(calls, tasks_dir):
+    _working(tasks_dir, brief="B", plan="P", result="R")
+    assert await plugin.finish("T-42") == TASK
+    assert calls == [
+        ("POST", "/tasks", {"op": "finish", "id": 42, "brief": "B", "plan": "P", "result": "R"})
+    ]
+
+
+async def test_finish_requires_result_md(calls, tasks_dir):
+    _working(tasks_dir, plan="P")
+    with pytest.raises(plugin.TasksError, match=str(tasks_dir / "T-42" / "result.md")):
+        await plugin.finish(42)
+    assert calls == []

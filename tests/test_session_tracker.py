@@ -1142,6 +1142,36 @@ async def test_patch_write_failure_raises_and_memory_keeps_the_change(monkeypatc
     assert tracker.live(SID).name == "Review"  # D12a: memory stays authoritative
 
 
+@pytest.mark.parametrize("source", ["id", "llm", "agent"])
+async def test_set_agent_name_renames_an_id_llm_or_agent_name(source):
+    """Plan 131 D17: binding a task names the session after it, with source agent."""
+    tracker = make_tracker(records=[record(SID, name="old", name_source=source)])
+    published = []
+    tracker.add_listener(published.append)
+
+    renamed = await tracker.set_agent_name(SID, "Fix it")
+
+    assert (renamed.name, renamed.name_source) == ("Fix it", "agent")
+    assert published == [renamed]
+    assert tracker.store.get(SID) == renamed
+    assert await tracker.set_agent_name(SID, "Fix it") == renamed
+    assert published == [renamed]  # the same agent name again changes nothing
+
+
+async def test_set_agent_name_keeps_a_user_name_and_skips_ended_sessions():
+    named = record(SID, name="Mine", name_source="user")
+    ended = record("other-01abc12346", status="stopped", ended_at="2026-07-01T10:00:00+00:00")
+    tracker = make_tracker(records=[named, ended])
+    published = []
+    tracker.add_listener(published.append)
+
+    assert await tracker.set_agent_name(SID, "Fix it") == named
+    assert await tracker.set_agent_name(ended.session_id, "Fix it") is None
+    assert await tracker.set_agent_name("nope-01abc12347", "Fix it") is None
+    assert published == []
+    assert tracker.store.get(SID).name == "Mine"
+
+
 # ---------------------------------------------------------------------------
 # DockerRuntime
 # ---------------------------------------------------------------------------

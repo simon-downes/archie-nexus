@@ -15,7 +15,7 @@ import contextlib
 import logging
 import typing
 import unicodedata
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -27,10 +27,12 @@ from archie_shared.session import SessionDescriptor
 from archie_shared.tasks import TaskRecord, TaskSkill, TaskStatus, TaskSummary, summarize
 
 from archie_orchestrator.store import SessionStore, TaskStore
+from archie_orchestrator.tracker import SessionConflictError
 
 if TYPE_CHECKING:
     from archie_shared.schemas import NexusConfig
 
+    from archie_orchestrator.docker import MemoryView
     from archie_orchestrator.tracker import SessionTracker
 
 log = logging.getLogger(__name__)
@@ -53,9 +55,14 @@ LIST_MAX = 100
 TICK_INTERVAL = 5.0
 """Seconds between scheduler passes when nothing wakes it."""
 
+ARTEFACTS: tuple[str, ...] = ("brief", "plan", "review", "result")
+"""The text a task keeps, in the order the work produces it."""
+
 CREATE_FIELDS = frozenset({"title", "request", "brief", "skill", "sources"})
 GET_FIELDS = frozenset({"id"})
 LIST_FIELDS = frozenset({"status", "limit"})
+SAVE_FIELDS = frozenset({"id", "artefact", "text"})
+FINISH_FIELDS = frozenset({"id", *ARTEFACTS})
 
 
 class TaskError(Exception):
@@ -99,6 +106,67 @@ class TaskService:
             TaskError: 400 for a bad or unknown field, 413 for an oversized Brief, 401 when
                 the caller is no longer live.
         """
+        created = await self._create(data, session_id, status="pending")
+        return self._with_stalled(created, self.tracker.live_ids())
+
+    async def start(self, data: Mapping[str, Any], *, session_id: str) -> TaskRecord:
+        """Bind a task to the caller, ``in_progress``, and name the caller after it.
+
+        With ``id`` alone it binds that task (D13): a ``pending``, ``ready`` or stalled
+        ``in_progress`` one; a task already bound to the caller is returned as it is.
+        Without ``id`` it creates a new task from the same fields as :meth:`create`,
+        already bound. Either way the caller is renamed to the title (name source
+        ``agent``) unless the user named it.
+
+        Raises:
+            TaskError: 400 for a bad or unknown field, 401 when the caller is no longer
+                live, 404 for an unknown task, 409 for a ``done`` task or one being
+                started or worked by another live session, 413 for an oversized Brief.
+        """
+        if "id" not in data:
+            bound = await self._create(data, session_id, status="in_progress")
+        else:
+            if set(data) != {"id"}:
+                raise TaskError("start takes id alone, or the fields of a new task without id")
+            bound = await self._bind(parse_id(data["id"]), session_id)
+        await self.tracker.set_agent_name(session_id, bound.title)
+        return self._with_stalled(bound, self.tracker.live_ids())
+
+    async def save(self, data: Mapping[str, Any], *, session_id: str) -> TaskRecord:
+        """Store one artefact (``brief``, ``plan``, ``review`` or ``result``) of the caller's
+        own ``in_progress`` task.
+
+        Raises:
+            TaskError: 400 for a bad or unknown field, 403 when the task isn't the caller's
+                task in progress, 404 for an unknown task, 409 for a ``done`` task, 413
+                for text over 1 MiB.
+        """
+        _known(data, SAVE_FIELDS)
+        task_id = parse_id(data.get("id"))
+        artefact = data.get("artefact")
+        if artefact not in ARTEFACTS:
+            raise TaskError(f"artefact must be one of {', '.join(ARTEFACTS)}")
+        text = _artefact(data.get("text"), typing.cast(str, artefact))
+        return await self._change_own(task_id, session_id, {artefact: text})
+
+    async def finish(self, data: Mapping[str, Any], *, session_id: str) -> TaskRecord:
+        """Store the Result (required) and any other artefacts given, and mark the caller's
+        own ``in_progress`` task ``done``.
+
+        Raises:
+            TaskError: as :meth:`save`; 400 without a non-blank ``result``.
+        """
+        _known(data, FINISH_FIELDS)
+        task_id = parse_id(data.get("id"))
+        fields: dict[str, object] = {"result": _artefact(data.get("result"), "result")}
+        for name in ("brief", "plan", "review"):
+            if data.get(name) is not None:
+                fields[name] = _artefact(data[name], name)
+        return await self._change_own(task_id, session_id, {**fields, "status": "done"})
+
+    async def _create(self, data: Mapping[str, Any], session_id: str, *, status: str) -> TaskRecord:
+        """Validate a new task's fields and store it with the caller's settings and owner;
+        an ``in_progress`` task is bound to the caller."""
         _known(data, CREATE_FIELDS)
         fields = {
             "title": _title(data.get("title")),
@@ -112,10 +180,11 @@ class TaskService:
             raise TaskError("the calling session is not live", 401)
         owner = await asyncio.to_thread(self.sessions.owner_id, session_id)
         now = self._now()
-        created = await asyncio.to_thread(
+        return await asyncio.to_thread(
             self.store.create,
             **fields,
-            status="pending",
+            status=status,
+            session_id=session_id if status == "in_progress" else None,
             workspace=caller.workspace,
             backend=caller.backend,
             model=caller.model_key,
@@ -123,7 +192,61 @@ class TaskService:
             created_at=now,
             updated_at=now,
         )
-        return self._with_stalled(created, self.tracker.live_ids())
+
+    async def _bind(self, task_id: int, session_id: str) -> TaskRecord:
+        """Bind an existing task to the caller (D13). The id is held in :attr:`starting`
+        meanwhile, so the scheduler, Resume and another bind leave it alone."""
+        if self.tracker.live(session_id) is None:
+            raise TaskError("the calling session is not live", 401)
+        with self._holding(task_id):
+            found = await asyncio.to_thread(self.store.get, task_id)
+            if found is None:
+                raise TaskError(f"there is no task T-{task_id}", 404)
+            if found.status == "in_progress" and found.session_id == session_id:
+                return found  # already ours: the scheduler started this session for it
+            if found.status == "done":
+                raise TaskError(f"T-{task_id} is done", 409)
+            if found.status == "in_progress" and found.session_id in self.tracker.live_ids():
+                raise TaskError(f"T-{task_id} is being worked in session {found.session_id}", 409)
+            try:
+                bound = await asyncio.to_thread(
+                    self.store.transition,
+                    task_id,
+                    (found.status,),
+                    status="in_progress",
+                    session_id=session_id,
+                    updated_at=self._now(),
+                )
+            except KeyError:
+                raise TaskError(f"there is no task T-{task_id}", 404) from None
+            if bound is None:
+                raise TaskError(f"T-{task_id} changed while it was being bound; try again", 409)
+            return bound
+
+    async def _change_own(
+        self, task_id: int, session_id: str, fields: dict[str, object]
+    ) -> TaskRecord:
+        """Write ``fields`` to the caller's own ``in_progress`` task."""
+        found = await asyncio.to_thread(self.store.get, task_id)
+        if found is None:
+            raise TaskError(f"there is no task T-{task_id}", 404)
+        if found.status == "done":
+            raise TaskError(f"T-{task_id} is done", 409)
+        if found.status != "in_progress" or found.session_id != session_id:
+            raise TaskError(f"T-{task_id} is not this session's task in progress", 403)
+        try:
+            changed = await asyncio.to_thread(
+                self.store.transition,
+                task_id,
+                ("in_progress",),
+                **fields,
+                updated_at=self._now(),
+            )
+        except KeyError:
+            raise TaskError(f"there is no task T-{task_id}", 404) from None
+        if changed is None:
+            raise TaskError(f"T-{task_id} changed meanwhile; read it again", 409)
+        return self._with_stalled(changed, self.tracker.live_ids())
 
     async def get(self, data: Mapping[str, Any]) -> TaskRecord:
         """One task by ``id``.
@@ -188,6 +311,121 @@ class TaskService:
             self.on_ready()
         return self._with_stalled(moved, self.tracker.live_ids())
 
+    async def resume(self, task_id: int, config: NexusConfig) -> TaskRecord:
+        """Operator Resume: start a session for a stalled task at once (D15).
+
+        It doesn't wait for capacity. The new session replaces ``session_id`` and is sent
+        ``/<skill> T-<id>`` like one the scheduler starts. If the session can't be
+        created the task stays ``in_progress`` and stalled.
+
+        Raises:
+            TaskError: 404 for an unknown task, 409 when it isn't a stalled
+                ``in_progress`` task (its session is live, or it is being started), 502
+                when the session can't be created.
+        """
+        with self._holding(task_id):
+            found = await asyncio.to_thread(self.store.get, task_id)
+            if found is None:
+                raise TaskError(f"there is no task T-{task_id}", 404)
+            if found.status != "in_progress":
+                raise TaskError(f"T-{task_id} is not in progress ({found.status})", 409)
+            if found.session_id is not None and found.session_id in self.tracker.live_ids():
+                raise TaskError(f"T-{task_id} is being worked in session {found.session_id}", 409)
+            try:
+                session = await self.launch(found, config)
+            except Exception as exc:  # noqa: BLE001 — any start failure is the operator's 502
+                reason = str(exc) or type(exc).__name__
+                log.warning("Task T-%d not resumed: %s", task_id, reason)
+                raise TaskError(f"T-{task_id} not resumed: {reason}", 502) from None
+            log.info("Task T-%d resumed in session %s", task_id, session.session_id)
+            try:
+                resumed = await asyncio.to_thread(
+                    self.store.update,
+                    task_id,
+                    session_id=session.session_id,
+                    updated_at=self._now(),
+                )
+            except KeyError:
+                raise TaskError(f"there is no task T-{task_id}", 404) from None
+        return self._with_stalled(resumed, self.tracker.live_ids())
+
+    async def delete(self, task_id: int) -> None:
+        """Operator Delete: remove a task, stopping its live session first.
+
+        A ``pending``, ``ready``, ``done`` or stalled task is removed at once. An
+        ``in_progress`` task whose session is live has that session stopped first; if the
+        stop fails the row is kept.
+
+        Raises:
+            TaskError: 404 for an unknown task, 409 when it is being started or its
+                session is starting or stopping, 502 when the session can't be stopped.
+        """
+        with self._holding(task_id):
+            found = await asyncio.to_thread(self.store.get, task_id)
+            if found is None:
+                raise TaskError(f"there is no task T-{task_id}", 404)
+            session_id = found.session_id
+            if (
+                found.status == "in_progress"
+                and session_id is not None
+                and session_id in self.tracker.live_ids()
+            ):
+                try:
+                    await self.tracker.stop(session_id)
+                except KeyError:
+                    pass  # the session has gone meanwhile
+                except SessionConflictError as exc:
+                    raise TaskError(f"T-{task_id} not deleted: {exc}", 409) from None
+                except Exception as exc:  # noqa: BLE001 — a failed stop keeps the row
+                    reason = str(exc) or type(exc).__name__
+                    log.warning(
+                        "Task T-%d not deleted: cannot stop %s: %s", task_id, session_id, reason
+                    )
+                    raise TaskError(
+                        f"T-{task_id} not deleted: session {session_id} can't be stopped: {reason}",
+                        502,
+                    ) from None
+            if not await asyncio.to_thread(self.store.delete, task_id):
+                raise TaskError(f"there is no task T-{task_id}", 404)
+        log.info("Task T-%d deleted", task_id)
+
+    async def launch(self, record: TaskRecord, config: NexusConfig) -> SessionDescriptor:
+        """Create a session for a task (the scheduler's start and Resume): named after the
+        task (source ``agent``), with its settings and owner, sent ``/<skill> T-<id>``.
+
+        Raises:
+            ValueError: No workspace (the task's or the scratch one), or a bad workspace
+                or backend; whatever else ``tracker.create`` raises.
+        """
+        workspace = record.workspace or config.global_.scratch_workspace
+        if not workspace:
+            raise ValueError("the task has no workspace and no scratch workspace is set")
+        return await self.tracker.create(
+            workspace,
+            backend=record.backend or config.global_.backend,
+            name=record.title,
+            name_source="agent",
+            config=config,
+            owner_id=record.created_by,
+            first_messages=first_messages(record),
+        )
+
+    @contextlib.contextmanager
+    def _holding(self, task_id: int) -> Iterator[None]:
+        """Hold ``task_id`` in :attr:`starting` for an operation that must not overlap
+        another start, bind, Resume or Delete of it (D25).
+
+        Raises:
+            TaskError: 409 when another one holds it.
+        """
+        if task_id in self.starting:
+            raise TaskError(f"T-{task_id} is being started", 409)
+        self.starting.add(task_id)
+        try:
+            yield
+        finally:
+            self.starting.discard(task_id)
+
     def running_count(self, in_progress: list[TaskRecord]) -> int:
         """How many of these ``in_progress`` tasks have a live or starting session (D21)."""
         live = self.tracker.live_ids()
@@ -230,19 +468,31 @@ class TaskScheduler:
     """Start a session for each ``ready`` task while capacity allows (plan 131).
 
     A pass starts ``ready`` tasks oldest first while fewer than ``tasks.max_running``
-    ``in_progress`` tasks have a live or starting session. It runs every
-    :data:`TICK_INTERVAL` seconds and whenever :meth:`wake` is called (a task became
-    ``ready`` or a session ended).
+    ``in_progress`` tasks have a live or starting session (D21) and Docker's free memory
+    is at least what the largest running session uses now (always true when none runs).
+    Each start takes that much off the free memory for the rest of the pass, since
+    nothing measures the new session yet. It runs every :data:`TICK_INTERVAL` seconds
+    and whenever :meth:`wake` is called (a task became ``ready`` or a session ended).
 
     Args:
         service: The task service; its tracker starts the sessions.
         config: Returns the current config (``tasks.max_running`` and the defaults); it
             may raise :class:`ConfigError`, which skips the pass.
+        memory: Returns Docker's :class:`~archie_orchestrator.docker.MemoryView` (the
+            runtime's ``memory``); if it raises, the pass starts nothing and logs a
+            warning. None skips the check (runtimes without Docker, such as test fakes).
     """
 
-    def __init__(self, service: TaskService, *, config: Callable[[], NexusConfig]) -> None:
+    def __init__(
+        self,
+        service: TaskService,
+        *,
+        config: Callable[[], NexusConfig],
+        memory: Callable[[], MemoryView] | None = None,
+    ) -> None:
         self.service = service
         self._config = config
+        self._memory = memory
         self._wakeup = asyncio.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -290,13 +540,32 @@ class TaskScheduler:
         if room <= 0:
             return []
         ready = await asyncio.to_thread(service.store.list, statuses=("ready",))
+        if not ready:
+            return []
+        free = need = 0
+        if self._memory is not None:
+            try:
+                view = await asyncio.to_thread(self._memory)
+            except Exception as exc:  # noqa: BLE001 — unknown memory: start nothing, try later
+                log.warning("Not starting tasks: Docker memory unknown: %s", exc)
+                return []
+            free, need = view.free, view.largest_session
         started: list[TaskRecord] = []
         for item in reversed(ready):  # oldest first: (created_at, id) ascending
             if len(started) >= room:
                 break
+            if free < need:
+                log.info(
+                    "Not starting T-%d: Docker has %d bytes free, a session uses up to %d",
+                    item.id,
+                    free,
+                    need,
+                )
+                break
             bound = await self._start(item, config)
             if bound is not None:
                 started.append(bound)
+                free -= need  # the new session will use about as much; nothing measures it yet
         return started
 
     async def _start(self, record: TaskRecord, config: NexusConfig) -> TaskRecord | None:
@@ -305,6 +574,8 @@ class TaskScheduler:
         A ``create`` that raises returns the task to ``pending`` (D14).
         """
         service = self.service
+        if record.id in service.starting:
+            return None  # a session is binding it (D25)
         service.starting.add(record.id)
         try:
             claimed = await asyncio.to_thread(
@@ -317,18 +588,7 @@ class TaskScheduler:
             if claimed is None:
                 return None  # changed meanwhile (deleted or moved by someone else)
             try:
-                workspace = record.workspace or config.global_.scratch_workspace
-                if not workspace:
-                    raise ValueError("the task has no workspace and no scratch workspace is set")
-                session = await service.tracker.create(
-                    workspace,
-                    backend=record.backend or config.global_.backend,
-                    name=record.title,
-                    name_source="agent",
-                    config=config,
-                    owner_id=record.created_by,
-                    first_messages=first_messages(record),
-                )
+                session = await service.launch(record, config)
             except Exception as exc:  # noqa: BLE001 — a failed start returns the task (D14)
                 log.warning("Task T-%d not started: %s", record.id, exc or type(exc).__name__)
                 await asyncio.to_thread(

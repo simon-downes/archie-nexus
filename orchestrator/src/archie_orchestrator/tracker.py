@@ -307,6 +307,10 @@ class DockerRuntime:
     def is_running(self, session_id: str) -> bool:
         return docker.container_running(container_name(session_id))
 
+    def memory(self) -> docker.MemoryView:
+        """Docker's memory for the task scheduler's start check (plan 131 D21)."""
+        return docker.memory_view()
+
     def stop(self, session_id: str) -> bool:
         """``docker stop`` by name (no ``docker ps``), then drop a log with no prompt (D19).
 
@@ -831,6 +835,27 @@ class SessionTracker:
         if name is None:
             self.request_title(session_id)  # the model may name it again (083 D9)
         return updated
+
+    async def set_agent_name(self, session_id: str, name: str) -> SessionDescriptor | None:
+        """Name a live session after the task it works (name source ``agent``, plan 131 D17).
+
+        A ``user`` name is kept, and so is the same ``agent`` name; title jobs leave an
+        ``agent`` name alone. A failed write is logged and retried, like other live changes.
+
+        Args:
+            session_id: The session.
+            name: The task's title (1-80 characters, no control characters).
+
+        Returns:
+            The current record, or None when the session isn't live.
+        """
+        record = self.live(session_id)
+        if record is None:
+            return None
+        # No await between this check and the in-memory change in ``_update``.
+        if record.name_source == "user" or (record.name_source == "agent" and record.name == name):
+            return record
+        return await self._update(session_id, name=name, name_source="agent")
 
     # -- following the agent stream ------------------------------------------
 

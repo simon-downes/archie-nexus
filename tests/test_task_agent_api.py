@@ -1,4 +1,4 @@
-"""``POST /api/agent/tasks``: create, get and list (plan 131 M1)."""
+"""``POST /api/agent/tasks``: create, get and list (plan 131 M1); start, save, finish (M3)."""
 
 from __future__ import annotations
 
@@ -140,9 +140,17 @@ def test_an_ended_sessions_token_is_401(tracker):
     ("payload", "message"),
     [
         ({"id": 1}, "unknown op None"),
-        ({"op": "start", "id": 1}, "unknown op 'start'"),
-        ({"op": "save"}, "unknown op 'save'"),
-        ({"op": "finish"}, "unknown op 'finish'"),
+        ({"op": "delete", "id": 1}, "unknown op 'delete'"),
+        ({"op": "resume", "id": 1}, "unknown op 'resume'"),
+        ({"op": "start", "id": 1, "title": "t"}, "start takes id alone"),
+        ({"op": "start", "id": "x"}, "id must be"),
+        ({"op": "save", "id": 1, "artefact": "notes", "text": "t"}, "artefact must be one of"),
+        ({"op": "save", "id": 1, "artefact": "plan", "text": " "}, "plan must be a non-blank"),
+        ({"op": "save", "id": 1, "artefact": "plan"}, "plan must be a non-blank"),
+        ({"op": "save", "id": 1, "artefact": "plan", "text": "t", "x": 1}, "unknown field: x"),
+        ({"op": "finish", "id": 1}, "result must be a non-blank"),
+        ({"op": "finish", "id": 1, "result": "  "}, "result must be a non-blank"),
+        ({"op": "finish", "id": 1, "result": "r", "status": "done"}, "unknown field: status"),
         ({"op": "get", "id": "forty"}, "id must be"),
         ({"op": "get", "id": True}, "id must be"),
         ({"op": "get", "id": 1, "extra": 1}, "unknown field: extra"),
@@ -221,3 +229,189 @@ def test_a_store_failure_is_500(tracker, monkeypatch):
     reply = _post({"op": "list"})
     assert reply.status_code == 500
     assert _body(reply) == {"error": "the task store can't be used", "code": 500}
+
+
+# ---------------------------------------------------------------------------
+# start, save, finish (M3)
+# ---------------------------------------------------------------------------
+
+OTHER_TOKEN = "other-agent-token"
+NOW = "2026-07-01T00:00:00+00:00"
+
+
+def _live_other(tracker):
+    item = record(OTHER)
+    tracker.store.insert(item, agent_token_hash=token_hash(OTHER_TOKEN))
+    tracker._records[OTHER] = item
+
+
+def _stored(status="pending", session_id=None, **fields):
+    values = {"title": "Stored", "skill": "build", "request": "r", "brief": BRIEF, **fields}
+    return agent_api.task_service(app).store.create(
+        **values, status=status, session_id=session_id, created_at=NOW, updated_at=NOW
+    )
+
+
+def _start(**fields):
+    body = {"op": "start", "title": "Fix it", "request": "Please fix it", "brief": BRIEF}
+    body.setdefault("skill", "build")
+    body.update(fields)
+    return _post(body)
+
+
+def test_start_without_id_creates_a_task_bound_to_the_caller_and_names_it(tracker):
+    reply = _start(sources=["github:org/repo#12"])
+    assert reply.status_code == 200, reply.text
+    task = _body(reply)["task"]
+    assert (task["status"], task["session_id"], task["stalled"]) == ("in_progress", SESSION, False)
+    assert (task["workspace"], task["backend"], task["model"], task["created_by"]) == (
+        "proj",
+        "kiro",
+        "kiro/claude-sonnet",
+        "user-1",
+    )
+    assert task["sources"] == ["github:org/repo#12"]
+    named = tracker.live(SESSION)
+    assert (named.name, named.name_source) == ("Fix it", "agent")
+    assert tracker.store.get(SESSION).name_source == "agent"
+
+
+def test_start_without_id_validates_like_create(tracker):
+    for fields, status in (({"title": "x" * 81}, 400), ({"brief": "x" * (1024 * 1024 + 1)}, 413)):
+        assert _start(**fields).status_code == status
+    assert _body(_post({"op": "list"}))["tasks"] == []
+    assert tracker.live(SESSION).name_source == "id"
+
+
+@pytest.mark.parametrize(
+    ("status", "bound_to"),
+    [("pending", None), ("ready", None), ("in_progress", None), ("in_progress", OTHER)],
+)
+def test_start_binds_a_pending_ready_or_stalled_task(tracker, status, bound_to):
+    stored = _stored(status, bound_to)  # OTHER isn't live here, so in_progress is stalled
+    reply = _post({"op": "start", "id": f"T-{stored.id}"})
+    assert reply.status_code == 200, reply.text
+    task = _body(reply)["task"]
+    assert (task["status"], task["session_id"], task["stalled"]) == ("in_progress", SESSION, False)
+    assert task["updated_at"] != NOW
+    assert tracker.live(SESSION).name == "Stored"
+
+
+def test_start_on_a_task_already_bound_to_the_caller_is_idempotent(tracker):
+    stored = _stored("in_progress", SESSION, plan="## Plan")
+    reply = _post({"op": "start", "id": stored.id})
+    assert reply.status_code == 200
+    task = _body(reply)["task"]
+    assert (task["status"], task["session_id"], task["updated_at"]) == (
+        "in_progress",
+        SESSION,
+        NOW,
+    )
+    assert task["plan"] == "## Plan"
+    assert tracker.live(SESSION).name_source == "agent"
+
+
+def test_start_refuses_a_task_live_in_another_session(tracker):
+    _live_other(tracker)
+    stored = _stored("in_progress", OTHER)
+    reply = _post({"op": "start", "id": stored.id})
+    assert reply.status_code == 409
+    assert _body(reply) == {
+        "error": f"T-{stored.id} is being worked in session {OTHER}",
+        "code": 409,
+    }
+    service = agent_api.task_service(app)
+    assert service.store.get(stored.id).session_id == OTHER
+    assert tracker.live(SESSION).name_source == "id"
+
+
+def test_start_refuses_a_task_being_started(tracker):
+    stored = _stored("ready")
+    service = agent_api.task_service(app)
+    service.starting.add(stored.id)
+    reply = _post({"op": "start", "id": stored.id})
+    assert reply.status_code == 409
+    assert "is being started" in _body(reply)["error"]
+    assert service.store.get(stored.id).status == "ready"
+    assert stored.id in service.starting  # the starter still holds it
+
+
+def test_start_refuses_a_done_task_and_an_unknown_one(tracker):
+    done = _stored("done", OTHER, result="r")
+    assert _post({"op": "start", "id": done.id}).status_code == 409
+    assert _post({"op": "start", "id": 999}).status_code == 404
+    assert agent_api.task_service(app).starting == set()
+
+
+def test_start_keeps_a_user_named_session_name(tracker):
+    tracker._records[SESSION] = record(SESSION, backend="kiro", name="My name", name_source="user")
+    assert _start().status_code == 200
+    assert (tracker.live(SESSION).name, tracker.live(SESSION).name_source) == ("My name", "user")
+
+
+def test_save_stores_an_artefact_of_the_callers_task(tracker):
+    stored = _stored("in_progress", SESSION)
+    for artefact in ("brief", "plan", "review", "result"):
+        reply = _post(
+            {"op": "save", "id": stored.id, "artefact": artefact, "text": f"# {artefact}"}
+        )
+        assert reply.status_code == 200, reply.text
+        assert _body(reply)["task"][artefact] == f"# {artefact}"
+    task = _body(_post({"op": "get", "id": stored.id}))["task"]
+    assert (task["status"], task["plan"], task["result"]) == ("in_progress", "# plan", "# result")
+
+
+@pytest.mark.parametrize(
+    ("status", "bound_to"), [("in_progress", OTHER), ("pending", None), ("ready", SESSION)]
+)
+def test_save_on_a_task_that_isnt_the_callers_in_progress_is_403(tracker, status, bound_to):
+    _live_other(tracker)
+    stored = _stored(status, bound_to)
+    reply = _post({"op": "save", "id": stored.id, "artefact": "plan", "text": "p"})
+    assert reply.status_code == 403
+    assert _body(reply)["error"] == f"T-{stored.id} is not this session's task in progress"
+    assert agent_api.task_service(app).store.get(stored.id).plan is None
+
+
+def test_save_on_a_done_task_is_409_and_over_1_mib_is_413(tracker):
+    done = _stored("done", SESSION, result="r")
+    assert _post({"op": "save", "id": done.id, "artefact": "plan", "text": "p"}).status_code == 409
+    mine = _stored("in_progress", SESSION)
+    big = {"op": "save", "id": mine.id, "artefact": "review", "text": "x" * (1024 * 1024 + 1)}
+    reply = _post(big)
+    assert reply.status_code == 413
+    assert _body(reply) == {"error": "review must be at most 1 MiB", "code": 413}
+    assert _post({"op": "save", "id": 999, "artefact": "plan", "text": "p"}).status_code == 404
+
+
+def test_finish_stores_the_artefacts_and_marks_done(tracker):
+    stored = _stored("in_progress", SESSION)
+    reply = _post({"op": "finish", "id": stored.id, "result": "Done", "plan": "P", "review": None})
+    assert reply.status_code == 200, reply.text
+    task = _body(reply)["task"]
+    assert (task["status"], task["result"], task["plan"], task["review"]) == (
+        "done",
+        "Done",
+        "P",
+        None,
+    )
+    assert task["brief"] == BRIEF
+    again = _post({"op": "finish", "id": stored.id, "result": "Again"})
+    assert again.status_code == 409
+    assert _body(again) == {"error": f"T-{stored.id} is done", "code": 409}
+
+
+def test_finish_needs_a_result_and_the_callers_task(tracker):
+    mine = _stored("in_progress", SESSION)
+    reply = _post({"op": "finish", "id": mine.id, "plan": "P"})
+    assert reply.status_code == 400
+    assert "result must be a non-blank" in _body(reply)["error"]
+    theirs = _stored("in_progress", OTHER)
+    assert _post({"op": "finish", "id": theirs.id, "result": "R"}).status_code == 403
+    big = {"op": "finish", "id": mine.id, "result": "R", "brief": "x" * (1024 * 1024 + 1)}
+    assert _post(big).status_code == 413
+    service = agent_api.task_service(app)
+    assert (service.store.get(mine.id).status, service.store.get(theirs.id).status) == (
+        "in_progress",
+        "in_progress",
+    )

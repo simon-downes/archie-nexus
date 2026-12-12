@@ -185,14 +185,17 @@ def task_service(app: Starlette) -> TaskService:
 async def tasks_post(request: Request) -> Response:
     """Run one task operation for the calling session: ``{"op": ..., ...}``.
 
-    Operations: ``create``, ``get`` and ``list`` (plan 131). The bearer token names the
-    caller; ``create`` copies the caller's workspace, backend, model and owner.
+    Operations (plan 131): ``create``, ``start``, ``get``, ``list``, ``save`` and
+    ``finish``. The bearer token names the caller; ``create`` and ``start`` copy the
+    caller's workspace, backend, model and owner, and ``start`` binds the task to the
+    caller; ``save`` and ``finish`` change only the caller's own task in progress.
 
     Returns:
         200 with ``{"task": ...}`` or ``{"tasks": [...]}``; otherwise
         ``{"error": message, "code": status}`` with 400 for a bad body, op or field, 401
-        without a live session's token, 404 for an unknown task, 413 for an oversized
-        artefact and 500 when the store fails.
+        without a live session's token, 403 for another session's task, 404 for an
+        unknown task, 409 for a task in the wrong status or worked elsewhere, 413 for an
+        oversized artefact and 500 when the store fails.
     """
     session_id = await _authenticated_session(request)
     if session_id is None:
@@ -206,10 +209,16 @@ async def tasks_post(request: Request) -> Response:
     try:
         if operation == "create":
             result: dict[str, Any] = {"task": await service.create(data, session_id=session_id)}
+        elif operation == "start":
+            result = {"task": await service.start(data, session_id=session_id)}
         elif operation == "get":
             result = {"task": await service.get(data)}
         elif operation == "list":
             result = {"tasks": await service.list(data)}
+        elif operation == "save":
+            result = {"task": await service.save(data, session_id=session_id)}
+        elif operation == "finish":
+            result = {"task": await service.finish(data, session_id=session_id)}
         else:
             return _task_error(f"unknown op {operation!r}", 400)
     except TaskError as exc:
