@@ -147,11 +147,18 @@ def _build_tools(*, delegation: bool = True) -> str:
 # ---------------------------------------------------------------------------
 
 
+SKILL_REFERENCE_RULE = (
+    'When the user writes `/name` and `name` is a skill here, they mean "use that skill": '
+    'load it ("use /datadog to investigate X", "/research topic").'
+)
+
+
 def _build_skills_catalog(catalog: dict[str, SkillEntry]) -> str:
     lines = ["<skills>", "Available skills (use the `skill` tool to load):"]
     for name in sorted(catalog):
         entry = catalog[name]
         lines.append(f"- {name}: {entry.description}")
+    lines.append(SKILL_REFERENCE_RULE)
     lines.append("</skills>")
     return "\n".join(lines)
 

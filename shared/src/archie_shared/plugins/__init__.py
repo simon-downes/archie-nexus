@@ -16,6 +16,7 @@ from archie_shared.plugins.errors import PluginManifestError
 from archie_shared.plugins.manifest import (
     MANIFEST_FILE,
     PLUGIN_PACKAGE,
+    RESERVED_COMMANDS,
     CacheSpec,
     CredentialSpec,
     HooksSpec,
@@ -39,6 +40,7 @@ from archie_shared.plugins.schema import (
 __all__ = [
     "MANIFEST_FILE",
     "PLUGIN_PACKAGE",
+    "RESERVED_COMMANDS",
     "CacheSpec",
     "Choice",
     "CredentialSpec",

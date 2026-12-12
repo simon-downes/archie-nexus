@@ -1525,3 +1525,27 @@ async def test_lifespan_reports_unexpected_startup_error(home, tmp_path, monkeyp
     reason = (home / "logs" / "kiro" / "kirotest-01.startup-error").read_text()
     assert reason.startswith("OSError: disk full near [redacted]")
     assert SECRET not in reason
+
+
+async def test_a_plugin_command_reaches_kiro_expanded_and_is_logged_as_typed(home, tmp_path):
+    h = _harness(home, tmp_path)
+    await h.start()
+    try:
+        await h.handle_message("/task write the report")
+        await h.handle_message("/tasks write the report")
+    finally:
+        await h.close()
+    prompts = [
+        r["in"]["params"]["prompt"][0]["text"]
+        for r in _record(tmp_path)
+        if r.get("in", {}).get("method") == "session/prompt"
+    ]
+    assert prompts == [
+        "The user ran the `/task` command. Load the `task` skill and follow it with this "
+        "request, verbatim:\n\nwrite the report",
+        "/tasks write the report",
+    ]
+    assert [e.content for e in _log(home) if isinstance(e, UserMessage)] == [
+        "/task write the report",
+        "/tasks write the report",
+    ]

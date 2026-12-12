@@ -935,3 +935,42 @@ async def test_interrupt_kills_tool_process_that_ignores_sigterm(tmp_path):
         if proc.returncode is None:
             proc.kill()
             await proc.wait()
+
+
+def _sent_user_texts(harness) -> list[str]:
+    return [
+        block.text
+        for call in harness._llm.calls
+        for turn in call["messages"]
+        if turn.role == "user"
+        for block in turn.content
+        if hasattr(block, "text")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_command_reaches_the_model_expanded_and_is_logged_as_typed(tmp_path):
+    harness = _make_harness(tmp_path, responses=[[Done(stop_reason="end_turn")]])
+
+    await harness.handle_message("/task write the report")
+
+    assert _sent_user_texts(harness) == [
+        "The user ran the `/task` command. Load the `task` skill and follow it with this "
+        "request, verbatim:\n\nwrite the report"
+    ]
+    events = _read_events(tmp_path / "test-session-001.jsonl")
+    assert [e.content for e in _of(events, UserMessage)] == ["/task write the report"]
+
+
+@pytest.mark.asyncio
+async def test_a_message_that_is_not_a_plugin_command_is_sent_as_typed(tmp_path):
+    harness = _make_harness(
+        tmp_path,
+        responses=[[Done(stop_reason="end_turn")], [Done(stop_reason="end_turn")]],
+    )
+
+    await harness.handle_message("/tasks everything")
+    await harness.handle_message("/unknown thing")
+
+    assert _sent_user_texts(harness)[0] == "/tasks everything"
+    assert "/unknown thing" in _sent_user_texts(harness)

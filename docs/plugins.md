@@ -71,6 +71,7 @@ errors, and every error names the plugin directory.
 | `settings` | field map | `{}` | Values the plugin's code reads |
 | `cache.max_bytes` | int | `262144` | Size limit for the plugin's cache, `1`..`8388608` |
 | `context` | list[str] | `[]` | Brain entries the plugin's skills rely on, relative to the brain root, no `..` |
+| `commands` | map[str, str] | `{}` | Slash commands: command name (`[a-z][a-z0-9_]*`, not `compact`) to a skill the plugin ships under `skills/<skill>/SKILL.md`. `/<name> <request>` makes the model load that skill and run it on the request; the transcript keeps what the user typed. Active only while the plugin is enabled; if two plugins declare one name, the first by plugin id wins |
 
 ### `credential`
 

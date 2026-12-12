@@ -3,12 +3,14 @@
 from pathlib import Path
 
 from archie_agent.prompt import (
+    SKILL_REFERENCE_RULE,
     _build_environment,
     _build_identity,
     _build_project_context,
     _build_skills_catalog,
     _build_soul,
     _build_tools,
+    build_kiro_prompt,
     build_subagent_prompt,
     build_system_prompt,
 )
@@ -302,3 +304,15 @@ def test_agents_md_after_skills_catalog(tmp_path):
     agents_pos = prompt.index("<agents.md>")
     assert skills_pos < agents_pos
     assert '<skill name="python-style">' not in prompt
+
+
+def test_build_skills_catalog_explains_slash_names():
+    """`/name` in a user message means the skill of that name."""
+    section = _build_skills_catalog(_make_catalog())
+    assert SKILL_REFERENCE_RULE in section
+    assert "When the user writes `/name` and `name` is a skill here" in section
+    assert section.index(SKILL_REFERENCE_RULE) < section.index("</skills>")
+
+
+def test_kiro_prompt_explains_slash_names():
+    assert "When the user writes `/name` and `name` is a skill" in build_kiro_prompt()
