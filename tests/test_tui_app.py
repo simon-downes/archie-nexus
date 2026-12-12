@@ -2003,6 +2003,16 @@ async def test_rename_dialog_starts_empty_for_an_id_name_and_shows_a_refusal_in_
         assert _error_rows(pane) == ["Rename failed: Session store unavailable"]
 
 
+async def test_rename_dialog_is_prefilled_with_a_task_name():
+    """Plan 131 D17: an ``agent`` name (the task's title) is offered for editing."""
+    client = _client(make_record("s1", name="Fix the parser", name_source="agent"))
+    app = make_app(client)
+    async with app.run_test(size=SIZE) as pilot:
+        await attached(app, pilot, "s1")
+        dialog = await _open_rename_dialog(app, pilot)
+        assert dialog.input.value == "Fix the parser"
+
+
 async def test_a_click_inside_a_dialog_keeps_it_and_a_click_outside_cancels():
     from archie_cli.tui.dialogs import RenameDialog
 

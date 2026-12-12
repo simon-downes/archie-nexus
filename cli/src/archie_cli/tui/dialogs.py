@@ -280,7 +280,7 @@ class RenameDialog(Dialog[Rename]):
         """
         super().__init__(over=over)
         self.record = record
-        named = record.name_source in ("user", "llm")
+        named = record.name_source in ("user", "agent", "llm")
         self.input = Input(
             value=record.name if named else "", placeholder=record.session_id, id="name"
         )

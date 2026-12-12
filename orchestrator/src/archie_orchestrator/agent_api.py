@@ -171,8 +171,9 @@ async def sync(request: Request) -> Response:
 
 
 def task_service(app: Starlette) -> TaskService:
-    """The app's task service, made on first use for the app's tracker and kept on
-    ``app.state`` (a new one when the tracker changes, as between tests)."""
+    """The app's task service: the one the lifespan wired to the scheduler, or, when no
+    lifespan ran (ASGI tests) or the tracker changed, one made for the app's tracker and
+    kept on ``app.state``."""
     tracker = app.state.tracker
     service = getattr(app.state, "task_service", None)
     if service is None or service.tracker is not tracker:

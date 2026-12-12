@@ -281,14 +281,14 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 - **Verify:** `scripts/dev test tests/test_session_store.py tests/test_users.py tests/test_credential_db.py tests/test_orchestrator_metrics.py tests/test_task_store.py tests/test_task_agent_api.py tests/test_local_api.py tests/test_host_config.py plugins/tasks/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py` passes.
 - **Outcome:** Migration 10, `TaskStore`, `SessionStore.owner_id`, `TaskService.create/get/list`, `POST /api/agent/tasks`, the local `POST /tasks` forwarder and `HostConfig.request`, and the `tasks` plugin with `create`, `get`, `list`. The Verify command passed (452 tests); a full run showed 5 failures in tests that assumed no credential-free plugin is enabled by default (D18), which were updated and then passed (163 tests in those four files). The agent API requires `skill`; the plugin defaults it to `build`. The service is made on first use in `agent_api.task_service`; M2 wires it in the lifespan.
 
-### [ ] M2 — Operator Start leads to a session that receives `/<skill> T-<id>`
+### [x] M2 — Operator Start leads to a session that receives `/<skill> T-<id>`
 
 - **Approach:** Add `agent` to `NameSource`, `NAME_SOURCES`, the `set_model_name` SQL guard and the tracker's title checks (`tracker.py:1000`, `:1034`); update `cli/.../tui/dialogs.py:283`. Extend `tracker.create` with `name_source` and `first_messages`, sent in `_follow` after the Handshake frame, once. Add `TasksConfig` to `schemas.py` (PR #112). Add `TaskService.ready` (pending → ready), the starting set (D25), and `TaskScheduler` (5 s tick plus `wake()`, PR #112's loop without chains or the memory check) to `tasks.py`; wire both in `app.py`'s lifespan with the loop pattern at `app.py:174-208`. Add `tasks_api.py` (new) with `GET /api/tasks`, `GET /api/tasks/{id}` and `POST /api/tasks/{id}/start`, included in `api.routes`.
 - **Test seam:** operator routes via TestClient with a logged-in user; scheduler `start_ready()` with a fake tracker; tracker `_follow` against a fake agent WebSocket server; title tests.
 - **Edge cases:** start on a non-pending task → 409; no login → 401; `max_running` 0 → nothing starts; `create` raises → back to `pending`; stream reconnect doesn't resend; a title job leaves an `agent` name alone.
 - **Deliverable:** `POST /api/tasks/{id}/start` leads to a new session named after the task (source `agent`) that receives `/<skill> T-<id>`.
 - **Verify:** `scripts/dev test tests/test_task_operator_api.py tests/test_task_scheduler.py tests/test_session_tracker.py tests/test_session_titles.py tests/test_session_title_tracking.py tests/test_config_store.py tests/test_orchestrator_app.py` and the TUI dialog tests pass.
-- **Outcome:**
+- **Outcome:** `agent` name source (store guard, tracker title checks, TUI rename dialog); `tracker.create(name_source=, first_messages=)` sending queued commands once after the Handshake; `TasksConfig.max_running`; `TaskService.ready`, the starting set and `TaskScheduler` wired in the lifespan; `tasks_api.py` with list, get and start. Verify set plus agent-API, store, sessions-API, naming and TUI app tests: 532 passed; run together with M5's tests: 842 passed. Includes an end-to-end scheduler test with a real tracker and a fake agent socket receiving the model switch then `/build T-<id>`. If storing `session_id` fails after the session exists, the task is left stalled (logged).
 
 ### [ ] M3 — Work a task in the current session
 
@@ -308,14 +308,14 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 - **Verify:** `scripts/dev test tests/test_task_operator_api.py tests/test_task_scheduler.py tests/test_orchestrator_docker.py tests/test_web_settings.py` passes.
 - **Outcome:**
 
-### [ ] M5 — Plugin slash commands
+### [x] M5 — Plugin slash commands
 
 - **Approach:** Add `commands: dict[str, str]` to `PluginManifest` with name (`[a-z][a-z0-9_]*`) and skill-name checks. Add `agent/.../commands.py` (new) from PR #112, resolving a command to the mapped skill only when that skill comes from the declaring plugin and the plugin is enabled; skip `compact` and duplicates. Hook `expand` into native `handle_message` and Kiro `handle_message` as PR #112 does, keeping the logged `UserMessage` as typed. Add the `/name` prompt line to `prompt.py`'s skills catalog and `persona/prompts/kiro.md`. Map only `task: task` in `plugins/tasks/plugin.yaml`; M6 adds `build` and `research`.
 - **Test seam:** `commands.expand` and `plugin_commands` unit tests; `AgentHarness.handle_message` and the Kiro harness's prompt text with a fake backend.
 - **Edge cases:** `/compact` never expands; `/tasks` doesn't match `/task`; disabled plugin → no expansion; a command mapping to a skill the plugin doesn't ship → manifest error.
 - **Deliverable:** typing `/task do X` makes the model load the `task` skill with the request, in both backends.
 - **Verify:** `scripts/dev test tests/test_plugin_commands.py tests/test_plugin_manifest.py tests/test_harness.py tests/test_kiro_harness.py tests/test_prompt.py` passes.
-- **Outcome:**
+- **Outcome:** `commands: dict[str, str]` in the manifest, validated at load (name pattern, `compact` reserved, the skill must exist in the plugin as a single path segment); `agent/.../commands.py` (`parse`, `plugin_commands`, `expand`); expansion in both harnesses with the typed text logged; the `/name` rule in the skills catalog and `kiro.md`; `task: task` mapped; a `commands` row in `docs/plugins.md`. Verify set plus skills, layout, naming and plugin tests: 399 passed. `RESERVED_COMMANDS` lives in the shared manifest module so the loader and the agent share it.
 
 ### [ ] M6 — The process skills
 

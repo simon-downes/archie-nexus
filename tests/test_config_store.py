@@ -14,7 +14,7 @@ from archie_orchestrator.config_source import ConfigSource, config_source
 from archie_orchestrator.store import db_path, migrate
 from archie_shared.config import ConfigError, home_dir
 from archie_shared.plugins.manifest import load_manifests
-from archie_shared.schemas import load_host_config, load_nexus_config
+from archie_shared.schemas import CoreConfig, NexusConfig, load_host_config, load_nexus_config
 
 from tests.session_fakes import FakeRuntime, use_runtime
 
@@ -272,6 +272,7 @@ def test_a_host_key_edit_applies_on_the_next_get():
         ("global: {region: x}\n", "'global.region'", "Settings › Providers"),
         ("orchestrator: {user_session_days: 2}\n", "'orchestrator.user_session_days'", "General"),
         ("kiro: {}\n", "'kiro'", "Settings › Agents"),
+        ("tasks: {max_running: 3}\n", "'tasks'", "Settings › General"),
         ("plugins:\n  jira: {}\n", "'plugins.jira'", "Settings › Plugins › jira"),
     ],
 )
@@ -391,10 +392,26 @@ def _errors(document, value):
             {"kiro": {"models": ["gpt-5.6-luna", 3]}},
             FieldError("kiro.models[1]", "Enter text."),
         ),
+        (
+            {"tasks": {"max_running": 26}},
+            FieldError("tasks.max_running", "Enter a whole number of at most 25."),
+        ),
+        (
+            {"tasks": {"max_running": -1}},
+            FieldError("tasks.max_running", "Enter a whole number of at least 0."),
+        ),
     ],
 )
 def test_core_errors_carry_field_paths_and_plain_sentences(value, expected):
     assert _errors("core", value) == [expected]
+
+
+def test_tasks_max_running_defaults_to_10_and_takes_0_to_25():
+    """Plan 131 D21: ``tasks.max_running`` is in the core document."""
+    assert NexusConfig().tasks.max_running == 10
+    assert CoreConfig().tasks.max_running == 10
+    for value in (0, 25):
+        config_store.validate_document("core", {"tasks": {"max_running": value}})
 
 
 def test_core_context_checks():

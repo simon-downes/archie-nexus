@@ -21,6 +21,7 @@ from archie_orchestrator.tracker import (
     SessionTracker,
     resubscribe_delay,
 )
+from archie_shared.commands import MessageCommand, SwitchModelCommand, decode_command
 from archie_shared.config import ConfigError, home_dir
 from archie_shared.events import PendingQuestion, QuestionOption
 from archie_shared.schemas import NexusConfig
@@ -108,6 +109,52 @@ async def test_create_with_name_sets_name_source_user():
     created = await tracker.create("proj", backend="kiro", name="Review", config=NexusConfig())
     assert (created.name, created.name_source, created.backend) == ("Review", "user", "kiro")
     await tracker.close()
+
+
+async def test_create_with_name_source_agent_keeps_it():
+    """Plan 131 D17: a session started for a task is named after it with source agent."""
+    tracker = _tracker(FakeRuntime(run_error=DockerError("docker run", "x", 1)))
+    created = await tracker.create(
+        "proj", backend="native", name="Fix it", name_source="agent", config=NexusConfig()
+    )
+    assert (created.name, created.name_source) == ("Fix it", "agent")
+    assert tracker.store.get(created.session_id).name_source == "agent"
+    await tracker.close()
+
+
+FIRST_MESSAGES = [SwitchModelCommand(model_key="m2"), MessageCommand(content="/build T-7")]
+
+
+async def test_first_messages_are_sent_once_after_the_handshake(fast_retry):
+    """Plan 131 D7: a stream that closes before the Handshake keeps them queued; they are
+    written in order after the next connect's Handshake and never again on a reconnect."""
+    tracker = _tracker(FakeRuntime(port=40002))
+    agent = FakeAgent([], [handshake_frame(), 0.05], [handshake_frame(), status_frame(), 5.0])
+
+    with _patch_agent(agent):
+        created = await tracker.create(
+            "proj",
+            backend="native",
+            name=None,
+            config=NexusConfig(),
+            first_messages=list(FIRST_MESSAGES),
+        )
+        await until(lambda: tracker.live(created.session_id).status == "idle")
+        await tracker.close()
+
+    assert len(agent.urls) == 3
+    assert [decode_command(sent) for sent in agent.sent] == FIRST_MESSAGES
+    assert tracker._first_messages == {}
+
+
+async def test_no_first_messages_sends_nothing():
+    tracker = _tracker(FakeRuntime(port=40003))
+    agent = FakeAgent([handshake_frame(), status_frame(), 5.0])
+    with _patch_agent(agent):
+        created = await tracker.create("proj", backend="native", name=None, config=NexusConfig())
+        await until(lambda: tracker.live(created.session_id).status == "idle")
+        await tracker.close()
+    assert agent.sent == []
 
 
 @pytest.mark.parametrize(

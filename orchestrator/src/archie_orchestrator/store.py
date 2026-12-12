@@ -207,7 +207,7 @@ def _v1_row_values(record: SessionDescriptor) -> tuple:
     )
 
 
-NAME_SOURCES = ("id", "llm", "user")
+NAME_SOURCES = ("id", "llm", "agent", "user")
 """The prefixes of a stored ``name``, one per ``NameSource``."""
 
 
@@ -705,15 +705,18 @@ class SessionStore:
         return {row[0]: row[1] for row in rows}
 
     def set_model_name(self, session_id: str, name: str) -> SessionDescriptor | None:
-        """Set a model-written name unless the user named the session (plan 083 D17).
+        """Set a model-written name unless the user or its task named the session.
+
+        Plan 083 D17; plan 131 D17 adds the task's (``agent``) name.
 
         Returns:
-            The updated record, or None when there is no row or the user's name stands.
+            The updated record, or None when there is no row or a user or task name stands.
         """
         with self._conn() as conn:
             cursor = conn.execute(
                 "UPDATE sessions SET name = ? "
-                "WHERE session_id = ? AND substr(name, 1, 5) != 'user:'",
+                "WHERE session_id = ? AND substr(name, 1, 5) != 'user:' "
+                "AND substr(name, 1, 6) != 'agent:'",
                 (encode_name("llm", name), session_id),
             )
             if cursor.rowcount == 0:
