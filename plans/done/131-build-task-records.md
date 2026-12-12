@@ -1,6 +1,6 @@
 # 131 — Tasks: records of work, started by the operator
 
-Status: reviewing
+Status: done
 Branch: build-it/131-task-records (base: main @ d30d3d2)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/131-task-records
 
@@ -363,16 +363,23 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 ## Deviations
 
 ## Risks
-
 - Adding `agent` to `NameSource` and `tasks` to the config are contract changes: an older CLI or TUI can't decode an `agent` name source, and an older container ignores the new config. All four packages ship together, so this matters only for mixed versions.
 - The process skills are prose: their quality is checked by review and by the design's Evaluation, not by tests.
 - Kiro CLI might interpret a leading `/` itself; expansion replaces the text before it reaches Kiro, so only an unexpanded `/name` reaches it, as today.
+
+- Sessions running when the host checkout updates to this change can't parse `plugins/tasks/plugin.yaml` (new `commands` key; `PluginManifest` forbids unknown fields), so plugin settings reads fail in those sessions until they restart. Restart running sessions after merging.
+- An older TUI decodes the session feed as one list, so a single session with name source `agent` makes it drop the whole snapshot. Update the CLI with the orchestrator.
 
 ## Review
 
 - Plan review: one pass (no ❌, so no second pass). Fixed every finding: moved the operator-Start-to-first-message path into M2 and split the old M3 (resume, delete, memory and Settings are M4); named the browser evidence and the M9 term pairs; marked the new test files and renamed `test_commands.py` to `test_plugin_commands.py`; placed Delete on the task page for every status; counted in-place builds in D21; added D23 (PR #112's rules and references), D24 (issue checks, multi-issue tasks, issue text never edited) and D25 (starting-set guard for the start window); named D16's exact source scripts and renamed constants; recorded why `brief` is required (D2); named the owner read and `model_key` (D8); stated that scratch-session tasks start in a fresh scratch directory; reported `stalled` on every record and newest-first order; named the `markdown()` global; fixed M4/M5 mapping text; stated that M6 replaces M1's stub skill. Checked `tests/test_cli_stats.py`: it sets `user_version` 99, so it needs no change.
 
+- Code review: roles `general` and `risk` (the change adds authenticated routes, SQL, browser forms, working files and public contract changes), one round. Fixed: a task the operator started had no path to create its worktree (build skill); rehydration overwrote unsaved working files (now writes only missing files); `finish` sent blank optional files that the service rejects; the review prompt assumed a Plan for research; Brief-comment links unknown to a later session (found by marker); stale docstrings; a `session_id` write failure ending the scheduler pass; equal 5 s timeouts letting a plugin retry duplicate a task (client now 15 s, unknown-outcome message and rule); summary listings loading every artefact (`TaskStore.summaries`); id parsing that turned `T-²` or a 20-digit id into a 500 (one `parse_task_id` in shared); a burst of up to 25 starts on an idle host (one start per scheduler pass). Answered the timeout question by that fix. Not fixed: the risk reviewer's manifest finding (a session running when the host checkout updates can't parse the new `commands` key, because `plugins/` is mounted live and the manifest forbids unknown fields). Every new manifest key has had this property; the fix belongs in the manifest loader, so it is a follow-up and a Risk. The older-TUI decode of the `agent` name source is recorded as a Risk. No ❌ findings, so no second round. After the fixes: `scripts/dev test` 7,698 passed; Ruff check and format clean.
+- Merge risk: Medium: the worst reachable failure is a scheduler or binding bug starting or double-binding a task session, which is limited by Start being an operator action, one start per pass, `max_running`, compare-and-set transitions and the starting set; migration 10 only adds a table, but an older orchestrator refuses a version-10 database, so a rollback needs a forward fix or a database restore.
+
 ## Outcome
+
+Delivered task records end to end, without schedules: the `tasks` table (migration 10), the agent API and plugin tools (`create`, `start`, `get`, `list`, `save`, `finish`) with working files under `/tmp/archie-tasks/`, the operator API and web pages (Start, Resume, Delete with confirmation), the scheduler (capacity, memory check, one start per pass) with the tracker sending `/<skill> T-<id>` after the Handshake, the `agent` name source, plugin slash commands (`/build`, `/research`, `/task`), seven process skills with their scripts, TUI counts and dialogs, and docs. Evidence: `scripts/dev test` 7,698 passed; Ruff check and format clean; screenshots of the board, the delete confirmation and a task page from the real app with a fake tracker. Not verified: a real Docker session started by the scheduler, and a real `/build` run through the skills (the design's Evaluation).
 
 PR: pending
 
@@ -381,3 +388,5 @@ PR: pending
 - Schedules (the `schedule` column, schedule documents, the scheduler tick, stopping the container after `finish`).
 - Update the brain design (`projects/archie/nexus-roadmap/tasks.md`) for D2 and D3: no `--queue`; refine asks where to start.
 - Remove build-it and the `workflow-*` skills after the Evaluation in the design.
+- Make manifest loading tolerate unknown keys from a newer checkout (or skip only the failing manifest), so live-mounted sessions survive manifest changes.
+- Run the design's Evaluation: real `/build` runs from an issue, several issues, a task started from the web UI, research, a resumed stalled task.
