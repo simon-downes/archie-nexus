@@ -52,6 +52,7 @@ from typing import Any
 import msgspec
 from archie_shared.schemas import KiroConfig
 from archie_shared.session import SessionBackend, SessionDescriptor, container_name
+from archie_shared.tasks import TaskRecord, TaskSummary
 from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.binding import Binding
 from textual.command import CommandPalette
@@ -83,11 +84,31 @@ from archie_cli.tui.notices import NOTICE_TIMEOUT, Notice, Severity
 from archie_cli.tui.pane import SessionPane
 from archie_cli.tui.session import SessionController
 from archie_cli.tui.sidebar import SessionList, Sidebar
+from archie_cli.tui.tasks import (
+    COUNTED_STATUSES,
+    TaskBriefDialog,
+    TaskListDialog,
+    count_tasks,
+    task_state,
+)
 
 log = logging.getLogger(__name__)
 
 MAX_CONTROLLERS = 5
 """Controllers of visited sessions kept connected (084 D7)."""
+
+TASK_POLL_INTERVAL = 5.0
+"""Seconds between reads of the task counts (the status bar).
+
+The sessions feed carries only sessions, and a task changes state without one (it is
+created, started or finished while no session exists), so the counts are also read on a
+timer. The feed's snapshots, and the start or end of any session, trigger an extra read."""
+
+TASK_PAGE = 100
+"""Task summaries per request (the orchestrator's largest page)."""
+
+TASK_COUNT_PAGES = 5
+"""Most pages read for the counts: with more open tasks than this the counts are low."""
 
 FEED_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0)
 """Seconds between sessions-feed reconnects; the last repeats."""
@@ -116,6 +137,7 @@ _MAIN_SCREEN_ACTIONS = frozenset(
         "change_model",
         "focus_filter",
         "keys",
+        "tasks",
         "quit",
         "command_palette",
         "stop_session",
@@ -209,6 +231,7 @@ class ArchieApp(App):
         Binding("alt+m", "change_model", "Change model", show=False, priority=True),
         Binding("ctrl+f", "focus_filter", "Filter sessions", show=False, priority=True),
         Binding("f1", "keys", "Keys", show=False, priority=True),
+        Binding("ctrl+t", "tasks", "Tasks", show=False, priority=True),
         Binding("escape", "cancel", "Cancel", show=False),
         Binding("ctrl+c", "copy_block", "Copy Block", show=False),
         Binding("ctrl+g", "editor", "Editor", show=False),
@@ -260,6 +283,9 @@ class ArchieApp(App):
         self._seen_inflight: set[str] = set()  # sessions with an ``unseen`` PATCH running
         self._seen_sent: dict[str, SessionDescriptor] = {}  # the record each was sent for
         self.animation = AnimationClock()
+        self.task_counts: dict[str, int] = {}  # empty: no tasks to show (or unreadable)
+        self._counts_reading = False
+        self._counts_again = False
 
     # --- Layout -----------------------------------------------------------------------
 
@@ -275,6 +301,8 @@ class ArchieApp(App):
         """Start the animation and age timers and follow the sessions feed."""
         self.animation.start(self)
         self.set_interval(AGE_INTERVAL, self.sidebar.sessions.refresh_rows)
+        self.set_interval(TASK_POLL_INTERVAL, self.refresh_tasks)
+        self.refresh_tasks()
         self._feed_worker = self.run_worker(self._follow_feed(), group="feed", exit_on_error=False)
 
     async def on_unmount(self) -> None:
@@ -344,8 +372,12 @@ class ArchieApp(App):
     async def _on_feed(self, event: FeedEvent) -> None:
         if event[0] == "snapshot":
             await self._on_snapshot(event[1])
+            self.refresh_tasks()
         else:
+            old = self.records.get(event[1].session_id)
             self._on_record(event[1])
+            if old is None or old.ended != event[1].ended:
+                self.refresh_tasks()  # a session started or ended: a task may have stalled
 
     async def _on_snapshot(self, sessions: list[SessionDescriptor]) -> None:
         """Replace every record and re-sync the controllers (no notices).
@@ -606,6 +638,7 @@ class ArchieApp(App):
             pane = SessionPane(record)
             await self._main.mount(pane)
             pane.attach(controller)
+            pane.status.task_counts = self.task_counts
             self._pane = pane
             self._maybe_start(session_id, controller)
             self._evict()
@@ -902,6 +935,152 @@ class ArchieApp(App):
             self.notice("Not compacted", "Wait for the turn to finish.", "warning")
             return
         controller.submit(COMPACT_MESSAGE)
+
+    # Tasks (plan 131 D20)
+
+    def refresh_tasks(self) -> None:
+        """Read the task counts and show them in the status bar.
+
+        One read runs at a time; a request made while one runs makes it read again when
+        it ends, so the last answer is never older than the last request.
+        """
+        if self._shutting_down:
+            return
+        if self._counts_reading:
+            self._counts_again = True
+            return
+        self._counts_reading = True
+        self._spawn(self._read_counts())
+
+    async def _read_counts(self) -> None:
+        try:
+            while True:
+                self._counts_again = False
+                counts = await self._counts()
+                if self._shutting_down:
+                    return
+                self._show_counts(counts)
+                if not self._counts_again:
+                    return
+        finally:
+            self._counts_reading = False
+
+    async def _counts(self) -> dict[str, int]:
+        """Counts of the pending, ready, in progress and stalled tasks; empty when unreadable.
+
+        An orchestrator without tasks answers 404, and a failed or unreadable reply must
+        not disturb the window either, so every failure but a refused login only means
+        "no counts".
+        """
+        try:
+            found: list[TaskSummary] = []
+            for _ in range(TASK_COUNT_PAGES):
+                page = await self._client.tasks(
+                    COUNTED_STATUSES, limit=TASK_PAGE, offset=len(found)
+                )
+                found += page
+                if len(page) < TASK_PAGE:
+                    break
+            return count_tasks(found)
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+        except Exception as exc:  # noqa: BLE001 — the counts are optional
+            log.debug("No task counts: %s", exc)
+        return {}
+
+    def _show_counts(self, counts: dict[str, int]) -> None:
+        self.task_counts = counts
+        if self._pane is not None:
+            self._pane.status.task_counts = counts
+
+    def action_tasks(self) -> None:
+        """ctrl+t: list the tasks; choosing one opens its session or its Brief."""
+        self._dialog(self._task_list())
+
+    async def _task_list(self) -> None:
+        try:
+            found = await self._client.tasks(limit=TASK_PAGE)
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return
+        except OrchestratorError as exc:
+            if exc.status_code == 404:
+                self.notice("No tasks", "This orchestrator has no tasks.", "warning")
+            else:
+                self.notice("Could not list tasks", str(exc), "error")
+            return
+        chosen = await self.push_screen_wait(TaskListDialog(found))
+        if chosen is not None:
+            await self.open_task(chosen)
+
+    async def open_task(self, summary: TaskSummary) -> None:
+        """Open a task: its session when it has a live one (or a done one still listed),
+        else its Brief or Result with Start (pending) or Resume (stalled).
+
+        Args:
+            summary: The task to open.
+        """
+        state = task_state(summary)
+        session_id = summary.session_id
+        if session_id is not None and (
+            state == "in_progress" or (state == "done" and session_id in self.records)
+        ):
+            await self._show_session(session_id)
+            return
+        try:
+            record = await self._client.task(summary.id)
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return
+        except OrchestratorError as exc:
+            self.notice(f"Could not open T-{summary.id}", str(exc), "error")
+            return
+        action = await self.push_screen_wait(TaskBriefDialog(record))
+        if action == "start":
+            await self._start_task(record)
+        elif action == "resume":
+            await self._resume_task(record)
+
+    async def _show_session(self, session_id: str) -> None:
+        """Show a session, fetching its record when the feed doesn't list it yet."""
+        if session_id not in self.records:
+            try:
+                self.records[session_id] = await self._client.session(session_id)
+            except NotLoggedInError as exc:
+                self._logged_out(exc)
+                return
+            except OrchestratorError as exc:
+                self.notice("Could not open the session", str(exc), "error")
+                return
+            self._records_changed()
+        await self.switch_to(session_id)
+
+    async def _start_task(self, record: TaskRecord) -> None:
+        try:
+            await self._client.start_task(record.id)
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return
+        except OrchestratorError as exc:
+            self.notice(f"T-{record.id} not started", str(exc), "error")
+            return
+        self.notice(f"T-{record.id} started", "It will run when capacity allows.")
+        self.refresh_tasks()
+
+    async def _resume_task(self, record: TaskRecord) -> None:
+        try:
+            resumed = await self._client.resume_task(record.id)
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return
+        except OrchestratorError as exc:
+            self.notice(f"T-{record.id} not resumed", str(exc), "error")
+            return
+        self.refresh_tasks()
+        if resumed.session_id is None:
+            self.notice(f"T-{record.id} resumed", "Its session will appear in the sidebar.")
+            return
+        await self._show_session(resumed.session_id)
 
     # Keys and quit
 

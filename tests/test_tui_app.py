@@ -2108,7 +2108,7 @@ def _command_names(app) -> list[str]:
     return [command.name for command in session_commands(app)]
 
 
-ALWAYS = ["Open web interface", "Keyboard shortcuts", "Quit"]
+ALWAYS = ["Tasks…", "Open web interface", "Keyboard shortcuts", "Quit"]
 
 
 async def test_palette_lists_for_native_kiro_ended_and_no_session():

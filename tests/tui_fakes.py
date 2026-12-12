@@ -154,6 +154,16 @@ class FakeOrchestrator:
         self.stream_gate: asyncio.Event | None = None  # set: stream() waits before opening
         self.stream_calls = 0  # stream() calls, including those waiting at the gate
         self.fetched: list[str] = []
+        self.task_summaries: list = []  # what ``tasks`` lists, newest first
+        self.task_records: dict = {}  # task id -> what ``task`` returns
+        self.task_reads: list[tuple] = []  # (statuses, limit, offset) of every ``tasks`` call
+        self.tasks_error: Exception | None = None  # raised by ``tasks`` (404: no tasks)
+        self.task_error: Exception | None = None
+        self.started: list[int] = []  # ids passed to ``start_task``
+        self.start_error: Exception | None = None
+        self.resumed: list[int] = []  # ids passed to ``resume_task``
+        self.resume_error: Exception | None = None
+        self.resume_result = None  # what ``resume_task`` returns (default: the task)
         self.feed_connects = 0
         self._feed: asyncio.Queue | None = None
         self._feed_errors: list[Exception] = []
@@ -337,6 +347,39 @@ class FakeOrchestrator:
         if self.kiro_models_error is not None:
             raise self.kiro_models_error
         return self.kiro_model_ids
+
+    # --- Tasks ----------------------------------------------------------------------
+
+    async def tasks(self, statuses=(), *, limit: int = 20, offset: int = 0):
+        self.task_reads.append((tuple(statuses), limit, offset))
+        await asyncio.sleep(0)
+        if self.tasks_error is not None:
+            raise self.tasks_error
+        found = [t for t in self.task_summaries if not statuses or t.status in statuses]
+        return found[offset : offset + limit]
+
+    async def task(self, task_id: int):
+        await asyncio.sleep(0)
+        if self.task_error is not None:
+            raise self.task_error
+        record = self.task_records.get(task_id)
+        if record is None:
+            raise OrchestratorError("there is no task", 404)
+        return record
+
+    async def start_task(self, task_id: int):
+        self.started.append(task_id)
+        await asyncio.sleep(0)
+        if self.start_error is not None:
+            raise self.start_error
+        return self.task_records[task_id]
+
+    async def resume_task(self, task_id: int):
+        self.resumed.append(task_id)
+        await asyncio.sleep(0)
+        if self.resume_error is not None:
+            raise self.resume_error
+        return self.resume_result or self.task_records[task_id]
 
 
 class RecordingListener:

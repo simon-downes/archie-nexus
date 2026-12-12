@@ -334,23 +334,23 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 - **Verify:** `scripts/dev test plugins/tasks/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_plugin_commands.py` passes; `scripts/dev ruff check plugins/tasks` passes.
 - **Outcome:** Seven skills (`refine` 213 lines, `plan` 123 + references, `build` 231 + `code.md` + `worktree.py`, `review` 127 + `LENSES.md`, `raise-pr` 114 + `PR-BODY.md` + `pr.py`, `research-task` 103, `task` 155 + `document.md`, `actions.md`), the three commands mapped, README updated, and skill and script tests. Verify: 295 passed. `.gitignore`'s `build/` rule ignored the build skill, so an exception was added. Scripts use `os.putenv` because the layout test bans `os.environ` in plugin code. `worktree.py` also takes `--base` (stacked PRs) and `resume --branch` for a task with several branches. Plan asks the operator one question instead of a blocked Plan. Brief comments start `Brief for Archie task T-<id>` and are checked for before posting.
 
-### [ ] M7 — Web views
+### [x] M7 — Web views
 
 - **Approach:** Add `tasks_web.py`, `templates/tasks/` and `static/tasks/tasks.css` (all new) adapted from PR #112: `/tasks` board (pending with Brief, Start and Delete; stalled with Resume and Delete; in progress; ready in start order; last 20 done), `/tasks/all` (status filter, 50 per page), `/tasks/{id}` (facts, session link, artefacts rendered with `markdown()`, Delete for every status, Start or Resume where they apply), and `POST /tasks/{id}/{start,resume,delete}` with 303 redirects. Delete of an `in_progress` task without `confirm=1` renders a confirmation page. Add the nav entry in `templates/ui/base.html` and the routes in `pages.py`.
 - **Test seam:** the pages through TestClient with a logged-in user.
 - **Edge cases:** unknown id → 404 page; bad page number → 400; HTML in a title or Brief is escaped.
 - **Deliverable:** the operator can review, start, resume and delete tasks in the browser.
 - **Verify:** `scripts/dev test tests/test_task_web.py tests/test_web_*.py` passes. Browser evidence: screenshots of the board with a pending and a stalled task, the delete confirmation page, and a task page with a rendered Plan.
-- **Outcome:**
+- **Outcome:** `tasks_web.py` with the board, `/tasks/all` (status filter including `stalled`, 50 per page, htmx fragment), `/tasks/{id}`, and the start, resume and delete POSTs (Start and Resume redirect to the task page, Delete to the board; 409 and 502 show the task page with an alert); `templates/tasks/*` including `confirm_delete.html`; `static/tasks/tasks.css`; the Tasks nav entry. `TaskStore.list(by_updated=True)` orders the board's last 20 done by finish time. Dropped PR #112's text search and 5 s auto-refresh. Verify: 605 passed; task, access and app rows: 344 passed. Screenshots of the board, the delete confirmation and a task page with a rendered Plan, captured from the real app with a fake tracker.
 
-### [ ] M8 — TUI views
+### [x] M8 — TUI views
 
 - **Approach:** Adapt PR #112's `tui/tasks.py` (new here), `status.py` counts, `client.py` calls and `app.py` (ctrl+t, refresh loop) to the new statuses and D20; add `start` and `resume` client calls; drop the read-only pane change.
 - **Test seam:** Textual app tests with a fake client, following `tests/test_tui_window.py`.
 - **Edge cases:** orchestrator without `/api/tasks` (404) → no counts and no error; Start failure → notice.
 - **Deliverable:** the TUI shows task counts and lets the operator open, start or resume a task.
 - **Verify:** `scripts/dev test tests/test_tui_tasks.py tests/test_tui_*.py` passes.
-- **Outcome:**
+- **Outcome:** `tui/tasks.py` (`TaskListDialog`, `TaskBriefDialog` with Start or Resume), status-bar counts for pending, ready, in progress and stalled, the 5 s coalesced refresh plus refreshes when a session appears or ends, ctrl+t and a "Tasks…" palette entry, client calls `tasks`, `task`, `start_task`, `resume_task`. A 404 from an older orchestrator shows no counts and no notice. Verify: the TUI row passed (2,480 tests); `tests/test_tui_tasks.py`: 26 passed.
 
 ### [ ] M9 — Documentation
 

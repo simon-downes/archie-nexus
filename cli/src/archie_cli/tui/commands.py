@@ -96,6 +96,10 @@ class AppActions(ModelActions, Protocol):
         """Show the keyboard shortcuts."""
         ...
 
+    def action_tasks(self) -> None:
+        """Open the task list."""
+        ...
+
     def action_quit(self) -> Awaitable[None]:
         """Open the quit dialog."""
         ...
@@ -169,6 +173,7 @@ def session_commands(actions: AppActions) -> list[Command]:
             )
         )
     commands += [
+        Command("Tasks…", "List tasks; start or resume one  ctrl+t", actions.action_tasks),
         Command("Open web interface", actions.profile.web_url, actions.action_open_web),
         Command("Keyboard shortcuts", "f1", actions.action_keys),
         Command("Quit", "Close this window; sessions keep running  ctrl+q", actions.action_quit),
