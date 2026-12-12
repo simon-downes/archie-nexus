@@ -1,0 +1,20 @@
+{%- import "ui/components.html" as ui -%}
+{%- import "tasks/_macros.html" as t -%}
+<section id="results" class="results" aria-label="Tasks">
+    {%- if tasks %}
+    {{ t.task_table(tasks, session=true) }}
+    {%- elif page > 1 %}
+    {{ ui.empty("No tasks on this page", "Go back to the previous page.") }}
+    {%- elif status %}
+    {{ ui.empty("No tasks match", "Try another status.") }}
+    {%- else %}
+    {{ ui.empty("No tasks yet", "A session records a task when it takes on a piece of work.") }}
+    {%- endif %}
+    {%- if previous_url or next_url %}
+    <nav class="pager cluster" aria-label="Pages">
+        {%- if previous_url %}<a href="{{ previous_url }}" rel="prev">Previous</a>{% endif %}
+        <span class="muted">Page {{ page }}</span>
+        {%- if next_url %}<a href="{{ next_url }}" rel="next">Next</a>{% endif %}
+    </nav>
+    {%- endif %}
+</section>

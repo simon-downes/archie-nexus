@@ -1,0 +1,102 @@
+/* Task pages: the board, every task, one task and the delete confirmation. Components
+   (tables, badges, notices, facts, .prose) come from ui.css; these are the pages' own
+   rules (docs/web-ui.md). */
+
+@layer archie.pages {
+    .task-section {
+        margin-block: var(--ui-space-5);
+    }
+
+    .task-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--ui-space-3);
+    }
+
+    .task-head h1 {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-2) var(--ui-space-3);
+        margin: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .task-id,
+    .task-when {
+        white-space: nowrap;
+    }
+
+    .task-title,
+    .task-workspace {
+        overflow-wrap: anywhere;
+    }
+
+    /* Each action is its own small form; keep the forms in one row. */
+    .task-actions {
+        align-items: center;
+    }
+
+    .task-action {
+        margin: 0;
+    }
+
+    .task-action button {
+        margin: 0;
+    }
+
+    /* A pending task on the board: its Brief and its actions. */
+    .task-card {
+        display: flex;
+        flex-direction: column;
+        gap: var(--ui-space-3);
+        margin-block: var(--ui-space-4);
+        padding: var(--ui-space-4);
+        border: 1px solid var(--ui-border);
+        border-radius: var(--ui-radius);
+        background: var(--ui-surface-2);
+    }
+
+    .task-card-head h3 {
+        margin: 0;
+        font-size: var(--ui-text-md);
+        overflow-wrap: anywhere;
+    }
+
+    .task-card-head p {
+        margin: var(--ui-space-1) 0 0;
+    }
+
+    /* A long Brief scrolls inside its card rather than pushing the board down. */
+    .task-brief {
+        max-block-size: 24rem;
+        overflow: auto;
+    }
+
+    .task-sources {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    /* The request exactly as submitted: wrapped, never rendered. */
+    .task-request {
+        max-inline-size: var(--ui-reading-width);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    .task-confirm {
+        max-inline-size: var(--ui-reading-width);
+    }
+
+    .task-leftovers li {
+        overflow-wrap: anywhere;
+    }
+
+    .pager {
+        margin-block: var(--ui-space-4);
+    }
+}

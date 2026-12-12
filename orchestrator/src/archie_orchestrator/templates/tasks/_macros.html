@@ -1,0 +1,57 @@
+{#- Shared pieces of the task pages. Import with {% import "tasks/_macros.html" as t %}.
+    A task is a TaskRecord or TaskSummary; stalled is set by the task service. -#}
+{%- import "ui/components.html" as ui -%}
+
+{#- A task's status as a badge; a stalled in_progress task shows as Stalled. -#}
+{%- macro status_badge(task) -%}
+{%- set tones = {"pending": "neutral", "ready": "info", "in_progress": "info", "done": "ok"} -%}
+{%- set labels = {"pending": "Pending", "ready": "Ready", "in_progress": "In progress", "done": "Done"} -%}
+{%- if task.stalled -%}
+{{ ui.badge("Stalled", "warn") }}
+{%- else -%}
+{{ ui.badge(labels.get(task.status, task.status), tones.get(task.status, "neutral")) }}
+{%- endif -%}
+{%- endmacro %}
+
+{#- A link to a task's session, or an em dash. -#}
+{%- macro session_link(task) -%}
+{%- if task.session_id -%}
+<a class="mono" href="/sessions/{{ task.session_id | urlencode }}">{{ task.session_id }}</a>
+{%- else -%}
+—
+{%- endif -%}
+{%- endmacro %}
+
+{#- An action button in its own form. danger: the destructive style. -#}
+{%- macro action(task, name, label, variant="primary") -%}
+<form class="task-action" method="post" action="/tasks/{{ task.id }}/{{ name }}">
+    {{ ui.button(label, variant, type="submit") }}
+</form>
+{%- endmacro %}
+
+{#- A table of tasks. session: add the Session column; actions: Resume and Delete (for
+    stalled tasks); when: the time column, "created" or "updated". -#}
+{%- macro task_table(tasks, status=true, session=false, actions=false, when="updated") -%}
+{%- set columns = [{"label": "Task"}, {"label": "Title"}] -%}
+{%- if status %}{% set columns = columns + [{"label": "Status"}] %}{% endif -%}
+{%- set columns = columns + [{"label": "Skill"}, {"label": "Workspace"}] -%}
+{%- if session %}{% set columns = columns + [{"label": "Session"}] %}{% endif -%}
+{%- set columns = columns + [{"label": "Created" if when == "created" else "Updated"}] -%}
+{%- if actions %}{% set columns = columns + [{"label": "Actions"}] %}{% endif -%}
+{%- call(task) ui.table(columns, tasks) %}
+    <td class="task-id"><a class="mono" href="/tasks/{{ task.id }}">T-{{ task.id }}</a></td>
+    <td class="task-title">{{ task.title }}</td>
+    {%- if status %}
+    <td>{{ status_badge(task) }}</td>
+    {%- endif %}
+    <td>{{ task.skill }}</td>
+    <td class="task-workspace">{{ task.workspace | dash }}</td>
+    {%- if session %}
+    <td>{{ session_link(task) }}</td>
+    {%- endif %}
+    <td class="task-when">{{ (task.created_at if when == "created" else task.updated_at) | when }}</td>
+    {%- if actions %}
+    <td><div class="cluster task-actions">{{ action(task, "resume", "Resume", "secondary") }}{{ action(task, "delete", "Delete", "danger outline") }}</div></td>
+    {%- endif %}
+{%- endcall %}
+{%- endmacro %}

@@ -860,15 +860,25 @@ class TaskStore:
         return _task_from_row(row) if row is not None else None
 
     def list(
-        self, *, statuses: tuple[str, ...] = (), limit: int | None = None, offset: int = 0
+        self,
+        *,
+        statuses: tuple[str, ...] = (),
+        limit: int | None = None,
+        offset: int = 0,
+        by_updated: bool = False,
     ) -> list[TaskRecord]:
-        """Return tasks newest first, only those in ``statuses`` when it is given."""
+        """Return tasks newest first, only those in ``statuses`` when it is given.
+
+        ``by_updated`` orders by ``updated_at`` instead of ``created_at`` (the web board's
+        latest ``done`` tasks: a done task is never changed again, so that is when it ended).
+        """
         sql = "SELECT * FROM tasks"
         params: list[object] = []
         if statuses:
             sql += f" WHERE status IN ({', '.join('?' for _ in statuses)})"
             params += statuses
-        sql += " ORDER BY created_at DESC, id DESC"
+        order = "updated_at" if by_updated else "created_at"
+        sql += f" ORDER BY {order} DESC, id DESC"
         if limit is not None:
             sql += " LIMIT ? OFFSET ?"
             params += [int(limit), int(offset)]

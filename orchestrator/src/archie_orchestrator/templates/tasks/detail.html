@@ -1,0 +1,66 @@
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "tasks/_macros.html" as t %}
+{% set active_nav = "tasks" %}
+{% block title %}T-{{ task.id }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/viewer/pygments.css">
+    <link rel="stylesheet" href="/static/tasks/tasks.css">{% endblock %}
+{% block content %}
+{{ ui.crumbs([("Tasks", "/tasks"), ("T-" ~ task.id, none)]) }}
+<header class="task-head">
+    <h1><span class="mono">T-{{ task.id }}</span> {{ task.title }} {{ t.status_badge(task) }}</h1>
+    <div class="cluster task-actions">
+        {%- if task.status == "pending" %}
+        {{ t.action(task, "start", "Start") }}
+        {%- elif task.stalled %}
+        {{ t.action(task, "resume", "Resume") }}
+        {%- endif %}
+        {{ t.action(task, "delete", "Delete", "danger outline") }}
+    </div>
+</header>
+
+{%- if notice %}
+{{ ui.notice(notice, "err", "alert") }}
+{%- endif %}
+{%- if task.stalled %}
+{{ ui.notice("No session is working on this task. Resume starts a new session for it.", "warn") }}
+{%- elif task.status == "pending" %}
+{{ ui.notice("This task waits for you. Start queues it, and a new session starts when capacity allows.") }}
+{%- elif task.status == "ready" %}
+{{ ui.notice("Queued: a new session starts for it when capacity allows.") }}
+{%- endif %}
+
+<dl class="facts">
+    <dt>Status</dt><dd>{{ t.status_badge(task) }}</dd>
+    <dt>Skill</dt><dd>{{ task.skill }}</dd>
+    <dt>Sources</dt><dd>
+        {%- if task.sources %}
+        <ul class="task-sources">
+            {%- for source in task.sources %}
+            <li class="mono">{{ source }}</li>
+            {%- endfor %}
+        </ul>
+        {%- else %}—{% endif -%}
+    </dd>
+    <dt>Workspace</dt><dd class="task-workspace">{{ task.workspace | dash }}</dd>
+    <dt>Backend</dt><dd>{{ task.backend or "Default" }}</dd>
+    <dt>Model</dt><dd>{{ task.model or "Backend default" }}</dd>
+    <dt>Session</dt><dd>{{ t.session_link(task) }}</dd>
+    <dt>Created</dt><dd>{{ task.created_at | when }}</dd>
+    <dt>Updated</dt><dd>{{ task.updated_at | when }}</dd>
+</dl>
+
+<section class="task-section" aria-labelledby="task-request">
+    <h2 id="task-request">Request</h2>
+    <pre class="task-request">{{ task.request }}</pre>
+</section>
+
+{%- for heading, text in (("Brief", task.brief), ("Plan", task.plan), ("Review", task.review), ("Result", task.result)) %}
+{%- if text %}
+<section class="task-section" aria-labelledby="task-{{ heading | lower }}">
+    <h2 id="task-{{ heading | lower }}">{{ heading }}</h2>
+    <div class="prose">{{ markdown(text) }}</div>
+</section>
+{%- endif %}
+{%- endfor %}
+{% endblock %}
