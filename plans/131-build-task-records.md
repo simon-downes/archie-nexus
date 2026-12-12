@@ -1,6 +1,6 @@
 # 131 — Tasks: records of work, started by the operator
 
-Status: building
+Status: reviewing
 Branch: build-it/131-task-records (base: main @ d30d3d2)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/131-task-records
 
@@ -352,13 +352,13 @@ Plugin tools: `tasks.create(title, request, brief, skill="build", sources=None)`
 - **Verify:** `scripts/dev test tests/test_tui_tasks.py tests/test_tui_*.py` passes.
 - **Outcome:** `tui/tasks.py` (`TaskListDialog`, `TaskBriefDialog` with Start or Resume), status-bar counts for pending, ready, in progress and stalled, the 5 s coalesced refresh plus refreshes when a session appears or ends, ctrl+t and a "Tasks…" palette entry, client calls `tasks`, `task`, `start_task`, `resume_task`. A 404 from an older orchestrator shows no counts and no notice. Verify: the TUI row passed (2,480 tests); `tests/test_tui_tasks.py`: 26 passed.
 
-### [ ] M9 — Documentation
+### [x] M9 — Documentation
 
 - **Approach:** Update `docs/architecture.md` (datastore, JSON API and pages tables, agent routes, session titles, a Tasks section), `docs/plugins.md` (`commands`), `docs/config.md` (`tasks.max_running`), `docs/web-ui.md` (Tasks page), `plugins/README.md` and `CONTRIBUTING.md` (test rows for tasks).
 - **Test seam:** none (docs).
 - **Deliverable:** docs match the code.
 - **Verify:** each pair matches with `rg`: `docs/architecture.md` has `/api/agent/tasks`, `/api/tasks`, `agent` as a name source and the `tasks` table; `docs/plugins.md` has `commands:` with `research: research-task`; `docs/config.md` has `tasks.max_running`; `docs/web-ui.md` has `/tasks`; `CONTRIBUTING.md` has `plugins/tasks/tests`. `scripts/dev test tests/test_plugin_layout.py` passes.
-- **Outcome:**
+- **Outcome:** Updated `docs/architecture.md` (Tasks section, datastore, pages and API tables, local forwarder, `agent` name source), `docs/plugins.md` (Commands subsection with the example), `docs/config.md` (`tasks.max_running`), `docs/web-ui.md` (Tasks pages), `docs/system-prompt.md` (the `/name` rule) and `CONTRIBUTING.md` (a Tasks test row, commands tests in the harness rows). Every `rg` pair matched; `tests/test_plugin_layout.py` and the two other tests that mention `docs/`: 126 passed.
 
 ## Deviations
 

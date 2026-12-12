@@ -70,6 +70,8 @@ agent:
 orchestrator:
   user_session_days: 30
 kiro: {}                          # see Kiro backend
+tasks:
+  max_running: 10                 # 0-25; see Tasks
 ```
 
 `global.workspace_root`, `orchestrator.profiles` and `mounts` are file-only. A `core`
@@ -83,7 +85,7 @@ The settings pages group the keys like this, and the stray-key errors name the s
 
 | Page | Keys |
 | --- | --- |
-| Settings › Agents | `global.backend`, `global.model`, `agent.*`, `kiro.*` |
+| Settings › Agents | `global.backend`, `global.model`, `agent.*`, `kiro.*`, `tasks.*` |
 | Settings › Providers | `global.region` |
 | Settings › General | `global.scratch_workspace`, `orchestrator.user_session_days` |
 | Settings › Plugins › `<id>` | the `plugin:<id>` document |
@@ -214,7 +216,7 @@ for a broken `core` and a broken plugin disabled.
 | Tab | What it holds |
 | --- | --- |
 | General | `global.scratch_workspace`, `orchestrator.user_session_days` |
-| Agents | `global.backend`, `global.model`, `kiro.default_model`, the six tier models `agent.subagents.{native,kiro}.{light,standard,deep}`, `kiro.models`, `kiro.effort`, `kiro.credits.*`, `agent.turn_cost_limit`, `agent.subagents.max_concurrent`, `agent.compaction.*` |
+| Agents | `global.backend`, `global.model`, `kiro.default_model`, the six tier models `agent.subagents.{native,kiro}.{light,standard,deep}`, `kiro.models`, `kiro.effort`, `kiro.credits.*`, `agent.turn_cost_limit`, `agent.subagents.max_concurrent`, `tasks.max_running`, `agent.compaction.*` |
 | Providers | `global.region`, and the credentials of Bedrock, Kiro and OpenAI |
 | Plugins | one card per plugin, and a page for each with its credential, `settings` and tool policy (`plugin:<id>`) |
 | Host | the host keys of `config.yaml`, read-only for everyone |
@@ -400,6 +402,26 @@ On Kiro, `kiro` values are Kiro model ids. Each tier is a worker agent,
 description (see [kiro.md](kiro.md#prompt-tools-skills-and-subagents)). A tier model Kiro
 doesn't offer stops a Kiro session at startup. The ids need not be in `kiro.models`,
 which only limits model switching.
+
+## Tasks
+
+The `tasks` section of the `core` document limits how many sessions the orchestrator
+starts for tasks (see [Tasks](architecture.md#tasks)):
+
+```yaml
+tasks:
+  max_running: 10     # 0-25
+```
+
+`tasks.max_running` (an integer from 0 to 25, default 10; Settings › Agents › Limits, "Task
+sessions at once") is the most `in_progress` tasks that may have a live or starting session at
+once. It counts every such task, whether the orchestrator started its session or a session
+bound the task itself (`/build` in an open session). Sessions with no task don't count. While
+the count is at the limit, `ready` tasks wait; with `0` the orchestrator starts none. It limits
+only the scheduler: Resume, `tasks.start` in an open session and starting a session by hand
+ignore it. The scheduler also waits while Docker's free memory is below what the largest
+running session uses. It reads the value on every pass (every 5 s), so a change applies
+without a restart.
 
 ## Plugins
 

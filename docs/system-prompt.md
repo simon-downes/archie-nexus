@@ -59,8 +59,11 @@ The skills catalog lists name and description only:
 <skills>
 Available skills (use the `skill` tool to load):
 - research: Research a topic by finding, ...
+When the user writes `/name` and `name` is a skill here, they mean "use that skill": ...
 </skills>
 ```
+
+The last line is `SKILL_REFERENCE_RULE` in `prompt.py`. It is why "use /datadog to investigate X" loads the `datadog` skill. The Kiro prompt (`persona/prompts/kiro.md`) has the same rule in its Skills line. A `/name` that a plugin declares as a command is also expanded before the model sees it (see [Commands](plugins.md#commands)).
 
 A skill's body never goes into the system prompt. The `skill` tool returns it as a tool result, in a `<skill>` block, when the agent loads it.
 

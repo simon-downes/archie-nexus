@@ -11,7 +11,8 @@ A plugin may provide:
 - exec tools under its own namespaces (for example `datadog.search_logs`);
 - a credential provider (static or OAuth), named after the plugin id;
 - tool policy defaults, settings, a cache limit and a startup hook;
-- skills that tell the model how to use its tools.
+- skills that tell the model how to use its tools;
+- slash commands that load one of its skills (see [Commands](#commands)); the `tasks` plugin uses them for `/build`, `/research` and `/task`.
 
 Core tools are not plugins and stay in `agent/src/archie_agent/exec/tools/`: filesystem
 (`read`, `write`, `edit`, `glob`, `grep`), `shell`, web (`web_fetch`, `web_search`),
@@ -71,7 +72,7 @@ errors, and every error names the plugin directory.
 | `settings` | field map | `{}` | Values the plugin's code reads |
 | `cache.max_bytes` | int | `262144` | Size limit for the plugin's cache, `1`..`8388608` |
 | `context` | list[str] | `[]` | Brain entries the plugin's skills rely on, relative to the brain root, no `..` |
-| `commands` | map[str, str] | `{}` | Slash commands: command name (`[a-z][a-z0-9_]*`, not `compact`) to a skill the plugin ships under `skills/<skill>/SKILL.md`. `/<name> <request>` makes the model load that skill and run it on the request; the transcript keeps what the user typed. Active only while the plugin is enabled; if two plugins declare one name, the first by plugin id wins |
+| `commands` | map[str, str] | `{}` | Slash commands: command name (`[a-z][a-z0-9_]*`, not `compact`) to a skill the plugin ships under `skills/<skill>/SKILL.md`; see [Commands](#commands). Checked at load: a bad name, `compact`, or a skill the plugin doesn't ship is a manifest error |
 
 ### `credential`
 
@@ -206,6 +207,23 @@ policy:
 settings:
   site: {type: str, default: app.datadoghq.eu, label: Site}
 ```
+
+### Commands
+
+`commands` maps a slash command to a skill the same plugin ships. The `tasks` plugin declares:
+
+```yaml
+commands: {build: build, research: research-task, task: task}
+```
+
+The command name needn't equal the skill name: the persona already has a `research` skill, so `/research` maps to the plugin's `research-task`. When the user's message starts with `/<name>` (followed by a space or the end of the message, so `/tasks` is not `/task`), the harness, native or Kiro, sends the model an instruction to load the mapped skill and follow it with the rest of the message as the request; `/build T-42` loads `build` with `T-42`. With no request, the model asks "What do you want to do?" first. The session log and the clients keep what the user typed, and only the model sees the expansion.
+
+The rules (`agent/src/archie_agent/commands.py`):
+
+- `/compact` is built in and always wins; a manifest that declares it fails to load. The manifest loader also checks the name pattern and that `skills/<skill>/SKILL.md` exists, with the skill a single path segment.
+- A command works only while its plugin is enabled, and only when the skill in the catalogue is that plugin's own (not a persona, user or other plugin's skill of the same name). The set is built at session start, so enabling or disabling a plugin applies to new sessions.
+- If two plugins declare one name, the first by plugin id wins and the other is logged.
+- A `/name` that isn't a plugin command reaches the model unchanged. The skills catalogue in the system prompt (and `persona/prompts/kiro.md`) tells the model that `/name`, where `name` is a skill, means "use that skill".
 
 ## Plugin config: `plugins.<id>`
 
