@@ -227,7 +227,7 @@ Temp files live until the container stops; the plugin never deletes a successful
 - **Verify:** `scripts/dev test plugins/google/tests` passes.
 - **Outcome:** `common.py` gains `GoogleDownloadError`, `safe_basename`/`MAX_FILENAME` (moved from `mail.py`), `google_bytes` and `_google_get(oversize_error=...)` at both size checks. `drive.py` gains the `download` operation (120 s, 50 MiB cap, quoted file IDs in every Drive URL), `_download`/`_write_download`, and `read_reference(..., download=)` set only by `read_content` for `auto`. 25 new tests in `test_google_drive.py` (binary types incl. HTML, per-call dirs, unsafe names, declared and streamed oversize via `MockTransport`, write failure cleanup, reference/text/native/Meet seams never download, inline text unchanged, bounded request). `scripts/dev test plugins/google/tests` 102 passed; ruff clean.
 
-### [ ] M3 — `drive.comments` lists comments with mentions and assignees
+### [x] M3 — `drive.comments` lists comments with mentions and assignees
 
 - **Approach:** `comments` operation in `drive_request`; `comments` tool with metadata
   pre-read (`read_reference(file_id, "metadata")`), paging loop, projections. Follow
@@ -239,7 +239,7 @@ Temp files live until the container stops; the plugin never deletes a successful
   disabled → no provider call.
 - **Deliverable:** `drive.comments(file_id)` returns bounded comments.
 - **Verify:** `scripts/dev test plugins/google/tests` passes.
-- **Outcome:**
+- **Outcome:** `drive.py` gains the `comments` operation (explicit `fields`, optional `pageToken`), `_comment`/`_reply` projections sharing `_discussion_item`, and the `drive.comments` tool with the paging and `truncated` rules from the Data model. 16 new tests (projection, two pages and page sizing, limit with token, overflowing page, skipped entries don't truncate, five-page stop, text bounds, invalid page, validation, read policy, request params, registration). `scripts/dev test plugins/google/tests` 118 passed; ruff clean.
 
 ### [ ] M4 — Skill and README guidance
 
@@ -255,6 +255,8 @@ Temp files live until the container stops; the plugin never deletes a successful
 - **Outcome:**
 
 ## Deviations
+
+- M2: every Drive file URL now percent-encodes the file ID (`quote(id, safe="")`), as `mail.py` already does for Gmail IDs. `safe_id` allows `/` and `?`, which would otherwise change the request path or query. No effect for real Drive IDs.
 
 ## Risks
 

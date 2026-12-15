@@ -14,6 +14,7 @@ from archie_agent.exec.plugin import tool
 from .common import (
     GoogleDownloadError,
     GoogleNotFoundError,
+    GoogleTransportError,
     GoogleValidationError,
     bounded_limit,
     clean,
@@ -25,6 +26,7 @@ from .common import (
     require_read,
     safe_basename,
     safe_id,
+    safe_text,
     safe_url,
     text,
 )
@@ -38,6 +40,19 @@ _MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 _DOWNLOAD_TIMEOUT = 120
 _TOO_LARGE = "Drive file exceeds 50 MiB"
 _NATIVE_PREFIX = "application/vnd.google-apps."
+_MAX_COMMENTS = 500
+_COMMENT_PAGE_SIZE = 100
+_MAX_COMMENT_PAGES = 5
+_MAX_REPLIES = 200
+_MAX_MENTIONS = 50
+_MAX_COMMENT_TEXT = 20_000
+_MAX_QUOTED_TEXT = 5_000
+_COMMENT_FIELDS = (
+    "nextPageToken,comments(id,author(displayName),content,quotedFileContent(value),"
+    "resolved,deleted,createdTime,modifiedTime,mentionedEmailAddresses,assigneeEmailAddress,"
+    "replies(id,author(displayName),content,action,deleted,createdTime,"
+    "mentionedEmailAddresses,assigneeEmailAddress))"
+)
 
 
 async def drive_request(operation: str, payload: dict[str, Any], token: str) -> Any:
@@ -53,6 +68,11 @@ async def drive_request(operation: str, payload: dict[str, Any], token: str) -> 
             else "text/plain"
         )
         return await google_text(f"{url}/export", token, params={"mimeType": export_mime})
+    if operation == "comments":
+        params = {"pageSize": payload["pageSize"], "fields": _COMMENT_FIELDS}
+        if payload.get("pageToken"):
+            params["pageToken"] = payload["pageToken"]
+        return await google_json(f"{url}/comments", token, params=params)
     if operation == "download_text":
         return await google_text(url, token, params={"alt": "media", **_SHARED_DRIVES})
     if operation == "download":
@@ -254,4 +274,115 @@ async def read(file_id: str, format: str = "auto") -> dict[str, Any]:
     return await read_content(file_id, format)
 
 
-__all__ = ["search", "list", "metadata", "read"]
+def _author(raw: Any) -> str | None:
+    return clean(raw.get("displayName"), 200) if isinstance(raw, dict) else None
+
+
+def _emails(raw: Any) -> builtins.list[str]:
+    if not isinstance(raw, builtins.list):
+        return []
+    return [email for email in (clean(value, 320) for value in raw) if email][:_MAX_MENTIONS]
+
+
+def _discussion_item(raw: Any) -> dict[str, Any] | None:
+    """Project the fields comments and replies share; None for deleted or invalid items."""
+    if not isinstance(raw, dict) or raw.get("deleted") is True:
+        return None
+    try:
+        item_id = safe_id(raw.get("id"), "comment_id")
+    except GoogleValidationError:
+        return None
+    return {
+        "id": item_id,
+        "author": _author(raw.get("author")),
+        "content": safe_text(raw.get("content"), _MAX_COMMENT_TEXT) or None,
+        "created_time": clean(raw.get("createdTime"), 64),
+        "mentioned_emails": _emails(raw.get("mentionedEmailAddresses")),
+        "assignee_email": clean(raw.get("assigneeEmailAddress"), 320),
+    }
+
+
+def _reply(raw: Any) -> dict[str, Any] | None:
+    item = _discussion_item(raw)
+    if item is None:
+        return None
+    action = raw.get("action")
+    item["action"] = action if action in {"resolve", "reopen"} else None
+    return item
+
+
+def _comment(raw: Any) -> dict[str, Any] | None:
+    item = _discussion_item(raw)
+    if item is None:
+        return None
+    quoted = raw.get("quotedFileContent")
+    replies = raw.get("replies")
+    item.update(
+        {
+            "quoted_text": (
+                safe_text(quoted.get("value"), _MAX_QUOTED_TEXT) or None
+                if isinstance(quoted, dict)
+                else None
+            ),
+            "resolved": raw.get("resolved") is True,
+            "modified_time": clean(raw.get("modifiedTime"), 64),
+            "replies": [
+                reply
+                for reply in (
+                    _reply(value)
+                    for value in (replies if isinstance(replies, builtins.list) else [])
+                )
+                if reply
+            ][:_MAX_REPLIES],
+        }
+    )
+    return item
+
+
+@tool(namespace="drive")
+async def comments(file_id: str, limit: int = 100) -> dict[str, Any]:
+    """List a file's non-deleted comments with their replies, mentions and assignees."""
+    file_id = safe_id(file_id, "file_id")
+    limit = bounded_limit(limit, maximum=_MAX_COMMENTS)
+    require_read()
+    reference = await read_reference(file_id, "metadata")
+    token = credential().access_token or ""
+    collected: builtins.list[dict[str, Any]] = []
+    page_token: str | None = None
+    truncated = False
+    for _ in range(_MAX_COMMENT_PAGES):
+        payload: dict[str, Any] = {
+            "id": file_id,
+            "pageSize": min(_COMMENT_PAGE_SIZE, limit - len(collected)),
+        }
+        if page_token:
+            payload["pageToken"] = page_token
+        raw = await drive_request("comments", payload, token)
+        if not isinstance(raw, dict):
+            raise GoogleTransportError("Google returned an invalid response")
+        items = raw.get("comments")
+        page = [
+            item
+            for item in (
+                _comment(value) for value in (items if isinstance(items, builtins.list) else [])
+            )
+            if item
+        ]
+        room = limit - len(collected)
+        truncated = len(page) > room
+        collected.extend(page[:room])
+        next_token = raw.get("nextPageToken")
+        page_token = next_token if isinstance(next_token, str) and next_token else None
+        if page_token is None or len(collected) >= limit:
+            break
+    # A remaining token means Google has more comments than were returned.
+    truncated = truncated or page_token is not None
+    return {
+        "file": reference["file"],
+        "comments": collected,
+        "truncated": truncated,
+        "provenance": "google.drive",
+    }
+
+
+__all__ = ["search", "list", "metadata", "read", "comments"]

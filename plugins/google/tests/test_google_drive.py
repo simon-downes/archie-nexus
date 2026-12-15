@@ -10,7 +10,12 @@ from pathlib import Path
 import httpx
 import pytest
 from archie_plugins.google import drive
-from archie_plugins.google.common import GoogleDownloadError
+from archie_plugins.google.common import (
+    GoogleAuthorizationError,
+    GoogleDownloadError,
+    GoogleTransportError,
+    GoogleValidationError,
+)
 
 _SHARED = {"supportsAllDrives": "true"}
 _ALL_DRIVES = {
@@ -258,3 +263,197 @@ async def test_drive_download_request_is_bounded(monkeypatch):
     assert kwargs["timeout"] == 120
     assert kwargs["max_response_bytes"] == 50 * 1024 * 1024
     assert isinstance(kwargs["oversize_error"], GoogleDownloadError)
+
+
+def _comment(n, **extra):
+    return {"id": f"c{n}", "content": f"comment {n}", **extra}
+
+
+def _fake_comments(monkeypatch, pages):
+    """Serve metadata, then each ``(comments, next_token)`` page in order."""
+    calls = []
+    remaining = iter(pages)
+
+    async def fake_request(operation, payload, token):
+        calls.append((operation, payload))
+        if operation == "metadata":
+            return {"id": "f1", "name": "Assessment.docx", "mimeType": DOCX, "parents": ["d"]}
+        if operation == "comments":
+            items, next_token = next(remaining)
+            page = {"comments": items}
+            if next_token:
+                page["nextPageToken"] = next_token
+            return page
+        raise AssertionError(operation)
+
+    monkeypatch.setattr(drive, "drive_request", fake_request)
+    return calls
+
+
+async def test_drive_comments_projects_comments_and_replies(monkeypatch):
+    raw = {
+        "id": "c1",
+        "author": {"displayName": "Dorothy Mhlanga", "emailAddress": "ignored"},
+        "content": "@james.nock@example.com please add evidence\nthanks",
+        "quotedFileContent": {"mimeType": "text/html", "value": "38. Can gift cards be revoked?"},
+        "resolved": False,
+        "createdTime": "2026-12-11T11:43:21Z",
+        "modifiedTime": "2026-12-11T11:52:46Z",
+        "mentionedEmailAddresses": ["james.nock@example.com", "", 3],
+        "assigneeEmailAddress": "james.nock@example.com",
+        "htmlContent": "<b>not returned</b>",
+        "replies": [
+            {
+                "id": "r1",
+                "author": {"displayName": "James Nock"},
+                "content": "Done",
+                "action": "resolve",
+                "createdTime": "2026-12-12T09:00:00Z",
+                "mentionedEmailAddresses": [],
+            },
+            {"id": "r2", "deleted": True},
+            {"id": "r3", "content": "", "action": "delete-everything"},
+        ],
+    }
+    calls = _fake_comments(monkeypatch, [([raw], None)])
+    result = await drive.comments("f1")
+    assert result["file"]["id"] == "f1"
+    assert "parents" not in result["file"]
+    assert result["truncated"] is False
+    assert result["provenance"] == "google.drive"
+    assert result["comments"] == [
+        {
+            "id": "c1",
+            "author": "Dorothy Mhlanga",
+            "content": "@james.nock@example.com please add evidence\nthanks",
+            "created_time": "2026-12-11T11:43:21Z",
+            "mentioned_emails": ["james.nock@example.com"],
+            "assignee_email": "james.nock@example.com",
+            "quoted_text": "38. Can gift cards be revoked?",
+            "resolved": False,
+            "modified_time": "2026-12-11T11:52:46Z",
+            "replies": [
+                {
+                    "id": "r1",
+                    "author": "James Nock",
+                    "content": "Done",
+                    "created_time": "2026-12-12T09:00:00Z",
+                    "mentioned_emails": [],
+                    "assignee_email": None,
+                    "action": "resolve",
+                },
+                {
+                    "id": "r3",
+                    "author": None,
+                    "content": None,
+                    "created_time": None,
+                    "mentioned_emails": [],
+                    "assignee_email": None,
+                    "action": None,
+                },
+            ],
+        }
+    ]
+    assert calls[0] == ("metadata", {"id": "f1", "purpose": "metadata"})
+
+
+async def test_drive_comments_pages_until_the_last_page(monkeypatch):
+    calls = _fake_comments(monkeypatch, [([_comment(1), _comment(2)], "p2"), ([_comment(3)], None)])
+    result = await drive.comments("f1", limit=100)
+    assert [c["id"] for c in result["comments"]] == ["c1", "c2", "c3"]
+    assert result["truncated"] is False
+    assert [payload for op, payload in calls if op == "comments"] == [
+        {"id": "f1", "pageSize": 100},
+        {"id": "f1", "pageSize": 98, "pageToken": "p2"},
+    ]
+
+
+async def test_drive_comments_truncates_at_limit_with_more_pages(monkeypatch):
+    calls = _fake_comments(monkeypatch, [([_comment(1)], "p2")])
+    result = await drive.comments("f1", limit=1)
+    assert [c["id"] for c in result["comments"]] == ["c1"]
+    assert result["truncated"] is True
+    assert [payload for op, payload in calls if op == "comments"] == [{"id": "f1", "pageSize": 1}]
+
+
+async def test_drive_comments_truncates_when_a_page_overflows_the_limit(monkeypatch):
+    _fake_comments(monkeypatch, [([_comment(1), _comment(2)], None)])
+    result = await drive.comments("f1", limit=1)
+    assert [c["id"] for c in result["comments"]] == ["c1"]
+    assert result["truncated"] is True
+
+
+async def test_drive_comments_skips_deleted_and_invalid_without_truncating(monkeypatch):
+    page = [_comment(1, deleted=True), {"content": "no id"}, "junk", _comment(2)]
+    _fake_comments(monkeypatch, [(page, None)])
+    result = await drive.comments("f1", limit=1)
+    assert [c["id"] for c in result["comments"]] == ["c2"]
+    assert result["truncated"] is False
+
+
+async def test_drive_comments_stops_after_five_pages(monkeypatch):
+    pages = [([_comment(n, deleted=True)], f"p{n + 1}") for n in range(1, 7)]
+    calls = _fake_comments(monkeypatch, pages)
+    result = await drive.comments("f1")
+    assert result["comments"] == []
+    assert result["truncated"] is True
+    assert sum(1 for op, _ in calls if op == "comments") == 5
+
+
+async def test_drive_comments_bounds_text(monkeypatch):
+    long = "x" * 30_000
+    raw = _comment(1, content=long, quotedFileContent={"value": long})
+    _fake_comments(monkeypatch, [([raw], None)])
+    [comment] = (await drive.comments("f1"))["comments"]
+    assert len(comment["content"]) == 20_000
+    assert len(comment["quoted_text"]) == 5_000
+
+
+async def test_drive_comments_rejects_invalid_response(monkeypatch):
+    async def fake_request(operation, payload, token):
+        if operation == "metadata":
+            return {"id": "f1", "name": "a", "mimeType": DOCX}
+        return ["not", "a", "page"]
+
+    monkeypatch.setattr(drive, "drive_request", fake_request)
+    with pytest.raises(GoogleTransportError):
+        await drive.comments("f1")
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"limit": 0}, {"limit": 501}, {"limit": True}, {"limit": "5"}, {"file_id": ""}],
+)
+async def test_drive_comments_validates_before_provider(monkeypatch, kwargs):
+    calls = []
+    monkeypatch.setattr(drive, "drive_request", lambda *args: calls.append(args))
+    with pytest.raises(GoogleValidationError):
+        await drive.comments(**{"file_id": "f1", **kwargs})
+    assert calls == []
+
+
+async def test_drive_comments_requires_read_policy(monkeypatch, policy):
+    policy({"google": {"read": {"enabled": False}}})
+    calls = []
+    monkeypatch.setattr(drive, "drive_request", lambda *args: calls.append(args))
+    with pytest.raises(GoogleAuthorizationError):
+        await drive.comments("f1")
+    assert calls == []
+
+
+async def test_drive_comments_request_params(json_calls):
+    await drive.drive_request("comments", {"id": "f1", "pageSize": 7, "pageToken": "p2"}, "t")
+    await drive.drive_request("comments", {"id": "f1", "pageSize": 7}, "t")
+    (url, first), (_, second) = json_calls
+    assert url == "https://www.googleapis.com/drive/v3/files/f1/comments"
+    assert first["pageSize"] == 7
+    assert first["pageToken"] == "p2"
+    assert "pageToken" not in second
+    for field in ("nextPageToken", "mentionedEmailAddresses", "assigneeEmailAddress", "replies("):
+        assert field in first["fields"]
+
+
+def test_drive_comments_is_a_registered_tool():
+    from archie_agent.exec.plugin import plugin_tools
+
+    assert "drive.comments" in plugin_tools()
