@@ -7,6 +7,7 @@ from typing import Any
 from archie_agent.exec.plugin import tool
 
 from .common import (
+    DRIVE_ALL_DRIVES,
     GoogleConfigurationError,
     GoogleTransportError,
     GoogleValidationError,
@@ -110,6 +111,7 @@ async def search_sources(
             params={
                 "q": drive_text_query(query),
                 "pageSize": min(limit, 50),
+                **DRIVE_ALL_DRIVES,
                 "fields": "files(id,name,mimeType,modifiedTime,webViewLink)",
             },
         )

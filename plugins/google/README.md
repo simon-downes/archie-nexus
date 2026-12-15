@@ -74,13 +74,14 @@ functions. Mail mutations take 1-500 message IDs per call. `mail.download_attach
 one Gmail attachment under an existing active-workspace directory, using the provider filename
 or an explicitly supplied safe basename, and refuses files over 10 MiB or existing destinations.
 
-Drive: every `files.get` and `files.list` call sends `supportsAllDrives=true`, and lists add
+Drive: every `files.get` and `files.list` call, including `google.search`'s Drive source, sends `supportsAllDrives=true`, and lists add
 `includeItemsFromAllDrives=true` and `corpora=allDrives`, so shared-drive files are found and
 read (`files.export` and `comments.list` have no such parameter). `drive.read` exports native
 Docs/Slides/Sheets and returns textual files inline. With `format="auto"` it downloads any
 other non-native file into a new `tempfile.mkdtemp(prefix="archie-drive-")` directory (file
-mode `0600`, 50 MiB cap checked against metadata `size` and while streaming, 120 s deadline)
-and returns the path and MIME type. Meet's private `read_reference` calls never download.
+mode `0600`, 50 MiB cap checked against metadata `size` and while streaming, 120 s httpx
+timeout) and returns the path and MIME type. The on-disk name is the Drive name reduced to
+`[A-Za-z0-9._-]`, because the model passes the path to shell commands. Meet's private `read_reference` calls never download.
 `drive.comments` pages `comments.list` (up to 100 per page, 5 pages) and projects comments,
 replies, mentions and assignees.
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import builtins
 import os
+import re
 import shutil
 import tempfile
 from typing import Any
@@ -12,6 +13,8 @@ from urllib.parse import quote
 from archie_agent.exec.plugin import tool
 
 from .common import (
+    DRIVE_ALL_DRIVES,
+    DRIVE_SHARED_DRIVES,
     GoogleDownloadError,
     GoogleNotFoundError,
     GoogleTransportError,
@@ -24,7 +27,6 @@ from .common import (
     google_json,
     google_text,
     require_read,
-    safe_basename,
     safe_id,
     safe_text,
     safe_url,
@@ -32,14 +34,16 @@ from .common import (
 )
 
 _FIELDS = "id,name,mimeType,modifiedTime,webViewLink,trashed,parents,size"
-# Without these, files.get returns 404 for shared-drive files and files.list omits them.
-_SHARED_DRIVES = {"supportsAllDrives": "true"}
-_ALL_DRIVES = {**_SHARED_DRIVES, "includeItemsFromAllDrives": "true", "corpora": "allDrives"}
 _FILES_URL = "https://www.googleapis.com/drive/v3/files"
 _MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 _DOWNLOAD_TIMEOUT = 120
 _TOO_LARGE = "Drive file exceeds 50 MiB"
 _NATIVE_PREFIX = "application/vnd.google-apps."
+# Downloaded files get a conservative ASCII name, because the model passes the path to
+# shell commands and Drive names are chosen by whoever shared the file.
+_UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+_MAX_NAME = 100
+_MAX_EXTENSION = 16
 _MAX_COMMENTS = 500
 _COMMENT_PAGE_SIZE = 100
 _MAX_COMMENT_PAGES = 5
@@ -57,7 +61,7 @@ _COMMENT_FIELDS = (
 
 async def drive_request(operation: str, payload: dict[str, Any], token: str) -> Any:
     if operation in {"search", "list"}:
-        params = {**payload, **_ALL_DRIVES, "fields": f"files({_FIELDS})"}
+        params = {**payload, **DRIVE_ALL_DRIVES, "fields": f"files({_FIELDS})"}
         data = await google_json(_FILES_URL, token, params=params)
         return data.get("files", [])
     url = f"{_FILES_URL}/{quote(payload['id'], safe='')}"
@@ -74,17 +78,17 @@ async def drive_request(operation: str, payload: dict[str, Any], token: str) -> 
             params["pageToken"] = payload["pageToken"]
         return await google_json(f"{url}/comments", token, params=params)
     if operation == "download_text":
-        return await google_text(url, token, params={"alt": "media", **_SHARED_DRIVES})
+        return await google_text(url, token, params={"alt": "media", **DRIVE_SHARED_DRIVES})
     if operation == "download":
         return await google_bytes(
             url,
             token,
-            params={"alt": "media", **_SHARED_DRIVES},
+            params={"alt": "media", **DRIVE_SHARED_DRIVES},
             timeout=_DOWNLOAD_TIMEOUT,
             max_response_bytes=_MAX_DOWNLOAD_BYTES,
             oversize_error=GoogleDownloadError(_TOO_LARGE),
         )
-    return await google_json(url, token, params={"fields": _FIELDS, **_SHARED_DRIVES})
+    return await google_json(url, token, params={"fields": _FIELDS, **DRIVE_SHARED_DRIVES})
 
 
 def _metadata(raw: Any) -> dict[str, Any] | None:
@@ -140,9 +144,27 @@ async def search_references(query: str, limit: int) -> list[dict[str, Any]]:
     return _normalize(raw, limit)
 
 
+def _download_name(name: Any, file_id: str) -> str:
+    """Return a shell-safe ASCII filename from the Drive name, else the file ID.
+
+    Runs of other characters become ``_``, leading ``.``, ``_`` and ``-`` are dropped from
+    the stem (no hidden files or option-like names), and the result is at most 100
+    characters with the extension kept. A name with no usable stem falls back to the ID.
+    """
+    for candidate in (name, file_id):
+        if not isinstance(candidate, str):
+            continue
+        stem, extension = os.path.splitext(_UNSAFE_NAME.sub("_", candidate))
+        extension = extension[:_MAX_EXTENSION]
+        stem = stem.lstrip("._-")[: _MAX_NAME - len(extension)]
+        if stem:
+            return stem + extension
+    return "download"
+
+
 def _write_download(name: Any, file_id: str, content: bytes) -> str:
     """Write ``content`` into a new private temp directory and return the file's path."""
-    filename = safe_basename(name) or safe_basename(file_id) or "download"
+    filename = _download_name(name, file_id)
     try:
         directory = tempfile.mkdtemp(prefix="archie-drive-")
     except OSError as exc:
@@ -167,6 +189,7 @@ async def _download(envelope: dict[str, Any], file_id: str) -> dict[str, Any]:
     if not isinstance(content, bytes):
         raise GoogleDownloadError("Google returned an invalid file")
     path = _write_download(file_result.get("name"), file_id, content)
+    # Re-insert ``content`` so it stays the last key, as in text results.
     envelope.pop("content")
     envelope.update(
         {

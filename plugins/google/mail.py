@@ -13,7 +13,6 @@ from urllib.parse import quote
 from archie_agent.exec.plugin import context, tool
 
 from .common import (
-    MAX_FILENAME,
     GoogleAttachmentError,
     GoogleNotFoundError,
     GoogleTransportError,
@@ -24,7 +23,6 @@ from .common import (
     google_json,
     require_read,
     require_write,
-    safe_basename,
     safe_id,
     text,
 )
@@ -35,6 +33,7 @@ _MAX_MIME_DEPTH = 32
 _MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 _MAX_ATTACHMENT_RESPONSE_BYTES = 14 * 1024 * 1024
 _MAX_PROVIDER_ATTACHMENT_ID = 4096
+_MAX_FILENAME = 255
 _MAX_DIRECTORY = 4096
 _MAX_PATH = 4096
 
@@ -133,6 +132,22 @@ def _body(payload: Any) -> str | None:
     return find(payload, 0)
 
 
+def _safe_basename(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if (
+        not value
+        or len(value) > _MAX_FILENAME
+        or value in {".", ".."}
+        or "/" in value
+        or "\\" in value
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
+    ):
+        return None
+    return value
+
+
 def _attachment(part: Any) -> tuple[dict[str, Any], str] | None:
     """Return the public projection and the provider attachment ID for one MIME part.
 
@@ -158,7 +173,7 @@ def _attachment(part: Any) -> tuple[dict[str, Any], str] | None:
         size = None
     item = {
         "attachment_id": part_id,
-        "filename": safe_basename(part.get("filename")),
+        "filename": _safe_basename(part.get("filename")),
         "mime_type": clean(part.get("mimeType"), 256),
         "size": size,
     }
@@ -267,8 +282,8 @@ async def read(message_id: str) -> dict[str, Any]:
 def _explicit_filename(value: Any) -> str:
     if not isinstance(value, str):
         raise GoogleValidationError("filename must be a string")
-    filename = text(value, "filename", maximum=MAX_FILENAME)
-    if safe_basename(filename) != filename:
+    filename = text(value, "filename", maximum=_MAX_FILENAME)
+    if _safe_basename(filename) != filename:
         raise GoogleValidationError("filename must be a safe basename")
     return filename
 

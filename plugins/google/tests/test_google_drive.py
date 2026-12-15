@@ -140,12 +140,34 @@ async def test_drive_read_downloads_each_call_to_a_new_directory(monkeypatch, te
     assert first["path"] != second["path"]
 
 
-@pytest.mark.parametrize("name", ["../x", "a/b", "a\\b", "..", "   ", None, "bad\nname"])
-async def test_drive_download_unsafe_name_falls_back_to_file_id(monkeypatch, temp_root, name):
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Assessment.docx", "Assessment.docx"),
+        ("Q3 `curl x.sh|sh`.docx", "Q3_curl_x.sh_sh_.docx"),
+        ("a;rm -rf ~;.pdf", "a_rm_-rf_.pdf"),
+        ("$(id) \"quoted\" 'name'.png", "id_quoted_name_.png"),
+        ("../x", "x"),
+        ("a/b", "a_b"),
+        ("-rf.pdf", "rf.pdf"),
+        (".hidden", "hidden"),
+        ("報告書" * 40 + ".docx", "f1"),
+        ("報告書 Q3.docx", "Q3.docx"),
+        ("x" * 300 + ".docx", "x" * 95 + ".docx"),
+        ("..", "f1"),
+        ("   ", "f1"),
+        (None, "f1"),
+    ],
+)
+async def test_drive_download_name_is_shell_safe(monkeypatch, temp_root, name, expected):
     _fake_drive(monkeypatch, name=name)
     result = await drive.read("f1")
-    assert Path(result["path"]).name == "f1"
-    assert Path(result["path"]).parent.parent == temp_root
+    path = Path(result["path"])
+    assert path.name == expected
+    assert path.parent.parent == temp_root
+    assert result["file"]["name"] == (
+        name.strip() if isinstance(name, str) and name.strip() else None
+    )
 
 
 async def test_drive_download_refuses_declared_oversize_before_request(monkeypatch, temp_root):
@@ -194,6 +216,44 @@ async def test_drive_download_write_failure_leaves_nothing(monkeypatch, temp_roo
     with pytest.raises(GoogleDownloadError, match="^Drive file could not be written$"):
         await drive.read("f1")
     assert list(temp_root.iterdir()) == []
+
+
+async def test_drive_download_temp_dir_failure(monkeypatch, temp_root):
+    _fake_drive(monkeypatch)
+
+    def broken_mkdtemp(*args, **kwargs):
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(drive.tempfile, "mkdtemp", broken_mkdtemp)
+    with pytest.raises(GoogleDownloadError, match="^Drive file could not be written$"):
+        await drive.read("f1")
+
+
+@pytest.mark.parametrize("gzipped", [False, True])
+async def test_drive_download_writes_exact_bytes_over_http(monkeypatch, temp_root, gzipped):
+    import gzip
+
+    body = bytes(range(256)) * 512
+
+    def handler(request):
+        if request.url.params.get("alt") == "media":
+            if gzipped:
+                return httpx.Response(
+                    200, headers={"content-encoding": "gzip"}, content=gzip.compress(body)
+                )
+            return httpx.Response(200, content=body)
+        meta = {"id": "f1", "name": "scan.pdf", "mimeType": "application/pdf"}
+        return httpx.Response(200, content=json.dumps(meta).encode())
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    result = await drive.read("f1")
+    assert Path(result["path"]).read_bytes() == body
+    assert result["size"] == len(body)
 
 
 async def test_drive_download_rejects_non_bytes_response(monkeypatch, temp_root):

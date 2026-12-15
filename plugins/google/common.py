@@ -53,7 +53,13 @@ class GoogleDownloadError(GoogleError):
 
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-MAX_FILENAME = 255
+# Without these, Drive files.get returns 404 for shared-drive files and files.list omits them.
+DRIVE_SHARED_DRIVES = {"supportsAllDrives": "true"}
+DRIVE_ALL_DRIVES = {
+    **DRIVE_SHARED_DRIVES,
+    "includeItemsFromAllDrives": "true",
+    "corpora": "allDrives",
+}
 
 
 def text(value: Any, name: str, *, maximum: int = 500) -> str:
@@ -73,23 +79,6 @@ def bounded_limit(value: Any, *, maximum: int, name: str = "limit") -> int:
 
 def safe_id(value: Any, name: str = "id", maximum: int = 256) -> str:
     return text(value, name, maximum=maximum)
-
-
-def safe_basename(value: Any) -> str | None:
-    """Return ``value`` stripped if it is a safe single path component, else None."""
-    if not isinstance(value, str):
-        return None
-    value = value.strip()
-    if (
-        not value
-        or len(value) > MAX_FILENAME
-        or value in {".", ".."}
-        or "/" in value
-        or "\\" in value
-        or any(ord(char) < 32 or ord(char) == 127 for char in value)
-    ):
-        return None
-    return value
 
 
 def drive_text_query(value: str) -> str:

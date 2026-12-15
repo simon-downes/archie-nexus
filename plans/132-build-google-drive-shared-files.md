@@ -43,7 +43,7 @@ Codebase facts:
   `max_response_bytes` cap and maps 401/403/404/429 to typed errors.
 - `meet.py` calls `read_reference(id, "read")` for Google Doc notes and
   `read_reference(id, "metadata")`; Meet must keep getting text and never trigger a download.
-- `discovery.py` uses `search_references`, so it gets shared-drive results from fix 1.
+- `discovery.py` calls `google_json` on `files.list` itself (not `search_references`), so it needs the shared-drive params too (found in code review).
 - `mail.download_attachment` is the existing download pattern (10 MiB cap, `O_EXCL`,
   `O_NOFOLLOW`, safe basename) but writes into the workspace; Drive downloads go to a temp
   dir per the user.
@@ -192,7 +192,7 @@ Temp files live until the container stops; the plugin never deletes a successful
 
 ### Non-functional
 
-- Memory: at most 50 MiB buffered per download (existing `_google_get` streaming cap).
+- Memory: a download peaks at about 2× the cap (~100 MiB): `_google_get` joins the streamed chunks into one buffer.
 - Comments: at most 5 provider pages per call (500 / 100).
 - Temp dir `0o700` (mkdtemp), file `0o600`.
 
@@ -256,6 +256,9 @@ Temp files live until the container stops; the plugin never deletes a successful
 
 ## Deviations
 
+- Review: downloaded files are named by a shell-safe ASCII reduction of the Drive name (`[A-Za-z0-9._-]`, ≤100 chars, extension kept, leading `._-` dropped, file ID fallback) instead of `safe_basename`. The Drive name is chosen by whoever shared the file and the skill tells the model to pass the path to `shell`. `safe_basename` therefore stays in `mail.py`, unchanged from base, and `common.py` gains `DRIVE_SHARED_DRIVES`/`DRIVE_ALL_DRIVES` instead.
+- Review: `google.search`'s Drive source (`discovery.py`) also sends the shared-drive list params; the plan wrongly assumed it went through `search_references`.
+
 - M2: every Drive file URL now percent-encodes the file ID (`quote(id, safe="")`), as `mail.py` already does for Gmail IDs. `safe_id` allows `/` and `?`, which would otherwise change the request path or query. No effect for real Drive IDs.
 
 ## Risks
@@ -268,6 +271,7 @@ Temp files live until the container stops; the plugin never deletes a successful
 
 ## Review
 
+- Code review round 1: `general` and `risk` (risk ran: provider-controlled names written to disk, public tool interface). Fixed: ❌ (risk) shell-unsafe characters in the download path the skill tells the model to use in `shell` → ASCII name sanitizer and quoted skill templates; ⚠️ (risk) byte-length `ENAMETOOLONG` for non-ASCII names → fixed by the same sanitizer (ASCII, ≤100 chars), tested with a long CJK name; ⚠️ (risk) `google.search` Drive source lacked shared-drive params → added with a test; ℹ️ (risk) memory is ~2× cap → plan wording corrected; ℹ️ (risk) 120 s is a per-operation httpx timeout → skill and README wording; ℹ️ (general) no success-path HTTP test → `MockTransport` test with plain and gzip bodies checks exact bytes; ℹ️ (general) `mkdtemp` failure untested → test added; ℹ️ (general) `pop`/re-add of `content` → comment. ❓ (general) uploaded-docx comments stated as fact → skill now tells the model to report an empty result on an uploaded Office file instead of concluding there are none. ❓ (risk) `drive.list` now includes shared drives → intended: the skill says every Drive function covers shared drives, and a list that hides them recreates the original bug.
 - Plan review: 1 pass. Fixed: ❌ D5 silently reversed the HTML/executable exclusion (added D9); ⚠️ cap test seam now `MockTransport`; ⚠️ temp-dir order made consistent; ⚠️ `read_content` named as where the download flag is computed; ⚠️ `drive.comments` envelope table added; ℹ️ invalid file ID AC, stale skill lines named, timeout row (D10), `MAX_FILENAME` location, both oversize sites, page sizing and `truncated` rule, skill frontmatter. Deferred: ℹ️ unbounded inline text download predates this plan (Follow-ups). Pass 2: no ❌; fixed ⚠️ `truncated` ambiguity (skipped entries never count or truncate), ⚠️ named the two remaining stale skill lines; ℹ️ timeout/cap AC, README AC, D-row order.
 
 ## Outcome
