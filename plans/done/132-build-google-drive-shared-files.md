@@ -1,6 +1,6 @@
 # 132 — Google Drive shared drives, file downloads and comments
 
-Status: reviewing
+Status: done
 Branch: build-it/132-google-drive-shared-files (base: main @ d30d3d2)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/132-google-drive-shared-files
 
@@ -89,8 +89,8 @@ Codebase facts:
   - AC: existing export test passes; tests show `reference` and the Meet seam make no download call.
 - MUST refuse a download larger than 50 MiB with `GoogleDownloadError`, before the request when metadata `size` exceeds it and during streaming otherwise, and leave no file behind.
   - AC: metadata size over the cap raises before any download call; a streamed body over the cap (served by an `httpx.MockTransport`) raises `GoogleDownloadError` and no `archie-drive-*` directory exists under the test's temp root (`tempfile.tempdir` monkeypatched to `tmp_path`).
-- MUST name the file by the Drive name when it's a safe basename, else by the file ID, and never write outside the new temp directory.
-  - AC: names `"../x"` and `"a/b"` fall back to the file ID.
+- MUST name the file with a shell-safe ASCII reduction of the Drive name (`[A-Za-z0-9._-]`, ≤100 chars, ASCII extension kept), falling back to the file ID plus the extension, and never write outside the new temp directory.
+  - AC: names with backticks, `;`, `$()`, quotes, `../`, `/`, leading `-` or `.`, and all-non-ASCII stems produce the expected safe names, all inside the temp dir.
 - MUST add `size` (int bytes or null) to Drive metadata projections.
   - AC: metadata with `"size": "78390"` projects to `78390`; missing or invalid projects to `null`.
 - MUST add `drive.comments(file_id, limit=100)` returning `{"file", "comments", "truncated"}`, paging `comments.list` at up to 100 per page until `limit` or the last page, with each comment's `id`, `author`, `content`, `quoted_text`, `resolved`, `created_time`, `modified_time`, `mentioned_emails`, `assignee_email` and `replies` (each with `id`, `author`, `content`, `action`, `created_time`, `mentioned_emails`, `assignee_email`).
@@ -271,11 +271,18 @@ Temp files live until the container stops; the plugin never deletes a successful
 
 ## Review
 
+- Merge risk: Medium: a Drive request with the new parameters could behave differently against live Google than the docs say (slower `allDrives` search, or a download of a shared file the user didn't expect). It is limited to read-only Drive calls, a 50 MiB cap, private temp files and typed errors, and reverts cleanly.
 - Code review round 2 (`risk`): round 1 fixes confirmed. Fixed: ⚠️ all-non-ASCII names (`Отчёт.docx`) fell back to the bare file ID and lost the extension, so `pandoc` guessed Markdown → the extension (ASCII alphanumeric, ≤15 chars) is now split off first and kept on the file-ID fallback; ℹ️ `.pdf` / `.....pdf` lost the extension → now `<id>.pdf`; ℹ️ non-ASCII extensions became `._` → now dropped. Tests cover each case. Two rounds reached; nothing left open.
 - Code review round 1: `general` and `risk` (risk ran: provider-controlled names written to disk, public tool interface). Fixed: ❌ (risk) shell-unsafe characters in the download path the skill tells the model to use in `shell` → ASCII name sanitizer and quoted skill templates; ⚠️ (risk) byte-length `ENAMETOOLONG` for non-ASCII names → fixed by the same sanitizer (ASCII, ≤100 chars), tested with a long CJK name; ⚠️ (risk) `google.search` Drive source lacked shared-drive params → added with a test; ℹ️ (risk) memory is ~2× cap → plan wording corrected; ℹ️ (risk) 120 s is a per-operation httpx timeout → skill and README wording; ℹ️ (general) no success-path HTTP test → `MockTransport` test with plain and gzip bodies checks exact bytes; ℹ️ (general) `mkdtemp` failure untested → test added; ℹ️ (general) `pop`/re-add of `content` → comment. ❓ (general) uploaded-docx comments stated as fact → skill now tells the model to report an empty result on an uploaded Office file instead of concluding there are none. ❓ (risk) `drive.list` now includes shared drives → intended: the skill says every Drive function covers shared drives, and a list that hides them recreates the original bug.
 - Plan review: 1 pass. Fixed: ❌ D5 silently reversed the HTML/executable exclusion (added D9); ⚠️ cap test seam now `MockTransport`; ⚠️ temp-dir order made consistent; ⚠️ `read_content` named as where the download flag is computed; ⚠️ `drive.comments` envelope table added; ℹ️ invalid file ID AC, stale skill lines named, timeout row (D10), `MAX_FILENAME` location, both oversize sites, page sizing and `truncated` rule, skill frontmatter. Deferred: ℹ️ unbounded inline text download predates this plan (Follow-ups). Pass 2: no ❌; fixed ⚠️ `truncated` ambiguity (skipped entries never count or truncate), ⚠️ named the two remaining stale skill lines; ℹ️ timeout/cap AC, README AC, D-row order.
 
 ## Outcome
+
+Delivered all four fixes in `plugins/google/`. Drive `files.get`/`files.list` calls (including `google.search`'s Drive source) send the shared-drive parameters. `drive.read(format="auto")` downloads non-text, non-native files to `/tmp/archie-drive-*/<safe name>` (0600, 50 MiB cap, 120 s timeout) and returns `format: "file"`, `path`, `mime_type`, `size`. `drive.comments` pages comments with replies, mentions and assignees. The skill and README document all of it, including download follow-ups.
+
+Evidence: `scripts/dev test` 7325 passed (baseline 7258); `scripts/dev ruff check .` and `ruff format --check .` clean; Google plugin tests 134 passed.
+
+Not verified: behaviour against live Google APIs (shared-drive 404 root cause, `comments.list` on an uploaded `.docx`, `corpora=allDrives` latency); no test credentials in the worktree.
 
 PR: pending
 
