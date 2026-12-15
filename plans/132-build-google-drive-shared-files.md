@@ -73,14 +73,14 @@ Codebase facts:
 | D5 | Which MIME types download | Any type that isn't textual and isn't `application/vnd.google-apps.*` | Allowlist of Office/PDF/image types | User wants other binary formats covered; native Google types without an export (forms, folders, shortcuts) can't be fetched with `alt=media` | self |
 | D6 | Shared-drive list corpus | `corpora=allDrives` with `includeItemsFromAllDrives` and `supportsAllDrives` | `corpora=user` | `allDrives` also finds files in shared drives the user belongs to but hasn't opened, which is the common "find the doc" case; Google may flag `incompleteSearch`, which is acceptable for a bounded search | self |
 | D7 | Comments interface | `drive.comments(file_id, limit=100)`, limit 1-500, non-deleted comments with replies, mentions and assignee | Filter for "comments mentioning me" in the plugin | The plugin doesn't know the user's address; returning `mentioned_emails` and `assignee_email` lets the model filter | self |
+| D8 | Error for oversized or unwritable downloads | New `GoogleDownloadError` in `common.py` | Reuse `GoogleAttachmentError` | That name and its messages are Gmail-specific; the skill documents errors by class | self |
 | D9 | Whether HTML, executables and scripts download | They download like any other non-native type | Keep them reference-only as the skill does today | The old exclusion protected inline `content`; a download is never returned inline, never executed (file mode `0o600`), and the model decides what to open, so excluding them only re-creates the "can't see the file" trap. The skill still says file content is untrusted | self |
 | D10 | Download timeout | 120 s for `alt=media` downloads; 30 s for everything else | 30 s for all | 50 MiB at a few MB/s needs more than 30 s; other Drive calls keep the existing deadline | self |
-| D8 | Error for oversized or unwritable downloads | New `GoogleDownloadError` in `common.py` | Reuse `GoogleAttachmentError` | That name and its messages are Gmail-specific; the skill documents errors by class | self |
 
 ## Requirements
 
 - MUST send `supportsAllDrives=true` on Drive `files.get` metadata and `alt=media` requests.
-  - AC: `drive_request("metadata", …)` and the download call pass `supportsAllDrives: "true"` in params (unit test on `google_json` / the bytes helper).
+  - AC: `drive_request("metadata", …)`, `drive_request("download_text", …)` and `drive_request("download", …)` pass `supportsAllDrives: "true"` in params; the binary download also passes `timeout=120` and `max_response_bytes` of 50 MiB (unit tests on `google_json` / `google_text` / `google_bytes`).
 - MUST send `supportsAllDrives=true`, `includeItemsFromAllDrives=true` and `corpora=allDrives` on Drive search and list.
   - AC: `drive_request("search"|"list", …)` params include all three (unit test on `google_json`).
 - MUST make `drive.read(file_id)` (format `auto`) download a file whose MIME type is neither textual nor `application/vnd.google-apps.*` into a new temp directory, and return `format: "file"`, `path` (absolute), `mime_type`, `size` (bytes written) and `content: null`.
@@ -98,7 +98,7 @@ Codebase facts:
 - MUST validate `drive.comments` arguments (limit 1-500, safe file ID) and require read policy before any provider call.
   - AC: `limit=0`, `limit=501`, `limit=True` and `file_id=""` raise `GoogleValidationError`; reads disabled raises `GoogleAuthorizationError`; no provider call in either case.
 - MUST update `skills/google/SKILL.md` and `README.md` to document shared-drive coverage, the download envelope and follow-ups, `drive.comments`, `GoogleDownloadError`, and remove the "binary downloads unsupported" lines.
-  - AC: `tests/test_skills.py tests/test_plugin_layout.py` pass; the skill frontmatter `description` mentions shared drives, file downloads and comments; the stale lines in `SKILL.md` ("binary downloads" in the Drive intro and Unsupported list, "Binary, unknown, executable, HTML, and unsafe formats remain reference-only", "Never expect arbitrary file bytes", "Drive requests have a 30-second deadline") are rewritten; `rg -n -i "binary download|reference-only|arbitrary file bytes|30-second" plugins/google/skills` shows only accurate lines.
+  - AC: `tests/test_skills.py tests/test_plugin_layout.py` pass; the skill frontmatter `description` mentions shared drives, file downloads and comments; the stale lines in `SKILL.md` ("binary downloads" in the Drive intro and Unsupported list, "Binary, unknown, executable, HTML, and unsafe formats remain reference-only", "Never expect arbitrary file bytes", "Drive requests have a 30-second deadline", "Drive may return a reference-only result for binary, unknown, executable, HTML, or otherwise unsafe formats" in Shared output rules, and "executable/HTML retrieval" in the Unsupported list) are rewritten; `README.md`'s `drive` line lists `drive.comments`; `rg -n -i "binary download|reference-only|arbitrary file bytes|30-second" plugins/google/skills` shows only accurate lines.
 
 Out of scope: capping the existing inline text download (`google_text` is unbounded today; see Follow-ups), Drive writes, comment creation or replies, exporting native Docs as `.docx`/PDF, resolving shortcuts, converting downloaded files, cleanup of temp files (they go when the session container stops), OAuth scope changes.
 
@@ -163,10 +163,10 @@ tool pre-reads metadata, then pages comments.
 |---|---|---|
 | `file` | object | the metadata projection (same as `drive.read`'s `file`, without `parents`) |
 | `comments` | list | comment projections, in provider order, at most `limit` |
-| `truncated` | bool | true when `limit` was reached and a `nextPageToken` remained or items on the last page were dropped |
+| `truncated` | bool | true only when `limit` valid comments were collected and either a `nextPageToken` remained or valid comments on the last page were left out. Deleted or invalid entries are skipped, don't count toward `limit` and never set `truncated` |
 | `provenance` | `"google.drive"` | |
 
-Each page requests `pageSize = min(100, limit - collected)`.
+Each page requests `pageSize = min(100, limit - collected)`, where `collected` counts valid comments only. Paging stops at 5 pages even if skipped entries left `collected` short of `limit`; that case sets `truncated: true` when a token remained.
 
 Comment projection: `id` str; `author` str\|null (display name); `content` str\|null
 (≤20,000 chars); `quoted_text` str\|null (≤5,000); `resolved` bool; `created_time`,
@@ -266,7 +266,7 @@ Temp files live until the container stops; the plugin never deletes a successful
 
 ## Review
 
-- Plan review: 1 pass. Fixed: ❌ D5 silently reversed the HTML/executable exclusion (added D9); ⚠️ cap test seam now `MockTransport`; ⚠️ temp-dir order made consistent; ⚠️ `read_content` named as where the download flag is computed; ⚠️ `drive.comments` envelope table added; ℹ️ invalid file ID AC, stale skill lines named, timeout row (D10), `MAX_FILENAME` location, both oversize sites, page sizing and `truncated` rule, skill frontmatter. Deferred: ℹ️ unbounded inline text download predates this plan (Follow-ups).
+- Plan review: 1 pass. Fixed: ❌ D5 silently reversed the HTML/executable exclusion (added D9); ⚠️ cap test seam now `MockTransport`; ⚠️ temp-dir order made consistent; ⚠️ `read_content` named as where the download flag is computed; ⚠️ `drive.comments` envelope table added; ℹ️ invalid file ID AC, stale skill lines named, timeout row (D10), `MAX_FILENAME` location, both oversize sites, page sizing and `truncated` rule, skill frontmatter. Deferred: ℹ️ unbounded inline text download predates this plan (Follow-ups). Pass 2: no ❌; fixed ⚠️ `truncated` ambiguity (skipped entries never count or truncate), ⚠️ named the two remaining stale skill lines; ℹ️ timeout/cap AC, README AC, D-row order.
 
 ## Outcome
 
