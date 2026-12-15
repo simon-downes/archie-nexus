@@ -42,8 +42,8 @@ _NATIVE_PREFIX = "application/vnd.google-apps."
 # Downloaded files get a conservative ASCII name, because the model passes the path to
 # shell commands and Drive names are chosen by whoever shared the file.
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+_EXTENSION = re.compile(r"[A-Za-z0-9]{1,15}")
 _MAX_NAME = 100
-_MAX_EXTENSION = 16
 _MAX_COMMENTS = 500
 _COMMENT_PAGE_SIZE = 100
 _MAX_COMMENT_PAGES = 5
@@ -147,19 +147,23 @@ async def search_references(query: str, limit: int) -> list[dict[str, Any]]:
 def _download_name(name: Any, file_id: str) -> str:
     """Return a shell-safe ASCII filename from the Drive name, else the file ID.
 
-    Runs of other characters become ``_``, leading ``.``, ``_`` and ``-`` are dropped from
-    the stem (no hidden files or option-like names), and the result is at most 100
-    characters with the extension kept. A name with no usable stem falls back to the ID.
+    An ASCII alphanumeric extension of up to 15 characters is kept. In the stem, runs of
+    other characters become ``_`` and leading or trailing ``.``, ``_`` and ``-`` are dropped
+    (no hidden files or option-like names). A stem with nothing left falls back to the file
+    ID, still with the extension, so tools that pick a reader by extension keep working.
     """
-    for candidate in (name, file_id):
-        if not isinstance(candidate, str):
-            continue
-        stem, extension = os.path.splitext(_UNSAFE_NAME.sub("_", candidate))
-        extension = extension[:_MAX_EXTENSION]
-        stem = stem.lstrip("._-")[: _MAX_NAME - len(extension)]
-        if stem:
-            return stem + extension
-    return "download"
+
+    def stem_of(value: str) -> str:
+        return _UNSAFE_NAME.sub("_", value).strip("._-")
+
+    raw = name.strip() if isinstance(name, str) else ""
+    base, dot, suffix = raw.rpartition(".")
+    if dot and _EXTENSION.fullmatch(suffix):
+        extension = f".{suffix}"
+    else:
+        base, extension = raw, ""
+    stem = stem_of(base) or stem_of(file_id) or "download"
+    return stem[: _MAX_NAME - len(extension)] + extension
 
 
 def _write_download(name: Any, file_id: str, content: bytes) -> str:
