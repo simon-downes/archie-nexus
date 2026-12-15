@@ -284,7 +284,7 @@ Evidence: `scripts/dev test` 7325 passed (baseline 7258); `scripts/dev ruff chec
 
 Not verified: behaviour against live Google APIs (shared-drive 404 root cause, `comments.list` on an uploaded `.docx`, `corpora=allDrives` latency); no test credentials in the worktree.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/114
 
 ## Follow-ups
 
