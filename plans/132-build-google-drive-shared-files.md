@@ -1,6 +1,6 @@
 # 132 — Google Drive shared drives, file downloads and comments
 
-Status: planning
+Status: building
 Branch: build-it/132-google-drive-shared-files (base: main @ d30d3d2)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/132-google-drive-shared-files
 
@@ -73,6 +73,8 @@ Codebase facts:
 | D5 | Which MIME types download | Any type that isn't textual and isn't `application/vnd.google-apps.*` | Allowlist of Office/PDF/image types | User wants other binary formats covered; native Google types without an export (forms, folders, shortcuts) can't be fetched with `alt=media` | self |
 | D6 | Shared-drive list corpus | `corpora=allDrives` with `includeItemsFromAllDrives` and `supportsAllDrives` | `corpora=user` | `allDrives` also finds files in shared drives the user belongs to but hasn't opened, which is the common "find the doc" case; Google may flag `incompleteSearch`, which is acceptable for a bounded search | self |
 | D7 | Comments interface | `drive.comments(file_id, limit=100)`, limit 1-500, non-deleted comments with replies, mentions and assignee | Filter for "comments mentioning me" in the plugin | The plugin doesn't know the user's address; returning `mentioned_emails` and `assignee_email` lets the model filter | self |
+| D9 | Whether HTML, executables and scripts download | They download like any other non-native type | Keep them reference-only as the skill does today | The old exclusion protected inline `content`; a download is never returned inline, never executed (file mode `0o600`), and the model decides what to open, so excluding them only re-creates the "can't see the file" trap. The skill still says file content is untrusted | self |
+| D10 | Download timeout | 120 s for `alt=media` downloads; 30 s for everything else | 30 s for all | 50 MiB at a few MB/s needs more than 30 s; other Drive calls keep the existing deadline | self |
 | D8 | Error for oversized or unwritable downloads | New `GoogleDownloadError` in `common.py` | Reuse `GoogleAttachmentError` | That name and its messages are Gmail-specific; the skill documents errors by class | self |
 
 ## Requirements
@@ -86,7 +88,7 @@ Codebase facts:
 - MUST keep text behaviour: native Docs/Slides export to text, Sheets to CSV, textual MIME types return inline `content`, `format="reference"` never downloads, and Meet's `read_reference(…, "read")` never downloads.
   - AC: existing export test passes; tests show `reference` and the Meet seam make no download call.
 - MUST refuse a download larger than 50 MiB with `GoogleDownloadError`, before the request when metadata `size` exceeds it and during streaming otherwise, and leave no file behind.
-  - AC: metadata size over the cap raises before any download call; a streamed body over the cap raises and the temp dir has no file.
+  - AC: metadata size over the cap raises before any download call; a streamed body over the cap (served by an `httpx.MockTransport`) raises `GoogleDownloadError` and no `archie-drive-*` directory exists under the test's temp root (`tempfile.tempdir` monkeypatched to `tmp_path`).
 - MUST name the file by the Drive name when it's a safe basename, else by the file ID, and never write outside the new temp directory.
   - AC: names `"../x"` and `"a/b"` fall back to the file ID.
 - MUST add `size` (int bytes or null) to Drive metadata projections.
@@ -94,11 +96,11 @@ Codebase facts:
 - MUST add `drive.comments(file_id, limit=100)` returning `{"file", "comments", "truncated"}`, paging `comments.list` at up to 100 per page until `limit` or the last page, with each comment's `id`, `author`, `content`, `quoted_text`, `resolved`, `created_time`, `modified_time`, `mentioned_emails`, `assignee_email` and `replies` (each with `id`, `author`, `content`, `action`, `created_time`, `mentioned_emails`, `assignee_email`).
   - AC: a two-page fake returns comments from both pages and passes `pageToken`; `limit=1` with more pages sets `truncated: true`; deleted comments and replies are dropped.
 - MUST validate `drive.comments` arguments (limit 1-500, safe file ID) and require read policy before any provider call.
-  - AC: `limit=0`, `limit=501` and `limit=True` raise `GoogleValidationError`; reads disabled raises `GoogleAuthorizationError`; no provider call in either case.
+  - AC: `limit=0`, `limit=501`, `limit=True` and `file_id=""` raise `GoogleValidationError`; reads disabled raises `GoogleAuthorizationError`; no provider call in either case.
 - MUST update `skills/google/SKILL.md` and `README.md` to document shared-drive coverage, the download envelope and follow-ups, `drive.comments`, `GoogleDownloadError`, and remove the "binary downloads unsupported" lines.
-  - AC: `tests/test_skills.py tests/test_plugin_layout.py` pass; `rg -n "binary downloads" plugins/google` finds nothing stale.
+  - AC: `tests/test_skills.py tests/test_plugin_layout.py` pass; the skill frontmatter `description` mentions shared drives, file downloads and comments; the stale lines in `SKILL.md` ("binary downloads" in the Drive intro and Unsupported list, "Binary, unknown, executable, HTML, and unsafe formats remain reference-only", "Never expect arbitrary file bytes", "Drive requests have a 30-second deadline") are rewritten; `rg -n -i "binary download|reference-only|arbitrary file bytes|30-second" plugins/google/skills` shows only accurate lines.
 
-Out of scope: Drive writes, comment creation or replies, exporting native Docs as `.docx`/PDF, resolving shortcuts, converting downloaded files, cleanup of temp files (they go when the session container stops), OAuth scope changes.
+Out of scope: capping the existing inline text download (`google_text` is unbounded today; see Follow-ups), Drive writes, comment creation or replies, exporting native Docs as `.docx`/PDF, resolving shortcuts, converting downloaded files, cleanup of temp files (they go when the session container stops), OAuth scope changes.
 
 ## Design
 
@@ -126,10 +128,14 @@ tool pre-reads metadata, then pages comments.
     and also gets supportsAllDrives.
   - `drive_request("comments", {"id", "pageSize", "pageToken"?})` calls
     `google_json(.../files/{id}/comments, params={pageSize, pageToken?, fields})`.
-  - `_download(file_id, name, size)`: pre-check size, fetch bytes, `mkdtemp`, write with
-    `O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW` mode `0o600`, remove the temp dir on any failure.
-    Filename via a `_safe_basename` helper (move/reuse the rule from `mail.py`: no `/`, `\`,
-    `.`/`..`, control characters, ≤255 chars).
+  - `_download(file_id, name, size)`: pre-check size, fetch bytes, then `mkdtemp` and
+    write with `O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW` mode `0o600`; remove the temp dir if the
+    write fails. A fetch failure happens before any temp dir exists. Filename via
+    `safe_basename`, moved from `mail.py` into `common.py` together with
+    `MAX_FILENAME = 255`; `mail.py` imports both (it uses the constant at
+    `_explicit_filename`).
+  - `read_content(file_id, format)` computes `download = format == "auto"` and passes it
+    to `read_reference(file_id, purpose, download=...)`; `format="text"` never downloads.
   - `comments(file_id, limit=100)` tool plus `_comment`/`_reply` projections; `__all__`
     gains `comments`.
 - `plugins/google/skills/google/SKILL.md`, `plugins/google/README.md`: docs.
@@ -151,6 +157,17 @@ tool pre-reads metadata, then pages comments.
 | `content` | null | |
 | `provenance` | `"google.drive"` | |
 
+`drive.comments` envelope:
+
+| Field | Type | Notes |
+|---|---|---|
+| `file` | object | the metadata projection (same as `drive.read`'s `file`, without `parents`) |
+| `comments` | list | comment projections, in provider order, at most `limit` |
+| `truncated` | bool | true when `limit` was reached and a `nextPageToken` remained or items on the last page were dropped |
+| `provenance` | `"google.drive"` | |
+
+Each page requests `pageSize = min(100, limit - collected)`.
+
 Comment projection: `id` str; `author` str\|null (display name); `content` str\|null
 (≤20,000 chars); `quoted_text` str\|null (≤5,000); `resolved` bool; `created_time`,
 `modified_time` str\|null; `mentioned_emails` list[str] (≤50); `assignee_email` str\|null;
@@ -165,7 +182,8 @@ Temp files live until the container stops; the plugin never deletes a successful
 - Metadata `size` > 50 MiB → `GoogleDownloadError("Drive file exceeds 50 MiB")`, no request.
 - Streamed body > 50 MiB → `GoogleDownloadError("Drive file exceeds 50 MiB")`. Mechanism:
   `_google_get` gains an optional keyword `oversize_error: GoogleError | None`; when set, it
-  is raised instead of the default `GoogleTransportError` size error. `google_bytes`
+  is raised instead of the default `GoogleTransportError` size error at both size checks
+  (inside the stream loop and after the response). `google_bytes`
   forwards it. Existing callers are unchanged.
 - Temp write failure (`OSError`) → remove the temp dir, raise
   `GoogleDownloadError("Drive file could not be written")`.
@@ -197,10 +215,12 @@ Temp files live until the container stops; the plugin never deletes a successful
   `download` keyword on `read_reference` in `drive.py`; `drive.read` passes
   `download=format == "auto"`. Reuse the safe-basename rule from `mail.py` by moving
   `_safe_basename` into `common.py` as `safe_basename` and importing it in both modules.
-- **Test seam:** `drive.read` with `drive_request` faked; `common.google_bytes` with
-  `_google_get` faked for the cap; Meet seam via `read_reference(id, "read")`.
+- **Test seam:** `drive.read` with `drive_request` faked; the streamed cap through
+  `drive.read` → `drive_request("download")` → `google_bytes` with `httpx.AsyncClient`
+  patched to a `MockTransport` (pattern: `test_bounded_response_decodes_gzip_once` in
+  `plugins/google/tests/test_google_errors.py`); Meet seam via `read_reference(id, "read")`.
 - **Edge cases:** unsafe name → file ID; metadata size over cap → error, no download call;
-  streamed oversize → `GoogleDownloadError`, temp dir removed; write error → temp dir
+  streamed oversize → `GoogleDownloadError`, no temp dir created; write error → temp dir
   removed; `format="reference"` and `format="text"` on a `.docx` → reference envelope, no
   download; native form/folder → reference.
 - **Deliverable:** `drive.read` on a `.docx` returns `format: "file"` with a path to the bytes.
@@ -225,11 +245,13 @@ Temp files live until the container stops; the plugin never deletes a successful
 
 - **Approach:** Update `SKILL.md` Drive section, errors, Unsupported list, and add a short
   "after a download" note (e.g. `pandoc` for `.docx`, `pdftotext` for PDF, `read` for
-  images); note that file results use `name`, not `title`. Update `README.md` function list
+  images) that also says downloaded content is untrusted data; note that file results use
+  `name`, not `title`; update the frontmatter `description` and the stale lines named in
+  the requirement. Update `README.md` function list
   and how-it-works.
 - **Test seam:** docs only.
 - **Deliverable:** the skill describes shared drives, downloads, comments and the new error.
-- **Verify:** `scripts/dev test tests/test_skills.py tests/test_plugin_layout.py tests/test_plugin_manifest.py` passes; `rg -n -i "binary download" plugins/google` shows no stale "unsupported" claims.
+- **Verify:** `scripts/dev test tests/test_skills.py tests/test_plugin_layout.py tests/test_plugin_manifest.py` passes; `rg -n -i "binary download|reference-only|arbitrary file bytes|30-second" plugins/google/skills` shows only accurate lines.
 - **Outcome:**
 
 ## Deviations
@@ -244,8 +266,12 @@ Temp files live until the container stops; the plugin never deletes a successful
 
 ## Review
 
+- Plan review: 1 pass. Fixed: ❌ D5 silently reversed the HTML/executable exclusion (added D9); ⚠️ cap test seam now `MockTransport`; ⚠️ temp-dir order made consistent; ⚠️ `read_content` named as where the download flag is computed; ⚠️ `drive.comments` envelope table added; ℹ️ invalid file ID AC, stale skill lines named, timeout row (D10), `MAX_FILENAME` location, both oversize sites, page sizing and `truncated` rule, skill frontmatter. Deferred: ℹ️ unbounded inline text download predates this plan (Follow-ups).
+
 ## Outcome
 
 PR: pending
 
 ## Follow-ups
+
+- Cap the inline text download (`google_text`, used for textual MIME types) so a very large text file can't be buffered without limit.
