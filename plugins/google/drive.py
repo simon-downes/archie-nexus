@@ -22,11 +22,14 @@ from .common import (
     text,
 )
 
-_FIELDS = "id,name,mimeType,modifiedTime,webViewLink,trashed,parents"
+_FIELDS = "id,name,mimeType,modifiedTime,webViewLink,trashed,parents,size"
+# Without these, files.get returns 404 for shared-drive files and files.list omits them.
+_SHARED_DRIVES = {"supportsAllDrives": "true"}
+_ALL_DRIVES = {**_SHARED_DRIVES, "includeItemsFromAllDrives": "true", "corpora": "allDrives"}
 
 
 async def drive_request(operation: str, payload: dict[str, Any], token: str) -> Any:
-    if operation in {"export", "download"}:
+    if operation in {"export", "download_text"}:
         file_id = payload["id"]
         mime_type = payload.get("mime_type")
         if operation == "export":
@@ -40,16 +43,16 @@ async def drive_request(operation: str, payload: dict[str, Any], token: str) -> 
         return await google_text(
             f"https://www.googleapis.com/drive/v3/files/{file_id}",
             token,
-            params={"alt": "media"},
+            params={"alt": "media", **_SHARED_DRIVES},
         )
     if operation in {"search", "list"}:
-        params = {**payload, "fields": f"files({_FIELDS})"}
+        params = {**payload, **_ALL_DRIVES, "fields": f"files({_FIELDS})"}
         data = await google_json("https://www.googleapis.com/drive/v3/files", token, params=params)
         return data.get("files", [])
     return await google_json(
         f"https://www.googleapis.com/drive/v3/files/{payload['id']}",
         token,
-        params={"fields": _FIELDS},
+        params={"fields": _FIELDS, **_SHARED_DRIVES},
     )
 
 
@@ -70,8 +73,20 @@ def _metadata(raw: Any) -> dict[str, Any] | None:
         if isinstance(raw.get("parents"), builtins.list)
         else [],
         "trashed": bool(raw.get("trashed", False)),
+        "size": _size(raw.get("size")),
         "provenance": "google.drive",
     }
+
+
+def _size(value: Any) -> int | None:
+    """Project Drive's int64-as-string ``size`` to a non-negative int, else None."""
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return None
+    try:
+        size = int(value)
+    except ValueError:
+        return None
+    return size if size >= 0 else None
 
 
 def _normalize(raw: Any, limit: int) -> list[dict[str, Any]]:
@@ -128,7 +143,7 @@ async def read_reference(file_id: str, purpose: str) -> dict[str, Any]:
     if requested == "csv" and mime_type != "application/vnd.google-apps.spreadsheet":
         raise GoogleValidationError("CSV format requires a Google Sheet")
     token = credential().access_token or ""
-    operation = "export" if mime_type in exportable else "download"
+    operation = "export" if mime_type in exportable else "download_text"
     content = await drive_request(operation, {"id": file_id, "mime_type": mime_type}, token)
     if not isinstance(content, str):
         return envelope

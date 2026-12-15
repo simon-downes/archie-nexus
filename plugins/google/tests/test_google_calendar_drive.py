@@ -203,7 +203,10 @@ async def test_drive_list_requests_normalized_fields(monkeypatch):
     assert calls == [
         {
             "pageSize": 3,
-            "fields": "files(id,name,mimeType,modifiedTime,webViewLink,trashed,parents)",
+            "supportsAllDrives": "true",
+            "includeItemsFromAllDrives": "true",
+            "corpora": "allDrives",
+            "fields": "files(id,name,mimeType,modifiedTime,webViewLink,trashed,parents,size)",
         }
     ]
 

@@ -198,7 +198,7 @@ Temp files live until the container stops; the plugin never deletes a successful
 
 ## Milestones
 
-### [ ] M1 — Shared-drive files are found and read
+### [x] M1 — Shared-drive files are found and read
 
 - **Approach:** Add shared-drive params in `drive_request` for metadata, search, list and
   the text download; leave export unchanged (no such param). Add `size` to `_FIELDS` and
@@ -207,7 +207,7 @@ Temp files live until the container stops; the plugin never deletes a successful
   `drive.metadata` with `drive_request` faked for the `size` projection.
 - **Deliverable:** every `files.get`/`files.list` request carries the shared-drive params.
 - **Verify:** `scripts/dev test plugins/google/tests` passes, including new param tests that failed before the change.
-- **Outcome:**
+- **Outcome:** `drive.py` adds `_SHARED_DRIVES`/`_ALL_DRIVES` params to metadata, text download, search and list, and projects `size`. The textual download operation is now `download_text`. New `tests/test_google_drive.py` param and size tests failed first (10 failed), then `scripts/dev test plugins/google/tests` 77 passed; ruff check and format clean.
 
 ### [ ] M2 — `drive.read` downloads binary files to a temp file
 
