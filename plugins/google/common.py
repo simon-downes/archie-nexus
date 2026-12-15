@@ -48,7 +48,12 @@ class GoogleAttachmentError(GoogleError):
     pass
 
 
+class GoogleDownloadError(GoogleError):
+    pass
+
+
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+MAX_FILENAME = 255
 
 
 def text(value: Any, name: str, *, maximum: int = 500) -> str:
@@ -68,6 +73,23 @@ def bounded_limit(value: Any, *, maximum: int, name: str = "limit") -> int:
 
 def safe_id(value: Any, name: str = "id", maximum: int = 256) -> str:
     return text(value, name, maximum=maximum)
+
+
+def safe_basename(value: Any) -> str | None:
+    """Return ``value`` stripped if it is a safe single path component, else None."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if (
+        not value
+        or len(value) > MAX_FILENAME
+        or value in {".", ".."}
+        or "/" in value
+        or "\\" in value
+        or any(ord(char) < 32 or ord(char) == 127 for char in value)
+    ):
+        return None
+    return value
 
 
 def drive_text_query(value: str) -> str:
@@ -165,6 +187,7 @@ async def _google_get(
     json: dict[str, Any] | None = None,
     timeout: float = 30,
     max_response_bytes: int | None = None,
+    oversize_error: GoogleError | None = None,
 ) -> httpx.Response:
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
@@ -182,7 +205,9 @@ async def _google_get(
                     async for chunk in streamed.aiter_bytes(chunk_size=64 * 1024):
                         total += len(chunk)
                         if total > max_response_bytes:
-                            raise GoogleTransportError("Google response exceeded the allowed size")
+                            raise oversize_error or GoogleTransportError(
+                                "Google response exceeded the allowed size"
+                            )
                         chunks.append(chunk)
                     # aiter_bytes() has already decoded any Content-Encoding. Drop the
                     # encoding headers so httpx does not try to decompress the bytes again.
@@ -233,7 +258,7 @@ async def _google_get(
         suffix = f": {detail}" if detail else ""
         raise GoogleTransportError(f"Google request failed (HTTP {response.status_code}){suffix}")
     if max_response_bytes is not None and len(response.content) > max_response_bytes:
-        raise GoogleTransportError("Google response exceeded the allowed size")
+        raise oversize_error or GoogleTransportError("Google response exceeded the allowed size")
     return response
 
 
@@ -270,3 +295,28 @@ async def google_text(url: str, token: str, *, params: dict[str, Any] | None = N
     """Fetch bounded textual Google content without exposing credentials."""
     response = await _google_get(url, token, params=params)
     return response.text
+
+
+async def google_bytes(
+    url: str,
+    token: str,
+    *,
+    params: dict[str, Any] | None = None,
+    timeout: float = 30,
+    max_response_bytes: int,
+    oversize_error: GoogleError | None = None,
+) -> bytes:
+    """Fetch bounded binary Google content without exposing credentials.
+
+    ``oversize_error`` replaces the default transport error when the body exceeds
+    ``max_response_bytes``.
+    """
+    response = await _google_get(
+        url,
+        token,
+        params=params,
+        timeout=timeout,
+        max_response_bytes=max_response_bytes,
+        oversize_error=oversize_error,
+    )
+    return response.content

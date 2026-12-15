@@ -3,20 +3,27 @@
 from __future__ import annotations
 
 import builtins
+import os
+import shutil
+import tempfile
 from typing import Any
+from urllib.parse import quote
 
 from archie_agent.exec.plugin import tool
 
 from .common import (
+    GoogleDownloadError,
     GoogleNotFoundError,
     GoogleValidationError,
     bounded_limit,
     clean,
     credential,
     drive_text_query,
+    google_bytes,
     google_json,
     google_text,
     require_read,
+    safe_basename,
     safe_id,
     safe_url,
     text,
@@ -26,34 +33,38 @@ _FIELDS = "id,name,mimeType,modifiedTime,webViewLink,trashed,parents,size"
 # Without these, files.get returns 404 for shared-drive files and files.list omits them.
 _SHARED_DRIVES = {"supportsAllDrives": "true"}
 _ALL_DRIVES = {**_SHARED_DRIVES, "includeItemsFromAllDrives": "true", "corpora": "allDrives"}
+_FILES_URL = "https://www.googleapis.com/drive/v3/files"
+_MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
+_DOWNLOAD_TIMEOUT = 120
+_TOO_LARGE = "Drive file exceeds 50 MiB"
+_NATIVE_PREFIX = "application/vnd.google-apps."
 
 
 async def drive_request(operation: str, payload: dict[str, Any], token: str) -> Any:
-    if operation in {"export", "download_text"}:
-        file_id = payload["id"]
-        mime_type = payload.get("mime_type")
-        if operation == "export":
-            export_mime = (
-                "text/csv"
-                if mime_type == "application/vnd.google-apps.spreadsheet"
-                else "text/plain"
-            )
-            url = f"https://www.googleapis.com/drive/v3/files/{file_id}/export"
-            return await google_text(url, token, params={"mimeType": export_mime})
-        return await google_text(
-            f"https://www.googleapis.com/drive/v3/files/{file_id}",
-            token,
-            params={"alt": "media", **_SHARED_DRIVES},
-        )
     if operation in {"search", "list"}:
         params = {**payload, **_ALL_DRIVES, "fields": f"files({_FIELDS})"}
-        data = await google_json("https://www.googleapis.com/drive/v3/files", token, params=params)
+        data = await google_json(_FILES_URL, token, params=params)
         return data.get("files", [])
-    return await google_json(
-        f"https://www.googleapis.com/drive/v3/files/{payload['id']}",
-        token,
-        params={"fields": _FIELDS, **_SHARED_DRIVES},
-    )
+    url = f"{_FILES_URL}/{quote(payload['id'], safe='')}"
+    if operation == "export":
+        export_mime = (
+            "text/csv"
+            if payload.get("mime_type") == "application/vnd.google-apps.spreadsheet"
+            else "text/plain"
+        )
+        return await google_text(f"{url}/export", token, params={"mimeType": export_mime})
+    if operation == "download_text":
+        return await google_text(url, token, params={"alt": "media", **_SHARED_DRIVES})
+    if operation == "download":
+        return await google_bytes(
+            url,
+            token,
+            params={"alt": "media", **_SHARED_DRIVES},
+            timeout=_DOWNLOAD_TIMEOUT,
+            max_response_bytes=_MAX_DOWNLOAD_BYTES,
+            oversize_error=GoogleDownloadError(_TOO_LARGE),
+        )
+    return await google_json(url, token, params={"fields": _FIELDS, **_SHARED_DRIVES})
 
 
 def _metadata(raw: Any) -> dict[str, Any] | None:
@@ -109,7 +120,53 @@ async def search_references(query: str, limit: int) -> list[dict[str, Any]]:
     return _normalize(raw, limit)
 
 
-async def read_reference(file_id: str, purpose: str) -> dict[str, Any]:
+def _write_download(name: Any, file_id: str, content: bytes) -> str:
+    """Write ``content`` into a new private temp directory and return the file's path."""
+    filename = safe_basename(name) or safe_basename(file_id) or "download"
+    try:
+        directory = tempfile.mkdtemp(prefix="archie-drive-")
+    except OSError as exc:
+        raise GoogleDownloadError("Drive file could not be written") from exc
+    path = os.path.join(directory, filename)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
+    except OSError as exc:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise GoogleDownloadError("Drive file could not be written") from exc
+    return path
+
+
+async def _download(envelope: dict[str, Any], file_id: str) -> dict[str, Any]:
+    file_result = envelope["file"]
+    declared = file_result.get("size")
+    if declared is not None and declared > _MAX_DOWNLOAD_BYTES:
+        raise GoogleDownloadError(_TOO_LARGE)
+    content = await drive_request("download", {"id": file_id}, credential().access_token or "")
+    if not isinstance(content, bytes):
+        raise GoogleDownloadError("Google returned an invalid file")
+    path = _write_download(file_result.get("name"), file_id, content)
+    envelope.pop("content")
+    envelope.update(
+        {
+            "format": "file",
+            "path": path,
+            "mime_type": file_result.get("mime_type"),
+            "size": len(content),
+            "content": None,
+        }
+    )
+    return envelope
+
+
+async def read_reference(file_id: str, purpose: str, *, download: bool = False) -> dict[str, Any]:
+    """Read metadata, then text content where approved.
+
+    With ``download``, a ``read`` of a file that is neither textual nor a native Google
+    type is downloaded to a temp file instead of returning a reference. Only the public
+    ``drive.read`` sets it; private callers such as Meet never download.
+    """
     file_id = safe_id(file_id, "file_id")
     purpose = text(purpose, "purpose", maximum=128)
     require_read()
@@ -135,6 +192,14 @@ async def read_reference(file_id: str, purpose: str) -> dict[str, Any]:
         "provenance": "google.drive",
         "content": None,
     }
+    if (
+        download
+        and purpose == "read"
+        and isinstance(mime_type, str)
+        and mime_type not in textual
+        and not mime_type.startswith(_NATIVE_PREFIX)
+    ):
+        return await _download(envelope, file_id)
     if not purpose.startswith("read") or mime_type not in exportable | textual:
         return envelope
     requested = purpose.partition(":")[2] or "auto"
@@ -181,7 +246,7 @@ async def read_content(
     if format not in {"auto", "text", "csv", "reference"}:
         raise ValueError("Unsupported Drive format")
     purpose = "read" if format in {"auto", "text"} else f"read:{format}"
-    return await read_reference(file_id, purpose)
+    return await read_reference(file_id, purpose, download=format == "auto")
 
 
 @tool(namespace="drive")

@@ -209,7 +209,7 @@ Temp files live until the container stops; the plugin never deletes a successful
 - **Verify:** `scripts/dev test plugins/google/tests` passes, including new param tests that failed before the change.
 - **Outcome:** `drive.py` adds `_SHARED_DRIVES`/`_ALL_DRIVES` params to metadata, text download, search and list, and projects `size`. The textual download operation is now `download_text`. New `tests/test_google_drive.py` param and size tests failed first (10 failed), then `scripts/dev test plugins/google/tests` 77 passed; ruff check and format clean.
 
-### [ ] M2 — `drive.read` downloads binary files to a temp file
+### [x] M2 — `drive.read` downloads binary files to a temp file
 
 - **Approach:** `google_bytes` + `GoogleDownloadError` in `common.py`; `_download` and the
   `download` keyword on `read_reference` in `drive.py`; `drive.read` passes
@@ -225,7 +225,7 @@ Temp files live until the container stops; the plugin never deletes a successful
   download; native form/folder → reference.
 - **Deliverable:** `drive.read` on a `.docx` returns `format: "file"` with a path to the bytes.
 - **Verify:** `scripts/dev test plugins/google/tests` passes.
-- **Outcome:**
+- **Outcome:** `common.py` gains `GoogleDownloadError`, `safe_basename`/`MAX_FILENAME` (moved from `mail.py`), `google_bytes` and `_google_get(oversize_error=...)` at both size checks. `drive.py` gains the `download` operation (120 s, 50 MiB cap, quoted file IDs in every Drive URL), `_download`/`_write_download`, and `read_reference(..., download=)` set only by `read_content` for `auto`. 25 new tests in `test_google_drive.py` (binary types incl. HTML, per-call dirs, unsafe names, declared and streamed oversize via `MockTransport`, write failure cleanup, reference/text/native/Meet seams never download, inline text unchanged, bounded request). `scripts/dev test plugins/google/tests` 102 passed; ruff clean.
 
 ### [ ] M3 — `drive.comments` lists comments with mentions and assignees
 
