@@ -1,6 +1,6 @@
 # 132 — Google Drive shared drives, file downloads and comments
 
-Status: building
+Status: reviewing
 Branch: build-it/132-google-drive-shared-files (base: main @ d30d3d2)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/132-google-drive-shared-files
 
@@ -241,7 +241,7 @@ Temp files live until the container stops; the plugin never deletes a successful
 - **Verify:** `scripts/dev test plugins/google/tests` passes.
 - **Outcome:** `drive.py` gains the `comments` operation (explicit `fields`, optional `pageToken`), `_comment`/`_reply` projections sharing `_discussion_item`, and the `drive.comments` tool with the paging and `truncated` rules from the Data model. 16 new tests (projection, two pages and page sizing, limit with token, overflowing page, skipped entries don't truncate, five-page stop, text bounds, invalid page, validation, read policy, request params, registration). `scripts/dev test plugins/google/tests` 118 passed; ruff clean.
 
-### [ ] M4 — Skill and README guidance
+### [x] M4 — Skill and README guidance
 
 - **Approach:** Update `SKILL.md` Drive section, errors, Unsupported list, and add a short
   "after a download" note (e.g. `pandoc` for `.docx`, `pdftotext` for PDF, `read` for
@@ -252,7 +252,7 @@ Temp files live until the container stops; the plugin never deletes a successful
 - **Test seam:** docs only.
 - **Deliverable:** the skill describes shared drives, downloads, comments and the new error.
 - **Verify:** `scripts/dev test tests/test_skills.py tests/test_plugin_layout.py tests/test_plugin_manifest.py` passes; `rg -n -i "binary download|reference-only|arbitrary file bytes|30-second" plugins/google/skills` shows only accurate lines.
-- **Outcome:**
+- **Outcome:** `SKILL.md`: frontmatter description, namespace table, Drive result (`name`/`size`, file envelope, when references happen; dropped the stale `truncated` field `drive.read` never returned), Drive intro (shared drives, link-to-ID, `rtpof=true`), search caveat, `drive.read` rules and download follow-ups with an untrusted-content note, `drive.comments` section with a tagged-comments example, `GoogleDownloadError`, Unsupported list. `README.md`: function list, `google_bytes`, Drive paragraph. Skill/layout/manifest/plugin rows 298 passed; the `rg` for stale phrases (plus "executable") finds nothing.
 
 ## Deviations
 
