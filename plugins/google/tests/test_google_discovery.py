@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from archie_agent.exec.plugin import install_context, plugin_tools
 from archie_agent.exec.tools import get_all_tools
+from archie_plugins.google import discovery
 from archie_plugins.google.common import GoogleAuthorizationError, GoogleValidationError
 from archie_plugins.google.discovery import search
 from google_fakes import fake_credential, google_context
@@ -52,3 +53,19 @@ async def test_discovery_normalizes_and_deduplicates(monkeypatch, google_context
     assert "secret" not in result[0]
     assert result[0]["handoff"] == "drive.metadata"
     provider.assert_awaited_once_with("plan", ["file", "email"], 2, "secret")
+
+
+async def test_discovery_drive_source_includes_shared_drives(monkeypatch):
+    calls = []
+
+    async def fake_google_json(url, token, *, params=None, **kwargs):
+        calls.append((url, params))
+        return {"files": []}
+
+    monkeypatch.setattr(discovery, "google_json", fake_google_json)
+    await discovery.search("assessment", types=["file"], limit=5)
+    [(url, params)] = calls
+    assert url == "https://www.googleapis.com/drive/v3/files"
+    assert params["supportsAllDrives"] == "true"
+    assert params["includeItemsFromAllDrives"] == "true"
+    assert params["corpora"] == "allDrives"
