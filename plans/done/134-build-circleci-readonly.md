@@ -200,7 +200,7 @@ Evidence: M1 focused verification passed with 313 tests; M2 verification passed 
 
 Not verified: live CircleCI permission, retention and v3 job-response behavior; no authorized CircleCI token was available. The Docker image was not built because Docker is unavailable in this environment, and the plugin does not change the image.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/118
 
 ## Follow-ups
 
