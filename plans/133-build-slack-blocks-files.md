@@ -210,7 +210,7 @@ are kept with their `mode`.
 
 ## Milestones
 
-### [ ] M1 — Download a Slack file by ID or link
+### [x] M1 — Download a Slack file by ID or link
 
 - **Approach:** Add `files.py` (`file_projection`, `parse_file_reference`, naming, writing,
   `download_file`), `client.download()`, `SlackDownloadError`, `files:read`, and document
@@ -234,7 +234,12 @@ are kept with their `mode`.
   `size` as non-int → treated as unknown; empty body → written as empty file.
 - **Deliverable:** `slack.download_file("F123…")` writes the file and returns its path.
 - **Verify:** `scripts/dev test plugins/slack/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py` passes, including new `plugins/slack/tests/test_slack_files.py`; `scripts/dev ruff check plugins/slack tests/test_providers.py` and `scripts/dev ruff format --check plugins/slack tests/test_providers.py` clean.
-- **Outcome:**
+- **Outcome:** Built `files.py` (`file_projection`, `parse_file_reference`, `download_file`),
+  `client.download()` with the exact-host guard, `SlackDownloadError`, `files:read` in the manifest,
+  `tests/test_providers.py` and `docs/auth-credentials.md`, README and `SKILL.md` docs. Evidence:
+  focused set `352 passed`; `ruff check` and `ruff format --check` clean on `plugins/slack` and
+  `tests/test_providers.py`. Also updated the skill frontmatter description to mention file
+  downloads.
 
 ### [ ] M2 — Structured text and attached files in history and threads
 
