@@ -13,7 +13,7 @@ The plugin will call Dash0's REST API directly, keep its static read token impli
 
 The user agreed to implement the previously researched scope: direct REST calls rather than invoking the official Dash0 CLI; a dedicated static secret token with read-only permissions and dataset restriction; no writes because Terraform/OpenTofu owns configuration; and an explicit tool set that does not project credentials into the agent environment.
 
-The existing `plugins/datadog/` implementation is the reference for an async `httpx` client, method/path allowlisting, typed errors, input validation, bounded normalized output, plugin context credentials, policy gates, skills, and fake-client tests.
+The existing `plugins/incident_io/` implementation is the primary reference for a read-only static-token REST plugin, policy gate, typed errors, and fake-client tests. `plugins/datadog/` is the secondary reference for async `httpx`, method/path allowlisting, input validation, bounded normalized output, plugin context credentials, skills, and plugin contract tests.
 
 The official Dash0 API client confirms these read endpoints: `POST /api/logs`, `POST /api/spans`, `POST /api/trace/details`, `POST /api/prometheus/api/v1/query`, `POST /api/prometheus/api/v1/query_range`, `POST /api/alerting/failed-checks`, and dataset-scoped asset list/get endpoints for dashboards, check rules, views, synthetic checks, SLOs, recording rules, and signal-to-metrics rules.
 
@@ -36,33 +36,37 @@ The official Dash0 API client confirms these read endpoints: `POST /api/logs`, `
 | D5 | Dataset selection | Read one configured dataset; do not expose a per-call dataset override | Model-selected cross-dataset queries | Aligns the plugin setting with the token's dataset restriction and reduces accidental probing | self |
 | D6 | Query result handling | Validate inputs, cap limits/time windows, normalize OTLP and Prometheus responses, and expose truncation metadata | Unbounded raw provider responses | Prevents oversized model context and keeps the tool contract stable | self |
 | D7 | Configuration asset API shape | Separate explicit list/get tools per asset family backed by a shared allowlisted client | Generic raw `asset(kind, path)` or raw API passthrough | Keeps tool discovery explicit and prevents the model from selecting arbitrary endpoints | self |
+| D8 | API URL validation | HTTPS URL with a `*.dash0.com` hostname, no userinfo, port, path, query, or fragment | Arbitrary HTTPS URL or a hardcoded finite region list | Prevents credential forwarding to an arbitrary host while allowing Dash0 region endpoints without maintaining a region list | self |
+| D9 | Read retries | No automatic retries; report whether a transport failure happened before transmission | Retrying POST queries automatically | Matches the existing Datadog client and avoids hiding uncertain provider outcomes behind extra latency | self |
 
 ## Requirements
 
-- MUST declare a `dash0` plugin manifest with a static `auth_token` credential, required `api_url` setting, `dataset` setting defaulting to `default`, read policy enabled by default, and no write policy.
-  - AC: manifest, provider metadata, and plugin layout tests load the plugin and reject missing or unknown credential/settings fields.
+- MUST declare a `dash0` plugin manifest with a static `auth_token` credential, an `api_url` setting, a `dataset` setting defaulting to `default`, read policy enabled by default, and no write policy.
+  - AC: manifest, provider metadata, and plugin layout tests load the plugin; a missing URL fails at tool call time with a typed configuration error; manifest fields have labels and hints.
 - MUST read the Dash0 token only through `context().credentials` and never export or pass it through agent environment variables, tool arguments, or error text.
-  - AC: client tests verify the Authorization header uses the stored token, error tests verify token text is absent, and no plugin manifest `env`/`set_env` fields exist.
-- MUST permit only the documented read-only Dash0 HTTP method/path pairs; no DELETE, PUT, or arbitrary endpoint may be sent.
+  - AC: client tests verify the Authorization header uses the stored token, error tests verify token text is absent, `tests/test_plugin_layout.py` checks the converted plugin has no forbidden config/credential reads, and no plugin manifest `env`/`set_env` fields exist.
+- MUST permit only the documented read-only Dash0 method/path pairs; no DELETE, PUT, or arbitrary endpoint may be sent.
   - AC: allowlist tests accept every implemented read endpoint and reject an unlisted path and every mutating method.
-- MUST expose bounded tools for log queries, PromQL instant and range queries, span queries, trace details, and failed-check queries.
-  - AC: tool tests verify request bodies, fixed dataset injection, result normalization, limit/time validation, and truncation behavior without network access.
-- MUST expose read-only list/get tools for dashboards, check rules, views, synthetic checks, SLOs, recording rules, and signal-to-metrics rules.
-  - AC: asset tests verify the endpoint mapping, dataset query parameter, bounded list response, and get response for each family.
+- MUST expose these bounded tools: `dash0.query_logs(filters=None, start="now-15m", end="now", limit=50, precision="adaptive")`, `dash0.query_metrics(promql, time=None, limit=50)`, `dash0.query_metric_range(promql, start, end, step="1m", limit=50)`, `dash0.query_spans(filters=None, start="now-15m", end="now", limit=50, precision="adaptive")`, `dash0.get_trace(trace_id, start=None, end=None, include_linked=False)`, and `dash0.query_failed_checks(filters=None, start="now-15m", end="now", active=False, limit=50)`.
+  - AC: tool tests verify request bodies, fixed dataset injection, result normalization, limit/time/filter validation, and truncation behavior without network access.
+- MUST expose explicit read-only list/get tools for dashboards, check rules, views, synthetic checks, SLOs, recording rules, and signal-to-metrics rules; get tools accept a non-empty path-safe origin or ID up to 256 characters.
+  - AC: asset tests verify endpoint mapping, dataset query parameter, identifier validation, bounded list response, and get response for each family.
 - MUST gate every tool through the plugin read policy and fail closed when policy or credentials are unavailable.
   - AC: policy tests verify disabled reads make no HTTP calls and missing/incomplete credentials produce typed configuration errors.
-- MUST map authentication, authorization, not-found, rate-limit, rejected-query, malformed-response, and transport failures to typed `Dash0Error` subclasses without leaking secrets.
-  - AC: client tests cover each response class and assert sanitized messages.
+- MUST map 401 to authentication, 403 to authorization, 404 to not-found, 429 to rate-limit, exactly 400/422 to rejected-query, other HTTP errors to response, malformed successful bodies to response, and transport failures to typed `Dash0TransportError` subclasses without leaking secrets.
+  - AC: client tests cover each response class and assert sanitized messages and `transmitted` status.
 - MUST teach the model the tool surface and read-only safety rules through `plugins/dash0/skills/dash0/SKILL.md` and document the plugin in `plugins/dash0/README.md`.
-  - AC: skill contract tests find every registered tool and the README names the manifest settings, namespace, tools, and exclusions.
+  - AC: skill contract tests find every registered tool and the README names the manifest settings, namespace, tools, exclusions, and links `../../docs/plugins.md`.
 
-Out of scope: Dash0 CLI installation or subprocess execution, OAuth, telemetry ingestion, configuration writes, auth-token management, org-level resources, notification-channel reads, unbounded pagination, live-account tests, and changes outside `plugins/dash0/` plus the generic plugin contract files only if tests require them.
+Out of scope: Dash0 CLI installation or subprocess execution, OAuth, telemetry ingestion, configuration writes, auth-token management, org-level resources, notification-channel reads, unbounded pagination, live-account tests, and changes to `agent/` or `shared/` implementation code. Required provider/policy snapshots and documentation updates in `plugins/README.md`, `docs/config.md`, and `docs/auth-credentials.md` are in scope.
 
 ## Design
 
 ### Overview
 
-The plugin follows `plugins/datadog/`: `client.py` owns credentials, endpoint validation, deadlines, allowlisting, HTTP error mapping, and response decoding; feature modules own request validation and normalization; `__init__.py` exports tools; the manifest and skill define the public surface; tests use a fake client and never contact Dash0.
+The plugin follows `plugins/incident_io/` for `policy.py`, static credential handling, and read-only tool gates, and `plugins/datadog/` for `client.py`, `validation.py`, and bounded HTTP testing. `client.py` owns credentials, URL validation, deadlines, allowlisting, HTTP error mapping, and response decoding; `policy.py` owns `require_read()` and rejects any configured scope; feature modules own request validation and normalization; `__init__.py` exports tools; the manifest and skill define the public surface; tests use a fake client and never contact Dash0.
+
+The public tools are `query_logs`, `query_metrics`, `query_metric_range`, `query_spans`, `get_trace`, `query_failed_checks`, and explicit `list_*/get_*` pairs for dashboards, check rules, views, synthetic checks, SLOs, recording rules, and signal-to-metrics rules.
 
 ### Stack
 
@@ -70,7 +74,7 @@ Use the existing Python 3.13 runtime, `httpx`, and the plugin SDK. No new depend
 
 ### Code structure
 
-New files under `plugins/dash0/`: `plugin.yaml`, `README.md`, `__init__.py`, `client.py`, `validation.py`, `logs.py`, `metrics.py`, `traces.py`, `checks.py`, `assets.py`, `formatting.py`, `tests/conftest.py`, `tests/dash0_fakes.py`, `tests/test_dash0_client.py`, `tests/test_dash0_reads.py`, and `tests/test_dash0_skill.py`; plus `skills/dash0/SKILL.md`.
+New files under `plugins/dash0/`: `plugin.yaml`, `README.md`, `__init__.py`, `client.py`, `policy.py`, `validation.py`, `logs.py`, `metrics.py`, `traces.py`, `checks.py`, `assets.py`, `formatting.py`, `tests/conftest.py`, `tests/dash0_fakes.py`, `tests/test_dash0_client.py`, `tests/test_dash0_reads.py`, and `tests/test_dash0_skill.py`; plus `skills/dash0/SKILL.md`. Update `plugins/README.md`, `docs/config.md`, `docs/auth-credentials.md`, and the exact provider/policy snapshot tests named in the Verify commands.
 
 ### Data flow
 
@@ -80,30 +84,30 @@ Logs, spans, and trace details retain a compact OTLP-derived shape with resource
 
 ### Error handling
 
-The client fails before a request for invalid base URLs, incomplete credentials, disabled read policy, unallowlisted method/path pairs, invalid inputs, or oversized bounds. HTTP 401/403/404/429/400-422 and other 4xx/5xx statuses map to typed errors. Read-only POST requests may be retried once only when the transport failure is explicitly before transmission; otherwise the outcome is surfaced as uncertain. Malformed successful responses are typed response errors.
+The client rejects URLs unless they use HTTPS, have a hostname ending in `.dash0.com`, and contain no userinfo, port, path, query, or fragment. It fails before a request for invalid URLs, incomplete credentials, disabled read policy, unallowlisted method/path pairs, invalid inputs, or oversized bounds. HTTP 401 maps to authentication, 403 to authorization, 404 to not-found, 429 to rate-limit, exactly 400/422 to rejected-query, other 4xx/5xx to response, and malformed successful JSON to response. Transport errors are typed with `transmitted=False` for connection failures before a request can be sent and `transmitted=True` for other request errors. The client performs no automatic retries.
 
 ### Non-functional
 
-The client uses HTTPS URLs only, a 30-second request timeout, a 60-second overall call deadline, a 300-character maximum provider error detail, a maximum tool limit of 100 records/series/assets, and a maximum query window of 24 hours unless the API requires a narrower bound. No cache or startup hook is added.
+The client uses HTTPS Dash0 endpoints, a 30-second request timeout, a 60-second overall call deadline, a 300-character maximum provider error detail, a maximum tool limit of 100 records/series/assets, and a maximum query window of 24 hours. No cache, retry, or startup hook is added.
 
 ## Milestones
 
 ### [ ] M1 — Read-only telemetry investigation tools
 
-- **Approach:** Add the manifest, static credential/settings, shared client, validation helpers, logs, metrics, traces, failed-check tools, fixtures, and focused tests. Follow `plugins/datadog/client.py`, `plugins/datadog/validation.py`, and `plugins/datadog/tests/test_datadog_client.py`; use the verified Dash0 REST paths and OTLP/Prometheus JSON shapes.
-- **Test seam:** Public `dash0.*` functions with an installed plugin context and fake HTTP client.
-- **Edge cases:** missing credential or URL → typed configuration error; disabled read policy → no request; invalid filter/time/limit/query → input error before request; 401/403/404/429/4xx/5xx → typed sanitized error; response beyond the cap → bounded output with `truncated: true`; transport uncertainty → typed transport error.
-- **Deliverable:** An enabled Dash0 namespace exposes bounded logs, metrics, spans, trace, and failed-check reads without writes or credential projection.
-- **Verify:** `scripts/dev test plugins/dash0/tests/test_dash0_client.py plugins/dash0/tests/test_dash0_reads.py` and `scripts/dev ruff check plugins/dash0` pass.
+- **Approach:** Add the manifest, static credential/settings, `policy.py`, shared client, validation helpers, logs, metrics, traces, failed-check tools, `README.md`, `skills/dash0/SKILL.md`, fixtures, focused tests, and the repository provider/policy snapshots affected by the new credentialed plugin. Follow `plugins/incident_io/` for policy and read-only structure, `plugins/datadog/client.py` and `plugins/datadog/validation.py` for the HTTP client, and `plugins/datadog/tests/test_datadog_client.py` for fakes; use the verified Dash0 REST paths and OTLP/Prometheus JSON shapes.
+- **Test seam:** Public `dash0.*` functions with an installed plugin context and fake HTTP client; manifest, skill, and converted-plugin checks at their existing repository boundaries.
+- **Edge cases:** missing credential or URL → typed configuration error; disabled read policy or configured scope → no request and typed policy error; invalid filter/time/limit/query → input error before request; 401 → authentication, 403 → authorization, 404 → not-found, 429 → rate-limit, 400/422 → rejected-query, other HTTP error → response; response beyond the cap → bounded output with `truncated: true`; connection versus other transport error → typed error with `transmitted` status.
+- **Deliverable:** The enabled Dash0 namespace exposes bounded logs, metrics, spans, trace, and failed-check reads with a discoverable skill, no writes, and no credential projection.
+- **Verify:** `scripts/dev test plugins/dash0/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` and `scripts/dev ruff check plugins/dash0 tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` plus `scripts/dev ruff format --check plugins/dash0` pass.
 - **Outcome:** pending
 
 ### [ ] M2 — Configuration reads and consumer documentation
 
-- **Approach:** Add explicit dataset-scoped asset list/get tools for dashboards, check rules, views, synthetic checks, SLOs, recording rules, and signal-to-metrics rules. Add the consumer skill and README, then run generic plugin contract tests. Keep asset endpoints GET-only and exclude notification channels and organization-level resources.
+- **Approach:** Add explicit dataset-scoped asset list/get tools for dashboards, check rules, views, synthetic checks, SLOs, recording rules, and signal-to-metrics rules. Extend the consumer skill and README, update `plugins/README.md`, `docs/config.md`, and `docs/auth-credentials.md`, then run generic plugin contract tests. Keep asset endpoints GET-only and exclude notification channels and organization-level resources.
 - **Test seam:** Public asset tools and skill/manifest contract tests with fake HTTP responses.
-- **Edge cases:** unknown asset kind → input error; invalid asset identifier → input error; list/get not-found and malformed responses → typed errors; large definitions → bounded normalized output with truncation where applicable.
+- **Edge cases:** invalid asset identifier → input error; list/get not-found and malformed responses → typed errors; large definitions → bounded normalized output with truncation where applicable.
 - **Deliverable:** The model can inspect live dataset configuration without any Dash0 mutation surface.
-- **Verify:** `scripts/dev test plugins/dash0/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py` and focused Ruff format/check pass.
+- **Verify:** `scripts/dev test plugins/dash0/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` and `scripts/dev ruff check plugins/dash0 plugins tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` plus `scripts/dev ruff format --check plugins/dash0` pass.
 - **Outcome:** pending
 
 ## Deviations
