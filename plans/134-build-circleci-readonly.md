@@ -37,10 +37,10 @@ Repository facts found during discovery:
 | D1 | Integration transport | Direct `httpx` client against CircleCI API v3 | Official CLI only; CLI plus API; API v2 as the primary API | The plugin needs structured, bounded output and a tool-level endpoint allowlist; adding a CLI would add an image dependency and expose a broader subprocess surface | user Q1 |
 | D2 | Hosting scope | CircleCI Cloud only at fixed `https://circleci.com/api/v3` | CircleCI Server; a model-selected host; an admin-configured host in this build | A fixed host removes SSRF and Server-version compatibility decisions from the first release | user Q1 / self |
 | D3 | Credential shape | Static `api_token` credential, read from `context()` and never projected into the session environment | CLI-style `CIRCLE_TOKEN` environment projection; OAuth; a user-supplied token argument | Direct API calls need one secret, and keeping it out of the environment avoids making it available to arbitrary shell commands | self |
-| D4 | Read-only enforcement | Allowlist exact API method/path pairs: GET reads plus the v3 read-search endpoint only; no generic request method | A bare GET-only client; arbitrary API paths; relying only on CircleCI token permissions | API v3 uses `POST /api/v3/runs/search` for a read operation, so semantic read-only requires a narrow method/path allowlist rather than a method-only rule | self |
+| D4 | Read-only enforcement | A GET-only client with exact allowlisted v3 paths and no generic request method | A method/path client that permits POST search; arbitrary API paths; relying only on CircleCI token permissions | The chosen run-list surface is covered by `GET /api/v3/runs`; the existing incident.io client pattern gives the strongest method-level guarantee | self |
 | D5 | Public tool surface | `list_runs`, `get_run`, `get_workflow`, `list_workflow_jobs`, `get_job`, `get_job_output` | A single composite diagnostic tool; mutation tools; artifacts, tests, resource usage and insights in the first release | Primitive calls make pagination, partial failures and output limits explicit. The skill can teach the debugging sequence without introducing an unbounded fan-out tool | user Q1 / self |
-| D6 | Project targeting | Each project-list/run lookup accepts a CircleCI project slug and resolves it to a UUID internally; resource-detail tools accept UUIDs | A required plugin setting; deriving a project from the local Git remote; accepting arbitrary project IDs wherever a slug is expected | Sessions may inspect more than one project, and the v3 API requires UUIDs for scoped collections | self |
-| D7 | Output handling | Normalize provider records, cap metadata collections, cap log output at 20,000 bytes and 200 lines, return truncation metadata, default to condensed stdout and redact secrets | Raw provider payloads; unbounded logs; automatic artifact URL fetching; full log caching | CI logs are sensitive and untrusted model input; bounded normalized results fit the exec surface and reduce secret exposure | self |
+| D6 | Project targeting and tool arguments | `list_runs(project_slug, limit=10, cursor=None)` resolves a slug; `get_run(run_id)`, `get_workflow(workflow_id)`, `list_workflow_jobs(workflow_id, limit=20, cursor=None)`, `get_job(job_id)` and `get_job_output(job_id, step_num, execution=0, stream="stdout", condensed=True, max_lines=200, max_bytes=20000)` use UUIDs | A required plugin setting; deriving a project from the local Git remote; accepting arbitrary project IDs wherever a slug is expected | Sessions may inspect more than one project, and the v3 API requires UUIDs for scoped collections; explicit signatures prevent the implementor from inventing filters or targeting modes | self |
+| D7 | Output handling | Normalize provider records, cap metadata collections, return the tail of job output capped at 20,000 bytes and 200 lines by default, allow caller bounds up to 100,000 bytes and 1,000 lines, return truncation metadata, default to condensed stdout and redact secrets | Raw provider payloads; unbounded logs; head-only truncation; automatic artifact URL fetching; full log caching | CI failures usually end with the useful error; bounded tail output fits the exec surface and reduces secret exposure | self |
 | D8 | API errors and retrying | Typed errors for configuration, policy, authentication, authorization, not-found, rate-limit, rejected request, malformed response and transport failures; no automatic retry | Provider messages/raw response bodies; hidden retries | Existing read-only plugins surface actionable typed failures, and callers can retry idempotent reads deliberately after a rate-limit or transport error | self |
 
 ## Requirements
@@ -51,18 +51,18 @@ Repository facts found during discovery:
   - AC: client transport tests observe `https://circleci.com/api/v3/...` and `Authorization: Bearer ...`; no credential value appears in a result or typed error; missing or unreadable credentials fail before the first request.
 - MUST expose exactly the six read tools `circleci.list_runs`, `circleci.get_run`, `circleci.get_workflow`, `circleci.list_workflow_jobs`, `circleci.get_job` and `circleci.get_job_output`.
   - AC: registration tests find exactly those six names under the `circleci` namespace, with no native-tool registration; runner namespace execution resolves at least one tool through the plugin context.
-- MUST resolve a validated CircleCI project slug through API v3 before project-scoped run or job-list calls.
-  - AC: a fake project response supplies its UUID to the subsequent `/runs` or `/jobs` request; malformed slugs, empty IDs and invalid limits raise a local input error without a request.
+- MUST resolve a validated CircleCI project slug through API v3 before `list_runs`; all other public tools MUST accept UUID identifiers only.
+  - AC: a fake project response supplies its UUID to the subsequent `/runs` request; malformed slugs, empty IDs and invalid limits raise a local input error without a request.
 - MUST return normalized run, workflow and job records with bounded lists and provider timestamps/statuses preserved as fields.
   - AC: formatting tests omit raw provider payloads and sensitive parameter/environment values, normalize the v3 `data`/`attributes`/`references` shape, and cap nested records at 50.
-- MUST support run pagination and workflow-job pagination with caller limits capped at the provider maximum of 20 and a returned `next_cursor` when more data remains.
-  - AC: two-page fake responses produce the requested bounded result and the next cursor; a cursor loop or page cap returns a truncated result instead of looping forever.
-- MUST allow only the approved v3 read endpoint pairs: project lookup, runs, run detail, workflows, workflow detail, jobs, job detail and job stdout/stderr/condensed stdout.
-  - AC: client tests reject a non-allowlisted path and every mutating CircleCI path, including trigger, rerun, cancel, approve, project settings, environment variables and artifacts; the run-search POST is accepted only for its exact read path if implementation uses it.
-- MUST expose bounded job output with `stream` (`stdout` or `stderr`), `step_num`, `execution`, `condensed`, `max_lines` and `max_bytes` validation.
-  - AC: output tests select the expected endpoint/query parameters, reject invalid stream/step/execution/limits, cap output at 20,000 bytes and 200 lines by default, and return `truncated` metadata.
-- MUST redact the configured CircleCI token and common credential-bearing patterns from returned output and provider error details, and MUST never follow redirects for log or provider requests.
-  - AC: redaction tests cover Bearer tokens, JWT-like values, AWS/GitHub token forms, PEM blocks and URL credentials; a redirect response becomes a transport/response error without a second request.
+- MUST allow only these GET v3 paths: `/api/v3/projects` for slug resolution; `/api/v3/runs` and `/api/v3/runs/{uuid}`; `/api/v3/workflows` and `/api/v3/workflows/{uuid}`; `/api/v3/jobs` and `/api/v3/jobs/{uuid}`; and `/api/v3/jobs/{uuid}/stdout`, `/stderr` or `/stdout/condensed` for selected output.
+  - AC: client tests reject a non-allowlisted path and every mutating CircleCI path, including trigger, rerun, cancel, approve, project settings, environment variables and artifacts; a transport handler fails if any request is not `GET`.
+- MUST return one provider page per collection call, with `limit` capped at 20 and an optional caller-supplied cursor; the result MUST expose the provider's `next_cursor` without internally following pages.
+  - AC: fake responses preserve the cursor for the next call, reject `limit > 20`, and never make a second request for one tool call.
+- MUST expose bounded job output with `stream` (`stdout` or `stderr`), `step_num`, `execution`, `condensed`, `max_lines` and `max_bytes` validation. Output MUST retain the tail, default to 200 lines and 20,000 bytes, and reject caller bounds above 1,000 lines or 100,000 bytes.
+  - AC: output tests select the expected endpoint/query parameters, reject invalid stream/step/execution/limits, cap output at the chosen tail bounds, return `truncated` metadata, and reject `max_lines=1001` or `max_bytes=100001.
+- MUST redact the configured CircleCI token and common credential-bearing patterns from returned job output, and MUST never follow redirects for log or provider requests. Provider errors MUST expose only a fixed category and parsed retry delay, never response details.
+  - AC: redaction tests cover Bearer tokens, JWT-like values, AWS/GitHub token forms, PEM blocks and URL credentials; a redirect response becomes a response/transport error without a second request; provider error strings contain neither the token nor response-body text.
 - MUST map HTTP failures without exposing response bodies: 401, 403, 404, 429 with parsed `Retry-After`, 400, other 4xx/5xx, malformed payloads and network/deadline failures each map to the documented typed error family.
   - AC: client tests cover each status, malformed JSON, missing required fields, transport errors, deadline errors and `Retry-After` parsing.
 - MUST provide a `plugins/circleci/skills/circleci/SKILL.md` that documents every public function, the debugging sequence, Cloud-only access, read-only limits, log sensitivity and all error classes.
@@ -89,7 +89,8 @@ New files:
 
 - `plugins/circleci/plugin.yaml` — static token credential, namespace and read policy.
 - `plugins/circleci/__init__.py` — six public tool exports.
-- `plugins/circleci/client.py` — credential lookup, exact request allowlist, timeouts, API envelope parsing, text/JSON requests and typed errors.
+- `plugins/circleci/client.py` — credential lookup, exact GET path allowlist, timeouts, API envelope parsing, text/JSON requests and typed errors.
+- `plugins/circleci/redaction.py` — configured-token replacement and bounded pattern redaction for returned output.
 - `plugins/circleci/policy.py` — `require_read()` using the CircleCI policy error.
 - `plugins/circleci/validation.py` — project slug, UUID, cursor, limit, step, execution, stream and output-bound checks.
 - `plugins/circleci/formatting.py` — bounded normalization of projects, runs, workflows, jobs, steps and output.
@@ -103,12 +104,26 @@ New files:
 Edited files:
 
 - `plugins/README.md` — plugin catalog row.
-- `tests/test_providers.py` — provider registry expectations and secret-field assertion.
+- `tests/test_providers.py`, `tests/test_credentials_models.py`, `tests/test_orchestrator_credentials.py`, `tests/test_tool_policy_live.py`, `tests/test_nexus_config.py` — provider, credential and enabled-plugin expectations.
+- `tests/test_plugin_layout.py` — include the new context-based plugin in the direct-read guard and generic contract coverage.
 - `docs/config.md`, `docs/auth-credentials.md`, `docs/architecture.md` — user-facing plugin/provider documentation.
+
+### Data model
+
+All public tools return JSON-serializable dictionaries with normalized fields:
+
+- `list_runs` returns `{"project": {"id", "slug", "name"}, "runs": [...], "next_cursor": str | None}`. Each run keeps `id`, `number`, `phase`, `current_outcome`, `created_at`, `errors`, `warnings`, `branch`, `tag`, `revision`, `event_type`, `pipeline_id`, `web_url` and a bounded `workflows` summary when present.
+- `get_run` returns one run in the same shape without collection pagination.
+- `get_workflow` returns `id`, `name`, `tag`, `phase`, `outcome`, `current_outcome`, `created_at`, `ended_at`, `run_id`, `project_id` and `web_url`.
+- `list_workflow_jobs` returns `{"workflow_id", "jobs": [...], "next_cursor": str | None}`. Each job summary keeps `id`, `number`, `name`, `type`, `phase`, `outcome`, `started_at`, `ended_at`, `run_id` and `project_id`.
+- `get_job` returns job metadata plus `steps`, where each step keeps `name`, `type`, `num`, `phase`, `outcome`, `exit_code`, timestamps, `command` and byte counts. It keeps parallel execution indexes and omits provider URLs, environment values and raw payload members.
+- `get_job_output` returns `{"job_id", "step_num", "execution", "stream", "condensed", "output", "truncated", "total_bytes"}`. `output` is the redacted tail; `total_bytes` is the observed provider byte count when available, otherwise the bounded count.
+
+Unknown provider fields are ignored. Text metadata is capped at 2,000 characters, error and warning lists at 20 entries, and other nested lists at 50 entries. Empty collections remain distinct from request failures.
 
 ### Data flow
 
-A public tool validates arguments, calls `require_read()`, resolves its own plugin context credential, and uses a short-lived `CircleCiClient`. The client builds only fixed API v3 paths, sends a Bearer header, refuses redirects, maps provider failures to typed errors and returns provider data to a formatter. The formatter drops unknown/raw fields, bounds lists and redacts text. `get_job_output` fetches one selected stream and never stores it in the plugin cache.
+A public tool validates arguments, calls `require_read()`, resolves its own plugin context credential, and uses a short-lived `CircleCiClient`. `list_runs` first calls the slug resolver, then makes one paged `GET /api/v3/runs` request. The client builds only fixed API v3 paths, sends a Bearer header, sets `follow_redirects=False` following `plugins/google/common.py`, maps provider failures to typed errors and returns provider data to a formatter. A slug with no visible project raises not-found; more than one matching project is a malformed-response error. The formatter drops unknown/raw fields, bounds lists and calls `redaction.py`. `get_job_output` streams the response into a bounded tail buffer and never stores it in the plugin cache.
 
 ### Error handling
 
@@ -118,9 +133,9 @@ Local configuration, policy and input errors happen before network access. Authe
 
 - Fixed host and HTTPS only; no redirects and no arbitrary URL or path input.
 - Request timeout: 30 seconds; overall tool deadline: 60 seconds.
-- Per-call collection limit: at most 20 provider items; nested formatting cap: 50.
-- Job output defaults: condensed stdout, 200 lines and 20,000 bytes; raw output is still capped and marked as truncated.
-- Provider error messages and response bodies are never returned verbatim.
+- Per-call collection limit: at most 20 provider items; nested formatting cap: 50; one provider page per collection call.
+- Job output retains the tail. Defaults are 200 lines and 20,000 bytes; caller bounds are 1–1,000 lines and 1–100,000 bytes.
+- Provider error messages and response bodies are never returned verbatim. `plugins/google/common.py` is the redirect-disabled client precedent; `plugins/datadog/client.py` is the configured-secret redaction precedent.
 
 ### Config / infra
 
@@ -130,29 +145,29 @@ The manifest adds a static credential provider named `circleci`. It has no `env`
 
 ### [ ] M1 — CircleCI status tools work against a fake API
 
-- **Approach:** Add the manifest, client, policy, validation and formatting modules. Implement project resolution plus `list_runs`, `get_run`, `get_workflow` and `list_workflow_jobs` using API v3 envelopes and cursor pagination. Follow `plugins/incident_io/client.py`, `policy.py`, `formatting.py` and its fake fixtures. Register the package through the manifest loader; do not add a core tool import.
+- **Approach:** Add the manifest, client, policy, validation and formatting modules. Implement project resolution plus `list_runs`, `get_run`, `get_workflow` and `list_workflow_jobs` using the API v3 GET endpoints and one-page cursor semantics. Follow `plugins/incident_io/client.py`, `policy.py`, `formatting.py` and its fake fixtures. Register the package through the manifest loader; do not add a core tool import. The runner registration test follows `plugins/incident_io/tests/test_incident_io_reads.py::test_runner_exposes_incident_io_namespace`.
 - **Test seam:** Public async tools with fake clients, client requests through `httpx.MockTransport`, and runner namespace registration.
-- **Edge cases:** Missing credential → configuration error before a request; disabled read policy → policy error before credential access; bad slug/UUID/limit → input error; missing page cursor → stop and mark the result complete; cursor loop/page cap → truncated result; 401/403/404/429/malformed response/transport failure → typed sanitized error.
+- **Edge cases:** Missing credential → configuration error before a request; disabled read policy → policy error before credential access; bad slug/UUID/limit → input error; no matching project → not-found; multiple matching projects or malformed envelope → response error; 401/403/404/429/malformed response/transport failure → typed sanitized error.
 - **Deliverable:** A session can list recent runs for a Cloud project and drill into a run's workflows and workflow jobs without any mutating API request.
-- **Verify:** `scripts/dev test plugins/circleci/tests/test_circleci_client.py plugins/circleci/tests/test_circleci_runs.py plugins/circleci/tests/test_circleci_workflows.py tests/test_plugin_layout.py tests/test_plugin_manifest.py` passes; the test transport records only approved status endpoints.
+- **Verify:** `scripts/dev test plugins/circleci/tests/test_circleci_client.py plugins/circleci/tests/test_circleci_runs.py plugins/circleci/tests/test_circleci_workflows.py tests/test_plugin_manifest.py` passes; the test transport records only approved GET status endpoints. The generic plugin layout contract waits until M3, when all six tools and their documentation exist.
 - **Outcome:** Pending.
 
 ### [ ] M2 — Bounded job inspection and logs work
 
-- **Approach:** Add `jobs.py` and the job formatter. Implement `get_job` from `GET /api/v3/jobs/:id`, preserving bounded step metadata and parallel execution indexes. Implement `get_job_output` against stdout, stderr and condensed stdout, with fixed query parameters, no redirects, redaction and byte/line caps. Add tests for output selection, truncation, redaction and redirect refusal.
+- **Approach:** Add `redaction.py`, `jobs.py` and the job formatter. Implement `get_job` from `GET /api/v3/jobs/:id`, preserving bounded step metadata and parallel execution indexes. Implement `get_job_output` against stdout, stderr and condensed stdout, with fixed query parameters, `follow_redirects=False`, tail buffering, redaction and byte/line caps. Add tests for output selection, truncation, redaction and redirect refusal.
 - **Test seam:** Public `circleci.get_job` and `circleci.get_job_output` calls with fake JSON/text transports.
-- **Edge cases:** Invalid step or execution → local input error; empty output → an explicit empty string with `truncated: false`; output over either bound → bounded text plus `truncated: true`; running job → return `complete: false` when provider metadata indicates it; redirect → no follow-up request; secret-like log text → redacted before return.
+- **Edge cases:** Invalid step or execution → local input error; empty output → an explicit empty string with `truncated: false`; output over either bound → bounded tail plus `truncated: true`; redirect → no follow-up request; secret-like log text → redacted before return.
 - **Deliverable:** The model can identify a failed step and retrieve a bounded, redacted condensed or raw output window for a selected parallel execution.
 - **Verify:** `scripts/dev test plugins/circleci/tests/test_circleci_jobs.py plugins/circleci/tests/test_circleci_client.py` passes, including assertions for max 20,000 bytes, max 200 default lines, redaction and no redirects.
 - **Outcome:** Pending.
 
 ### [ ] M3 — Skill, documentation and repository contracts are complete
 
-- **Approach:** Write the skill around the sequence `list_runs → get_run → get_workflow/list_workflow_jobs → get_job → get_job_output`, with log content treated as untrusted data and no writes/artifacts. Add the README and update the provider/plugin documentation. Add skill contract tests and update provider expectations. Do not add a live smoke test because no CircleCI credential is available in this build environment.
+- **Approach:** Complete the discoverability slice by writing the skill around the sequence `list_runs → get_run → get_workflow/list_workflow_jobs → get_job → get_job_output`, with log content treated as untrusted data and no writes/artifacts. Add the README and update the provider/plugin documentation. Add skill contract tests and update provider, credential-set, enabled-plugin and direct-context layout expectations. The generic layout test runs here because all six tools and their documentation now exist. Do not add a live smoke test because no CircleCI credential is available in this build environment.
 - **Test seam:** Skill text and discovery, manifest/provider registry, plugin layout and the full plugin test directory.
 - **Edge cases:** Disabled plugin → no namespace or skill; incomplete credential → the Settings/login path remains clear; a skill function name without a registered tool → layout test failure; documentation must not imply CLI installation or environment-token projection.
 - **Deliverable:** The plugin is discoverable, documented, policy-gated and covered by the repository's generic plugin contracts.
-- **Verify:** `scripts/dev test plugins/circleci tests/test_plugin_layout.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_skills.py` passes; `scripts/dev ruff check .`; `scripts/dev ruff format --check .`.
+- **Verify:** `scripts/dev test plugins/circleci tests/test_plugin_layout.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_orchestrator_credentials.py tests/test_tool_policy_live.py tests/test_nexus_config.py tests/test_skills.py` passes; `scripts/dev ruff check .`; `scripts/dev ruff format --check .`.
 - **Outcome:** Pending.
 
 ## Deviations
