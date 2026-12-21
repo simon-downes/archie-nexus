@@ -99,7 +99,7 @@ def test_skill_has_a_configuration_read_section_that_excludes_writes_and_other_r
         assert term in section, term
 
 
-def test_skill_and_readme_name_every_registered_function():
+def test_skill_names_every_registered_function():
     names = sorted(key for key in plugin_tools() if key.startswith("dash0."))
     text = _text()
     missing = [name for name in names if f"`{name}(" not in text]

@@ -78,7 +78,8 @@ No write block (a `policy.write` entry is a config load error) and no scope (a n
   before any request.
 - `formatting.py`: bounded normalisers. They keep Dash0's OTLP, Prometheus and asset shapes,
   cap records and assets to the requested limit, bound strings, nesting and list length, and
-  report `truncated`.
+  report `truncated` when records, series or assets are cut; telemetry field clipping remains
+  represented by the existing bounded value marker.
 - `logs.py`, `metrics.py`, `traces.py` (spans and trace), `checks.py`, `assets.py`
   (configuration reads): the tools.
 

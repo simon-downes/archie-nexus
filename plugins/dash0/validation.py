@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .client import ASSET_ID, MAX_ASSET_ID, Dash0InputError
+from .client import ASSET_ID, ASSET_RESERVED_IDS, MAX_ASSET_ID, Dash0InputError
 
 MAX_LIMIT = 100
 MAX_PROMQL = 4_000
@@ -50,10 +50,6 @@ _RELATIVE = re.compile(r"now(?:-([1-9][0-9]{0,5})([smhd]))?")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3_600, "d": 86_400}
 _STEP = re.compile(r"([1-9][0-9]{0,5})([smhd])")
 _TRACE_ID = re.compile(r"[0-9a-f]{32}")
-_RESERVED_ASSET_IDS = {
-    "synthetic_checks": frozenset({"locations"}),
-    "signal_to_metrics": frozenset({"test"}),
-}
 
 
 def limit(value: Any, maximum: int = MAX_LIMIT, name: str = "limit") -> int:
@@ -91,7 +87,7 @@ def asset_id(value: Any, family: str | None = None) -> str:
     if (
         not isinstance(value, str)
         or not ASSET_ID.fullmatch(value)
-        or value in _RESERVED_ASSET_IDS.get(family, ())
+        or value in ASSET_RESERVED_IDS.get(family, ())
     ):
         raise Dash0InputError(
             f"asset_id must be 1-{MAX_ASSET_ID} characters: letters, digits and . _ : ~ @ = -, "
@@ -117,13 +113,22 @@ def _instant(value: Any, name: str, now: datetime) -> tuple[str, datetime]:
             if match.group(1) is None:
                 return "now", now
             seconds = int(match.group(1)) * _UNIT_SECONDS[match.group(2)]
-            return f"now-{match.group(1)}{match.group(2)}", now - timedelta(seconds=seconds)
+            try:
+                return (
+                    f"now-{match.group(1)}{match.group(2)}",
+                    now - timedelta(seconds=seconds),
+                )
+            except OverflowError:
+                raise Dash0InputError(f"{name} is outside the supported time range") from None
         try:
             parsed = datetime.fromisoformat(text)
-        except ValueError:
+        except (ValueError, OverflowError):
             pass
         else:
-            parsed = parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+            try:
+                parsed = parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+            except OverflowError:
+                raise Dash0InputError(f"{name} is outside the supported time range") from None
             return parsed.isoformat().replace("+00:00", "Z"), parsed
     raise Dash0InputError(
         f"{name} must be an ISO-8601 datetime or a relative time such as now, now-15m or now-1h"

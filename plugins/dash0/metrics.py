@@ -17,7 +17,7 @@ async def query_metrics(promql: str, time: str | None = None, limit: int = 50) -
     query = validation.promql(promql)
     at = None if time is None else validation.instant(time, "time")
     count = validation.limit(limit)
-    body: dict = {"dataset": dataset(), "query": query}
+    body: dict = {"dataset": dataset(), "query": query, "limit": count + 1}
     if at is not None:
         body["time"] = at
     async with dash0_client() as client:
@@ -41,7 +41,7 @@ async def query_metric_range(
         "start": window["from"],
         "end": window["to"],
         "step": interval,
-        "limit": count,
+        "limit": count + 1,
     }
     async with dash0_client() as client:
         response = await client.request("POST", "/api/prometheus/api/v1/query_range", json=body)

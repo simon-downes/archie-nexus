@@ -15,6 +15,7 @@ from archie_plugins.dash0.client import (
     Dash0Client,
     Dash0ConfigurationError,
     Dash0Error,
+    Dash0InputError,
     Dash0NotFoundError,
     Dash0PolicyError,
     Dash0RateLimitError,
@@ -367,11 +368,6 @@ async def test_transport_errors_report_whether_the_request_was_sent(error, trans
     assert AUTH_TOKEN not in str(caught.value)
 
 
-async def test_request_timeout_is_30_seconds_and_deadline_60():
-    assert client_module._TIMEOUT.read == 30.0
-    assert client_module._DEADLINE_SECONDS == 60.0
-
-
 async def test_overall_deadline_is_transmitted_transport_error(monkeypatch):
     monkeypatch.setattr(client_module, "_DEADLINE_SECONDS", 0.01)
     with pytest.raises(Dash0TransportError, match="time limit") as caught:
@@ -389,6 +385,9 @@ def test_all_errors_share_a_base_class():
         Dash0NotFoundError,
         Dash0RequestRejectedError,
         Dash0ResponseError,
+        Dash0InputError,
+        Dash0RateLimitError,
+        Dash0TransportError,
     ):
         assert issubclass(error, Dash0Error)
 

@@ -123,7 +123,7 @@ The client uses HTTPS Dash0 endpoints, a 30-second request timeout, a 60-second 
 ## Review
 
 - Plan review: 1 pass. Resolved all findings: named repository provider/policy snapshots and documentation updates; moved the skill/README into M1; made verification commands exact; described manifest defaults and runtime URL failure; added `tests/test_plugin_layout.py` converted-plugin coverage; named every public telemetry tool and path-safe asset identifier; chose the Dash0 URL host rule and no-retry behavior; added `policy.py`; clarified exact HTTP error mappings; and removed the contradictory unknown-kind edge case.
-- Code review: pending
+- Code review: general and risk roles, 1 round. Fixed all agreed findings: PromQL instant/range requests now fetch one extra series so local truncation is observable; relative and ISO time overflow becomes `Dash0InputError`; reserved asset sub-routes share one source of truth and are rejected; telemetry field clipping is documented separately from record/series truncation; and misleading/incomplete tests were corrected. The active-check filter question was resolved from the official Dash0 CLI contract, which builds `dash0.issue.end_time is_not_set` for `--active`. No findings were rejected.
 - Merge risk: pending
 
 ## Outcome

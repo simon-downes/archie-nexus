@@ -209,6 +209,13 @@ async def test_query_logs_rejects_invalid_input_before_any_request(fake, kwargs)
     assert client.calls == []
 
 
+async def test_query_logs_rejects_time_overflow_before_any_request(fake):
+    client = fake({LOGS: {"resourceLogs": []}}, "logs")
+    with pytest.raises(Dash0InputError):
+        await query_logs(start="now-999999d")
+    assert client.calls == []
+
+
 async def test_query_logs_accepts_iso_times_and_is_normalised_to_utc(fake):
     client = fake({LOGS: {"resourceLogs": []}}, "logs")
     await query_logs(start="2026-01-01T10:00:00+01:00", end="2026-01-01T12:00:00Z")
@@ -441,7 +448,9 @@ async def test_query_metrics_instant_body_and_result(fake):
     response = prom("vector", [sample(0), sample(1)], warnings=["careful"])
     client = fake({QUERY: response}, "metrics")
     result = await query_metrics("  up == 1  ", time="now-5m")
-    assert client.calls == [(*QUERY, {"dataset": "default", "query": "up == 1", "time": "now-5m"})]
+    assert client.calls == [
+        (*QUERY, {"dataset": "default", "query": "up == 1", "time": "now-5m", "limit": 51})
+    ]
     assert result == {
         "status": "success",
         "data": {"resultType": "vector", "result": [sample(0), sample(1)]},
@@ -453,7 +462,7 @@ async def test_query_metrics_instant_body_and_result(fake):
 async def test_query_metrics_omits_time_by_default(fake):
     client = fake({QUERY: prom("scalar", [1_700_000_000, "3"])}, "metrics")
     result = await query_metrics("vector(3)")
-    assert client.calls[0][2] == {"dataset": "default", "query": "vector(3)"}
+    assert client.calls[0][2] == {"dataset": "default", "query": "vector(3)", "limit": 51}
     assert result["data"] == {"resultType": "scalar", "result": [1_700_000_000, "3"]}
     assert result["truncated"] is False
 
@@ -506,7 +515,7 @@ async def test_query_metric_range_body_and_matrix_result(fake):
                 "start": "now-1h",
                 "end": "now",
                 "step": "5m",
-                "limit": 10,
+                "limit": 11,
             },
         )
     ]
@@ -518,7 +527,7 @@ async def test_query_metric_range_default_step_is_one_minute(fake):
     client = fake({RANGE: prom("matrix", [])}, "metrics")
     await query_metric_range("up", "now-1h", "now")
     assert client.calls[0][2]["step"] == "1m"
-    assert client.calls[0][2]["limit"] == 50
+    assert client.calls[0][2]["limit"] == 51
 
 
 async def test_query_metric_range_keeps_every_point_of_a_full_day(fake):

@@ -47,10 +47,13 @@ MAX_ASSET_ID = 256
 # An asset ID or origin is one path segment: it starts with a letter, digit or underscore (so
 # it cannot be ``.`` or ``..``) and has no slash, ``%``, query, fragment, space or control character.
 ASSET_ID = re.compile(rf"[A-Za-z0-9_][A-Za-z0-9._:~@=-]{{0,{MAX_ASSET_ID - 1}}}")
+ASSET_RESERVED_IDS: dict[str, frozenset[str]] = {
+    "synthetic_checks": frozenset({"locations"}),
+    "signal_to_metrics": frozenset({"test"}),
+}
 _ASSET_ROOT_PATHS = frozenset(ASSET_ROOTS.values())
-_ASSET_RESERVED_IDS = {
-    ASSET_ROOTS["synthetic_checks"]: frozenset({"locations"}),
-    ASSET_ROOTS["signal_to_metrics"]: frozenset({"test"}),
+_ASSET_RESERVED_BY_ROOT = {
+    ASSET_ROOTS[family]: reserved for family, reserved in ASSET_RESERVED_IDS.items()
 }
 
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*")
@@ -122,7 +125,7 @@ def allowed(method: str, path: str) -> bool:
     root, _, asset_id = path.rpartition("/")
     return (
         root in _ASSET_ROOT_PATHS
-        and asset_id not in _ASSET_RESERVED_IDS.get(root, ())
+        and asset_id not in _ASSET_RESERVED_BY_ROOT.get(root, ())
         and ASSET_ID.fullmatch(asset_id) is not None
     )
 
