@@ -28,6 +28,7 @@ Credentials are stored encrypted in the orchestrator's database, `<ARCHIE_HOME_D
 | `bedrock` | Static | `aws_access_key_id`, `aws_secret_access_key`, `aws_session_token` | AWS credential chain plus STS validation |
 | `datadog` | Static | `api_key`, `app_key` | Prompt or JSON stdin; site defaults to `app.datadoghq.eu` |
 | `incident_io` | Static | `api_key` | Prompt or JSON stdin; API host is `https://api.incident.io/` |
+| `circleci` | Static | `api_token` | Prompt or JSON stdin; API host is `https://circleci.com/api/v3` (Cloud only) |
 | `kiro` | Static | `api_key` | `KIRO_API_KEY`; runs Kiro sessions (`archie start --kiro`) and their titles |
 | `openai` | Static | `api_key` | `OPENAI_API_KEY`; used by the `openai-*` models |
 
@@ -222,6 +223,8 @@ OPENAI_API_KEY=sk-... archie auth login openai
 ```
 
 A request with no key fails with an error naming `archie auth login openai`, and the next request looks for the key again, so a new login applies without restarting the session. The client is `agent/src/archie_agent/llm/openai_api.py`; its tests are `tests/test_openai_api.py` and `tests/test_models_catalog.py`.
+
+CircleCI uses one `api_token` secret, a personal API token. The plugin calls CircleCI Cloud at the fixed host `https://circleci.com/api/v3` and sends the token as a Bearer header; CircleCI Server and other hosts are not supported, and no account identifier is required. The manifest has no `env` mapping and `set_env` is `false`, so the token is never exported into shells or exec runs: the plugin reads it from its context on each call. The plugin only requests read endpoints, but the token's own permissions are the only limit on what it can do elsewhere, so use a dedicated token (`archie auth login circleci`).
 
 incident.io uses one `api_key` secret. The API uses the fixed host `https://api.incident.io/` and sends the key as a Bearer token. API keys can have account-level and team-scoped permissions; no additional authentication secret or account identifier is required.
 

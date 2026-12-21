@@ -168,7 +168,7 @@ The manifest adds a static credential provider named `circleci`. It has no `env`
 - **Edge cases:** Disabled plugin → no namespace or skill; incomplete credential → the Settings/login path remains clear; a skill function name without a registered tool → layout test failure; documentation must not imply CLI installation or environment-token projection.
 - **Deliverable:** The plugin is discoverable, documented, policy-gated and covered by the repository's generic plugin contracts.
 - **Verify:** `scripts/dev test plugins/circleci tests/test_plugin_layout.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_orchestrator_credentials.py tests/test_tool_policy_live.py tests/test_nexus_config.py tests/test_skills.py` passes; `scripts/dev ruff check .`; `scripts/dev ruff format --check .`.
-- **Outcome:** Pending.
+- **Outcome:** Added the CircleCI README, skill and skill contract test; documented the plugin in the catalog, configuration, credentials and architecture docs; and added `circleci` to the direct-context plugin layout guard. The M3 Verify command passed with 574 tests; Ruff check passed; format check found 489 files formatted; the full suite passed with 7,610 tests. No live API smoke test was run.
 
 ## Deviations
 
