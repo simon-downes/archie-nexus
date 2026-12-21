@@ -12,6 +12,8 @@ from archie_agent.exec.plugin_testing import make_plugin_context
 from archie_plugins.circleci import client as client_module
 from archie_shared.credentials.models import CREDENTIAL_TYPES
 
+_REAL_CLIENT = client_module.CircleCiClient  # the fixture may be installed more than once
+
 API_TOKEN = "fake-circleci-token"
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
 RUN_ID = "22222222-2222-4222-8222-222222222222"
@@ -97,11 +99,54 @@ def job_resource(job_id=JOB_ID, **attributes):
     }
 
 
+def step_resource(num=0, **fields):
+    """A job step as the provider returns it, with the members the plugin must not return."""
+    return {
+        "name": "Run tests",
+        "type": "test",
+        "num": num,
+        "phase": "ended",
+        "outcome": "failed",
+        "exit_code": 1,
+        "started_at": "2026-10-01T10:00:10Z",
+        "ended_at": "2026-10-01T10:03:00Z",
+        "command": "pytest -x",
+        "stdout_bytes": 1234,
+        "stderr_bytes": 56,
+        "output_url": "https://example.invalid/signed?sig=abc",
+        "environment": {"DEPLOY_KEY": "hunter2"},
+        "executions": [
+            {"index": 0, "phase": "ended", "outcome": "success", "exit_code": 0},
+            {"index": 1, "phase": "ended", "outcome": "failed", "exit_code": 1, "log_url": "x"},
+        ],
+        **fields,
+    }
+
+
+def job_detail_resource(job_id=JOB_ID, steps=None, **attributes):
+    """A v3 job resource carrying steps."""
+    resource = job_resource(job_id, **attributes)
+    resource["attributes"]["steps"] = [step_resource()] if steps is None else steps
+    return resource
+
+
+def text_response(chunks, status=200, **kwargs):
+    """A streamed plain-text response that delivers ``chunks`` (bytes) one at a time."""
+
+    async def body():
+        for chunk in chunks:
+            yield chunk
+
+    return httpx.Response(status, content=body(), **kwargs)
+
+
 class FakeClient:
     """Records calls and serves canned responses keyed by API path.
 
     A value is either a list of ``(items, next_cursor)`` pages / a single resource dict.
     """
+
+    secret = API_TOKEN
 
     def __init__(self, responses):
         self.responses = responses
@@ -175,10 +220,9 @@ def api(monkeypatch):
             requests.append(request)
             return handler(request)
 
-        real = client_module.CircleCiClient
         transport = httpx.MockTransport(guarded)
         monkeypatch.setattr(
-            client_module, "CircleCiClient", lambda token: real(token, transport=transport)
+            client_module, "CircleCiClient", lambda token: _REAL_CLIENT(token, transport=transport)
         )
         return requests
 

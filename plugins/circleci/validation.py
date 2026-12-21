@@ -8,6 +8,13 @@ from typing import Any
 from .client import CircleCiInputError
 
 MAX_LIMIT = 20
+MAX_STEP_NUM = 10_000
+MAX_EXECUTION = 1_000
+MAX_OUTPUT_LINES = 1_000
+MAX_OUTPUT_BYTES = 100_000
+DEFAULT_OUTPUT_LINES = 200
+DEFAULT_OUTPUT_BYTES = 20_000
+STREAMS = ("stdout", "stderr")
 _MAX_CURSOR = 2000
 
 _UUID = re.compile(
@@ -22,6 +29,40 @@ def limit(value: Any, maximum: int = MAX_LIMIT) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
         raise CircleCiInputError(f"limit must be an integer 1-{maximum}")
     return value
+
+
+def _integer(value: Any, name: str, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise CircleCiInputError(f"{name} must be an integer {low}-{high}")
+    return value
+
+
+def step_num(value: Any) -> int:
+    return _integer(value, "step_num", 0, MAX_STEP_NUM)
+
+
+def execution(value: Any) -> int:
+    return _integer(value, "execution", 0, MAX_EXECUTION)
+
+
+def stream(value: Any) -> str:
+    if value not in STREAMS or not isinstance(value, str):
+        raise CircleCiInputError("stream must be 'stdout' or 'stderr'")
+    return value
+
+
+def flag(value: Any, name: str) -> bool:
+    if not isinstance(value, bool):
+        raise CircleCiInputError(f"{name} must be true or false")
+    return value
+
+
+def max_lines(value: Any) -> int:
+    return _integer(value, "max_lines", 1, MAX_OUTPUT_LINES)
+
+
+def max_bytes(value: Any) -> int:
+    return _integer(value, "max_bytes", 1, MAX_OUTPUT_BYTES)
 
 
 def uuid(value: Any, name: str) -> str:

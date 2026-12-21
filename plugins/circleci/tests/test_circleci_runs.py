@@ -22,7 +22,14 @@ from archie_plugins.circleci.runs import get_run, list_runs
 from circleci_fakes import API_TOKEN, PROJECT_ID, RUN_ID, run_resource
 
 SLUG = "gh/acme/api"
-PUBLIC = {"get_run", "get_workflow", "list_runs", "list_workflow_jobs"}
+PUBLIC = {
+    "get_job",
+    "get_job_output",
+    "get_run",
+    "get_workflow",
+    "list_runs",
+    "list_workflow_jobs",
+}
 PROJECT = {"id": PROJECT_ID, "attributes": {"name": "api", "is_followed": True}}
 
 
@@ -218,7 +225,7 @@ async def test_get_run_with_a_malformed_envelope_is_a_response_error(api):
         await get_run(RUN_ID)
 
 
-def test_registration_exposes_exactly_the_m1_surface():
+def test_registration_exposes_exactly_the_circleci_surface():
     tools = plugin_tools()
     names = {key.split(".", 1)[1] for key in tools if key.startswith("circleci.")}
     assert names == PUBLIC

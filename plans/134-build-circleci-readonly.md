@@ -159,7 +159,7 @@ The manifest adds a static credential provider named `circleci`. It has no `env`
 - **Edge cases:** Invalid step or execution → local input error; empty output → an explicit empty string with `truncated: false`; output over either bound → bounded tail plus `truncated: true`; redirect → no follow-up request; secret-like log text → redacted before return.
 - **Deliverable:** The model can identify a failed step and retrieve a bounded, redacted condensed or raw output window for a selected parallel execution.
 - **Verify:** `scripts/dev test plugins/circleci/tests/test_circleci_jobs.py plugins/circleci/tests/test_circleci_client.py` passes, including assertions for max 20,000 bytes, max 200 default lines, redaction and no redirects.
-- **Outcome:** Pending.
+- **Outcome:** Added `jobs.py`, `redaction.py`, job formatting, streaming output support and six-tool registration. The client now allowlists job detail and stdout/stderr/condensed endpoints. M2 tests cover metadata, endpoint selection, tail bounds, invalid UTF-8, bounded memory, no cache/file writes, redirects, status errors and credential-pattern redaction. The M2 Verify command passed with 216 tests; M1 focused tests still pass; full Ruff check and format check pass.
 
 ### [ ] M3 — Skill, documentation and repository contracts are complete
 
@@ -175,6 +175,10 @@ The manifest adds a static credential provider named `circleci`. It has no `env`
 - M1: CircleCI v3 run resources do not provide a `web_url` field in the documented response, so normalized runs and workflows omit that planned convenience field rather than inventing one.
 - M1: The v3 jobs endpoint documentation says `filter[workflow_id]` ignores page parameters and returns all workflow jobs. The tool still sends the documented cursor parameters for forward compatibility, locally caps the returned jobs at the caller's limit, and marks `jobs_truncated` when the provider returns more. Live behavior remains unverified.
 - M1: CircleCI v3 errors use one `error` object rather than an `errors` list. The client exposes only fixed typed messages, as planned.
+- M2: CircleCI v3 provides condensed output for stdout only. `get_job_output(stream="stderr", condensed=True)` safely falls back to the uncondensed stderr endpoint and returns `condensed: false`.
+- M2: The v3 job-detail schema is not verified against a live account. The formatter accepts the documented `attributes.steps` shape and a defensive `{items: [...]}` variant, supports per-step `executions`, and drops unknown members.
+- M2: `step_num` is validated to 0–10,000 and `execution` to 0–1,000, extending the plan's input bounds to prevent unreasonable path queries.
+- M2: Streaming redaction uses a 4,096-character carry-over and a 64 KiB hold cap. Unterminated PEM blocks redact the remainder of the returned stream; secrets longer than the hold cap are not fully covered.
 
 ## Risks
 

@@ -27,7 +27,7 @@ from archie_plugins.circleci.client import (
 from archie_plugins.circleci.policy import require_read
 from archie_plugins.circleci.runs import list_runs
 from archie_shared.credentials.models import CREDENTIAL_TYPES
-from circleci_fakes import PROJECT_ID, RUN_ID, WORKFLOW_ID, circleci_context
+from circleci_fakes import JOB_ID, PROJECT_ID, RUN_ID, WORKFLOW_ID, circleci_context
 
 KEY = "secret-test-token-123"
 SLUG = "gh/acme/api"
@@ -70,7 +70,7 @@ async def test_get_sends_bearer_token_to_fixed_cloud_host():
 
 def test_client_exposes_no_non_get_request_method():
     public = {name for name in dir(CircleCiClient) if not name.startswith("_")}
-    assert public == {"get", "get_one", "get_page"}
+    assert public == {"get", "get_one", "get_page", "secret", "stream_text"}
 
 
 @pytest.mark.parametrize(
@@ -81,6 +81,10 @@ def test_client_exposes_no_non_get_request_method():
         f"/api/v3/runs/{RUN_ID}",
         f"/api/v3/workflows/{WORKFLOW_ID}",
         "/api/v3/jobs",
+        f"/api/v3/jobs/{JOB_ID}",
+        f"/api/v3/jobs/{JOB_ID}/stdout",
+        f"/api/v3/jobs/{JOB_ID}/stderr",
+        f"/api/v3/jobs/{JOB_ID}/stdout/condensed",
     ],
 )
 def test_allowlisted_paths(path):
@@ -108,6 +112,15 @@ def test_allowlisted_paths(path):
         f"/api/v3/workflows/{WORKFLOW_ID}/rerun",
         f"/api/v3/jobs/{WORKFLOW_ID}/artifacts",
         f"/api/v3/jobs/{WORKFLOW_ID}/resource-usage",
+        f"/api/v3/jobs/{JOB_ID}/stderr/condensed",
+        f"/api/v3/jobs/{JOB_ID}/stdout/other",
+        f"/api/v3/jobs/{JOB_ID}/stdout/condensed/x",
+        f"/api/v3/jobs/{JOB_ID}/stdout/",
+        f"/api/v3/jobs/{JOB_ID}/tests",
+        f"/api/v3/jobs/{JOB_ID}/cancel",
+        f"/api/v3/jobs/{JOB_ID}/rerun",
+        f"/api/v3/jobs/{JOB_ID}/../runs",
+        "/api/v3/jobs/not-a-uuid/stdout",
         "/api/v3/approvals",
         "/api/v3/runs/not-a-uuid",
         f"/api/v3/runs/{RUN_ID}/../../orgs",

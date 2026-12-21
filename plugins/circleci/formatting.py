@@ -7,6 +7,8 @@ warning lists hold at most 20 entries and other nested lists at most 50.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable
 from typing import Any
 
 from .client import CircleCiResponseError
@@ -14,6 +16,8 @@ from .client import CircleCiResponseError
 MAX_NESTED = 50
 MAX_MESSAGES = 20
 MAX_TEXT = 2000
+_MAX_COMMAND_SOURCE = 20_000
+_BYTE_COUNT_KEY = re.compile(r"^[a-z][a-z_]{0,39}bytes$")
 
 
 def text(value: Any, limit: int = MAX_TEXT) -> str | None:
@@ -140,3 +144,108 @@ def job_summary(item: Any) -> dict[str, Any]:
         "run_id": _ref_id(references, "run"),
         "project_id": _ref_id(references, "project"),
     }
+
+
+def _safe_text(value: Any, limit: int, redact: Callable[[str], str] | None) -> str | None:
+    """Redact before capping so a secret cut by the cap is never left half-visible."""
+    if not isinstance(value, str):
+        return text(value, limit)
+    cleaned = value[:_MAX_COMMAND_SOURCE]
+    return (redact(cleaned) if redact else cleaned)[:limit]
+
+
+def _byte_counts(data: dict[str, Any]) -> dict[str, int]:
+    counts = {
+        key: value
+        for key, value in data.items()
+        if _BYTE_COUNT_KEY.fullmatch(key) and _integer(value) is not None
+    }
+    return dict(list(counts.items())[:10])
+
+
+def _execution(item: Any) -> dict[str, Any]:
+    data = _dict(item)
+    index = data.get("index", data.get("execution"))
+    return {
+        "index": _integer(index),
+        "phase": text(data.get("phase"), 64),
+        "outcome": text(data.get("outcome"), 64),
+        "exit_code": _integer(data.get("exit_code")),
+        "started_at": text(data.get("started_at"), 64),
+        "ended_at": text(data.get("ended_at"), 64),
+        **_byte_counts(data),
+    }
+
+
+def step(item: Any, redact: Callable[[str], str] | None = None) -> dict[str, Any]:
+    """One job step. Parallel runs keep their execution indexes; provider URLs are dropped."""
+    data = _dict(item)
+    executions = data.get("executions")
+    return {
+        "name": _safe_text(data.get("name"), 500, redact),
+        "type": text(data.get("type"), 64),
+        "num": _integer(data.get("num", data.get("step_num"))),
+        "phase": text(data.get("phase"), 64),
+        "outcome": text(data.get("outcome"), 64),
+        "exit_code": _integer(data.get("exit_code")),
+        "started_at": text(data.get("started_at"), 64),
+        "ended_at": text(data.get("ended_at"), 64),
+        "command": _safe_text(data.get("command"), MAX_TEXT, redact),
+        **_byte_counts(data),
+        "executions": [
+            _execution(entry)
+            for entry in (executions[:MAX_NESTED] if isinstance(executions, list) else [])
+            if isinstance(entry, dict)
+        ],
+    }
+
+
+def job(item: Any, redact: Callable[[str], str] | None = None) -> dict[str, Any]:
+    """A job summary plus up to 50 steps; ``steps_truncated`` appears only when some were cut."""
+    result = job_summary(item)
+    _, attributes, references = _parts(item)
+    result["workflow_id"] = _ref_id(references, "workflow")
+    raw = attributes.get("steps")
+    raw = raw.get("items") if isinstance(raw, dict) else raw
+    steps = [entry for entry in (raw if isinstance(raw, list) else []) if isinstance(entry, dict)]
+    result["steps"] = [step(entry, redact) for entry in steps[:MAX_NESTED]]
+    if len(steps) > MAX_NESTED:
+        result["steps_truncated"] = True
+    return result
+
+
+def tail_text(value: str, max_lines: int, max_bytes: int) -> tuple[str, bool]:
+    """Keep the last ``max_lines`` lines and then the last ``max_bytes`` UTF-8 bytes.
+
+    Returns ``(tail, trimmed)``. A final newline does not count as an extra line. A multi-byte
+    character cut by the byte bound is dropped rather than returned half-decoded.
+    """
+    trimmed = False
+    end = len(value) - 1 if value.endswith("\n") else len(value)
+    index = end
+    for _ in range(max_lines):
+        index = value.rfind("\n", 0, index)
+        if index == -1:
+            break
+    else:
+        value, trimmed = value[index + 1 :], True
+    encoded = value.encode("utf-8")
+    if len(encoded) > max_bytes:
+        value, trimmed = encoded[-max_bytes:].decode("utf-8", errors="ignore"), True
+    return value, trimmed
+
+
+class TailBuffer:
+    """Accumulates text but keeps only the bounded tail, so memory does not grow with the log."""
+
+    def __init__(self, max_lines: int, max_bytes: int):
+        self._max_lines = max_lines
+        self._max_bytes = max_bytes
+        self.text = ""
+        self.truncated = False
+
+    def add(self, chunk: str) -> None:
+        if not chunk:
+            return
+        self.text, trimmed = tail_text(self.text + chunk, self._max_lines, self._max_bytes)
+        self.truncated = self.truncated or trimmed

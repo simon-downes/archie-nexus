@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -32,6 +33,10 @@ ALLOWED_PATHS: tuple[re.Pattern[str], ...] = tuple(
         rf"{API_PREFIX}/runs/{_UUID}",
         rf"{API_PREFIX}/workflows/{_UUID}",
         rf"{API_PREFIX}/jobs",
+        rf"{API_PREFIX}/jobs/{_UUID}",
+        rf"{API_PREFIX}/jobs/{_UUID}/stdout",
+        rf"{API_PREFIX}/jobs/{_UUID}/stderr",
+        rf"{API_PREFIX}/jobs/{_UUID}/stdout/condensed",
     )
 )
 
@@ -114,10 +119,31 @@ def _credential() -> str:
     return token
 
 
+def _check_status(response: httpx.Response) -> None:
+    """Map a non-200 status to a typed error with a fixed message; never read the body."""
+    status = response.status_code
+    if status == 401:
+        raise CircleCiAuthenticationError("CircleCI authentication failed")
+    if status == 403:
+        raise CircleCiAuthorizationError("CircleCI authorization denied")
+    if status == 404:
+        raise CircleCiNotFoundError("CircleCI resource was not found")
+    if status == 429:
+        raise CircleCiRateLimitError(parse_retry_after(response.headers.get("Retry-After")))
+    if 400 <= status < 500:
+        raise CircleCiRequestRejectedError("CircleCI rejected the request")
+    if status >= 500:
+        raise CircleCiResponseError(f"CircleCI returned HTTP {status}")
+    if status != 200:
+        # Redirects (never followed) and any other non-200 success are not expected.
+        raise CircleCiResponseError("CircleCI returned an unexpected response")
+
+
 class CircleCiClient:
     """Read-only client. It deliberately exposes no way to send a non-GET request."""
 
     def __init__(self, token: str, transport: httpx.AsyncBaseTransport | None = None):
+        self._token = token
         self._headers = {
             "Authorization": f"Bearer {token}",
             "Accept": "application/json",
@@ -125,38 +151,56 @@ class CircleCiClient:
         }
         self._transport = transport
 
-    async def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        """GET an allowlisted v3 path and return the JSON object body."""
+    @property
+    def secret(self) -> str:
+        """The configured token, for redacting it from returned text. Never return it."""
+        return self._token
+
+    def _http(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=BASE_URL,
+            headers=self._headers,
+            timeout=_TIMEOUT,
+            transport=self._transport,
+            follow_redirects=False,
+        )
+
+    @staticmethod
+    def _query(path: str, params: dict[str, Any] | None) -> dict[str, Any]:
         if not is_allowed_path(path):
             raise CircleCiInputError("CircleCI path is not allowed")
-        query = {key: value for key, value in (params or {}).items() if value is not None}
+        return {key: value for key, value in (params or {}).items() if value is not None}
+
+    @asynccontextmanager
+    async def stream_text(
+        self, path: str, params: dict[str, Any] | None = None
+    ) -> AsyncIterator[AsyncIterator[bytes]]:
+        """GET an allowlisted v3 path and yield its body as an async iterator of byte chunks.
+
+        The body is never buffered here: the caller consumes it incrementally, so memory use
+        is bounded by the chunk size. Status errors are raised before any chunk is yielded;
+        a network failure while reading raises :class:`CircleCiTransportError`.
+        """
+        query = self._query(path, params)
         try:
-            async with httpx.AsyncClient(
-                base_url=BASE_URL,
-                headers=self._headers,
-                timeout=_TIMEOUT,
-                transport=self._transport,
-                follow_redirects=False,
-            ) as client:
+            async with self._http() as client:
+                async with client.stream(
+                    "GET", path, params=query, headers={"Accept": "text/plain, */*"}
+                ) as response:
+                    _check_status(response)
+                    yield response.aiter_bytes()
+        except httpx.RequestError as exc:
+            raise CircleCiTransportError("CircleCI request could not be completed") from exc
+
+    async def get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        """GET an allowlisted v3 path and return the JSON object body."""
+        query = self._query(path, params)
+        try:
+            async with self._http() as client:
                 response = await client.get(path, params=query)
         except httpx.RequestError as exc:
             raise CircleCiTransportError("CircleCI request could not be completed") from exc
-        status = response.status_code
-        if status == 401:
-            raise CircleCiAuthenticationError("CircleCI authentication failed")
-        if status == 403:
-            raise CircleCiAuthorizationError("CircleCI authorization denied")
-        if status == 404:
-            raise CircleCiNotFoundError("CircleCI resource was not found")
-        if status == 429:
-            raise CircleCiRateLimitError(parse_retry_after(response.headers.get("Retry-After")))
-        if 400 <= status < 500:
-            raise CircleCiRequestRejectedError("CircleCI rejected the request")
-        if status >= 500:
-            raise CircleCiResponseError(f"CircleCI returned HTTP {status}")
-        if status != 200:
-            # Redirects (never followed) and any other non-200 success are not expected.
-            raise CircleCiResponseError("CircleCI returned an unexpected response")
+        _check_status(response)
         try:
             value = response.json()
         except ValueError as exc:
