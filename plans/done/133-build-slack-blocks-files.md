@@ -328,7 +328,7 @@ Not verified: behaviour against a live Slack workspace (real `files.info` respon
 `files.slack.com` ever redirects a valid download, whether Slack rejects logins for scopes the
 app doesn't list).
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/116
 
 ## Follow-ups
 
