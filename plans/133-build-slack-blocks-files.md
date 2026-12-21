@@ -241,7 +241,7 @@ are kept with their `mode`.
   `tests/test_providers.py`. Also updated the skill frontmatter description to mention file
   downloads.
 
-### [ ] M2 — Structured text and attached files in history and threads
+### [x] M2 — Structured text and attached files in history and threads
 
 - **Approach:** Add `blocks.py`; in `_project()` add `structured_text` and `files` (via
   `files.file_projection`), and relax missing `text`. Update the `SKILL.md` Message example and
@@ -264,7 +264,12 @@ are kept with their `mode`.
 - **Deliverable:** a Datadog-style message with empty `text` and attachments returns readable
   `structured_text`, and an attached file is listed in `files`.
 - **Verify:** the M1 focused test set passes, including new `plugins/slack/tests/test_slack_blocks.py` and projection tests in `test_slack_history.py`; `scripts/dev ruff check plugins/slack` and `scripts/dev ruff format --check plugins/slack` clean.
-- **Outcome:**
+- **Outcome:** Built `blocks.py` (`structured_text`) and added `structured_text` and `files` to
+  `_project()`; absent or `null` `text` becomes `""`. Projection tests landed in the new
+  `test_slack_blocks.py` (history and thread) rather than `test_slack_history.py`. A render left
+  with only dividers returns `null`, so a duplicate section plus divider doesn't produce `---`.
+  `SKILL.md` Message example, field descriptions and the cap note updated; README lists
+  `blocks.py`. Evidence: focused set `371 passed`; ruff check and format clean on `plugins/slack`.
 
 ## Deviations
 

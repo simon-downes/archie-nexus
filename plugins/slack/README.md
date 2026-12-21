@@ -63,7 +63,13 @@ removes the namespace and skill.
   resolved yet.
 - `users.py`, `conversations.py`, `search.py`, `messages.py`, `thread.py`, `reactions.py`,
   `writes.py`: the tools; `models.py` and `records.py` hold projections and cache records.
-- `files.py`: the file metadata projection and `slack.download_file`. It takes a file ID or a
+- `blocks.py`: renders a message's Block Kit blocks and legacy attachments into the
+  `structured_text` field of `slack.messages` and `slack.thread` items. `rich_text` blocks and
+  link unfurls are rendered only when `text` is empty, and lines that repeat `text` are dropped,
+  so ordinary messages get `null`. Interactive blocks are skipped; the result is capped at
+  40,000 characters.
+- `files.py`: the file metadata projection (the `files` list on history and thread items) and
+  `slack.download_file`. It takes a file ID or a
   Slack file link (only the ID is used), looks the file up, refuses remote (`mode: external`),
   plan-hidden and over-50 MiB files and HTML sign-in pages, and writes the body to a new
   `archie-slack-*` temp directory with a shell-safe ASCII name (the Drive rules).
