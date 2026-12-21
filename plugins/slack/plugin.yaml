@@ -27,6 +27,8 @@ credential:
     #     reactions:read reactions:write
     #   send_message: chat.postMessage
     #     chat:write
+    #   download_file: files.info and the file download itself
+    #     files:read
     user_scope: >-
       channels:read groups:read im:read mpim:read
       channels:history groups:history im:history mpim:history
@@ -35,6 +37,7 @@ credential:
       search:read.files search:read.users
       reactions:read reactions:write
       chat:write
+      files:read
   client_hint: From your Slack app's Basic Information page, with the redirect URI below.
 policy:
   read: {enabled: true, hint: "Search and read conversations, threads and users."}

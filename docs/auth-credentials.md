@@ -98,7 +98,7 @@ For example:
 - Slack uses nested token paths such as `authed_user.access_token` and requests `user_scope`
   covering every `slack.*` tool: conversation read/history for all four conversation types,
   `users:read` + `users:read.email`, the granular `search:read.*` scopes, `reactions:read`,
-  `reactions:write`, and `chat:write`. Slack grants are additive — re-running
+  `reactions:write`, `chat:write`, and `files:read`. Slack grants are additive — re-running
   `archie auth login slack` adds newly requested scopes to the existing token.
 - Google requests offline access with consent.
 
