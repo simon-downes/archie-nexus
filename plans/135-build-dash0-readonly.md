@@ -1,6 +1,6 @@
 # 135 — Build Dash0 read-only plugin
 
-Status: planning
+Status: building
 Branch: build-it/135-dash0-readonly (base: main @ 6c64ec8)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/135-dash0-readonly
 
@@ -122,7 +122,7 @@ The client uses HTTPS Dash0 endpoints, a 30-second request timeout, a 60-second 
 
 ## Review
 
-- Plan review: pending
+- Plan review: 1 pass. Resolved all findings: named repository provider/policy snapshots and documentation updates; moved the skill/README into M1; made verification commands exact; described manifest defaults and runtime URL failure; added `tests/test_plugin_layout.py` converted-plugin coverage; named every public telemetry tool and path-safe asset identifier; chose the Dash0 URL host rule and no-retry behavior; added `policy.py`; clarified exact HTTP error mappings; and removed the contradictory unknown-kind edge case.
 - Code review: pending
 - Merge risk: pending
 
