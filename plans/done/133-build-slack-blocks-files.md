@@ -1,6 +1,6 @@
 # 133 — Slack structured text and file downloads
 
-Status: reviewing
+Status: done
 Branch: build-it/133-slack-blocks-files (base: main @ 6c64ec8)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/133-slack-blocks-files
 
@@ -309,9 +309,24 @@ are kept with their `mode`.
   General ❓ on shared messages: agreed, fixed (deviation). Risk ❓ on the Slack app's User Token
   Scopes: not verifiable here; README Credential section now says to add `files:read` to the app
   and re-run login, and the PR body flags it.
-- Merge risk:
+- Merge risk: Medium: adding `files:read` could make Slack logins fail until the Slack app lists the scope (unverified; documented, fixed by an app setting); the download path is fenced by an exact-host check, no redirects and a 50 MiB cap, all tested.
 
 ## Outcome
+
+`slack.messages` and `slack.thread` items now carry `structured_text` (blocks and legacy
+attachments rendered as text, `null` for ordinary messages) and `files` (metadata only).
+`slack.download_file` takes a file ID or Slack file link and writes the Slack-hosted file to a
+new private temp directory; the token only goes to `https://files.slack.com`, redirects are
+refused, and files over 50 MiB, remote files and HTML sign-in pages are refused. `files:read`
+added to the manifest.
+
+Evidence: full suite `7421 passed` before review fixes; after them the focused set
+(`plugins/slack/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py`)
+`374 passed`; `ruff check .` and `ruff format --check .` clean.
+
+Not verified: behaviour against a live Slack workspace (real `files.info` responses, whether
+`files.slack.com` ever redirects a valid download, whether Slack rejects logins for scopes the
+app doesn't list).
 
 PR: pending
 
