@@ -164,6 +164,28 @@ async def test_link_unfurls_render_only_without_text():
     assert without_text["structured_text"] == "X"
 
 
+async def test_shared_messages_render_even_with_a_comment():
+    shared = {
+        "is_share": True,
+        "from_url": "https://acme.slack.com/archives/C2/p1712345678000001",
+        "author_name": "Datadog",
+        "text": "",
+        "message_blocks": [
+            {
+                "message": {
+                    "blocks": [
+                        {"type": "header", "text": _plain("CPU high on web-1")},
+                        _rich({"type": "text", "text": "body from rich text"}),
+                    ]
+                }
+            },
+            "bad",
+        ],
+    }
+    [item] = await _history({"ts": "1.000000", "text": "FYI", "attachments": [shared]})
+    assert item["structured_text"] == "Datadog\nCPU high on web-1\nbody from rich text"
+
+
 def test_segments_repeating_text_are_dropped():
     record = {
         "text": "Deploy finished",

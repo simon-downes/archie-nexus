@@ -136,7 +136,7 @@ Search, history, and thread results use bounded projections such as:
 
 History and thread results add two fields; search results don't have them.
 
-- `structured_text`: text that apps and integrations (alerts, CI, ticketing bots) put in Block Kit blocks or legacy attachments instead of `text`. Headers, sections and their fields, context, markdown, dividers (`---`), image titles and attachment titles, text, fields and footers are rendered as plain lines with Slack mrkdwn kept. Buttons, menus and other interactive elements are left out. Formatted user text and link previews are included only when `text` is empty, and lines that repeat `text` are dropped, so ordinary messages have `null`. Read `text` and `structured_text` together; either may be empty.
+- `structured_text`: text that apps and integrations (alerts, CI, ticketing bots) put in Block Kit blocks or legacy attachments instead of `text`. Headers, sections and their fields, context, markdown, dividers (`---`), image titles and attachment titles, text, fields and footers are rendered as plain lines with Slack mrkdwn kept. Buttons, menus and other interactive elements are left out. Formatted user text and link previews are included only when `text` is empty (shared messages are always included), and lines that repeat `text` are dropped, so ordinary messages have `null`. Read `text` and `structured_text` together; either may be empty.
 - `files`: up to 20 attached files as metadata only. Pass `id` to `slack.download_file` to fetch one. `mode` is `hosted` or `snippet` for Slack-hosted files, `external` for linked files hosted elsewhere, and `tombstone` for deleted files.
 
 Raw blocks, reactions, profiles, and provider-specific fields are excluded.

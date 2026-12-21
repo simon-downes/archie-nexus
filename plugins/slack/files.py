@@ -145,7 +145,7 @@ def _write_download(name: Any, file_id: str, content: bytes) -> str:
 def _is_html(content_type: str | None) -> bool:
     if not isinstance(content_type, str):
         return False
-    return content_type.split(";", 1)[0].strip().lower() in {"text/html", "application/xhtml+xml"}
+    return content_type.split(";", 1)[0].strip().lower() == "text/html"
 
 
 async def _file_info(file_id: str) -> dict[str, Any]:
@@ -182,7 +182,9 @@ async def download_file(file: str) -> dict:
     declared = projected["size"]
     if declared is not None and declared > _MAX_DOWNLOAD_BYTES:
         raise SlackDownloadError(_TOO_LARGE)
-    content, content_type = await download(url, max_bytes=_MAX_DOWNLOAD_BYTES)
+    content, content_type = await download(
+        url, max_bytes=_MAX_DOWNLOAD_BYTES, oversize_error=SlackDownloadError(_TOO_LARGE)
+    )
     # Slack answers a download it won't serve with a 200 HTML sign-in page.
     if _is_html(content_type) and (projected["mimetype"] or "").lower() != "text/html":
         raise SlackDownloadError("Slack returned a sign-in page instead of the file")

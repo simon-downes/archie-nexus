@@ -139,12 +139,14 @@ def _download_target(url: Any) -> str:
     return url
 
 
-async def download(url: str, *, max_bytes: int, timeout: float = 120) -> tuple[bytes, str | None]:
+async def download(
+    url: str, *, max_bytes: int, oversize_error: SlackDownloadError, timeout: float = 120
+) -> tuple[bytes, str | None]:
     """GET a Slack-hosted file with the user token; return its body and content type.
 
     Redirects are not followed: a redirect is reported as ``SlackDownloadError``, so the
     token is only ever sent to the checked URL. The body is streamed and refused once it
-    exceeds ``max_bytes``.
+    exceeds ``max_bytes`` by raising ``oversize_error``.
     """
     target = _download_target(url)
     credential = _credential()
@@ -152,7 +154,6 @@ async def download(url: str, *, max_bytes: int, timeout: float = 120) -> tuple[b
         "Authorization": f"Bearer {credential.access_token.strip()}",
         "User-Agent": "archie-slack-tool/1.0",
     }
-    too_large = f"Slack file exceeds {max_bytes // (1024 * 1024)} MiB"
     body = b""
     content_type: str | None = None
     try:
@@ -169,7 +170,7 @@ async def download(url: str, *, max_bytes: int, timeout: float = 120) -> tuple[b
                 async for chunk in response.aiter_bytes(chunk_size=64 * 1024):
                     total += len(chunk)
                     if total > max_bytes:
-                        raise SlackDownloadError(too_large)
+                        raise oversize_error
                     chunks.append(chunk)
                 body = b"".join(chunks)
     except httpx.HTTPError as exc:

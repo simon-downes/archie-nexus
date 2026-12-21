@@ -273,13 +273,22 @@ are kept with their `mode`.
 
 ## Deviations
 
+- Code review: D16 narrowed. Shared-message attachments (`is_share` or `is_msg_unfurl`) are
+  rendered even when `text` is set, and their `message_blocks` are rendered too, because a
+  forwarded alert with an "FYI" comment otherwise lost the alert body. Plain link previews still
+  render only when `text` is empty.
+- Code review: `client.download()` takes an `oversize_error` (as `plugins/google/common.py`
+  does) instead of building its own message, so the declared and streamed oversize errors match.
+
 ## Risks
 
 - Live Slack behaviour is not tested: whether `files.slack.com` ever redirects a valid download,
   and whether some workspaces (Enterprise Grid) serve downloads from another host. If so,
   downloads fail closed with `SlackDownloadError`, which is safe but would need a host addition.
-- Existing tokens lack `files:read`; users must re-run `archie auth login slack`. The Slack app
-  may also need `files:read` added under User Token Scopes.
+- Existing tokens lack `files:read`; users must re-run `archie auth login slack`. If Slack rejects
+  authorize requests for user scopes the app doesn't list (unverified), every Slack login fails
+  until an admin adds `files:read` to the app's User Token Scopes. Documented in the README and
+  the PR body.
 
 ## Review
 
@@ -293,7 +302,13 @@ are kept with their `mode`.
   comment named in M1 and added to Verify; D16 (unfurls only when `text` is empty) and D17 (drop
   segments repeating `text`) with an AC; said where the `file_projection` caps are tested; added
   `ruff format --check` to Verify.
-- Code review:
+- Code review: one round, `general` and `risk`. Risk: no findings. General, fixed: duplicated
+  oversize message (now `oversize_error`, a deviation); `_is_html` counted
+  `application/xhtml+xml` but the exemption didn't (now `text/html` only); added a test that
+  `files.slack.com:443` is accepted and one that a non-int `size` falls back to the streamed cap.
+  General ❓ on shared messages: agreed, fixed (deviation). Risk ❓ on the Slack app's User Token
+  Scopes: not verifiable here; README Credential section now says to add `files:read` to the app
+  and re-run login, and the PR body flags it.
 - Merge risk:
 
 ## Outcome

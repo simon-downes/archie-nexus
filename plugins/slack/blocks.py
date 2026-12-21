@@ -116,8 +116,11 @@ def _blocks(blocks: Any, *, text_empty: bool) -> list[str]:
 def _attachment(attachment: Any, *, text_empty: bool) -> list[str]:
     if not isinstance(attachment, dict):
         return []
-    # Link unfurls are previews of a URL already in ``text``; only a fallback without text.
-    if not text_empty and (attachment.get("from_url") or attachment.get("original_url")):
+    # Link previews repeat a URL already in ``text``; render them only when text is empty.
+    # Shared (forwarded) messages also carry ``from_url`` but are new content, so keep them.
+    shared = attachment.get("is_share") is True or attachment.get("is_msg_unfurl") is True
+    is_preview = attachment.get("from_url") or attachment.get("original_url")
+    if is_preview and not shared and not text_empty:
         return []
     segments: list[str] = []
     for key in ("pretext", "author_name"):
@@ -138,6 +141,13 @@ def _attachment(attachment: Any, *, text_empty: bool) -> list[str]:
         elif name or value:
             segments.append(name or value)
     segments += _blocks(attachment.get("blocks"), text_empty=text_empty)
+    # A shared message's own blocks; its rich_text repeats the attachment's text when present.
+    message_blocks = attachment.get("message_blocks")
+    for item in message_blocks if isinstance(message_blocks, list) else []:
+        message = item.get("message") if isinstance(item, dict) else None
+        if isinstance(message, dict):
+            own_text_empty = _string(attachment.get("text")) is None
+            segments += _blocks(message.get("blocks"), text_empty=own_text_empty)
     if value := _string(attachment.get("footer")):
         segments.append(value)
     if not segments and (value := _string(attachment.get("fallback"))):

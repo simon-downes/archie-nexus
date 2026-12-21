@@ -281,9 +281,19 @@ async def test_streamed_oversize_leaves_nothing(slack_http, temp_root, monkeypat
     monkeypatch.setattr(files, "_MAX_DOWNLOAD_BYTES", 16)
     slack_http["info"] = {"ok": True, "file": _info(size=None)}
     slack_http["download"] = httpx.Response(200, content=b"x" * 64)
-    with pytest.raises(SlackDownloadError, match="exceeds"):
+    with pytest.raises(SlackDownloadError, match="^Slack file exceeds 50 MiB$"):
         await download_file(FILE_ID)
     assert list(temp_root.iterdir()) == []
+
+
+async def test_non_int_size_relies_on_streamed_cap(slack_http, temp_root, monkeypatch):
+    monkeypatch.setattr(files, "_MAX_DOWNLOAD_BYTES", 16)
+    slack_http["info"] = {"ok": True, "file": _info(size="999999999999")}
+    slack_http["download"] = httpx.Response(200, content=b"x" * 8)
+    result = await download_file(FILE_ID)
+    assert result["size"] == 8
+    assert result["file"]["size"] is None
+    assert len(_downloads(slack_http)) == 1
 
 
 @pytest.mark.parametrize("mimetype", ["image/png", None])
@@ -389,5 +399,15 @@ async def test_write_failure_leaves_nothing(slack_http, temp_root, monkeypatch):
 )
 async def test_client_download_refuses_other_hosts(slack_http, url):
     with pytest.raises(SlackDownloadError):
-        await client.download(url, max_bytes=1024)
+        await client.download(url, max_bytes=1024, oversize_error=SlackDownloadError("big"))
     assert slack_http["requests"] == []
+
+
+async def test_client_download_accepts_explicit_https_port(slack_http):
+    body, content_type = await client.download(
+        "https://files.slack.com:443/files-pri/T1-F0123ABCDE/x",
+        max_bytes=1024,
+        oversize_error=SlackDownloadError("big"),
+    )
+    assert body == b"%PDF"
+    assert content_type == "application/pdf"

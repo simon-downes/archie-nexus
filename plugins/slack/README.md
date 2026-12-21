@@ -18,7 +18,9 @@ One namespace, `slack`. The model learns the functions from `skills/slack/SKILL.
 OAuth with a user token. `archie auth login slack` runs the browser flow through the
 orchestrator; it needs an admin-managed Slack OAuth client, set on the plugin's page in Settings › Plugins (Slack has no dynamic registration).
 The manifest requests every `user_scope` the tools use; Slack grants are additive, so
-re-running login adds new scopes to the existing token. The token is read from
+re-running login adds new scopes to the existing token. `slack.download_file` needs `files:read`,
+added after the other scopes: if the Slack app lists its User Token Scopes, add `files:read`
+there too, then re-run login; tokens without it keep working for every other tool. The token is read from
 `authed_user.access_token` and refreshed by the orchestrator when it has a refresh token. Not
 projected into the container environment.
 
@@ -65,7 +67,8 @@ removes the namespace and skill.
   `writes.py`: the tools; `models.py` and `records.py` hold projections and cache records.
 - `blocks.py`: renders a message's Block Kit blocks and legacy attachments into the
   `structured_text` field of `slack.messages` and `slack.thread` items. `rich_text` blocks and
-  link unfurls are rendered only when `text` is empty, and lines that repeat `text` are dropped,
+  link unfurls are rendered only when `text` is empty (shared messages, `is_share` or
+  `is_msg_unfurl`, always are), and lines that repeat `text` are dropped,
   so ordinary messages get `null`. Interactive blocks are skipped; the result is capped at
   40,000 characters.
 - `files.py`: the file metadata projection (the `files` list on history and thread items) and
