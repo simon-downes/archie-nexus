@@ -1,0 +1,243 @@
+# 133 — Slack structured text and file downloads
+
+Status: planning
+Branch: build-it/133-slack-blocks-files (base: main @ 6c64ec8)
+Worktree: /workspace/archie-nexus/.git/build-it-worktrees/133-slack-blocks-files
+
+## Objective
+
+The Slack plugin's history and thread reads return only a message's `text`, so messages posted
+by third-party tools (alerts, CI, ticketing bots) lose most of their content, which lives in Block
+Kit blocks or legacy attachments. Files attached to messages are invisible and can't be fetched.
+When done, `slack.messages` and `slack.thread` return the extra text from blocks and attachments
+and the attached files' metadata, and a new `slack.download_file` downloads a Slack-hosted file to
+a private temp directory.
+
+## Context
+
+User's words: "add capabilities to the slack plugin - specifically the ability to read messages
+with structured blocks and the ability to download files linked in messages." Follow-up: "agree
+on not duplicating text/rich_text. most messages aren't blocks so really blocks are a fallback
+where info is missing - mostly blocks are posted by 3rd-party tools. don't worry about the deny
+list. temp directory for download. both?" ("both" answered the question whether downloads should
+take file IDs from message files, links pasted into text, or both.)
+
+Codebase facts:
+
+- `plugins/slack/messages.py::_project()` builds the history/thread projection; `thread.py`
+  imports it. It raises `SlackResponseError` when `text` is not a string.
+- Plan `plans/done/046-spec-slack-messages.md` deliberately excluded blocks and attachments; the
+  `SKILL.md` Message section says so. This build changes that contract.
+- `plugins/slack/client.py::api_call()` sends listed read methods as GET query parameters, others
+  as JSON POST, and maps `missing_scope` to `SlackReauthorizationRequiredError`.
+- `plugin.yaml` has no `files:read`. Slack's docs: `files.info` needs `files:read`
+  (form-encoded/GET only, Tier 4), and downloading `url_private`/`url_private_download` needs a
+  bearer token with `files:read`. Remote files (`mode: external`, `is_external: true`) carry an
+  app-chosen `url_private` on any host; Slack's docs say never send credentials to it, compare
+  the parsed host exactly, and turn off redirects or check each target.
+- `plugins/google/drive.py` (`_download_name`, `_write_download`) and
+  `plugins/google/common.py::_google_get` (streamed size cap) are the download pattern to copy.
+  Plugins don't import each other.
+- `tests/test_plugin_layout.py` requires every tool to be documented in the plugin's skill and the
+  README to name the namespace.
+
+## Baseline
+
+- Check commands: `scripts/dev test plugins/slack/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py`; `scripts/dev ruff check .`; `scripts/dev ruff format --check .`; full `scripts/dev test` before the PR.
+- Setup: `scripts/dev sync`
+- Setup leftovers: none
+- Failing before this work: none (251 passed in the focused set; ruff clean on `plugins/slack`)
+- Not included: `mock-shots/`, `plans/060-spec-container-aws-profiles.md`, `plans/070-build-nexus-plugins.md` (untracked in the user's checkout, unrelated)
+
+## Decisions
+
+| #  | Decision | Chosen | Rejected | Why | Source |
+|----|----------|--------|----------|-----|--------|
+| D1 | How blocks reach the model | Render to one plain-text field, `structured_text` | Normalized block tree; raw blocks behind a flag | Blocks are a fallback for missing info; text is cheapest to read and matches the Jira ADF-to-text precedent | user (follow-up) |
+| D2 | `rich_text` blocks | Render only when `text` is empty | Always render | `rich_text` duplicates `text` for ordinary user messages | user (follow-up) |
+| D3 | Blocks on by default or opt-in | Always on; `structured_text` is `null` when blocks and attachments add nothing | `include_blocks` flag | Most messages have no non-`rich_text` blocks, so the cost is one null per message; an opt-in flag would hide bot content the model doesn't know to ask for | self |
+| D4 | Legacy `attachments` | Rendered into `structured_text` with blocks | Ignored | Third-party tools (Datadog, PagerDuty, GitHub) still post attachments; skipping them loses the same content | self |
+| D5 | Deny list on downloads | Not checked | Check `files.info` shares | User: "don't worry about the deny list"; matches `slack.messages` and `slack.thread` | user (follow-up) |
+| D6 | Download destination | New private temp directory per download, Drive's naming rules | Caller-chosen workspace directory (Gmail pattern) | User choice | user (follow-up) |
+| D7 | What `download_file` accepts | A file ID (`F…`) or a Slack file link (workspace permalink or `files.slack.com/files-pri/` URL); the ID is extracted and the file is always looked up with `files.info` | Fetching the given URL directly | User wants both; never fetching a caller-supplied URL means the token only ever goes to the URL Slack returns | user (follow-up) + self |
+| D8 | Download transport | New `download()` in `client.py`: GET with redirects off, host must be exactly `files.slack.com` over https, streamed 50 MiB cap | Following redirects; reusing `api_call` | Slack's docs require exact host checks and deliberate redirects; `api_call` parses JSON | self |
+| D9 | Redirect or HTML response on download | Fail with `SlackDownloadError` | Follow redirect with host check | Downloads with a valid `files:read` token return the file; a redirect or HTML body for a non-HTML file means Slack sent a login page | self |
+| D10 | Missing `text` on a record | Treat absent or `null` `text` as `""`; other non-strings still raise | Keep raising | Block-only bot messages may omit `text`; one such record would otherwise fail the whole history read | self |
+| D11 | File metadata in projections | `files` list (always present, `[]` when none) of `{id, name, title, mimetype, filetype, size, mode, permalink}`; no `url_private*` | Omit key when empty; include download URLs | Stable shape like the existing nullable fields; downloads go through the tool | self |
+| D12 | `slack.search` | Unchanged | Add structured text/files | Real-time Search result shape for blocks/files is unknown; history and thread cover the request | self |
+
+## Requirements
+
+- MUST return `structured_text` on every `slack.messages` and `slack.thread` item: text rendered
+  from `header`, `section` (text and fields), `context` (text elements), `markdown`, `divider`,
+  `image` (title or alt text) blocks and legacy `attachments`, joined by newlines; `null` when
+  nothing renders.
+  - AC: a record with a `header` + `section` with fields + `context` + `divider` returns those
+    texts in order; a record with only `rich_text` and non-empty `text` returns `null`.
+- MUST render `rich_text` blocks (sections, lists, quotes, preformatted; text, link, user,
+  channel, emoji, broadcast, usergroup elements) only when `text` is empty.
+  - AC: `text=""` with a `rich_text` block returns its text; the same block with `text="hi"`
+    returns `null`.
+- MUST skip unknown or malformed blocks and attachments without failing the read, and cap
+  `structured_text` at 40,000 characters.
+  - AC: an unknown block type and a non-dict block are skipped; a 50,000-character render is
+    40,000 characters.
+- MUST accept records whose `text` is absent or `null` as `""`.
+  - AC: history with `{"ts": ..., "blocks": [...]}` and no `text` returns `text == ""` and the
+    rendered `structured_text`.
+- MUST return `files` on every `slack.messages` and `slack.thread` item, `[]` when the record has
+  none, with only `id, name, title, mimetype, filetype, size, mode, permalink`.
+  - AC: a record with one file returns exactly those keys; no value contains `url_private`.
+- MUST provide `slack.download_file(file)` that accepts an `F…` ID, a workspace file permalink
+  (`https://<host>.slack.com/files/<user>/<F…>/<name>`) or a `https://files.slack.com/files-pri/<T…>-<F…>/…`
+  URL, calls `files.info` with the extracted ID, and writes the file to a new private temp
+  directory.
+  - AC: each input form leads to a `files.info` request with `file=F…`; the result has `path`
+    inside a new `archie-slack-` temp dir, `size`, and the file metadata; the file bytes match.
+  - AC: any other string raises `SlackValidationError` before any request.
+- MUST send the token only to an https URL whose parsed host is exactly `files.slack.com`, with
+  redirects off.
+  - AC: a `files.info` result with `mode: external` or a non-`files.slack.com` URL raises
+    `SlackDownloadError` and makes no download request; a 302 from the download raises
+    `SlackDownloadError`.
+- MUST refuse files over 50 MiB, by declared size before the request and by streamed size during
+  it, leaving no file behind.
+  - AC: declared oversize makes no download request; a streamed body over the cap raises
+    `SlackDownloadError` and no temp dir remains.
+- MUST refuse an HTML body when the file's `mimetype` is not HTML.
+  - AC: `content-type: text/html` for a `image/png` file raises `SlackDownloadError`.
+- MUST request `files:read` in `plugin.yaml`; a token without it surfaces
+  `SlackReauthorizationRequiredError`.
+  - AC: manifest `user_scope` contains `files:read`; `files.info` returning `missing_scope` raises
+    `SlackReauthorizationRequiredError`.
+- MUST name downloaded files with Drive's shell-safe ASCII rules (`plugins/google/drive.py::_download_name`), falling back to the file ID.
+  - AC: `"$(id) report.pdf"` becomes `id_report.pdf`; a name with no safe characters becomes `F123.<ext>`.
+- MUST document the new fields, the new function, its errors and the scope in `SKILL.md` and
+  `README.md`.
+  - AC: `tests/test_plugin_layout.py` and `plugins/slack/tests/test_slack_skill.py` pass.
+
+Out of scope: search projections, file upload, thumbnails, remote/external file fetching,
+canvases without a download URL, the read deny list, interactive elements (`actions`, `input`,
+buttons and menus are not rendered).
+
+## Design
+
+### Overview
+
+A new renderer turns a message record's blocks and attachments into `structured_text`, and
+`_project()` adds it plus a `files` list. A new `slack.download_file` resolves a file ID, reads
+`files.info`, and streams the Slack-hosted bytes through a new restricted `client.download()`
+into a private temp file.
+
+### Code structure
+
+- `plugins/slack/blocks.py` (new): `structured_text(record) -> str | None`.
+- `plugins/slack/files.py` (new): `file_projection(raw) -> dict | None`, `parse_file_reference()`,
+  `_download_name()`, `_write_download()`, and the `@tool download_file`. Follow
+  `plugins/google/drive.py` lines 147-207 for naming and writing.
+- `plugins/slack/client.py`: add `files.info` to the GET set; add
+  `async download(url, *, max_bytes) -> tuple[bytes, str | None]` (body, content type), following
+  the streaming loop in `plugins/google/common.py::_google_get`.
+- `plugins/slack/errors.py`: add `SlackDownloadError(SlackError)`.
+- `plugins/slack/messages.py::_project()`: add `structured_text` and `files`; relax missing text.
+- `plugins/slack/__init__.py`: export `download_file`.
+- `plugin.yaml`, `README.md`, `skills/slack/SKILL.md`: scope, function, fields, errors.
+
+### Data model
+
+Message projection gains:
+
+- `structured_text: str | None` — required key.
+- `files: list[File]` — required key, at most 20 entries (Slack's per-message limit is 10).
+
+`File`: `id: str` (required; records without a string ID are dropped), `name`, `title`,
+`mimetype`, `filetype`, `mode`, `permalink` (`str | None`, strings capped at 512),
+`size: int | None`.
+
+`download_file` result: `{"file": File, "path": str, "size": int}`.
+
+### Error handling
+
+| Failure | Response |
+|---|---|
+| Unparseable `file` argument | `SlackValidationError`, no request |
+| `files.info` `missing_scope` | `SlackReauthorizationRequiredError` (existing mapping) |
+| `files.info` `file_not_found` / `file_deleted` / `not_visible`, or `mode: tombstone` | `SlackNotFoundError` |
+| `files.info` other `ok: false` or no `file` object | `SlackResponseError` |
+| External file, `hidden_by_limit`, no download URL, wrong host/scheme | `SlackDownloadError`, no download request |
+| Declared or streamed size over 50 MiB | `SlackDownloadError("Slack file exceeds 50 MiB")`, no file left |
+| Download 3xx, or HTML body for a non-HTML file | `SlackDownloadError` |
+| Download 401/403 | `SlackAuthenticationError`; 404 `SlackNotFoundError`; 429 `SlackRateLimitError`; other ≥400 or network error `SlackTransportError` |
+| Temp dir or write failure | `SlackDownloadError("Slack file could not be written")`, temp dir removed |
+
+### Non-functional
+
+- Token sent only to `https://files.slack.com` (exact parsed host, no userinfo), redirects off
+  (`httpx.AsyncClient(follow_redirects=False)`), 120 s timeout.
+- Temp file mode `0o600`, opened `O_EXCL | O_NOFOLLOW` in a `tempfile.mkdtemp(prefix="archie-slack-")` dir.
+- Streamed cap 50 MiB in 64 KiB chunks.
+
+## Milestones
+
+### [ ] M1 — Download Slack files attached to or linked from messages
+
+- **Approach:** Add `files.py`, `client.download()`, `SlackDownloadError`, `files:read`, and the
+  `files` list in `_project()`. `parse_file_reference`: bare `^F[A-Z0-9]{8,}$`; otherwise parse as
+  URL, require https; host `files.slack.com` with path `/files-pri/<T…>-<F…>/…`, or a host ending
+  `.slack.com` with path `/files/<U…>/<F…>/…`. Prefer `url_private_download`, else `url_private`.
+  Check `mode`/`is_external` before the URL. ⚠️ httpx `aiter_bytes()` decodes content-encoding;
+  build no `httpx.Response`, just join chunks. ⚠️ Mock transport tests must patch
+  `httpx.AsyncClient` like `plugins/google/tests/test_google_drive.py::test_drive_download_refuses_streamed_oversize`, and isolate `tempfile.tempdir` to `tmp_path`.
+- **Test seam:** `slack.download_file(...)` and `slack.messages(...)` with `httpx.MockTransport`
+  (download) or patched `api_call` (projection).
+- **Edge cases:** permalink with query string → ID parsed; `F` ID lowercase → rejected; files.info
+  `size` as non-int → treated as unknown; empty body → written as empty file.
+- **Deliverable:** `slack.download_file("F123…")` writes the file and returns its path; history
+  items list attached files.
+- **Verify:** `scripts/dev test plugins/slack/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py` passes, including new `plugins/slack/tests/test_slack_files.py`; `scripts/dev ruff check plugins/slack` clean.
+- **Outcome:**
+
+### [ ] M2 — Structured text from blocks and attachments in history and threads
+
+- **Approach:** Add `blocks.py` and `structured_text` in `_project()`; relax missing `text`.
+  Rendering: `header` → text; `section` → text, then each field on its own line; `context` → text
+  elements joined by a space (image elements skipped); `markdown` → text; `divider` → `---`;
+  `image` → `[image: <title or alt_text>]`; `rich_text` (only when `text` is empty) → elements
+  concatenated, `link` as `<url|text>` or url, `user` `<@U…>`, `channel` `<#C…>`, `emoji`
+  `:name:`, `broadcast` `@here`, `usergroup` `<!subteam^S…>`, list items prefixed `- `, quote
+  lines `> `, preformatted fenced with triple backticks. Attachments: `pretext`, `author_name`,
+  `title` (with `title_link` as `<link|title>`), `text`, `fields` as `title: value`, `footer`,
+  their own `blocks`; `fallback` only when none of those render. Lines joined with `\n`; empty
+  result → `None`; cap 40,000.
+- **Test seam:** `slack.messages(...)` and `slack.thread(...)` with patched `api_call`.
+- **Edge cases:** block `text` not a dict → skipped; fields not a list → skipped; attachment with
+  only `fallback` → fallback; text equal to `structured_text` is not deduplicated (rare, harmless).
+- **Deliverable:** a Datadog-style message with empty `text` and attachments returns readable
+  `structured_text`.
+- **Verify:** focused test set above passes, including new `plugins/slack/tests/test_slack_blocks.py`; ruff clean.
+- **Outcome:**
+
+## Deviations
+
+## Risks
+
+- Live Slack behaviour is not tested: whether `files.slack.com` ever redirects a valid download,
+  and whether some workspaces (Enterprise Grid) serve downloads from another host. If so,
+  downloads fail closed with `SlackDownloadError`, which is safe but would need a host addition.
+- Existing tokens lack `files:read`; users must re-run `archie auth login slack`. The Slack app
+  may also need `files:read` added under User Token Scopes.
+
+## Review
+
+- Plan review:
+- Code review:
+- Merge risk:
+
+## Outcome
+
+PR: pending
+
+## Follow-ups
+
+- Structured text and file metadata in `slack.search` results, once the Real-time Search result
+  shape for them is known.
