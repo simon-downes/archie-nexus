@@ -1,0 +1,239 @@
+"""Bounded normalisers for Dash0 responses.
+
+The response schemas are only partly known, so these keep Dash0's own OTLP and Prometheus
+shapes. They check the top-level JSON types, cap the number of records, and bound the size of
+what is kept. They do not rename or reinterpret fields.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .client import Dash0ResponseError
+
+MAX_STRING = 4_000
+MAX_ITEMS = 500
+MAX_DEPTH = 12
+MAX_SAMPLES = 2_000  # per series; ``query_metric_range`` allows at most 1,500 points
+MAX_WARNINGS = 20
+MAX_WARNING = 300
+TRUNCATED_MARK = "...[truncated]"
+
+# Fixed caps for ``get_trace``, which has no ``limit`` argument.
+TRACE_SPANS = 500
+TRACE_LOGS = 200
+TRACE_WEB_EVENTS = 100
+
+
+def bound(value: Any, depth: int = 0, items: int = MAX_ITEMS) -> Any:
+    """Return ``value`` with long strings, long lists and deep nesting cut down."""
+    if isinstance(value, str):
+        return value if len(value) <= MAX_STRING else value[:MAX_STRING] + TRUNCATED_MARK
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if depth >= MAX_DEPTH:
+        return TRUNCATED_MARK
+    if isinstance(value, list):
+        return [bound(item, depth + 1, items) for item in value[:items]]
+    if isinstance(value, dict):
+        return {
+            str(key)[:MAX_STRING]: bound(item, depth + 1, items)
+            for key, item in list(value.items())[:items]
+        }
+    return str(value)[:MAX_STRING]
+
+
+def _list(value: Any, what: str) -> list:
+    """A response collection: absent or null is empty, anything but a list is malformed."""
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise Dash0ResponseError(f"Dash0 returned a malformed {what}")
+    return value
+
+
+def has_more(response: dict) -> bool:
+    """Whether Dash0 reported another page of results."""
+    cursors = response.get("cursors")
+    after = cursors.get("after") if isinstance(cursors, dict) else None
+    return isinstance(after, str) and bool(after)
+
+
+def warnings(response: dict) -> list[str]:
+    """Provider warnings as a short list of short strings."""
+    values = response.get("warnings")
+    if not isinstance(values, list):
+        return []
+    return [item[:MAX_WARNING] for item in values if isinstance(item, str)][:MAX_WARNINGS]
+
+
+def cap_otlp(
+    resources: Any, scope_key: str, record_key: str, limit: int, what: str
+) -> tuple[list[dict], int, int]:
+    """Keep the first ``limit`` records of an OTLP ``resource*`` list.
+
+    Resource and scope records are kept (bounded) around the records that survive; resources
+    and scopes left with no records are dropped. Returns ``(kept, kept_count, total_count)``.
+    """
+    kept: list[dict] = []
+    remaining = limit
+    total = 0
+    for resource in _list(resources, what):
+        if not isinstance(resource, dict):
+            continue
+        kept_scopes: list[dict] = []
+        for scope in _list(resource.get(scope_key), what):
+            if not isinstance(scope, dict):
+                continue
+            records = [r for r in _list(scope.get(record_key), what) if isinstance(r, dict)]
+            total += len(records)
+            taken = records[:remaining]
+            remaining -= len(taken)
+            if taken:
+                kept_scopes.append(
+                    {
+                        **{k: bound(v) for k, v in scope.items() if k != record_key},
+                        record_key: [bound(r) for r in taken],
+                    }
+                )
+        if kept_scopes:
+            kept.append(
+                {
+                    **{k: bound(v) for k, v in resource.items() if k != scope_key},
+                    scope_key: kept_scopes,
+                }
+            )
+    return kept, limit - remaining, total
+
+
+def logs_result(response: dict, limit: int, dataset: str, window: dict[str, str]) -> dict:
+    kept, count, total = cap_otlp(
+        response.get("resourceLogs"), "scopeLogs", "logRecords", limit, "log response"
+    )
+    return _telemetry("resourceLogs", kept, count, total, response, dataset, window)
+
+
+def spans_result(response: dict, limit: int, dataset: str, window: dict[str, str]) -> dict:
+    kept, count, total = cap_otlp(
+        response.get("resourceSpans"), "scopeSpans", "spans", limit, "span response"
+    )
+    return _telemetry("resourceSpans", kept, count, total, response, dataset, window)
+
+
+def _telemetry(
+    key: str,
+    kept: list[dict],
+    count: int,
+    total: int,
+    response: dict,
+    dataset: str,
+    window: dict[str, str],
+) -> dict:
+    result: dict[str, Any] = {
+        "dataset": dataset,
+        "time_range": window,
+        key: kept,
+        "returned": count,
+        "truncated": total > count or has_more(response),
+    }
+    notes = warnings(response)
+    if notes:
+        result["warnings"] = notes
+    return result
+
+
+def trace_result(
+    response: dict,
+    trace_id: str,
+    dataset: str,
+    window: dict[str, str] | None,
+    include_linked: bool,
+) -> dict:
+    spans, span_count, span_total = cap_otlp(
+        response.get("resourceSpans"), "scopeSpans", "spans", TRACE_SPANS, "trace response"
+    )
+    logs, log_count, log_total = cap_otlp(
+        response.get("resourceLogs"), "scopeLogs", "logRecords", TRACE_LOGS, "trace response"
+    )
+    events, event_count, event_total = cap_otlp(
+        response.get("webEvents"), "scopeLogs", "logRecords", TRACE_WEB_EVENTS, "trace response"
+    )
+    returned = {"spans": span_count, "logs": log_count, "web_events": event_count}
+    truncated = span_total > span_count or log_total > log_count or event_total > event_count
+    result: dict[str, Any] = {
+        "dataset": dataset,
+        "trace_id": trace_id,
+        "resourceSpans": spans,
+        "resourceLogs": logs,
+        "webEvents": events,
+    }
+    if window is not None:
+        result["time_range"] = window
+    if include_linked:
+        linked, linked_count, linked_total = cap_otlp(
+            response.get("additionalResourceSpans"),
+            "scopeSpans",
+            "spans",
+            TRACE_SPANS,
+            "trace response",
+        )
+        result["additionalResourceSpans"] = linked
+        returned["linked_spans"] = linked_count
+        truncated = truncated or linked_total > linked_count
+    details = response.get("syntheticCheckAttemptDetails")
+    if isinstance(details, dict):
+        result["syntheticCheckAttemptDetails"] = bound(details)
+    result["returned"] = returned
+    result["truncated"] = truncated
+    return result
+
+
+def checks_result(
+    response: dict, limit: int, dataset: str, window: dict[str, str], active: bool
+) -> dict:
+    issues = [
+        item
+        for item in _list(response.get("issues"), "failed-check response")
+        if isinstance(item, dict)
+    ]
+    kept = [bound(item) for item in issues[:limit]]
+    result: dict[str, Any] = {
+        "dataset": dataset,
+        "time_range": window,
+        "active": active,
+        "issues": kept,
+        "returned": len(kept),
+        "truncated": len(issues) > limit or has_more(response),
+    }
+    notes = warnings(response)
+    if notes:
+        result["warnings"] = notes
+    return result
+
+
+def prometheus_result(response: dict, limit: int) -> dict:
+    """Keep Prometheus's ``status``/``data``/``warnings`` shape; cap vector and matrix series."""
+    status = response.get("status")
+    if status != "success":
+        raise Dash0ResponseError("Dash0 returned an unsuccessful Prometheus response")
+    data = response.get("data")
+    if not isinstance(data, dict) or not isinstance(data.get("resultType"), str):
+        raise Dash0ResponseError("Dash0 returned a malformed Prometheus response")
+    result_type = data["resultType"][:32]
+    series = data.get("result")
+    if not isinstance(series, list):
+        raise Dash0ResponseError("Dash0 returned a malformed Prometheus response")
+    capped = result_type in {"vector", "matrix"}
+    kept = series[:limit] if capped else series
+    result: dict[str, Any] = {
+        "status": status,
+        "data": {"resultType": result_type, "result": bound(kept, items=MAX_SAMPLES)},
+        "warnings": warnings(response),
+        "truncated": capped and len(series) > limit,
+    }
+    if result["truncated"]:
+        result["total_series"] = len(series)
+    infos = response.get("infos")
+    if isinstance(infos, list):
+        result["infos"] = [i[:MAX_WARNING] for i in infos if isinstance(i, str)][:MAX_WARNINGS]
+    return result

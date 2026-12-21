@@ -92,14 +92,14 @@ The client uses HTTPS Dash0 endpoints, a 30-second request timeout, a 60-second 
 
 ## Milestones
 
-### [ ] M1 — Read-only telemetry investigation tools
+### [x] M1 — Read-only telemetry investigation tools
 
 - **Approach:** Add the manifest, static credential/settings, `policy.py`, shared client, validation helpers, logs, metrics, traces, failed-check tools, `README.md`, `skills/dash0/SKILL.md`, fixtures, focused tests, and the repository provider/policy snapshots affected by the new credentialed plugin. Follow `plugins/incident_io/` for policy and read-only structure, `plugins/datadog/client.py` and `plugins/datadog/validation.py` for the HTTP client, and `plugins/datadog/tests/test_datadog_client.py` for fakes; use the verified Dash0 REST paths and OTLP/Prometheus JSON shapes.
 - **Test seam:** Public `dash0.*` functions with an installed plugin context and fake HTTP client; manifest, skill, and converted-plugin checks at their existing repository boundaries.
 - **Edge cases:** missing credential or URL → typed configuration error; disabled read policy or configured scope → no request and typed policy error; invalid filter/time/limit/query → input error before request; 401 → authentication, 403 → authorization, 404 → not-found, 429 → rate-limit, 400/422 → rejected-query, other HTTP error → response; response beyond the cap → bounded output with `truncated: true`; connection versus other transport error → typed error with `transmitted` status.
 - **Deliverable:** The enabled Dash0 namespace exposes bounded logs, metrics, spans, trace, and failed-check reads with a discoverable skill, no writes, and no credential projection.
-- **Verify:** `scripts/dev test plugins/dash0/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` and `scripts/dev ruff check plugins/dash0 tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` plus `scripts/dev ruff format --check plugins/dash0` pass.
-- **Outcome:** pending
+- **Verify:** `scripts/dev test plugins/dash0/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` passed with 510 tests; `scripts/dev ruff check plugins/dash0 tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` passed; `scripts/dev ruff format --check plugins/dash0` passed with 14 files already formatted.
+- **Outcome:** Built the static-token read-only client, policy gate, telemetry tools, skill, README, fixtures, and contract snapshots. The implementation allowlists six read-only POST endpoints, pins every request to the configured dataset, caps inputs and responses, and never projects the token into the environment.
 
 ### [ ] M2 — Configuration reads and consumer documentation
 
@@ -112,7 +112,7 @@ The client uses HTTPS Dash0 endpoints, a 30-second request timeout, a 60-second 
 
 ## Deviations
 
-- none
+- M1: `tests/test_orchestrator_credentials.py` also needed the new `dash0` provider in its exact provider snapshot. The full-suite contract check identified this additional repository consumer; the change is limited to adding the provider name.
 
 ## Risks
 
