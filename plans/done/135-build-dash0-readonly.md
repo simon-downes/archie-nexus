@@ -1,6 +1,6 @@
 # 135 — Build Dash0 read-only plugin
 
-Status: reviewing
+Status: done
 Branch: build-it/135-dash0-readonly (base: main @ 6c64ec8)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/135-dash0-readonly
 
@@ -124,11 +124,13 @@ The client uses HTTPS Dash0 endpoints, a 30-second request timeout, a 60-second 
 
 - Plan review: 1 pass. Resolved all findings: named repository provider/policy snapshots and documentation updates; moved the skill/README into M1; made verification commands exact; described manifest defaults and runtime URL failure; added `tests/test_plugin_layout.py` converted-plugin coverage; named every public telemetry tool and path-safe asset identifier; chose the Dash0 URL host rule and no-retry behavior; added `policy.py`; clarified exact HTTP error mappings; and removed the contradictory unknown-kind edge case.
 - Code review: general and risk roles, 1 round. Fixed all agreed findings: PromQL instant/range requests now fetch one extra series so local truncation is observable; relative and ISO time overflow becomes `Dash0InputError`; reserved asset sub-routes share one source of truth and are rejected; telemetry field clipping is documented separately from record/series truncation; and misleading/incomplete tests were corrected. The active-check filter question was resolved from the official Dash0 CLI contract, which builds `dash0.issue.end_time is_not_set` for `--active`. No findings were rejected.
-- Merge risk: pending
+- Merge risk: medium: read calls can expose telemetry data or send the token to an incorrect provider endpoint, but the change has no write paths and limits the blast radius with a dataset-pinned read token, HTTPS Dash0 host validation, fixed method/path allowlists, bounded inputs/results, and secret redaction.
 
 ## Outcome
 
-Pending implementation and verification.
+Delivered the read-only Dash0 plugin with a static secret-token credential, fixed API URL and dataset settings, six telemetry investigation tools, fourteen explicit configuration asset read tools, typed errors, bounded outputs, policy enforcement, a consumer skill, maintainer documentation, and repository provider/configuration documentation. No CLI dependency, OAuth flow, write tool, raw API passthrough, telemetry ingestion, or environment token projection was added.
+
+Verification passed: `scripts/dev test` ran 7,970 tests successfully with one existing Starlette deprecation warning; `scripts/dev ruff check .` passed; `scripts/dev ruff format --check .` passed for 489 files. No live Dash0 account was available, so provider behavior was verified against the official Dash0 API client contract and fake HTTP responses rather than a real organization.
 
 PR: pending
 
