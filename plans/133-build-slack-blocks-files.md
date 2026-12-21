@@ -68,6 +68,8 @@ Codebase facts:
 | D13 | Read policy gate on downloads | `download_file` calls `require_read()` before any request | Ungated | Every Slack read tool gates on `policy.read.enabled` (`messages.py:76`); D5 drops only the deny list | self |
 | D14 | Where host/scheme/redirect checks live | `client.download()` enforces them, so no caller can skip them; `files.py` only checks `mode`/`is_external`/missing URL first for a clearer error | Checks in `files.py` only | The token-leak guard belongs at the one place that attaches the token | self |
 | D15 | HTML body when `mimetype` is absent or not a string | Refuse (fail closed) | Allow | D9 treats HTML as a login page; an unknown type gives no reason to trust it | self |
+| D16 | Link-unfurl attachments (`from_url`/`original_url` set) | Render only when `text` is empty | Always render; never render | Slack adds unfurls to ordinary messages with pasted links; rendering them always breaks D3's "null for ordinary messages" and the user's "fallback where info is missing" | self |
+| D17 | Rendered segments that repeat `text` | Drop any rendered segment equal to the stripped `text`; `null` if nothing remains | Keep duplicates | Slack asks bots to copy content into `text` as the notification fallback, so this is common; dropping exact repeats costs one comparison per segment | self |
 
 ## Requirements
 
@@ -81,6 +83,10 @@ Codebase facts:
   channel, emoji, broadcast, usergroup elements) only when `text` is empty.
   - AC: `text=""` with a `rich_text` block returns its text; the same block with `text="hi"`
     returns `null`.
+- MUST render link-unfurl attachments (`from_url` or `original_url` present) only when `text` is
+  empty (D16), and drop rendered segments equal to the stripped `text` (D17).
+  - AC: `text="see https://x"` with one unfurl attachment returns `null`; `text=""` with the same
+    attachment returns its title; a section whose text equals `text` contributes nothing.
 - MUST skip unknown or malformed blocks and attachments without failing the read, and cap
   `structured_text` at 40,000 characters.
   - AC: an unknown block type and a non-dict block are skipped; a 50,000-character render is
@@ -217,11 +223,17 @@ are kept with their `mode`.
   transport tests must patch `httpx.AsyncClient` like
   `plugins/google/tests/test_google_drive.py::test_drive_download_refuses_streamed_oversize`, and
   isolate `tempfile.tempdir` to `tmp_path` (as `test_google_drive.py` lines 90-91 do).
+  Adding `files:read` also needs: a `download_file: files.info` group in the `plugin.yaml`
+  scope comments; the pinned Slack scope sets in `tests/test_providers.py` (lines 104-124 and
+  `_SLACK_USER_SCOPE`, lines 164-172); the scope list in `docs/auth-credentials.md` (lines 98-101).
+  `file_projection` is built here for the `download_file` result; its caps (20 entries is an M2
+  concern; 512-character strings and the `permalink` null rule) get unit tests here in
+  `test_slack_files.py`, and M2 adds one projection test through `slack.messages`.
 - **Test seam:** `slack.download_file(...)` and `client.download(...)` with `httpx.MockTransport`.
 - **Edge cases:** permalink with query string → ID parsed; `F` ID lowercase → rejected; files.info
   `size` as non-int → treated as unknown; empty body → written as empty file.
 - **Deliverable:** `slack.download_file("F123…")` writes the file and returns its path.
-- **Verify:** `scripts/dev test plugins/slack/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py` passes, including new `plugins/slack/tests/test_slack_files.py`; `scripts/dev ruff check plugins/slack` clean.
+- **Verify:** `scripts/dev test plugins/slack/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py` passes, including new `plugins/slack/tests/test_slack_files.py`; `scripts/dev ruff check plugins/slack tests/test_providers.py` and `scripts/dev ruff format --check plugins/slack tests/test_providers.py` clean.
 - **Outcome:**
 
 ### [ ] M2 — Structured text and attached files in history and threads
@@ -237,15 +249,16 @@ are kept with their `mode`.
   `:name:`, `broadcast` `@here`, `usergroup` `<!subteam^S…>`, list items prefixed `- `, quote
   lines `> `, preformatted fenced with triple backticks. Attachments: `pretext`, `author_name`,
   `title` (with `title_link` as `<link|title>`), `text`, `fields` as `title: value`, `footer`,
-  their own `blocks`; `fallback` only when none of those render. Lines joined with `\n`; empty
+  their own `blocks`; `fallback` only when none of those render; unfurls (`from_url` or
+  `original_url`) only when `text` is empty (D16). Lines joined with `\n`; empty
   result → `None`; cap 40,000.
 - **Test seam:** `slack.messages(...)` and `slack.thread(...)` with patched `api_call`.
 - **Edge cases:** `header`/`section` `text` not a dict → skipped (`markdown` blocks carry `text`
   as a plain string and are rendered); fields not a list → skipped; attachment with
-  only `fallback` → fallback; text equal to `structured_text` is not deduplicated (rare, harmless).
+  only `fallback` → fallback; a segment equal to stripped `text` is dropped (D17).
 - **Deliverable:** a Datadog-style message with empty `text` and attachments returns readable
   `structured_text`, and an attached file is listed in `files`.
-- **Verify:** focused test set above passes, including new `plugins/slack/tests/test_slack_blocks.py` and projection tests in `test_slack_history.py`; ruff clean.
+- **Verify:** the M1 focused test set passes, including new `plugins/slack/tests/test_slack_blocks.py` and projection tests in `test_slack_history.py`; `scripts/dev ruff check plugins/slack` and `scripts/dev ruff format --check plugins/slack` clean.
 - **Outcome:**
 
 ## Deviations
@@ -260,15 +273,16 @@ are kept with their `mode`.
 
 ## Review
 
-- Plan review: one pass, no ❌ fixed in plan text needed a second pass beyond the missing
-  decision. Fixed: added D13 (`require_read()` gate) with an AC (the ❌); split M1 to the download
-  path only and moved the `files` projection to M2; added ACs for the `files` caps and the
-  error-mapping cases; D15 for HTML with absent `mimetype`; `permalink` becomes `null` when
+- Plan review: two passes. Pass 1 fixed: added D13 (`require_read()` gate) with an AC (the
+  ❌); split M1 to the download path and moved the `files` projection to M2; ACs for the `files`
+  caps and the error-mapping cases; D15 for HTML with absent `mimetype`; `permalink` null when
   unsafe or over 2,048 characters; named the README module list and `SKILL.md` lines to change and
   kept `files.info` out of `SKILL.md`; D14 makes `client.download()` authoritative for host
-  checks; tombstoned files stay in `files`; `markdown` blocks exempted from the dict-`text` rule.
-  Accepted the Context-claims ratification as-is. A second pass was not run: the ❌ was a
-  missing row, fixed by adding the decision and AC without changing other design.
+  checks; tombstoned files stay in `files`; `markdown` exempted from the dict-`text` rule.
+  Pass 2 fixed: `tests/test_providers.py`, `docs/auth-credentials.md` and the `plugin.yaml`
+  comment named in M1 and added to Verify; D16 (unfurls only when `text` is empty) and D17 (drop
+  segments repeating `text`) with an AC; said where the `file_projection` caps are tested; added
+  `ruff format --check` to Verify.
 - Code review:
 - Merge risk:
 
