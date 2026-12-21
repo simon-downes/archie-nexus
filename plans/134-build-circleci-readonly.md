@@ -112,9 +112,9 @@ Edited files:
 
 All public tools return JSON-serializable dictionaries with normalized fields:
 
-- `list_runs` returns `{"project": {"id", "slug", "name"}, "runs": [...], "next_cursor": str | None}`. Each run keeps `id`, `number`, `phase`, `current_outcome`, `created_at`, `errors`, `warnings`, `branch`, `tag`, `revision`, `event_type`, `pipeline_id`, `web_url` and only the bounded `workflows` summary embedded in the collection response.
+- `list_runs` returns `{"project": {"id", "slug", "name"}, "runs": [...], "next_cursor": str | None}`. Each run keeps `id`, `number`, `phase`, `current_outcome`, `created_at`, `errors`, `warnings`, `branch`, `tag`, `revision`, `event_type`, `pipeline_id` and only the bounded `workflows` summary embedded in the collection response.
 - `get_run` returns one normalized run from `GET /api/v3/runs/{uuid}` and does not make follow-up workflow requests.
-- `get_workflow` returns `id`, `name`, `tag`, `phase`, `outcome`, `current_outcome`, `created_at`, `ended_at`, `run_id`, `project_id` and `web_url`.
+- `get_workflow` returns `id`, `name`, `tag`, `phase`, `outcome`, `current_outcome`, `created_at`, `ended_at`, `run_id` and `project_id`.
 - `list_workflow_jobs` returns `{"workflow_id", "jobs": [...], "next_cursor": str | None}`. Each job summary keeps `id`, `number`, `name`, `type`, `phase`, `outcome`, `started_at`, `ended_at`, `run_id` and `project_id`.
 - `get_job` returns job metadata plus `steps`, where each step keeps `name`, `type`, `num`, `phase`, `outcome`, `exit_code`, timestamps, `command` and byte counts. It keeps parallel execution indexes and omits provider URLs, environment values and raw payload members.
 - `get_job_output` returns `{"job_id", "step_num", "execution", "stream", "condensed", "output", "truncated", "total_bytes"}`. `output` is the redacted tail. `total_bytes` is the complete byte count observed while streaming the provider response, even when the returned tail is smaller; UTF-8 decoding uses replacement for an incomplete boundary byte sequence.
@@ -150,7 +150,7 @@ The manifest adds a static credential provider named `circleci`. It has no `env`
 - **Edge cases:** Missing credential → configuration error before a request; disabled read policy → policy error before credential access; bad slug/UUID/limit → input error; no matching project → not-found; multiple matching projects or malformed envelope → response error; 401/403/404/429/malformed response/transport failure → typed sanitized error.
 - **Deliverable:** A session can list recent runs for a Cloud project and drill into a run's workflows and workflow jobs without any mutating API request.
 - **Verify:** `scripts/dev test plugins/circleci/tests/test_circleci_client.py plugins/circleci/tests/test_circleci_runs.py plugins/circleci/tests/test_circleci_workflows.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_orchestrator_credentials.py tests/test_tool_policy_live.py tests/test_nexus_config.py` passes; `test_circleci_client.py` asserts every transport request is GET and matches the allowlist. The generic plugin layout contract waits until M3, when all six tools and their documentation exist.
-- **Outcome:** Pending.
+- **Outcome:** Built the manifest, GET-only client, policy, validation, formatting, run/workflow tools and fake tests. Updated all manifest-derived provider, credential and enabled-plugin expectations. The M1 Verify command passed with 313 tests; Ruff check and format check passed. `list_runs` resolves a slug then makes one runs request; `list_workflow_jobs` makes one jobs request and caps the returned list at the caller's limit.
 
 ### [ ] M2 — Bounded job inspection and logs work
 
@@ -172,7 +172,9 @@ The manifest adds a static credential provider named `circleci`. It has no `env`
 
 ## Deviations
 
-- None yet.
+- M1: CircleCI v3 run resources do not provide a `web_url` field in the documented response, so normalized runs and workflows omit that planned convenience field rather than inventing one.
+- M1: The v3 jobs endpoint documentation says `filter[workflow_id]` ignores page parameters and returns all workflow jobs. The tool still sends the documented cursor parameters for forward compatibility, locally caps the returned jobs at the caller's limit, and marks `jobs_truncated` when the provider returns more. Live behavior remains unverified.
+- M1: CircleCI v3 errors use one `error` object rather than an `errors` list. The client exposes only fixed typed messages, as planned.
 
 ## Risks
 

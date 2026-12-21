@@ -33,7 +33,7 @@ def test_load_policy_snapshot_reads_config(home):
     assert snapshot["notion"]["write"]["enabled"] is True
 
 
-POLICY_PLUGINS = {"datadog", "google", "incident_io", "jira", "notion", "slack"}
+POLICY_PLUGINS = {"circleci", "datadog", "google", "incident_io", "jira", "notion", "slack"}
 
 
 def test_missing_config_yields_manifest_defaults(home):
