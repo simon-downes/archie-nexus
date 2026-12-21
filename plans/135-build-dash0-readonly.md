@@ -1,6 +1,6 @@
 # 135 — Build Dash0 read-only plugin
 
-Status: building
+Status: reviewing
 Branch: build-it/135-dash0-readonly (base: main @ 6c64ec8)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/135-dash0-readonly
 
