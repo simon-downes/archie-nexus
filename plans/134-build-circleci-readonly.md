@@ -1,6 +1,6 @@
 # 134 — CircleCI read-only plugin
 
-Status: building
+Status: reviewing
 Branch: build-it/134-circleci-readonly (base: main @ 6c64ec8)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/134-circleci-readonly
 
