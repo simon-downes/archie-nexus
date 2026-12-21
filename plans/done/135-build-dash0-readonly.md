@@ -132,7 +132,7 @@ Delivered the read-only Dash0 plugin with a static secret-token credential, fixe
 
 Verification passed: `scripts/dev test` ran 7,970 tests successfully with one existing Starlette deprecation warning; `scripts/dev ruff check .` passed; `scripts/dev ruff format --check .` passed for 489 files. No live Dash0 account was available, so provider behavior was verified against the official Dash0 API client contract and fake HTTP responses rather than a real organization.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/117
 
 ## Follow-ups
 
