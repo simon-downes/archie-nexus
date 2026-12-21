@@ -1,6 +1,6 @@
 # 133 — Slack structured text and file downloads
 
-Status: planning
+Status: building
 Branch: build-it/133-slack-blocks-files (base: main @ 6c64ec8)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/133-slack-blocks-files
 
