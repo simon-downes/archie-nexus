@@ -614,8 +614,17 @@ async def test_every_tool_is_gated_by_read_policy(fake, policy, call):
 # --- registry and validation helpers ------------------------------------------------------
 
 
-def test_registered_tools_are_exactly_the_six_reads():
+def test_registered_tools_are_exactly_the_telemetry_reads_and_asset_list_get_pairs():
     names = {key for key in plugin_tools() if key.startswith("dash0.")}
+    assets = (
+        ("dashboards", "dashboard"),
+        ("check_rules", "check_rule"),
+        ("views", "view"),
+        ("synthetic_checks", "synthetic_check"),
+        ("slos", "slo"),
+        ("recording_rules", "recording_rule"),
+        ("signal_to_metrics", "signal_to_metrics"),
+    )
     assert names == {
         "dash0.query_logs",
         "dash0.query_metrics",
@@ -623,6 +632,8 @@ def test_registered_tools_are_exactly_the_six_reads():
         "dash0.query_spans",
         "dash0.get_trace",
         "dash0.query_failed_checks",
+        *(f"dash0.list_{plural}" for plural, _ in assets),
+        *(f"dash0.get_{singular}" for _, singular in assets),
     }
     for key in names:
         fn = plugin_tools()[key]

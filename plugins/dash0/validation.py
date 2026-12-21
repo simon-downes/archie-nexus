@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .client import Dash0InputError
+from .client import ASSET_ID, MAX_ASSET_ID, Dash0InputError
 
 MAX_LIMIT = 100
 MAX_PROMQL = 4_000
@@ -50,6 +50,10 @@ _RELATIVE = re.compile(r"now(?:-([1-9][0-9]{0,5})([smhd]))?")
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3_600, "d": 86_400}
 _STEP = re.compile(r"([1-9][0-9]{0,5})([smhd])")
 _TRACE_ID = re.compile(r"[0-9a-f]{32}")
+_RESERVED_ASSET_IDS = {
+    "synthetic_checks": frozenset({"locations"}),
+    "signal_to_metrics": frozenset({"test"}),
+}
 
 
 def limit(value: Any, maximum: int = MAX_LIMIT, name: str = "limit") -> int:
@@ -75,6 +79,25 @@ def promql(value: Any) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > MAX_PROMQL:
         raise Dash0InputError(f"promql must be 1-{MAX_PROMQL} characters")
     return value.strip()
+
+
+def asset_id(value: Any, family: str | None = None) -> str:
+    """An asset ID or origin: one path-safe segment of at most 256 characters, as given.
+
+    Surrounding whitespace, slashes, ``%``, query and fragment characters and control
+    characters are rejected rather than stripped or encoded. API sub-routes that share an
+    asset root are rejected for the affected families.
+    """
+    if (
+        not isinstance(value, str)
+        or not ASSET_ID.fullmatch(value)
+        or value in _RESERVED_ASSET_IDS.get(family, ())
+    ):
+        raise Dash0InputError(
+            f"asset_id must be 1-{MAX_ASSET_ID} characters: letters, digits and . _ : ~ @ = -, "
+            "starting with a letter, digit or underscore"
+        )
+    return value
 
 
 def trace_id(value: Any) -> str:

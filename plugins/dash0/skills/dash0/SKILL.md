@@ -3,9 +3,11 @@ name: dash0
 description: >
   Use for read-only Dash0 investigation through the exec dash0 namespace: querying logs,
   PromQL metrics (instant and range), spans, one trace with its logs, and failed checks
-  (alerting issues) in one configured dataset. Not for changing dashboards, check rules or
-  any other configuration, sending telemetry, managing auth tokens, other datasets,
-  credentials, or raw Dash0 API calls.
+  (alerting issues), and reading the configuration (dashboards, check rules, views, synthetic
+  checks, SLOs, recording rules, signal-to-metrics rules) of one configured dataset. Not for
+  changing dashboards, check rules or any other configuration, notification channels, teams,
+  members, sending telemetry, managing auth tokens, other datasets, credentials, or raw Dash0
+  API calls.
 ---
 
 # Dash0
@@ -42,13 +44,14 @@ description: >
 | Slow or failing requests (spans) | `dash0.query_spans` |
 | Everything in one trace, with its correlated logs | `dash0.get_trace` |
 | Which alerts are firing or fired recently | `dash0.query_failed_checks` |
+| How a dashboard, alert rule, view, synthetic check, SLO, recording rule or signal-to-metrics rule is configured | `dash0.list_*`, then `dash0.get_*` (see Configuration reads) |
 
-For an investigation, start with `query_failed_checks(active=True)`. Use the check's labels and summary to pick a service, then `query_metric_range` for the trend, `query_logs` and `query_spans` for the same service and window, and `get_trace` on a trace ID found in a span or log.
+For an investigation, start with `query_failed_checks(active=True)`. Use the check's labels and summary to pick a service, then `query_metric_range` for the trend, `query_logs` and `query_spans` for the same service and window, and `get_trace` on a trace ID found in a span or log. To see how a check is defined, find its rule with `list_check_rules` and read it with `get_check_rule`.
 
 ## Shared input rules
 
 - **Time:** `start`, `end` and `time` take a relative time (`now`, `now-15m`, `now-2h`, `now-1d`; units `s`, `m`, `h`, `d`) or an ISO-8601 datetime (naive values are UTC). The window from `start` to `end` must be positive and at most **24 hours**. For a longer period, query one window at a time.
-- **Limit:** an integer `1..100` (`bool` is invalid). It caps log records, spans, failed checks or metric series. Results report `truncated: true` when more matched than you got.
+- **Limit:** an integer `1..100` (`bool` is invalid). It caps log records, spans, failed checks, metric series or listed assets. Results report `truncated: true` when more matched than you got.
 - **Filters:** a list of Dash0 UI filters, or `None`. Each is a mapping `{"key": ..., "operator": ..., "value": ...}`; `is_one_of` and `is_not_one_of` use `"values": [...]` instead; `is_set`, `is_not_set` and `is_any` take no value. At most 20 filters, combined with AND. Operators: `is`, `is_not`, `is_set`, `is_not_set`, `is_one_of`, `is_not_one_of`, `gt`, `lt`, `gte`, `lte`, `matches`, `does_not_match`, `contains`, `does_not_contain`, `starts_with`, `does_not_start_with`, `ends_with`, `does_not_end_with`, `is_any`. A value is a string, or an OTLP-style value object such as `{"stringValue": "x"}`. Filters in the Dash0 UI's key/operator/value format can be passed as they are.
 - **Precision:** `"adaptive"` (default) lets Dash0 sample large result sets. `"disabled"` returns every match and is slower; use it for a narrow filter when you need all matches.
 - **Trace IDs:** 32 hexadecimal characters.
@@ -206,3 +209,60 @@ Query failed checks: the alerting issues raised by check rules. `active=True` ke
 ```
 
 An `end` of `1970-01-01T00:00:00Z` means the issue is still open. Failed checks are selected by time range, so widen `start` (for example `start="now-24h"`) when you expect issues that began earlier than the last 15 minutes.
+
+## Configuration reads
+
+Read the live configuration of the fixed dataset: seven asset families, each with one list and one get function. They only read. Dash0 configuration is managed with infrastructure as code, so use these to see what is deployed, not to change it.
+
+| Family | List | Get |
+|---|---|---|
+| Dashboards | `dash0.list_dashboards` | `dash0.get_dashboard` |
+| Check rules (alert rules) | `dash0.list_check_rules` | `dash0.get_check_rule` |
+| Views | `dash0.list_views` | `dash0.get_view` |
+| Synthetic checks | `dash0.list_synthetic_checks` | `dash0.get_synthetic_check` |
+| SLOs | `dash0.list_slos` | `dash0.get_slo` |
+| Recording rules | `dash0.list_recording_rules` | `dash0.get_recording_rule` |
+| Signal-to-metrics rules | `dash0.list_signal_to_metrics` | `dash0.get_signal_to_metrics` |
+
+No function reads notification channels, teams, members, datasets or auth tokens.
+
+### `dash0.list_dashboards(limit=50)`
+
+The other six list functions take the same argument and return the same shape: `dash0.list_check_rules(limit=50)`, `dash0.list_views(limit=50)`, `dash0.list_synthetic_checks(limit=50)`, `dash0.list_slos(limit=50)`, `dash0.list_recording_rules(limit=50)` and `dash0.list_signal_to_metrics(limit=50)`. `limit` is an integer `1..100`.
+
+```json
+{
+  "dataset": "default",
+  "family": "dashboards",
+  "assets": [{"id": "...", "name": "...", "origin": "..."}],
+  "returned": 1,
+  "truncated": false
+}
+```
+
+`family` is `dashboards`, `check_rules`, `views`, `synthetic_checks`, `slos`, `recording_rules` or `signal_to_metrics`. `assets` keeps Dash0's own item shape: dashboards, check rules, views and synthetic checks list as summaries (`id`, `name`, `origin`), while SLOs, recording rules and signal-to-metrics rules list as full definitions. `truncated` is `true` when assets were left out (`total` then gives how many Dash0 returned), when Dash0 reports more results, or when a long string, deep nesting or a long list inside an asset was cut; a cut string ends in `...[truncated]`. Lists are not sorted or filtered; to find an asset by name, filter `assets` in the script.
+
+### `dash0.get_dashboard(asset_id)`
+
+The other six get functions take the same argument and return the same shape: `dash0.get_check_rule(asset_id)`, `dash0.get_view(asset_id)`, `dash0.get_synthetic_check(asset_id)`, `dash0.get_slo(asset_id)`, `dash0.get_recording_rule(asset_id)` and `dash0.get_signal_to_metrics(asset_id)`.
+
+`asset_id` is the asset's ID or origin as shown in the list (`id` or `origin`). It must be 1-256 characters: letters, digits and `. _ : ~ @ = -`, starting with a letter, digit or underscore. Anything else, including a slash, space, `?`, `#` or `%`, raises `Dash0InputError` before any request. An unknown ID raises `Dash0NotFoundError`.
+
+```json
+{
+  "dataset": "default",
+  "family": "check_rules",
+  "asset_id": "...",
+  "definition": {},
+  "truncated": false
+}
+```
+
+`definition` is Dash0's JSON for the asset, bounded the same way as list items, and `truncated` is `true` when any part was cut.
+
+```python
+async def main():
+    rules = await dash0.list_check_rules(limit=100)
+    ids = [r["id"] for r in rules["assets"] if "error" in (r.get("name") or "").lower()]
+    return [(await dash0.get_check_rule(i))["definition"] for i in ids[:3]]
+```

@@ -28,6 +28,7 @@ Credentials are stored encrypted in the orchestrator's database, `<ARCHIE_HOME_D
 | `bedrock` | Static | `aws_access_key_id`, `aws_secret_access_key`, `aws_session_token` | AWS credential chain plus STS validation |
 | `datadog` | Static | `api_key`, `app_key` | Prompt or JSON stdin; site defaults to `app.datadoghq.eu` |
 | `incident_io` | Static | `api_key` | Prompt or JSON stdin; API host is `https://api.incident.io/` |
+| `dash0` | Static | `auth_token` | Prompt or JSON stdin; API URL and dataset are settings (`plugins.dash0.settings`); no env projection |
 | `kiro` | Static | `api_key` | `KIRO_API_KEY`; runs Kiro sessions (`archie start --kiro`) and their titles |
 | `openai` | Static | `api_key` | `OPENAI_API_KEY`; used by the `openai-*` models |
 

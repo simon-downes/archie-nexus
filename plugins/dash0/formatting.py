@@ -237,3 +237,48 @@ def prometheus_result(response: dict, limit: int) -> dict:
     if isinstance(infos, list):
         result["infos"] = [i[:MAX_WARNING] for i in infos if isinstance(i, str)][:MAX_WARNINGS]
     return result
+
+
+# Families whose list response is an object holding the array, by family; every other list
+# response is a bare JSON array.
+_LIST_KEYS = {"signal_to_metrics": "signalToMetrics"}
+
+
+def asset_list_result(response: Any, family: str, limit: int, dataset: str) -> dict:
+    """Keep the first ``limit`` assets of a list response, each bounded.
+
+    ``truncated`` is true when assets were left out (or Dash0 reports another page) or when any
+    returned asset had to be cut down.
+    """
+    key = _LIST_KEYS.get(family)
+    items = response
+    if key is not None:
+        items = response.get(key) if isinstance(response, dict) else None
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise Dash0ResponseError(f"Dash0 returned a malformed {family} list")
+    kept = [bound(item) for item in items[:limit]]
+    more = isinstance(response, dict) and response.get("hasMore") is True
+    result: dict[str, Any] = {
+        "dataset": dataset,
+        "family": family,
+        "assets": kept,
+        "returned": len(kept),
+        "truncated": len(items) > limit or more or kept != items[:limit],
+    }
+    if len(items) > limit:
+        result["total"] = len(items)
+    return result
+
+
+def asset_result(response: Any, family: str, asset_id: str, dataset: str) -> dict:
+    """Wrap one bounded asset definition; ``truncated`` is true when it had to be cut down."""
+    if not isinstance(response, dict):
+        raise Dash0ResponseError(f"Dash0 returned a malformed {family} definition")
+    definition = bound(response)
+    return {
+        "dataset": dataset,
+        "family": family,
+        "asset_id": asset_id,
+        "definition": definition,
+        "truncated": definition != response,
+    }

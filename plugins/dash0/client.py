@@ -1,8 +1,9 @@
 """Async Dash0 REST client limited to an allowlist of read requests, with sanitized errors.
 
 Dash0 query endpoints are POST requests, so the client cannot be GET-only. It sends only the
-``(method, path)`` pairs in ``_ALLOWED``, each of which is a read-only query. This guards the
-tool interface; it is not process isolation (exec code runs in the same process).
+``(method, path)`` pairs in ``_ALLOWED`` (each a read-only query) and ``GET`` requests for the
+fixed asset roots in ``ASSET_ROOTS``, optionally followed by one validated asset ID. This guards
+the tool interface; it is not process isolation (exec code runs in the same process).
 """
 
 from __future__ import annotations
@@ -30,6 +31,27 @@ _ALLOWED: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/alerting/failed-checks"),
     }
 )
+
+# Dataset-scoped configuration asset families, by name. Reads are ``GET <root>`` (list) and
+# ``GET <root>/<id>`` (one asset); nothing else under these roots is permitted.
+ASSET_ROOTS: dict[str, str] = {
+    "dashboards": "/api/dashboards",
+    "check_rules": "/api/alerting/check-rules",
+    "views": "/api/views",
+    "synthetic_checks": "/api/synthetic-checks",
+    "slos": "/api/slos",
+    "recording_rules": "/api/recording-rules",
+    "signal_to_metrics": "/api/signal-to-metrics",
+}
+MAX_ASSET_ID = 256
+# An asset ID or origin is one path segment: it starts with a letter, digit or underscore (so
+# it cannot be ``.`` or ``..``) and has no slash, ``%``, query, fragment, space or control character.
+ASSET_ID = re.compile(rf"[A-Za-z0-9_][A-Za-z0-9._:~@=-]{{0,{MAX_ASSET_ID - 1}}}")
+_ASSET_ROOT_PATHS = frozenset(ASSET_ROOTS.values())
+_ASSET_RESERVED_IDS = {
+    ASSET_ROOTS["synthetic_checks"]: frozenset({"locations"}),
+    ASSET_ROOTS["signal_to_metrics"]: frozenset({"test"}),
+}
 
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*")
 _DATASET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -90,7 +112,19 @@ class Dash0TransportError(Dash0Error):
 
 
 def allowed(method: str, path: str) -> bool:
-    return (method, path) in _ALLOWED
+    """Whether ``method path`` is a permitted read: a listed POST query or an asset GET."""
+    if (method, path) in _ALLOWED:
+        return True
+    if method != "GET":
+        return False
+    if path in _ASSET_ROOT_PATHS:
+        return True
+    root, _, asset_id = path.rpartition("/")
+    return (
+        root in _ASSET_ROOT_PATHS
+        and asset_id not in _ASSET_RESERVED_IDS.get(root, ())
+        and ASSET_ID.fullmatch(asset_id) is not None
+    )
 
 
 def parse_retry_after(value: Any) -> int | None:
@@ -127,7 +161,7 @@ def api_base(api_url: Any) -> str:
         or parts.username is not None
         or parts.password is not None
         or netloc != host  # also rejects a port and an empty or odd authority
-        or parts.path not in ("", "/")
+        or parts.path != ""
         or parts.query
         or parts.fragment
         or "?" in text
@@ -201,9 +235,32 @@ class Dash0Client:
         self._base_url = base_url
         self._transport = transport
 
-    async def request(self, method: str, path: str, *, json: Any = None) -> dict[str, Any]:
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: Any = None,
+        params: dict[str, str] | None = None,
+    ) -> Any:
+        """Send one allowlisted request.
+
+        POST queries return a JSON object. Asset GETs take no body, must carry exactly the
+        ``dataset`` query parameter, and return a JSON object or array (the caller checks which).
+        """
         if not allowed(method, path):
             raise Dash0PolicyError(f"Dash0 request {method} {path} is not permitted")
+        if method == "GET":
+            if (
+                json is not None
+                or not isinstance(params, dict)
+                or set(params) != {"dataset"}
+                or not isinstance(params["dataset"], str)
+                or not _DATASET.fullmatch(params["dataset"])
+            ):
+                raise Dash0PolicyError("Dash0 GET requests take only the dataset query parameter")
+        elif params is not None:
+            raise Dash0PolicyError("Dash0 POST requests take no query parameters")
         try:
             async with httpx.AsyncClient(
                 base_url=self._base_url,
@@ -212,7 +269,7 @@ class Dash0Client:
                 transport=self._transport,
                 follow_redirects=False,
             ) as client:
-                response = await client.request(method, path, json=json)
+                response = await client.request(method, path, json=json, params=params)
         except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as exc:
             raise Dash0TransportError(
                 "Dash0 request could not be completed", transmitted=False
@@ -242,7 +299,7 @@ class Dash0Client:
             value = response.json()
         except ValueError as exc:
             raise Dash0ResponseError("Dash0 returned an invalid response") from exc
-        if not isinstance(value, dict):
+        if not isinstance(value, dict) and not (method == "GET" and isinstance(value, list)):
             raise Dash0ResponseError("Dash0 returned an invalid response")
         return value
 

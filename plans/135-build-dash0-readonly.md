@@ -101,19 +101,19 @@ The client uses HTTPS Dash0 endpoints, a 30-second request timeout, a 60-second 
 - **Verify:** `scripts/dev test plugins/dash0/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` passed with 510 tests; `scripts/dev ruff check plugins/dash0 tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` passed; `scripts/dev ruff format --check plugins/dash0` passed with 14 files already formatted.
 - **Outcome:** Built the static-token read-only client, policy gate, telemetry tools, skill, README, fixtures, and contract snapshots. The implementation allowlists six read-only POST endpoints, pins every request to the configured dataset, caps inputs and responses, and never projects the token into the environment.
 
-### [ ] M2 — Configuration reads and consumer documentation
+### [x] M2 — Configuration reads and consumer documentation
 
 - **Approach:** Add explicit dataset-scoped asset list/get tools for dashboards, check rules, views, synthetic checks, SLOs, recording rules, and signal-to-metrics rules. Extend the consumer skill and README, update `plugins/README.md`, `docs/config.md`, and `docs/auth-credentials.md`, then run generic plugin contract tests. Keep asset endpoints GET-only and exclude notification channels and organization-level resources.
 - **Test seam:** Public asset tools and skill/manifest contract tests with fake HTTP responses.
 - **Edge cases:** invalid asset identifier → input error; list/get not-found and malformed responses → typed errors; large definitions → bounded normalized output with truncation where applicable.
 - **Deliverable:** The model can inspect live dataset configuration without any Dash0 mutation surface.
-- **Verify:** `scripts/dev test plugins/dash0/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` and `scripts/dev ruff check plugins/dash0 plugins tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` plus `scripts/dev ruff format --check plugins/dash0` pass.
-- **Outcome:** pending
+- **Verify:** `scripts/dev test plugins/dash0/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` passed with 918 tests; `scripts/dev ruff check plugins/dash0 plugins tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py tests/test_providers.py tests/test_credentials_models.py tests/test_nexus_config.py tests/test_tool_policy_live.py` passed; `scripts/dev ruff format --check plugins/dash0` passed with 16 files already formatted.
+- **Outcome:** Added 14 explicit asset list/get tools, fixed GET-only asset allowlisting with dataset-only query parameters, bounded asset formatting, and updated the plugin/index/configuration/credential documentation and skill.
 
 ## Deviations
 
 - M1: `tests/test_orchestrator_credentials.py` also needed the new `dash0` provider in its exact provider snapshot. The full-suite contract check identified this additional repository consumer; the change is limited to adding the provider name.
-
+- M2: The asset roots for synthetic checks and signal-to-metrics contain non-asset GET sub-routes (`locations` and `test`). The client and input validation explicitly reject those IDs so the plugin exposes only the documented asset reads. The URL validator also rejects a trailing slash, matching the no-path contract.
 ## Risks
 
 - Dash0’s REST API returns full OTLP JSON for logs, spans, and traces. The normalization contract must preserve useful correlation fields without returning unbounded raw payloads.

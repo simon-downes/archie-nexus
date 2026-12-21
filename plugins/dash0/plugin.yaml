@@ -1,6 +1,6 @@
 name: dash0
 title: Dash0
-summary: Query logs, metrics, spans, traces and failed checks.
+summary: Query logs, metrics, spans, traces and failed checks, and read dashboards, alert rules and other configuration.
 namespaces: [dash0]
 entry: archie_plugins.dash0
 credential:
@@ -14,7 +14,7 @@ credential:
 policy:
   read:
     enabled: true
-    hint: Logs, metrics, spans, traces and failed checks in one dataset.
+    hint: Logs, metrics, spans, traces, failed checks and configuration assets in one dataset.
 settings:
   api_url:
     type: str

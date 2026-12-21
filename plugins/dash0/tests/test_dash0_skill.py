@@ -61,6 +61,51 @@ def test_skill_shows_every_tool_signature():
         assert signature in text, signature
 
 
+ASSET_SIGNATURES = (
+    "list_dashboards(limit=50)",
+    "get_dashboard(asset_id)",
+    "list_check_rules(limit=50)",
+    "get_check_rule(asset_id)",
+    "list_views(limit=50)",
+    "get_view(asset_id)",
+    "list_synthetic_checks(limit=50)",
+    "get_synthetic_check(asset_id)",
+    "list_slos(limit=50)",
+    "get_slo(asset_id)",
+    "list_recording_rules(limit=50)",
+    "get_recording_rule(asset_id)",
+    "list_signal_to_metrics(limit=50)",
+    "get_signal_to_metrics(asset_id)",
+)
+
+
+def test_skill_shows_every_configuration_read_signature():
+    text = _text()
+    for signature in ASSET_SIGNATURES:
+        assert f"`dash0.{signature}`" in text, signature
+
+
+def test_skill_has_a_configuration_read_section_that_excludes_writes_and_other_resources():
+    text = _text()
+    assert "## Configuration reads" in text
+    section = text.split("## Configuration reads", 1)[1]
+    for term in (
+        "asset_id",
+        "256",
+        "notification channels",
+        "infrastructure as code",
+        "truncated",
+    ):
+        assert term in section, term
+
+
+def test_skill_and_readme_name_every_registered_function():
+    names = sorted(key for key in plugin_tools() if key.startswith("dash0."))
+    text = _text()
+    missing = [name for name in names if f"`{name}(" not in text]
+    assert not missing, missing
+
+
 def test_skill_contains_no_credentials_or_raw_api_details():
     text = _text()
     for leaked in ("Bearer", "/api/", "dash0_sk_", "auth_token", "Authorization:"):
@@ -77,6 +122,6 @@ def test_skill_is_discovered():
 def test_readme_names_every_registered_function():
     readme = README.read_text(encoding="utf-8")
     names = sorted(key for key in plugin_tools() if key.startswith("dash0."))
-    assert len(names) == 6
+    assert len(names) == 20
     missing = [name for name in names if f"`{name}`" not in readme]
     assert not missing, missing

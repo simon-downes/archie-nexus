@@ -1,20 +1,38 @@
 # Dash0 plugin
 
-Gives the agent read-only, bounded access to Dash0 observability data in one dataset: logs,
-PromQL metrics (instant and range), spans, single traces and failed checks (alerting issues).
-It calls the Dash0 REST API directly with `httpx`; it does not run the `dash0` CLI.
+Gives the agent read-only, bounded access to Dash0 observability data and configuration in one
+dataset: logs, PromQL metrics (instant and range), spans, single traces, failed checks (alerting
+issues), and the dashboards, check rules, views, synthetic checks, SLOs, recording rules and
+signal-to-metrics rules that are configured. It calls the Dash0 REST API directly with `httpx`;
+it does not run the `dash0` CLI.
 
 ## Namespaces and functions
 
 One namespace, `dash0`. The model learns the functions from `skills/dash0/SKILL.md`.
 
-- Read (`policy.read`): `dash0.query_logs`, `dash0.query_metrics`, `dash0.query_metric_range`,
-  `dash0.query_spans`, `dash0.get_trace`, `dash0.query_failed_checks`.
+- Read (`policy.read`), telemetry: `dash0.query_logs`, `dash0.query_metrics`,
+  `dash0.query_metric_range`, `dash0.query_spans`, `dash0.get_trace`,
+  `dash0.query_failed_checks`.
+- Read (`policy.read`), configuration: one list and one get function for each of seven asset
+  families. `list_*` takes `limit=50` (1-100); `get_*` takes `asset_id`, an ID or origin of 1-256
+  path-safe characters.
+
+  | Family | List | Get |
+  | --- | --- | --- |
+  | Dashboards | `dash0.list_dashboards` | `dash0.get_dashboard` |
+  | Check rules | `dash0.list_check_rules` | `dash0.get_check_rule` |
+  | Views | `dash0.list_views` | `dash0.get_view` |
+  | Synthetic checks | `dash0.list_synthetic_checks` | `dash0.get_synthetic_check` |
+  | SLOs | `dash0.list_slos` | `dash0.get_slo` |
+  | Recording rules | `dash0.list_recording_rules` | `dash0.get_recording_rule` |
+  | Signal-to-metrics rules | `dash0.list_signal_to_metrics` | `dash0.get_signal_to_metrics` |
+
 - Write: none. The plugin has no write tools and no write policy block. Dash0 configuration
   (dashboards, check rules, views) is managed with infrastructure as code.
 
-Not included: asset reads (dashboards, check rules, SLOs and so on), organisation-level
-resources, notification channels, auth tokens, telemetry ingestion, OAuth and raw API access.
+Not included: organisation-level resources, notification channels, teams, members, datasets,
+auth tokens, telemetry ingestion, OAuth, any write, and raw or generic API access (there is no
+kind or path argument).
 
 ## Credential
 
@@ -56,17 +74,25 @@ No write block (a `policy.write` entry is a config load error) and no scope (a n
   Redirects are not followed.
 - `policy.py`: `require_read()` around the SDK gate; no write gate.
 - `validation.py`: local input checks (limit 1-100, time windows of at most 24 hours,
-  filters, PromQL text, trace IDs, step and precision), raising `Dash0InputError` before any
-  request.
-- `formatting.py`: bounded normalisers. They keep Dash0's OTLP and Prometheus shapes, cap
-  records to the requested limit and report `truncated`.
-- `logs.py`, `metrics.py`, `traces.py` (spans and trace), `checks.py`: the tools.
+  filters, PromQL text, trace IDs, asset IDs, step and precision), raising `Dash0InputError`
+  before any request.
+- `formatting.py`: bounded normalisers. They keep Dash0's OTLP, Prometheus and asset shapes,
+  cap records and assets to the requested limit, bound strings, nesting and list length, and
+  report `truncated`.
+- `logs.py`, `metrics.py`, `traces.py` (spans and trace), `checks.py`, `assets.py`
+  (configuration reads): the tools.
 
 Safety rules enforced in code:
 
 - The client sends only the six `(method, path)` pairs in `client._ALLOWED`, all POST
-  queries; any other request raises `Dash0PolicyError` before anything is sent.
-- Every request body carries the configured dataset; tools take no dataset argument.
+  queries, and `GET` of the seven fixed asset roots in `client.ASSET_ROOTS`, each optionally
+  followed by one validated asset ID (letters, digits and `. _ : ~ @ = -`, at most 256
+  characters, no slash, `%`, query or fragment). Any other request raises `Dash0PolicyError`
+  before anything is sent, so there is no arbitrary-path read and no write.
+- Every request carries the configured dataset (in the body for queries, as the only query
+  parameter `dataset` for asset reads); tools take no dataset argument.
+- Asset lists are cut locally to `limit`; no other query parameter is sent. Asset results keep
+  Dash0's JSON shape with strings, nesting and list lengths bounded, and report `truncated`.
 - The host must end in `.dash0.com`, so the token cannot be sent elsewhere.
 
 No settings beyond the two above, no cache and no startup hook.

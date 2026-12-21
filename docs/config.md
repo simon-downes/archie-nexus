@@ -436,6 +436,13 @@ These are the values of some plugin documents, as the `value` of a `PUT`:
 settings:
   site: datadoghq.com      # default app.datadoghq.eu
 
+# plugin:dash0
+settings:
+  api_url: https://api.eu-west-1.aws.dash0.com   # no default; https on a dash0.com host
+  dataset: default         # default
+policy:
+  read: {enabled: true}    # default
+
 # plugin:github
 settings:
   work_orgs: [tillo]       # owners whose repos use github.work_token
@@ -467,6 +474,10 @@ Per-plugin notes (each plugin's full settings, policy and scope rules are in its
 - `datadog` takes `policy.read.enabled` (default `true`) and `policy.write.enabled`
   (default `false`, needed to create or update monitors tagged `managedby:archie`); a
   `scope` is not supported.
+- `dash0` accepts only `policy.read.enabled` (default `true`): its tools are read-only and
+  have no write policy, and a `scope` is not supported. `settings.api_url` (no default) must
+  be an `https` URL on a `dash0.com` host with no port or path, and `settings.dataset`
+  (default `default`) is the one dataset every call reads; neither is a tool argument.
 - `google` takes `policy.read.enabled` (default `true`) and `policy.write.enabled`
   (default `false`, needed for mail label/archive changes); a `scope` is not supported.
   `settings.timezone` (default `Europe/London`) sets the day boundaries for

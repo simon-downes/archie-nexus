@@ -37,16 +37,19 @@ class FakeClient:
     """Records calls and serves canned responses keyed by ``(method, path)``.
 
     A response may be an exception instance (raised). Every call is checked against the real
-    client allowlist.
+    client allowlist. ``calls`` holds ``(method, path, json)``; ``queries`` holds the query
+    parameters of each call, in the same order.
     """
 
     def __init__(self, responses):
         self.responses = dict(responses)
         self.calls = []
+        self.queries = []
 
-    async def request(self, method, path, *, json=None):
+    async def request(self, method, path, *, json=None, params=None):
         assert allowed(method, path), f"{method} {path} is outside the allowlist"
         self.calls.append((method, path, json))
+        self.queries.append(params)
         value = self.responses[(method, path)]
         if isinstance(value, BaseException):
             raise value
@@ -108,6 +111,11 @@ def issue(index, status="critical", end="1970-01-01T00:00:00Z"):
         "end": end,
         "labels": [{"key": "priority", "value": {"stringValue": "p1"}}],
     }
+
+
+def asset(index, **extra):
+    """A minimal asset list item or definition."""
+    return {"id": f"asset-{index}", "name": f"Asset {index}", **extra}
 
 
 def prom(result_type, result, **extra):

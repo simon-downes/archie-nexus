@@ -105,15 +105,18 @@ async def test_requests_outside_allowlist_are_refused_without_sending(method, pa
     assert seen == []
 
 
-def test_allowlist_has_only_post_queries():
+def test_post_allowlist_has_only_queries_and_asset_roots_are_get_only():
     assert {method for method, _ in client_module._ALLOWED} == {"POST"}
+    for root in client_module.ASSET_ROOTS.values():
+        assert allowed("GET", root)
+        assert not any(allowed(method, root) for method in ("POST", "PUT", "PATCH", "DELETE"))
 
 
 @pytest.mark.parametrize(
     ("url", "base"),
     [
         ("https://api.eu-west-1.aws.dash0.com", "https://api.eu-west-1.aws.dash0.com"),
-        ("  https://API.US-WEST-2.aws.dash0.com/ ", "https://api.us-west-2.aws.dash0.com"),
+        ("https://api.us-west-2.aws.dash0.com", "https://api.us-west-2.aws.dash0.com"),
         ("https://api.dash0.com", "https://api.dash0.com"),
     ],
 )
@@ -143,6 +146,7 @@ def test_api_base_accepts_dash0_hosts(url, base):
         "https://api.dash0.com:443",
         "https://api.dash0.com:",
         "https://api.dash0.com/api",
+        "https://api.dash0.com/",
         "https://api.dash0.com//",
         "https://api.dash0.com?x=1",
         "https://api.dash0.com/?x=1",
