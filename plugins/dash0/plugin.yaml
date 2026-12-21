@@ -1,0 +1,29 @@
+name: dash0
+title: Dash0
+summary: Query logs, metrics, spans, traces and failed checks, and read dashboards, alert rules and other configuration.
+namespaces: [dash0]
+entry: archie_plugins.dash0
+credential:
+  kind: static
+  fields:
+    - name: auth_token
+      label: Auth token
+      hint: >-
+        A Dash0 secret auth token. Give it read-only access and restrict it to the dataset
+        below (Organization Settings → Auth Tokens).
+policy:
+  read:
+    enabled: true
+    hint: Logs, metrics, spans, traces, failed checks and configuration assets in one dataset.
+settings:
+  api_url:
+    type: str
+    label: API URL
+    hint: >-
+      Your Dash0 API endpoint, such as https://api.eu-west-1.aws.dash0.com. It must be an
+      https URL on a dash0.com host, with no path or port.
+  dataset:
+    type: str
+    default: default
+    label: Dataset
+    hint: The one dataset the agent can read. Match the dataset your token is restricted to.
