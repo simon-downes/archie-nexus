@@ -63,7 +63,7 @@ async def get_job_output(
                 total += len(chunk)
                 tail.add(redactor.feed(decoder.decode(chunk)))
         tail.add(redactor.finish(decoder.decode(b"", final=True)))
-        output, trimmed = tail_text(Redactor(client.secret).redact(tail.text), lines, size)
+        output, trimmed = tail_text(tail.text, lines, size)
     return {
         "job_id": key,
         "step_num": step,

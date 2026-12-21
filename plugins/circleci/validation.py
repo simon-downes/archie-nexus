@@ -23,6 +23,7 @@ _UUID = re.compile(
 # <vcs>/<org>/<repo>, e.g. gh/acme/api, github/acme/api or circleci/<org-id>/<project-id>.
 _SLUG = re.compile(r"^[A-Za-z0-9_-]{1,32}/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")
 _CURSOR = re.compile(r"^[\x21-\x7e]+$")
+_WORKFLOW_JOB_CURSOR = re.compile(r"^offset:([0-9]+)$")
 
 
 def limit(value: Any, maximum: int = MAX_LIMIT) -> int:
@@ -70,6 +71,18 @@ def uuid(value: Any, name: str) -> str:
     if not isinstance(value, str) or not _UUID.fullmatch(value.strip().lower()):
         raise CircleCiInputError(f"{name} must be a UUID")
     return value.strip().lower()
+
+
+def workflow_job_offset(value: Any) -> int:
+    """Decode the local cursor used when CircleCI returns all workflow jobs at once."""
+    if value is None:
+        return 0
+    if not isinstance(value, str) or len(value) > _MAX_CURSOR:
+        raise CircleCiInputError("cursor must be a valid workflow job cursor")
+    match = _WORKFLOW_JOB_CURSOR.fullmatch(value)
+    if not match:
+        raise CircleCiInputError("cursor must be a workflow job cursor returned by CircleCI")
+    return int(match.group(1))
 
 
 def project_slug(value: Any) -> str:

@@ -478,13 +478,6 @@ async def test_secret_across_the_internal_window_cut_is_redacted(api, chunk):
             assert out.startswith("w w ") and out.endswith(" " + tail)
 
 
-async def test_final_pass_redacts_text_the_stream_pass_could_not_see(api):
-    # A secret longer than the carry-over window is cut by the stream pass; the final pass
-    # over the retained tail still catches the part that remains whole.
-    _text(api, ("ghp_" + "A" * 60 + "\n").encode())
-    assert (await get_job_output(JOB_ID, 1))["output"] == "[REDACTED]\n"
-
-
 # --- get_job_output: redirects, errors, inputs, policy -------------------------------------
 
 

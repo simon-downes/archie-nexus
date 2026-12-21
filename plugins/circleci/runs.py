@@ -8,6 +8,7 @@ from . import validation as v
 from .client import API_PREFIX, CircleCiNotFoundError, CircleCiResponseError, circleci_client
 from .formatting import project, run
 from .policy import require_read
+from .redaction import Redactor
 
 
 @tool(namespace="circleci")
@@ -26,7 +27,13 @@ async def list_runs(project_slug: str, limit: int = 10, cursor: str | None = Non
             f"{API_PREFIX}/runs",
             {"filter[project_id]": found["id"], "page[limit]": count, "page[cursor]": after},
         )
-    return {"project": found, "runs": [run(item) for item in items], "next_cursor": next_cursor}
+        redactor = Redactor(client.secret)
+        return_result = {
+            "project": found,
+            "runs": [run(item, redactor.redact) for item in items],
+            "next_cursor": next_cursor,
+        }
+    return return_result
 
 
 @tool(namespace="circleci")
@@ -36,4 +43,5 @@ async def get_run(run_id: str) -> dict:
     require_read()
     async with circleci_client() as client:
         item = await client.get_one(f"{API_PREFIX}/runs/{key}")
-    return run(item)
+        redactor = Redactor(client.secret)
+    return run(item, redactor.redact)

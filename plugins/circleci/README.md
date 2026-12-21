@@ -56,11 +56,7 @@ removes the namespace and skill and stops credential access.
 - **Host and transport:** CircleCI Cloud only, `https://circleci.com/api/v3`, GET only. A
   request timeout of 30 s and an overall call deadline of 60 s. Redirects are never followed;
   a redirect is a `CircleCiResponseError`. No automatic retries.
-- **Pagination:** a collection call (`list_runs`, `list_workflow_jobs`) reads one provider
-  page, with `limit` 1–20, and returns the provider's `next_cursor`. The caller passes it back
-  as `cursor`. `list_runs` also makes one project-resolution request first.
-  `list_workflow_jobs` caps the returned jobs at `limit` and sets `jobs_truncated` when the
-  provider returned more.
+- **Pagination:** `list_runs` reads one provider page, with `limit` 1–20, and returns the provider's `next_cursor`; the caller passes it back as `cursor`. `list_workflow_jobs` may receive all visible jobs in one response, locally returns `limit` jobs and emits an opaque local offset cursor in `next_cursor` until every job has been exposed. `list_runs` also makes one project-resolution request first.
 - **Records:** normalised; unknown provider fields, URLs and environment values are dropped.
   Text metadata is capped at 2,000 characters, run errors and warnings at 20 entries, and
   other nested lists (workflow summaries, job steps, step executions) at 50.

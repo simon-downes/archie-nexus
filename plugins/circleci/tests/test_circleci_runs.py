@@ -126,6 +126,18 @@ async def test_list_runs_bounds_nested_records(fake):
     assert "parameters" not in result
 
 
+async def test_list_runs_redacts_error_and_vcs_text(fake):
+    noisy = run_resource(errors=[{"type": "config", "message": f"token {API_TOKEN}"}])
+    noisy["references"]["event"]["attributes"]["vcs"]["branch"] = API_TOKEN
+    fake({"/api/v3/projects": ([PROJECT], None), "/api/v3/runs": ([noisy], None)}, "runs")
+
+    result = (await list_runs(SLUG))["runs"][0]
+
+    assert API_TOKEN not in json.dumps(result)
+    assert result["errors"][0]["message"] == "token [REDACTED]"
+    assert result["branch"] == "[REDACTED]"
+
+
 async def test_list_runs_unknown_project_is_not_found_before_runs(fake):
     client = fake({"/api/v3/projects": ([], None)}, "runs")
     with pytest.raises(CircleCiNotFoundError):
@@ -240,6 +252,8 @@ def test_runner_exposes_circleci_namespace(tmp_path, monkeypatch):
     seen = []
 
     class Client:
+        secret = ""
+
         async def get_one(self, path, params=None):
             seen.append(path)
             return run_resource()

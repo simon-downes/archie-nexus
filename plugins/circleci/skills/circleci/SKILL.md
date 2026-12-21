@@ -53,7 +53,7 @@ Output is redacted before it is returned: the configured token and common creden
 Work from the outside in, and stop as soon as you have the cause.
 
 1. `list_runs(project_slug)` to find the run for the branch, revision or time in question. The slug is the only non-UUID identifier.
-2. `get_run(run_id)` for the run's outcome, `errors`, `warnings` and workflow summaries.
+2. `get_run(run_id)` for the run's outcome, `errors` and `warnings`. Use workflow IDs from the `workflows.items` summary returned by `list_runs` when it is present.
 3. `get_workflow(workflow_id)` for one workflow, then `list_workflow_jobs(workflow_id)` to find the job whose `outcome` is not a success.
 4. `get_job(job_id)` to find the failing step. Note its `num` and, for a parallel step, which execution index failed.
 5. `get_job_output(job_id, step_num)` for that step. Start with the defaults, which return the condensed end of stdout. If the cause is not there, ask for `stderr`, or `condensed=False`, or raise `max_lines`/`max_bytes` once.
@@ -70,7 +70,7 @@ CI failures usually end with the useful error, so the tail is normally enough. D
 
 ## Pagination
 
-Every collection call returns **one provider page** and never follows pages itself. `next_cursor` is `None` when there is no further page. To continue, call the same function again with the same other arguments and `cursor=<next_cursor>`. Do not loop over pages without a reason: a failing run is almost always on the first page.
+`list_runs` returns one provider page and never follows its provider cursor. `list_workflow_jobs` may receive all jobs in one provider response, then returns a bounded local slice and an opaque local offset cursor when more jobs remain. To continue either function, call it again with the same other arguments and `cursor=<next_cursor>`. Do not loop over pages without a reason: a failing run is almost always on the first page.
 
 ## Functions
 
@@ -86,7 +86,7 @@ Resolves the slug to a project, then reads one page of its runs, newest first. R
 }
 ```
 
-`workflows` is present only when the collection response embeds it, and holds the provider's bounded summary. An unknown slug raises `CircleCiNotFoundError`.
+If `list_runs` does not include a `workflows` summary, report that CircleCI did not expose workflow IDs in that response; do not guess IDs. The plugin does not provide an unscoped workflow-list call. An unknown slug raises `CircleCiNotFoundError`.
 
 ### `circleci.get_run(run_id)`
 
@@ -98,13 +98,11 @@ Returns `id`, `name`, `tag`, `phase`, `outcome`, `current_outcome`, `created_at`
 
 ### `circleci.list_workflow_jobs(workflow_id, limit=20, cursor=None)`
 
-Returns one page of a workflow's jobs:
+Returns up to `limit` jobs from a workflow. CircleCI may return all visible workflow jobs in one response and ignore page parameters. When more jobs remain after the local limit, `jobs_truncated` is true and `next_cursor` is a local opaque offset; pass it back unchanged to reach the next slice. Continue until `next_cursor` is `None`.
 
 ```json
 {"workflow_id": "<uuid>", "jobs": [{"id": "<uuid>", "number": 7, "name": "build", "type": "build", "phase": "complete", "outcome": "failed", "started_at": "...", "ended_at": "...", "run_id": "<uuid>", "project_id": "<uuid>"}], "next_cursor": null}
 ```
-
-The job list is capped at `limit`. When `jobs_truncated` is `true`, the provider returned more jobs than you asked for; ask for a larger `limit` (up to 20) or follow `next_cursor`.
 
 ### `circleci.get_job(job_id)`
 

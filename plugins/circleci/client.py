@@ -21,6 +21,7 @@ BASE_URL = "https://circleci.com"
 API_PREFIX = "/api/v3"
 _TIMEOUT = httpx.Timeout(30.0, connect=10.0, write=10.0, pool=10.0)
 _DEADLINE_SECONDS = 60.0
+_STREAM_CHUNK_SIZE = 64 * 1024
 
 _UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 
@@ -188,7 +189,7 @@ class CircleCiClient:
                     "GET", path, params=query, headers={"Accept": "text/plain, */*"}
                 ) as response:
                     _check_status(response)
-                    yield response.aiter_bytes()
+                    yield response.aiter_bytes(chunk_size=_STREAM_CHUNK_SIZE)
         except httpx.RequestError as exc:
             raise CircleCiTransportError("CircleCI request could not be completed") from exc
 

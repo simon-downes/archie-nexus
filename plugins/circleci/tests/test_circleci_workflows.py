@@ -60,12 +60,12 @@ async def test_get_workflow_without_an_id_is_a_response_error(fake):
 
 async def test_list_workflow_jobs_reads_one_page_and_keeps_the_cursor(fake):
     client = fake({"/api/v3/jobs": ([job_resource()], "next-9")}, "workflows")
-    result = await list_workflow_jobs(WORKFLOW_ID, limit=5, cursor="cur-8")
+    result = await list_workflow_jobs(WORKFLOW_ID, limit=5, cursor="offset:0")
     assert client.calls == [
         (
             "page",
             "/api/v3/jobs",
-            {"filter[workflow_id]": WORKFLOW_ID, "page[limit]": 5, "page[cursor]": "cur-8"},
+            {"filter[workflow_id]": WORKFLOW_ID, "page[limit]": 5},
         )
     ]
     assert result == {
@@ -84,7 +84,7 @@ async def test_list_workflow_jobs_reads_one_page_and_keeps_the_cursor(fake):
                 "project_id": PROJECT_ID,
             }
         ],
-        "next_cursor": "next-9",
+        "next_cursor": None,
     }
 
 
@@ -102,7 +102,7 @@ async def test_list_workflow_jobs_makes_exactly_one_request(api):
     requests = api(handler)
     result = await list_workflow_jobs(WORKFLOW_ID)
     assert len(requests) == 1
-    assert result["next_cursor"] == "more"
+    assert result["next_cursor"] is None
 
 
 async def test_list_workflow_jobs_empty_collection_is_distinct_from_failure(api):
@@ -120,6 +120,20 @@ async def test_list_workflow_jobs_bounds_an_oversized_provider_response(fake):
     result = await list_workflow_jobs(WORKFLOW_ID)
     assert len(result["jobs"]) == 20
     assert result["jobs_truncated"] is True
+    assert result["next_cursor"] == "offset:20"
+
+
+async def test_list_workflow_jobs_uses_local_cursor_to_reach_later_jobs(fake):
+    items = [job_resource(job_id=f"job-{i}") for i in range(45)]
+    client = fake({"/api/v3/jobs": (items, "provider-cursor-ignored")}, "workflows")
+
+    result = await list_workflow_jobs(WORKFLOW_ID, limit=20, cursor="offset:20")
+
+    assert client.calls == [
+        ("page", "/api/v3/jobs", {"filter[workflow_id]": WORKFLOW_ID, "page[limit]": 20})
+    ]
+    assert [item["id"] for item in result["jobs"]] == [f"job-{i}" for i in range(20, 40)]
+    assert result["next_cursor"] == "offset:40"
 
 
 async def test_list_workflow_jobs_job_without_an_id_is_a_response_error(fake):

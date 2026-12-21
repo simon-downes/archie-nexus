@@ -47,11 +47,20 @@ def _ref_id(references: dict[str, Any], key: str) -> str | None:
     return text(_dict(references.get(key)).get("id"), 100)
 
 
-def _messages(value: Any, keys: tuple[str, ...]) -> list[dict[str, str | None]]:
+def _messages(
+    value: Any, keys: tuple[str, ...], redact: Callable[[str], str] | None = None
+) -> list[dict[str, str | None]]:
     if not isinstance(value, list):
         return []
     return [
-        {key: text(entry.get(key)) for key in keys}
+        {
+            key: (
+                redact(text(entry.get(key)))
+                if redact and isinstance(text(entry.get(key)), str)
+                else text(entry.get(key))
+            )
+            for key in keys
+        }
         for entry in value[:MAX_MESSAGES]
         if isinstance(entry, dict)
     ]
@@ -78,7 +87,7 @@ def _workflow_summary(item: Any) -> dict[str, Any] | None:
     }
 
 
-def run(item: Any) -> dict[str, Any]:
+def run(item: Any, redact: Callable[[str], str] | None = None) -> dict[str, Any]:
     identifier, attributes, references = _parts(item)
     event = _dict(_dict(references.get("event")).get("attributes"))
     vcs = _dict(event.get("vcs"))
@@ -88,11 +97,13 @@ def run(item: Any) -> dict[str, Any]:
         "phase": text(attributes.get("phase"), 64),
         "current_outcome": text(attributes.get("current_outcome"), 64),
         "created_at": text(attributes.get("created_at"), 64),
-        "errors": _messages(attributes.get("errors"), ("type", "message")),
-        "warnings": _messages(attributes.get("warnings"), ("type", "message", "description")),
-        "branch": text(vcs.get("branch"), 500),
-        "tag": text(vcs.get("tag"), 500),
-        "revision": text(vcs.get("revision"), 100),
+        "errors": _messages(attributes.get("errors"), ("type", "message"), redact),
+        "warnings": _messages(
+            attributes.get("warnings"), ("type", "message", "description"), redact
+        ),
+        "branch": _safe_text(vcs.get("branch"), 500, redact),
+        "tag": _safe_text(vcs.get("tag"), 500, redact),
+        "revision": _safe_text(vcs.get("revision"), 100, redact),
         "event_type": text(event.get("type"), 100),
         "pipeline_id": _ref_id(references, "pipeline"),
     }

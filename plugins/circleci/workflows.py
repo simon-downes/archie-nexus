@@ -23,18 +23,21 @@ async def get_workflow(workflow_id: str) -> dict:
 @tool(namespace="circleci")
 async def list_workflow_jobs(workflow_id: str, limit: int = 20, cursor: str | None = None) -> dict:
     """List one page of a workflow's jobs; pass next_cursor for more."""
-    key, count, after = v.uuid(workflow_id, "workflow_id"), v.limit(limit), v.cursor(cursor)
+    key, count = v.uuid(workflow_id, "workflow_id"), v.limit(limit)
+    offset = v.workflow_job_offset(cursor)
     require_read()
     async with circleci_client() as client:
-        items, next_cursor = await client.get_page(
+        items, _ = await client.get_page(
             f"{API_PREFIX}/jobs",
-            {"filter[workflow_id]": key, "page[limit]": count, "page[cursor]": after},
+            {"filter[workflow_id]": key, "page[limit]": count},
         )
+    end = min(offset + count, len(items))
+    next_cursor = f"offset:{end}" if end < len(items) else None
     result = {
         "workflow_id": key,
-        "jobs": [job_summary(item) for item in items[:count]],
+        "jobs": [job_summary(item) for item in items[offset:end]],
         "next_cursor": next_cursor,
     }
-    if len(items) > count:
+    if next_cursor is not None:
         result["jobs_truncated"] = True
     return result
