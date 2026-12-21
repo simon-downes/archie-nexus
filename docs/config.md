@@ -464,6 +464,8 @@ Per-plugin notes (each plugin's full settings, policy and scope rules are in its
 - `slack` takes a `deny` list of conversation IDs or `#channel` names as its scope.
 - `incident_io` accepts only `policy.read.enabled` (default `true`): the incident.io tools
   are read-only and do not support a scope.
+- `circleci` accepts only `policy.read.enabled` (default `true`): the CircleCI tools are
+  read-only, cover CircleCI Cloud at a fixed host, and do not support a scope or settings.
 - `datadog` takes `policy.read.enabled` (default `true`) and `policy.write.enabled`
   (default `false`, needed to create or update monitors tagged `managedby:archie`); a
   `scope` is not supported.

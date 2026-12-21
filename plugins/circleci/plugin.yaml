@@ -1,0 +1,15 @@
+name: circleci
+title: CircleCI
+summary: Read CircleCI Cloud runs, workflows and jobs.
+namespaces: [circleci]
+entry: archie_plugins.circleci
+credential:
+  kind: static
+  fields:
+    - name: api_token
+      label: API token
+      hint: >-
+        A CircleCI personal API token. The plugin only sends read requests, but the token's own
+        permissions are the only limit on what it can do elsewhere.
+policy:
+  read: {enabled: true, hint: "Runs, workflows and jobs of CircleCI Cloud projects."}
