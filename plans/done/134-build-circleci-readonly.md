@@ -1,6 +1,6 @@
 # 134 — CircleCI read-only plugin
 
-Status: reviewing
+Status: done
 Branch: build-it/134-circleci-readonly (base: main @ 6c64ec8)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/134-circleci-readonly
 
@@ -194,7 +194,11 @@ The manifest adds a static credential provider named `circleci`. It has no `env`
 
 ## Outcome
 
-Pending.
+Delivered a Cloud-only, read-only CircleCI API v3 plugin under `plugins/circleci/`. It stores a static `api_token` without exporting it to the session environment, exposes six `circleci.*` exec tools for runs, workflows, jobs and bounded step output, and uses a fixed GET-only endpoint allowlist. Job output is streamed, tail-limited, redacted as best effort and never cached; workflow jobs use local offset cursors when CircleCI returns more than the requested slice. The skill and repository docs explain the debugging flow, policy, token warning, limits and untrusted log content.
+
+Evidence: M1 focused verification passed with 313 tests; M2 verification passed with 216 tests; M3 verification passed with 574 tests; the full suite passed with 7,611 tests and one pre-existing Starlette deprecation warning. `scripts/dev ruff check .` and `scripts/dev ruff format --check .` passed. The general and risk code reviews ran once, and all agreed findings were fixed.
+
+Not verified: live CircleCI permission, retention and v3 job-response behavior; no authorized CircleCI token was available. The Docker image was not built because Docker is unavailable in this environment, and the plugin does not change the image.
 
 PR: pending
 
