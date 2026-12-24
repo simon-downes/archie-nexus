@@ -182,7 +182,7 @@ host logins.
 
 ## Milestones
 
-### [ ] M1 — Generated kubeconfig from background discovery
+### [x] M1 — Generated kubeconfig from background discovery
 
 - **Approach:** add `kubeconfig.py`, `startup.py`, generalise the two helpers in `profiles.py`,
   switch the manifest hook, add the kubectl `Dockerfile` block. Follow `profiles.py` for write
@@ -197,7 +197,18 @@ host logins.
   `write` with the real profiles into a temp HOME and `kubectl --kubeconfig <file> --context
   dev/eks-dev-main get ns` lists namespaces; and run the `Dockerfile` kubectl block's commands
   into a temp dir (see the kubectl AC).
-- **Outcome:**
+- **Outcome:** Added `plugins/aws/kubeconfig.py`, `plugins/aws/startup.py` (new manifest hook),
+  public `check_overwritable`/`atomic_write` in `profiles.py`, shared fixtures in
+  `plugins/aws/tests/conftest.py`, 45 tests in `plugins/aws/tests/test_aws_kubeconfig.py`, and the
+  kubectl `Dockerfile` block. Evidence: `scripts/dev test plugins/aws/tests tests/test_plugin_layout.py
+  tests/test_skills.py tests/test_plugin_manifest.py` 268 passed; ruff check and format clean.
+  Real run here (10 profiles, temp HOME): `start` returned with the thread alive, the file was
+  written about 3 s later (dir 700, file 600) with 6 contexts; `kubectl --context dev/eks-dev-main
+  get ns` listed namespaces, as did internal-services and jigsaw-dev; secrets were Forbidden.
+  production, staging and jigsaw-production returned 401 "must be logged in": their access entries
+  don't include the `agent-access` role (`list-access-entries` on production), which is cluster
+  config, not this change. The Dockerfile block, run into a temp dir with `TARGETARCH=arm64`,
+  printed `kubectl: OK` and `Client Version: v1.35.12`.
 
 ### [ ] M2 — Skill and docs
 
@@ -216,6 +227,14 @@ host logins.
 - **Outcome:**
 
 ## Deviations
+
+- M1 (D5): user entries are named `<profile>/<cluster>`, not by ARN; cluster entries stay ARN-named
+  and are listed once per ARN. Two profiles in one account would otherwise share one user entry
+  with one `AWS_PROFILE`. The skill's fallback adds `--user-alias <profile>/<cluster>` so it
+  replaces our entries (D13).
+- M1: clusters whose CA data isn't valid base64 are skipped. kubectl refuses to load the whole file
+  when one `certificate-authority-data` is invalid (seen in a test), so one bad cluster would hide
+  all the others.
 
 ## Risks
 

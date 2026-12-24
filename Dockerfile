@@ -118,6 +118,19 @@ RUN if [ "$TARGETARCH" = "amd64" ]; then \
     fi && \
     unzip -q /tmp/awscli.zip -d /tmp && /tmp/aws/install && rm -rf /tmp/aws /tmp/awscli.zip
 
+# --- kubectl (EKS access through the aws plugin's generated ~/.kube/config) ---
+# Pinned to the clusters' minor version (kubectl supports one minor version of skew either
+# way); the latest patch is verified against the SHA-256 that dl.k8s.io publishes.
+ARG KUBECTL_MINOR=1.35
+RUN set -eux; \
+    KUBECTL_VERSION=$(curl -fsSL "https://dl.k8s.io/release/stable-${KUBECTL_MINOR}.txt"); \
+    KUBECTL_URL="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${TARGETARCH}/kubectl"; \
+    curl -fsSL "${KUBECTL_URL}" -o /tmp/kubectl; \
+    echo "$(curl -fsSL "${KUBECTL_URL}.sha256")  /tmp/kubectl" | sha256sum -c -; \
+    install -m 0755 /tmp/kubectl /usr/local/bin/kubectl; \
+    rm /tmp/kubectl; \
+    kubectl version --client
+
 # --- OpenTofu (Terraform-compatible IaC tool) ---
 RUN curl -fsSL https://get.opentofu.org/install-opentofu.sh | bash -s -- --install-method standalone
 
