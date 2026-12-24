@@ -284,7 +284,7 @@ in about 3 s; kubectl worked on dev, internal-services and jigsaw-dev. Not verif
 image build (no Docker here); kubectl on production, staging and jigsaw-production, which return
 401 because their access entries lack the `agent-access` role.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/119
 
 ## Follow-ups
 
