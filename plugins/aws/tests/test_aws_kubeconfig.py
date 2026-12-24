@@ -362,6 +362,7 @@ case "${FAKE_AWS_MODE:-ok}" in
   silent) exit 3 ;;
   badjson) echo "not json"; exit 0 ;;
   slow) exec sleep 5 ;;
+  gate) while [ ! -e "$FAKE_AWS_GATE" ]; do sleep 0.05; done ;;
 esac
 case "$2" in
   list-clusters) echo '{"clusters": ["main"]}' ;;
@@ -519,5 +520,25 @@ def test_startup_aws_config_error_propagates_without_discovery(home, use_setting
 
 
 def test_manifest_hook_is_startup_run():
-    text = (Path(startup.__file__).parent / "plugin.yaml").read_text()
-    assert 'hooks: {startup: "archie_plugins.aws.startup:run"}' in text
+    manifest = yaml.safe_load((Path(startup.__file__).parent / "plugin.yaml").read_text())
+    assert manifest["hooks"]["startup"] == "archie_plugins.aws.startup:run"
+
+
+def _kubeconfig_threads() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == "aws-kubeconfig"]
+
+
+def test_startup_returns_while_aws_blocks(home, use_settings, fake_aws, monkeypatch, tmp_path):
+    gate = tmp_path / "gate"
+    monkeypatch.setenv("FAKE_AWS_MODE", "gate")
+    monkeypatch.setenv("FAKE_AWS_GATE", str(gate))
+    use_settings({"profiles": {"dev": "arn:aws:iam::2:role/r"}})
+    startup.run()
+    (thread,) = _kubeconfig_threads()
+    assert thread.daemon
+    assert thread.is_alive()
+    assert not _kube(home).exists()
+    gate.touch()
+    thread.join(30)
+    doc = yaml.safe_load(_kube(home).read_text())
+    assert [c["name"] for c in doc["contexts"]] == ["dev/main"]

@@ -124,12 +124,12 @@ Clusters only in other regions, or created after the session started, are added 
 ## Tests
 
 `plugins/aws/tests/test_aws_profiles.py` covers rendering, validation, permissions, atomic
-replace, the refusal rules and that credentials are never read; it uses fixtures in that file
-(`home`, `use_settings`) built on `make_plugin_context`.
+replace, the refusal rules and that credentials are never read.
 `plugins/aws/tests/test_aws_kubeconfig.py` covers discovery (injected runner), rendering,
 the write and refusal rules, `run_aws` against a fake `aws` script on `PATH`, the background
 thread and the startup hook; when kubectl is installed it checks that kubectl reads the
-rendered file. Shared fixtures live in `plugins/aws/tests/conftest.py`.
+rendered file. Both use the fixtures in `plugins/aws/tests/conftest.py` (`home`,
+`use_settings`, built on `make_plugin_context`).
 `plugins/aws/tests/test_aws_credential_process.py` runs `bin/credential-process` as a
 subprocess against a temporary store (output format, per-call reads, failures) and, when the
 AWS CLI is installed, checks that `aws configure export-credentials` resolves the generated

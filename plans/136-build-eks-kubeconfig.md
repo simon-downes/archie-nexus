@@ -1,6 +1,6 @@
 # 136 — EKS kubeconfig for agent containers
 
-Status: reviewing
+Status: done
 Branch: build-it/136-eks-kubeconfig (base: main @ 6c64ec8)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/136-eks-kubeconfig
 
@@ -259,11 +259,35 @@ host logins.
   (D14, the agent has no root handler), the `~/.kube` refusal message and catch, the region
   fallback, DescribeCluster recorded as verified, and the skill noting the `~/.kube` skip
   difference. Rejected: none. No second pass (the only ❌ was a doc-target fix).
+- Code review: one round, `general` and `risk` in parallel (risk ran: subprocess construction,
+  files written in HOME, a changed plugin hook). general: three ℹ️, all fixed (stale README
+  fixture sentence; added `test_startup_returns_while_aws_blocks`, which runs `startup.run()` with a
+  gated fake `aws` on `PATH`; the manifest test now loads the YAML). risk: no findings and one ❓,
+  whether an agent restart could keep a `~/.kube/config` rewritten by the fallback (no header) and
+  then skip it. Answer: containers run with `--rm` (`orchestrator/.../lifecycle.py:188`), so a new
+  session never sees an old file; an agent restart inside a live container would keep the
+  fallback's merged file, which still has every context, so no change was made.
+- Spec check: every MUST traces to `test_aws_kubeconfig.py` tests or the recorded real-run and
+  Dockerfile-block evidence; the extra `conftest.py` move serves those tests, and the base64 check
+  is logged under Deviations.
+- Merge risk: Medium: the startup hook path changed for every session with AWS profiles, so a
+  defect in `startup.run` would stop the agent; tests cover the hook and manifest, and discovery
+  runs on a thread that logs and swallows its own failures.
 
 ## Outcome
+
+Sessions with AWS profiles start a background thread that writes `~/.kube/config` with one
+`<profile>/<cluster>` context per EKS cluster in the plugin region, and the image gains kubectl
+1.35. Evidence: full suite `scripts/dev test` 7370 passed (before the review fixes); after them
+the AWS/plugin rows passed 269 three times; ruff check and format clean. Real run here: 6 contexts
+in about 3 s; kubectl worked on dev, internal-services and jigsaw-dev. Not verified: a Docker
+image build (no Docker here); kubectl on production, staging and jigsaw-production, which return
+401 because their access entries lack the `agent-access` role.
 
 PR: pending
 
 ## Follow-ups
 
 - Optional `eks_regions` setting if clusters appear outside the plugin region.
+- Infra (outside this repo): add EKS access entries for the `agent-access` role in production,
+  staging and jigsaw-production, matching the other three clusters.
