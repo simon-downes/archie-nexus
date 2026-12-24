@@ -1,6 +1,6 @@
 # 136 — EKS kubeconfig for agent containers
 
-Status: building
+Status: reviewing
 Branch: build-it/136-eks-kubeconfig (base: main @ 6c64ec8)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/136-eks-kubeconfig
 
@@ -210,7 +210,7 @@ host logins.
   config, not this change. The Dockerfile block, run into a temp dir with `TARGETARCH=arm64`,
   printed `kubectl: OK` and `Client Version: v1.35.12`.
 
-### [ ] M2 — Skill and docs
+### [x] M2 — Skill and docs
 
 - **Approach:** add an EKS section and failure rows to
   `plugins/aws/skills/aws-agent-access/SKILL.md` (and its description); update
@@ -224,7 +224,14 @@ host logins.
   tests/test_prompt.py tests/test_prompt_structured.py tests/test_prompt_subagent.py
   tests/test_agents.py tests/test_environment.py tests/test_kiro_agent_files.py plugins/aws/tests`
   passes.
-- **Outcome:**
+- **Outcome:** Skill gained an "EKS and kubectl" section, four kubectl failure rows and a wider
+  description; README gained an "EKS kubeconfig" section; `docs/plugins.md` and the
+  `environment.md` Cloud/IaC list (a `kubectl` note line: contexts have no default, pass
+  `--context`) updated. Evidence: `rg -c kubectl` matches 1/11/5/1 in environment.md, SKILL.md,
+  README.md, plugins.md; the M2 test command plus `tests/test_plugin_manifest.py`: 336 passed.
+  The fallback was run here against the generated file: `aws eks update-kubeconfig --name
+  eks-dev-main --profile dev --alias dev/eks-dev-main --user-alias dev/eks-dev-main` kept 6
+  contexts, 6 users and 6 clusters (no duplicates), set current-context, and `get ns` worked.
 
 ## Deviations
 

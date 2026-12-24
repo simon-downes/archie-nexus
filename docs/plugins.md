@@ -336,6 +336,9 @@ context with `workspace=None` and an empty policy. A failing hook, a missing fun
 an async function stops the agent with a message naming the plugin. AWS uses a hook to
 write `~/.aws/config` from `plugins.aws.settings.profiles`; its profiles get base credentials
 from `plugins/aws/bin/credential-process`, which asks the agent's local socket on every call.
+The same hook then starts a background thread that writes `~/.kube/config` with one kubectl
+context per EKS cluster those profiles can see. A hook that needs the local socket must work
+this way: hooks run on the agent's event loop, which serves the socket only after they return.
 `~/.aws` must not be mounted
 into containers when `plugins.aws.settings.profiles` is set: the hook refuses to overwrite a
 mounted `~/.aws` or `~/.aws/config`, or any existing `~/.aws/config` that does not start
