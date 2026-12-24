@@ -1,6 +1,6 @@
 # 136 — EKS kubeconfig for agent containers
 
-Status: planning
+Status: building
 Branch: build-it/136-eks-kubeconfig (base: main @ 6c64ec8)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/136-eks-kubeconfig
 
@@ -27,14 +27,15 @@ Facts found during discovery (from this container, eu-west-1):
   jigsaw-dev, jigsaw-production). Parallel `list-clusters` over all profiles took about 2 s.
 - All six endpoints are private-only but reachable from the container (10.130.x.x). With an
   `aws eks get-token --profile dev` token, `GET /api/v1/namespaces` returned 200 and
-  `GET /api/v1/secrets` returned 403.
+  `GET /api/v1/secrets` returned 403. `aws eks describe-cluster` succeeded for all six.
 - A kubeconfig context needs each cluster's endpoint and CA data, which only
   `eks:DescribeCluster` returns.
 - `plugins/aws/profiles.py:write_config` is the plugin's startup hook (`plugin.yaml`
   `hooks.startup`). `agent/src/archie_agent/exec/plugin_loader.py:run_startup_hooks` calls hooks
   synchronously from the agent's async lifespan (`agent/src/archie_agent/app.py`), so a hook that
-  blocked on the `aws` CLI would block the event loop that serves `$ARCHIE_AGENT_SOCKET`, which
-  `bin/credential-process` needs. Discovery must run on a background thread.
+  blocked on the `aws` CLI would block the event loop that serves `$ARCHIE_AGENT_SOCKET` (the
+  local API is a nested uvicorn server entered in the same `lifespan`, `local_api.serve_local`),
+  which `bin/credential-process` needs. Discovery must run on a background thread.
 - Plugin code must not read `os.environ`/`getenv` or credentials directly
   (`tests/test_plugin_layout.py` `FORBIDDEN_READS`, which also scans `.md`/`.yaml` in the plugin).
 - PyYAML is a dependency of `archie-shared` (in the agent venv). kubectl is not in the image
@@ -66,9 +67,11 @@ No interview questions: the user accepted the design in conversation before invo
 | D6 | Default context | No `current-context` | First or sorted-first cluster | A default would silently send bare `kubectl` to an arbitrary cluster, possibly production | user (conversation) |
 | D7 | When `~/.kube` is mounted or `~/.kube/config` is not ours | Skip and log a warning; the agent starts | Stop the agent like `~/.aws/config` does | kubeconfig is additive; a user's own kube setup shouldn't block sessions. The check runs in the background thread, which can't stop startup anyway | self |
 | D8 | When discovery finds nothing or every profile fails | Write no file; log | Write an empty kubeconfig | An empty kubeconfig adds nothing, and a missing file tells the agent (via the skill) to use the fallback | self |
-| D9 | Transient failures | One retry per profile's `list-clusters` after 5 s | No retry; retry everything | Covers `credential-process` hitting the socket while the lifespan is still busy right after the hook; describe calls only follow a successful list | self |
+| D9 | Transient failures | One retry of a profile's `list-clusters` after 5 s, only on non-zero exit or timeout | No retry; retry every failure | Covers `credential-process` hitting the socket while the lifespan is still busy right after the hook; a missing `aws` or bad JSON won't fix itself; describe calls only follow a successful list | self |
 | D10 | Code location | New `plugins/aws/kubeconfig.py`; new hook `plugins/aws/startup.py:run` calling `profiles.write_config()` then `kubeconfig.start(...)` | Add the thread to `write_config` | Keeps `write_config` tests free of background subprocesses; one hook per manifest | self |
 | D11 | Shared write/refusal code | Generalise `profiles._check_overwritable` and `_atomic_write` with a header and label, used by both files | Copy them into `kubeconfig.py` | Same refusal and permission rules for both generated files; copies would drift | self |
+| D13 | Fallback for clusters not in the file | Skill: `aws eks update-kubeconfig --name N --profile P --alias P/N`, then keep passing `--context` | Plain `update-kubeconfig` | `--alias` keeps the `<profile>/<cluster>` naming; the command sets `current-context`, so the skill says to keep passing `--context` anyway (D6) | self |
+| D14 | Logging | Module logger `logging.getLogger(__name__)` like the agent modules; every skip is WARNING, success and "no clusters" are INFO | INFO for skips | The agent configures no root handler, so only WARNING+ reaches container stderr through Python's last-resort handler; skips must be visible | self |
 | D12 | kubectl in the image | Pin minor `KUBECTL_MINOR=1.35` (ARG), latest patch from `stable-1.35.txt`, verify `.sha256` | Latest stable; apt repo | Kubernetes supports ±1 minor skew; the Go block in `Dockerfile` uses the same pin-and-verify pattern | self |
 
 ## Requirements
@@ -91,23 +94,30 @@ No interview questions: the user accepted the design in conversation before invo
   - AC: real run in this container: `kubectl --context dev/eks-dev-main get ns` succeeds.
 - MUST skip, with a logged warning and no file change, when `~/.kube` or `~/.kube/config` is a
   mount point or an existing `~/.kube/config` does not start with the generated header.
-  - AC: tests for each case leave the existing file byte-identical.
+  - AC: tests for each case leave the existing file byte-identical and record a WARNING (`caplog`).
 - MUST skip a profile whose calls fail (non-zero exit, timeout, bad JSON) and a cluster without an
   `https://` endpoint or CA data, still writing the clusters that worked; write no file when none
   worked.
-  - AC: tests with one failing profile and one incomplete cluster; test with all failing.
-- MUST retry a failed `list-clusters` once after a delay (5 s; injectable in tests).
-  - AC: a fake that fails the first call and succeeds the second yields the cluster.
+  - AC: tests with one failing profile and one incomplete cluster (WARNING records name each); test
+    with all failing writes no file.
+- MUST retry a `list-clusters` that exited non-zero or timed out, once, after a delay (5 s;
+  injectable in tests).
+  - AC: a fake that fails the first call and succeeds the second yields the cluster; a missing
+    `aws` binary is not retried.
 - MUST NOT start discovery when there are no profiles, and MUST NOT read credentials or
   environment directly (`tests/test_plugin_layout.py`).
   - AC: `startup.run()` with no profiles starts no thread; layout test passes.
 - MUST install kubectl in the agent image, pinned to minor 1.35 and checksum-verified.
-  - AC: the `Dockerfile` block's commands, run here with `TARGETARCH=arm64`, verify the checksum
-    and `kubectl version --client` prints v1.35.x (done during discovery: v1.35.12).
+  - AC: the `Dockerfile` block's commands, run here with `TARGETARCH=arm64` and the install target
+    replaced by a temp dir, print `/tmp/kubectl: OK` from `sha256sum -c` and the temp binary's
+    `version --client` prints v1.35.x.
 - MUST document the behaviour: the `aws-agent-access` skill (EKS usage, `--context`, the
-  fallback, failures), `plugins/aws/README.md`, `docs/plugins.md` startup-hooks paragraph, and
-  `kubectl` in the tool lists of `persona/prompts/environment.md` and `docs/system-prompt.md`.
-  - AC: `tests/test_skills.py`, `tests/test_plugin_layout.py` and the persona prompt row pass.
+  fallback, failures, and that a mounted `~/.kube` is skipped rather than blocking startup),
+  `plugins/aws/README.md`, the `docs/plugins.md` startup-hooks paragraph, and `kubectl` in the
+  `*Cloud/IaC*` line of `persona/prompts/environment.md` (alphabetical).
+  - AC: `rg -n 'kubectl' persona/prompts/environment.md plugins/aws/skills/aws-agent-access/SKILL.md
+    plugins/aws/README.md docs/plugins.md` matches in each file; `tests/test_skills.py`,
+    `tests/test_plugin_layout.py`, `tests/test_environment.py` and `tests/test_prompt.py` pass.
 
 Out of scope: other regions (D4), an opt-out setting, refreshing the kubeconfig mid-session,
 Kubernetes RBAC changes, any write access.
@@ -125,7 +135,8 @@ host logins.
 ### Code structure
 
 - `plugins/aws/startup.py` (new): `run()`, the manifest hook. Calls `profiles.write_config()`;
-  if it returned a path, reads `profiles` and `region` from `context().settings` and calls
+  if it returned a path, reads `profiles` and `region` from `context().settings` (region falls
+  back to `profiles.DEFAULT_REGION` when None, as `write_config` does) and calls
   `kubeconfig.start(sorted(profiles), region)`.
 - `plugins/aws/kubeconfig.py` (new):
   - `Cluster` dataclass: `profile`, `name`, `arn`, `endpoint`, `ca_data`, `region` (all str).
@@ -137,8 +148,12 @@ host logins.
     `aws-kubeconfig` running discover then write; logs and swallows every exception.
   - `_aws(args) -> dict`: `subprocess.run(["aws", *args, "--output", "json"], capture_output=True,
     text=True, timeout=30)`; raises `KubeconfigError` with the first stderr line (max 200 chars).
-- `plugins/aws/profiles.py`: `_check_overwritable(target, header, label)` and
-  `_atomic_write(target, text)` generalised; messages for `~/.aws` unchanged.
+- `plugins/aws/profiles.py`: `_check_overwritable(target, *, header, label, remedy)` and
+  `_atomic_write(target, text)` generalised; they still raise `AwsProfilesError`, and the
+  `~/.aws` messages stay byte-identical (remedy `remove that mount or
+  plugins.aws.settings.profiles`). `kubeconfig.write` calls it with label `~/.kube` and remedy
+  `not writing the EKS kubeconfig`, catches `AwsProfilesError`, logs it as a WARNING and returns
+  None. Example: `~/.kube is mounted from the host; not writing the EKS kubeconfig`.
 - `plugins/aws/plugin.yaml`: `hooks.startup` → `archie_plugins.aws.startup:run`; summary mentions
   EKS.
 - `plugins/aws/tests/test_aws_kubeconfig.py` (new). Follow `test_aws_profiles.py` fixtures
@@ -149,9 +164,10 @@ host logins.
 
 | Failure | Response |
 |---|---|
-| `aws` missing, non-zero exit, 30 s timeout, invalid JSON on `list-clusters` | retry once after `retry_delay`; then log warning naming the profile and the first stderr line; skip profile |
+| Non-zero exit or 30 s timeout on `list-clusters` | retry once after `retry_delay`; then log warning naming the profile and the first stderr line; skip profile |
 | Same on `describe-cluster` | log warning naming profile/cluster; skip cluster |
-| Cluster without `https://` endpoint or CA data (e.g. CREATING) | log info; skip cluster |
+| `aws` missing or invalid JSON | no retry; log warning; skip profile |
+| Cluster without `https://` endpoint or CA data (e.g. CREATING) | log warning; skip cluster |
 | No clusters at all | log info; write nothing |
 | `~/.kube` mounted, `~/.kube/config` mounted or not generated | log warning; write nothing |
 | Any other exception in the thread | log exception; thread ends; agent unaffected |
@@ -179,7 +195,8 @@ host logins.
 - **Verify:** `scripts/dev test plugins/aws/tests tests/test_plugin_layout.py tests/test_skills.py
   tests/test_plugin_manifest.py` passes; ruff clean; then, in this container, run `discover` +
   `write` with the real profiles into a temp HOME and `kubectl --kubeconfig <file> --context
-  dev/eks-dev-main get ns` lists namespaces.
+  dev/eks-dev-main get ns` lists namespaces; and run the `Dockerfile` kubectl block's commands
+  into a temp dir (see the kubectl AC).
 - **Outcome:**
 
 ### [ ] M2 — Skill and docs
@@ -187,11 +204,12 @@ host logins.
 - **Approach:** add an EKS section and failure rows to
   `plugins/aws/skills/aws-agent-access/SKILL.md` (and its description); update
   `plugins/aws/README.md`, `docs/plugins.md` startup-hooks paragraph,
-  `persona/prompts/environment.md` and `docs/system-prompt.md` tool lists. Avoid the
-  `FORBIDDEN_READS` strings in plugin `.md` files.
+  `persona/prompts/environment.md` `*Cloud/IaC*` line. The skill's fallback uses `--alias
+  <profile>/<cluster>` and keeps `--context` (D13), and says a mounted `~/.kube` is skipped with
+  a warning, unlike `~/.aws/config`. Avoid the `FORBIDDEN_READS` strings in plugin `.md` files.
 - **Test seam:** the skill and prompt tests.
 - **Deliverable:** agents know to use `kubectl --context <profile>/<cluster>` and the fallback.
-- **Verify:** `scripts/dev test tests/test_skills.py tests/test_plugin_layout.py
+- **Verify:** the documentation AC's `rg` matches in each file, and `scripts/dev test tests/test_skills.py tests/test_plugin_layout.py
   tests/test_prompt.py tests/test_prompt_structured.py tests/test_prompt_subagent.py
   tests/test_agents.py tests/test_environment.py tests/test_kiro_agent_files.py plugins/aws/tests`
   passes.
@@ -208,6 +226,13 @@ host logins.
   the skill's fallback applies.
 
 ## Review
+
+- Plan review: one pass. Fixed: the ❌ (`docs/system-prompt.md` has no tool list; dropped it),
+  observable docs AC, a Verify step that re-runs the kubectl block into a temp dir, `caplog` ACs,
+  the fallback's `--alias`/`--context` (D13), retry limited to exit/timeout (D9), logging levels
+  (D14, the agent has no root handler), the `~/.kube` refusal message and catch, the region
+  fallback, DescribeCluster recorded as verified, and the skill noting the `~/.kube` skip
+  difference. Rejected: none. No second pass (the only ❌ was a doc-target fix).
 
 ## Outcome
 
