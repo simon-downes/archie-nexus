@@ -70,9 +70,9 @@ No interview questions: the user accepted the design in conversation before invo
 | D9 | Transient failures | One retry of a profile's `list-clusters` after 5 s, only on non-zero exit or timeout | No retry; retry every failure | Covers `credential-process` hitting the socket while the lifespan is still busy right after the hook; a missing `aws` or bad JSON won't fix itself; describe calls only follow a successful list | self |
 | D10 | Code location | New `plugins/aws/kubeconfig.py`; new hook `plugins/aws/startup.py:run` calling `profiles.write_config()` then `kubeconfig.start(...)` | Add the thread to `write_config` | Keeps `write_config` tests free of background subprocesses; one hook per manifest | self |
 | D11 | Shared write/refusal code | Generalise `profiles._check_overwritable` and `_atomic_write` with a header and label, used by both files | Copy them into `kubeconfig.py` | Same refusal and permission rules for both generated files; copies would drift | self |
+| D12 | kubectl in the image | Pin minor `KUBECTL_MINOR=1.35` (ARG), latest patch from `stable-1.35.txt`, verify `.sha256` | Latest stable; apt repo | Kubernetes supports ±1 minor skew; the Go block in `Dockerfile` uses the same pin-and-verify pattern | self |
 | D13 | Fallback for clusters not in the file | Skill: `aws eks update-kubeconfig --name N --profile P --alias P/N`, then keep passing `--context` | Plain `update-kubeconfig` | `--alias` keeps the `<profile>/<cluster>` naming; the command sets `current-context`, so the skill says to keep passing `--context` anyway (D6) | self |
 | D14 | Logging | Module logger `logging.getLogger(__name__)` like the agent modules; every skip is WARNING, success and "no clusters" are INFO | INFO for skips | The agent configures no root handler, so only WARNING+ reaches container stderr through Python's last-resort handler; skips must be visible | self |
-| D12 | kubectl in the image | Pin minor `KUBECTL_MINOR=1.35` (ARG), latest patch from `stable-1.35.txt`, verify `.sha256` | Latest stable; apt repo | Kubernetes supports ±1 minor skew; the Go block in `Dockerfile` uses the same pin-and-verify pattern | self |
 
 ## Requirements
 
