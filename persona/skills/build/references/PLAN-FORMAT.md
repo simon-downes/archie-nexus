@@ -53,7 +53,7 @@ the plan: the status and PR they report come from `worktree.py set`, so keep the
 # <Title>
 
 Status: planning | building | reviewing | done
-Branch: build/<slug> (base: <base branch, or "(detached)"> @ <short sha>)
+Branch: archie/<YYMMDD>-<slug> (base: <base branch, or "(detached)"> @ <short sha>)
 Worktree: <absolute path>
 Input: <the input in one line, and where it came from: the request, an issue key or link, a Brief>
 

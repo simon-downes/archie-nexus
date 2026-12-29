@@ -5,30 +5,30 @@ Every subcommand prints one JSON object on stdout. Exit code 0 means success; on
 failure the exit code is 1 and the JSON is {"error": "<message>"}.
 
 State lives in the repo's git config. The plan file lives outside the repo, at
-<plans root>/<repo>/<YYYY-MM-DD>-<slug>.md, and is kept after the build. The plans root is
+<plans root>/<repo>/<YYMMDD>-<slug>.md, and is kept after the build. The plans root is
 --plans-dir, else the brain's plans/ directory ($ARCHIE_BRAIN_DIR, else
 $ARCHIE_HOME_DIR/brain, else ~/.nexus/brain when it exists), else /tmp/build-plans,
 which is lost when the session ends.
 
   start  --repo PATH --slug SLUG [--plans-dir DIR]
-      Create branch build/<slug> from the repo's HEAD and check it out in a new worktree
-      at <git-common-dir>/build-worktrees/<slug>. Create the empty plan file (refusing one
+      Create branch archie/<YYMMDD>-<slug> (today's date) from the repo's HEAD and check it
+      out in a new worktree at <git-common-dir>/build-worktrees/<YYMMDD>-<slug>. Create the empty plan file (refusing one
       that exists) and record it, the base branch and commit, and status "planning" in git config
-      (branch.build/<slug>.buildplan, .workbase, .buildstatus); raise-pr's pr.py reads
+      (branch.<branch>.buildplan, .workbase, .buildstatus); raise-pr's pr.py reads
       workbase. The user's checkout and its uncommitted changes are not touched; they are
       listed in "uncommitted". If PATH is not in a git repo, runs `git init` there. If the
       repo has no commits, commits every file not ignored as "chore: initial commit" and
       lists them in "initial_commit", so the worktree starts with the existing files.
 
-  resume --repo PATH --branch build/<slug>
+  resume --repo PATH --branch archie/<YYMMDD>-<slug>
       Make sure the build's branch has a worktree (recreating a deleted one) and print the
       same fields as start, without "uncommitted" and "initial_commit", plus "recreated".
 
-  set --repo PATH --branch build/<slug> [--status STATUS] [--pr URL]
+  set --repo PATH --branch archie/<YYMMDD>-<slug> [--status STATUS] [--pr URL]
       Record the build's status (planning, building, reviewing, done) and its PR URL.
 
   list --repo PATH
-      List every build in the repo: the build/* branches that start created.
+      List every build in the repo: the archie/* branches that start created, oldest first.
 
   remove --repo PATH --worktree PATH [--leftover REL_PATH ...]
       Remove a linked worktree without --force; the main checkout is refused. Untracked
@@ -52,7 +52,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-BRANCH_PREFIX = "build/"
+BRANCH_PREFIX = "archie/"
 WORKTREES_DIR = "build-worktrees"
 BASE_KEY = "workbase"
 PLAN_KEY = "buildplan"
@@ -152,7 +152,7 @@ def config_get(root: Path, branch: str, key: str) -> str | None:
 
 
 def is_build(root: Path, branch: str) -> bool:
-    """True for a branch start created; a build/* branch made another way has no plan entry."""
+    """True for a branch start created; an archie/* branch made another way has no plan entry."""
     return branch.startswith(BRANCH_PREFIX) and config_get(root, branch, PLAN_KEY) is not None
 
 
@@ -161,7 +161,7 @@ def describe(root: Path, branch: str, worktree: Path | None) -> dict:
     plan_path = config_get(root, branch, PLAN_KEY)
     return {
         "repo": str(root),
-        "slug": branch[len(BRANCH_PREFIX) :],
+        "name": branch[len(BRANCH_PREFIX) :],
         "branch": branch,
         "worktree": str(worktree) if worktree else None,
         "base_branch": base_branch,
@@ -188,13 +188,13 @@ def plans_root(explicit: str | None) -> Path:
     return Path(FALLBACK_PLANS_DIR)  # no brain: another agent, or Archie not set up
 
 
-def new_plan_file(root: Path, slug: str, explicit_dir: str | None) -> Path:
-    """Create <plans root>/<repo>/<date>-<slug>.md, empty; refuse one that exists."""
+def new_plan_file(root: Path, name: str, explicit_dir: str | None) -> Path:
+    """Create <plans root>/<repo>/<name>.md, empty; refuse one that exists."""
     # The main worktree's directory: a linked worktree or a submodule still gets its repo's name.
     first = git("worktree", "list", "--porcelain", cwd=root).splitlines()[0]
     repo_name = Path(first[len("worktree ") :]).name
     plans_dir = plans_root(explicit_dir) / repo_name
-    path = plans_dir / f"{date.today().isoformat()}-{slug}.md"
+    path = plans_dir / f"{name}.md"
     try:
         plans_dir.mkdir(parents=True, exist_ok=True)
         with path.open("x", encoding="utf-8"):
@@ -210,12 +210,13 @@ def cmd_start(args: argparse.Namespace) -> dict:
     if not SLUG_RE.match(args.slug) or len(args.slug) > 40:
         raise ScriptError("slug must be lowercase words joined by hyphens, at most 40 characters")
     root, initial_commit = ensure_repo(Path(args.repo).resolve())
-    branch = BRANCH_PREFIX + args.slug
+    name = f"{date.today():%y%m%d}-{args.slug}"  # sorts by date; matches the plan file
+    branch = BRANCH_PREFIX + name
     if branch_exists(root, branch):
         if is_build(root, branch):
             raise ScriptError(f"branch already exists: {branch}; use resume")
         raise ScriptError(f"branch exists and is not a build: {branch}; choose another slug")
-    worktree = common_dir(root) / WORKTREES_DIR / args.slug
+    worktree = common_dir(root) / WORKTREES_DIR / name
     if worktree.exists():
         raise ScriptError(f"worktree path already exists: {worktree}")
     base_branch = (
@@ -223,7 +224,7 @@ def cmd_start(args: argparse.Namespace) -> dict:
     )
     base_sha = git("rev-parse", "HEAD", cwd=root)
     uncommitted = git("status", "--porcelain", cwd=root).splitlines()
-    plan = new_plan_file(root, args.slug, args.plans_dir)  # first: a failure leaves no branch
+    plan = new_plan_file(root, name, args.plans_dir)  # first: a failure leaves no branch
     try:
         git("worktree", "add", "-b", branch, str(worktree), base_sha, cwd=root)
     except ScriptError:

@@ -158,6 +158,8 @@ input, a plan in /tmp, and delivery through raise-pr.
   - Brain: top-level `plans/` added to `archie_shared.brain.UNINDEXED_DIRS`: never indexed or searched (a stale index naming one is rebuilt), and the write and edit tools store files there verbatim with no `updated` stamp. Prompt `persona/prompts/brain.md` and `docs/architecture.md` updated.
   - New (user): build publishes its plan to the PR as a `Plan` artifact through raise-pr; `pr.py artifact` wraps `gh pr-artifact publish` and installs the extension pinned at v0.5.1 on first use, rather than in the Dockerfile, because `gh extension install` needs an authenticated gh, which only a session has. Publishing under the same name replaces the version, so build republishes the final plan at cleanup.
 
+- Branch naming (user, 2026-12-29): builds use `archie/<YYMMDD>-<slug>` instead of `build/<slug>`, so branch lists sort by date and the name matches the plan file (`plans/<repo>/<YYMMDD>-<slug>.md`, previously `<YYYY-MM-DD>-<slug>.md`); `build/` was generic enough to clash with projects that use it. The worktree directory and `name` field follow. The `buildplan` gate stays, so another tool's `archie/` branch is never taken for a build.
+
 ## Risks
 
 - Untested in real use: the first real `/build` run may show where the skill text needs work. build-it stays available.

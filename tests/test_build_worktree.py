@@ -31,7 +31,8 @@ def git(*args: str, cwd: Path) -> str:
     return proc.stdout.strip()
 
 
-TODAY = date.today().isoformat()
+TODAY = date.today().strftime("%y%m%d")
+BRANCH = f"archie/{TODAY}-demo"
 
 
 @pytest.fixture
@@ -92,11 +93,11 @@ def test_start_records_the_base_and_creates_the_plan_in_the_brain(repo: Path, br
 
     wt = Path(started["worktree"])
     plan = Path(started["plan_path"])
-    assert started["branch"] == "build/demo"
-    assert wt == repo / ".git" / "build-worktrees" / "demo"
-    assert git("symbolic-ref", "--short", "HEAD", cwd=wt) == "build/demo"
+    assert started["branch"] == BRANCH
+    assert wt == repo / ".git" / "build-worktrees" / f"{TODAY}-demo"
+    assert git("symbolic-ref", "--short", "HEAD", cwd=wt) == BRANCH
     assert (started["base_branch"], started["base_sha"]) == ("main", head)
-    assert git("config", "--get", "branch.build/demo.workbase", cwd=repo) == f"main {head}"
+    assert git("config", "--get", f"branch.{BRANCH}.workbase", cwd=repo) == f"main {head}"
     assert plan == brain / "plans" / "repo" / f"{TODAY}-demo.md"
     assert plan.is_file() and plan.read_text(encoding="utf-8") == ""
     assert (started["plan_exists"], started["status"], started["pr"]) == (True, "planning", None)
@@ -120,7 +121,7 @@ def test_plans_are_grouped_by_repo_and_never_overwritten(
 
     assert Path(other["plan_path"]) == brain / "plans" / "api" / f"{TODAY}-demo.md"
     assert "plan file already exists" in failed["error"]
-    assert not git("branch", "--list", "build/demo", cwd=clash)
+    assert not git("branch", "--list", BRANCH, cwd=clash)
 
 
 @pytest.mark.parametrize(
@@ -162,12 +163,12 @@ def test_start_refuses_an_existing_build(start, worktree_py, repo: Path):
 
 
 def test_start_refuses_a_build_prefixed_branch_it_did_not_create(repo: Path, worktree_py):
-    """raise-pr names a build-system change build/<slug>; that is not a build to resume."""
-    git("branch", "build/ci-cache", cwd=repo)
+    """Another tool's archie/ branch, with no plan entry, is not a build to resume."""
+    git("branch", f"archie/{TODAY}-ci-cache", cwd=repo)
 
     failed = worktree_py("start", "--repo", str(repo), "--slug", "ci-cache", ok=False)
 
-    assert "is not a build: build/ci-cache; choose another slug" in failed["error"]
+    assert f"is not a build: archie/{TODAY}-ci-cache; choose another slug" in failed["error"]
 
 
 def test_resume_recreates_a_deleted_worktree_and_reports_a_lost_plan(
@@ -181,7 +182,7 @@ def test_resume_recreates_a_deleted_worktree_and_reports_a_lost_plan(
     shutil.rmtree(wt)
     Path(started["plan_path"]).unlink()
 
-    resumed = worktree_py("resume", "--repo", str(repo), "--branch", "build/demo")
+    resumed = worktree_py("resume", "--repo", str(repo), "--branch", BRANCH)
 
     assert resumed["recreated"] is True
     assert Path(resumed["worktree"]) == wt
@@ -191,12 +192,12 @@ def test_resume_recreates_a_deleted_worktree_and_reports_a_lost_plan(
 
 
 def test_resume_refuses_a_branch_that_is_not_a_build(repo: Path, worktree_py):
-    git("branch", "build/other", cwd=repo)
+    git("branch", "archie/251001-other", cwd=repo)
 
-    for branch in ("build/other", "main"):
+    for branch in ("archie/251001-other", "main"):
         failed = worktree_py("resume", "--repo", str(repo), "--branch", branch, ok=False)
         assert "no such build branch" in failed["error"]
-    assert not (repo / ".git" / "build-worktrees" / "other").exists()
+    assert not (repo / ".git" / "build-worktrees" / "251001-other").exists()
 
 
 def test_set_records_status_and_pr_where_list_and_resume_read_them(repo: Path, start, worktree_py):
@@ -204,9 +205,9 @@ def test_set_records_status_and_pr_where_list_and_resume_read_them(repo: Path, s
     url = "https://github.com/o/r/pull/7"
 
     updated = worktree_py(
-        "set", "--repo", str(repo), "--branch", "build/demo", "--status", "done", "--pr", url
+        "set", "--repo", str(repo), "--branch", BRANCH, "--status", "done", "--pr", url
     )
-    resumed = worktree_py("resume", "--repo", str(repo), "--branch", "build/demo")
+    resumed = worktree_py("resume", "--repo", str(repo), "--branch", BRANCH)
 
     assert (updated["status"], updated["pr"]) == ("done", url)
     assert (resumed["status"], resumed["pr"]) == ("done", url)
@@ -215,7 +216,7 @@ def test_set_records_status_and_pr_where_list_and_resume_read_them(repo: Path, s
 def test_set_rejects_an_unknown_status(repo: Path, start):
     start()
     proc = subprocess.run(
-        [sys.executable, str(SCRIPT), "set", "--repo", str(repo), "--branch", "build/demo"]
+        [sys.executable, str(SCRIPT), "set", "--repo", str(repo), "--branch", BRANCH]
         + ["--status", "merged"],
         capture_output=True,
         text=True,
@@ -227,11 +228,11 @@ def test_set_rejects_an_unknown_status(repo: Path, start):
 def test_list_reports_builds_only(repo: Path, start, worktree_py):
     started = start()
     worktree_py("remove", "--repo", str(repo), "--worktree", started["worktree"])
-    git("branch", "build/ci-cache", cwd=repo)
+    git("branch", "archie/251001-ci-cache", cwd=repo)
 
     listed = worktree_py("list", "--repo", str(repo))
 
-    assert [b["branch"] for b in listed["builds"]] == ["build/demo"]
+    assert [b["branch"] for b in listed["builds"]] == [BRANCH]
     build = listed["builds"][0]
     assert build["worktree"] is None
     assert (build["plan_path"], build["plan_exists"]) == (started["plan_path"], True)
@@ -259,7 +260,7 @@ def test_remove_deletes_named_leftovers_and_keeps_the_branch(repo: Path, start, 
 
     assert sorted(removed["deleted_leftovers"]) == [".env", "__pycache__/a.pyc"]
     assert not wt.exists()
-    assert git("branch", "--list", "build/demo", cwd=repo)
+    assert git("branch", "--list", BRANCH, cwd=repo)
 
 
 def test_start_leaves_no_branch_when_the_plan_file_cannot_be_created(repo: Path, tmp_path: Path):
@@ -279,8 +280,8 @@ def test_start_leaves_no_branch_when_the_plan_file_cannot_be_created(repo: Path,
     )
 
     assert "can't create the plan file" in failed["error"]
-    assert not git("branch", "--list", "build/demo", cwd=repo)
-    assert not (repo / ".git" / "build-worktrees" / "demo").exists()
+    assert not git("branch", "--list", BRANCH, cwd=repo)
+    assert not (repo / ".git" / "build-worktrees" / f"{TODAY}-demo").exists()
 
 
 def test_remove_deletes_a_nested_repository_named_as_a_leftover(repo: Path, start, worktree_py):

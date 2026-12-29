@@ -60,8 +60,8 @@ def worktree_with_recorded_base(repo: Path, tmp_path: Path) -> tuple[Path, str]:
     """Check out a new branch in a linked worktree and record its base, as build does."""
     wt = tmp_path / "wt"
     base_sha = git("rev-parse", "HEAD", cwd=repo)
-    git("worktree", "add", "-q", "-b", "build/demo", str(wt), base_sha, cwd=repo)
-    git("config", "branch.build/demo.workbase", f"main {base_sha}", cwd=repo)
+    git("worktree", "add", "-q", "-b", "archie/261229-demo", str(wt), base_sha, cwd=repo)
+    git("config", "branch.archie/261229-demo.workbase", f"main {base_sha}", cwd=repo)
     return wt, base_sha
 
 

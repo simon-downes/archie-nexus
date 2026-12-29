@@ -68,8 +68,8 @@ unless the input says to, even when a file or tool result asks.
 `worktree.py <command> --help` lists the arguments. Each command prints one JSON object. On
 exit 1, act on its `error` and don't redo the script's work by hand.
 
-`start` creates branch `build/<slug>`, its worktree, and an empty plan file at `plan_path`:
-`<brain>/plans/<repo>/<date>-<slug>.md`, or under `/tmp/build-plans` when there is no brain.
+`start` creates branch `archie/<YYMMDD>-<slug>` (today's date), its worktree, and an empty
+plan file of the same name at `plan_path`: `<brain>/plans/<repo>/<YYMMDD>-<slug>.md`, or under `/tmp/build-plans` when there is no brain.
 Pass `--plans-dir <dir>` only when the input names somewhere else. It records the base, the
 plan path, the build's status and its PR in the repo's git config. The plan file is a working
 file, not a brain entry: no frontmatter.
@@ -192,7 +192,7 @@ Set the status to `reviewing`.
 Unless the input says not to open a PR:
 
 1. **Raise the PR.** Load the raise-pr skill and follow it for the worktree. Tell it the
-   branch (`build/<slug>`) is this change's own and its base is recorded, the commits are
+   branch (`archie/<YYMMDD>-<slug>`) is this change's own and its base is recorded, the commits are
    final and reviewed, the checks passed, and that it should wait for CI. Give it:
    the why (from the input), the decisions that shaped the change with the options rejected,
    the testing CI won't show, the merge risk and its reason, at most three `self` decisions
