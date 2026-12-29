@@ -1,6 +1,6 @@
 # 137 — Generic refine, build and raise-pr persona skills
 
-Status: building
+Status: reviewing
 Branch: build-it/137-generic-work-skills (base: main @ 9e1b503)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/137-generic-work-skills
 
