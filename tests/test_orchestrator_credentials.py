@@ -87,6 +87,7 @@ async def test_provider_discovery_is_complete_and_secret_free():
         "google",
         "bedrock",
         "datadog",
+        "dash0",
         "incident_io",
         "openai",
         "kiro",
