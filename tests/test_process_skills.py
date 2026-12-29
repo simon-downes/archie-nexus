@@ -12,7 +12,7 @@ import pytest
 from archie_agent.skills import _parse_skill_file
 
 SKILLS_DIR = Path(__file__).resolve().parents[1] / "persona" / "skills"
-PROCESS_SKILLS = ("raise-pr",)
+PROCESS_SKILLS = ("build", "raise-pr")
 BUILD_IT_PHRASES = ("build it", "build-it", "build this end to end", "run with it")
 # Wording that only makes sense inside a task or pipeline the skills must not know about.
 FORBIDDEN_TERMS = (
@@ -81,3 +81,19 @@ def test_pr_body_summarises_a_plan_without_linking_it():
     body = (SKILLS_DIR / "raise-pr" / "references" / "PR-BODY.md").read_text(encoding="utf-8")
     assert "## Plan" in body
     assert "Never link a plan file" in body
+
+
+def test_build_reviews_its_plan_and_code_with_fresh_subagents():
+    """Reviews never self-check: only a clean context catches what the author can't."""
+    text = _skill_md("build")
+    named = set(PATH_RE.findall(text))
+    assert {"references/PLAN-REVIEW.md", "references/CODE-REVIEW.md"} <= named
+    assert "Spawn one reviewer" in text and "Spawn reviewers in parallel" in text
+    assert "self-check" not in text.lower()
+
+
+def test_build_keeps_its_plan_out_of_the_repo_and_delivers_through_raise_pr():
+    text = _skill_md("build")
+    assert "plan_path" in text and "Never stage or commit the plan file" in text
+    assert "Load the raise-pr skill" in text
+    assert "pr.py" not in text, "only raise-pr runs pr.py"

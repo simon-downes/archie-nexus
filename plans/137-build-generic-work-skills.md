@@ -132,13 +132,13 @@ input, a plan in /tmp, and delivery through raise-pr.
 - **Verify:** `scripts/dev test tests/test_raise_pr_script.py tests/test_skills.py tests/test_plugin_layout.py` passes.
 - **Outcome:** raise-pr added from the rework draft: `# Output` section replaces the temp result file, Journal/review-round wording removed, `workflow-review` routing, optional Plan section in PR-BODY. 13 pr.py tests ported to `tests/test_raise_pr_script.py` (the base test now builds the worktree by hand and sets `workbase`). `tests/test_process_skills.py` started. Verify passed: 130 tests; ruff clean.
 
-### [ ] M2 — build runs plan, implement and review from any input
+### [x] M2 — build runs plan, implement and review from any input
 
 - **Approach:** write `build/scripts/worktree.py` per D3 and `tests/test_build_worktree.py` (follow `tests/test_build_it_worktree.py`). Write `build/SKILL.md` from build-it's SKILL.md per D1-D6 and the Code structure removals, and the references per D7. Add build to `tests/test_process_skills.py`, with the subagent-review and trigger checks.
 - **Test seam:** `worktree.py` as a subprocess against a temp repo; the skill text through `tests/test_process_skills.py`.
 - **Deliverable:** build in the catalog with a tested worktree script.
 - **Verify:** `scripts/dev test tests/test_build_worktree.py tests/test_process_skills.py tests/test_skills.py tests/test_plugin_layout.py` passes.
-- **Outcome:**
+- **Outcome:** `build/scripts/worktree.py` (start, resume, set, list, remove; state in git config, plan file via `mkstemp` under `BUILD_PLANS_DIR` or /tmp/build-plans) with 12 tests in `tests/test_build_worktree.py`. `build/SKILL.md` follows build-it with a Deliver stage through raise-pr, an Output section and Resuming from the recorded status. References adapted (PLAN-FORMAT gains `Input:` and an `input` decision source). Static checks extended. Verify passed: 137 tests; ruff clean. `build/scripts/worktree.py` (start, resume, set, list, remove; state in git config, plan file via `mkstemp` under `BUILD_PLANS_DIR` or /tmp/build-plans) with 12 tests in `tests/test_build_worktree.py`. `build/SKILL.md` follows build-it with a Deliver stage through raise-pr, an Output section and Resuming from the recorded status. References adapted (PLAN-FORMAT gains `Input:` and an `input` decision source). Static checks extended. Verify passed: 137 tests; ruff clean.
 
 ### [ ] M3 — refine writes a Brief, and static checks hold the contract
 
@@ -149,6 +149,8 @@ input, a plan in /tmp, and delivery through raise-pr.
 - **Outcome:**
 
 ## Deviations
+
+- M2: `.gitignore` line `build/` ignored `persona/skills/build/`; added `!/persona/skills/build/`. Touches a file the plan didn't name; no behaviour change.
 
 ## Risks
 
