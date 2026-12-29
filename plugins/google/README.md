@@ -17,7 +17,7 @@ Six namespaces, all documented for the model in `skills/google/SKILL.md`:
   `calendar.search`.
 - `drive`: read `drive.search`, `drive.list`, `drive.metadata`, `drive.read`, `drive.export`,
   `drive.comments`.
-- `sheets`: read `sheets.tabs`, `sheets.read`, `sheets.download`.
+- `sheets`: read `sheets.tabs`, `sheets.read`, `sheets.download`, `sheets.inspect`.
 - `meet`: read `meet.notes`, `meet.transcript`, `meet.recording`.
 
 Write = gated by `policy.write`; everything else by `policy.read`.
@@ -106,7 +106,11 @@ decided by whether the request reached the rectangle's last row, because the API
 trailing empty rows; `next_range` continues with the same columns.
 `sheets.download` reads the whole rectangle in one `values.get` call (50 MiB, 120 s, no
 cell cap) and writes CSV through `common.write_download`, the same private temp-file writer
-Drive downloads use.
+Drive downloads use. `sheets.inspect` makes one `spreadsheets.get` call with `ranges` and a
+grid-data `fields` mask (entered values, notes, validation, number formats) on a window of at
+most 200 rows and 10,000 cells (10 MiB response cap), and projects formulas and notes per
+cell, validation rules and number formats grouped, and the tab's structure objects that
+intersect the window.
 
 No startup hook.
 

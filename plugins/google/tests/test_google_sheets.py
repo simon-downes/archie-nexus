@@ -248,6 +248,7 @@ async def test_tabs_caps_tab_list(monkeypatch):
         lambda: sheets.tabs("s1"),
         lambda: sheets.read("s1"),
         lambda: sheets.download("s1"),
+        lambda: sheets.inspect("s1"),
     ],
 )
 async def test_reads_disabled_fail_before_provider(monkeypatch, policy, call):
@@ -286,7 +287,10 @@ async def test_read_quotes_titles_with_single_quotes(monkeypatch):
 @pytest.mark.parametrize("tab", ["brand 2026 ytd", "Nope", 12345])
 async def test_read_unknown_tab_names_valid_tabs(monkeypatch, tab):
     calls = _fake(monkeypatch)
-    with pytest.raises(GoogleNotFoundError, match="Buyer 2026 YTD, Brand 2026 YTD"):
+    with pytest.raises(
+        GoogleNotFoundError,
+        match=r"Buyer 2026 YTD \(sheet_id 0\), Brand 2026 YTD \(sheet_id 785146063\)",
+    ):
         await sheets.read("s1", tab=tab)
     assert [op for op, _ in calls] == ["outline"]
 
@@ -455,3 +459,209 @@ async def test_download_values_request_uses_download_limits(json_calls):
     assert kwargs["max_response_bytes"] == 50 * 1024 * 1024
     assert kwargs["timeout"] == 120
     assert isinstance(kwargs["oversize_error"], GoogleDownloadError)
+
+
+# --- sheets.inspect --------------------------------------------------------------------------
+
+
+def _gr(r0, r1, c0, c1, sheet_id=0):
+    return {
+        "sheetId": sheet_id,
+        "startRowIndex": r0,
+        "endRowIndex": r1,
+        "startColumnIndex": c0,
+        "endColumnIndex": c1,
+    }
+
+
+def _grid_sheet(cells=None, **extra):
+    """A grid response for tab 'Buyer 2026 YTD' (sheet 0) with rowData starting at A1."""
+    sheet = _sheet("Buyer 2026 YTD", 0, 0)
+    sheet["data"] = [{"rowData": [{"values": row} for row in (cells or [])]}]
+    sheet.update(extra)
+    return {"sheets": [sheet]}
+
+
+def _fake_grid(monkeypatch, grid, outline=TWO_TABS):
+    calls = []
+
+    async def fake_request(operation, payload, token):
+        calls.append((operation, payload))
+        if operation == "outline":
+            return outline
+        if operation == "grid":
+            return grid
+        raise AssertionError(operation)
+
+    monkeypatch.setattr(sheets, "sheets_request", fake_request)
+    return calls
+
+
+CURRENCY = {"numberFormat": {"type": "CURRENCY", "pattern": "£#,##0"}}
+LIST_RULE = {
+    "condition": {
+        "type": "ONE_OF_LIST",
+        "values": [{"userEnteredValue": "Yes"}, {"userEnteredValue": "No"}],
+    },
+    "strict": True,
+}
+
+
+async def test_inspect_projects_structure(monkeypatch):
+    cells = [
+        [{"userEnteredValue": {"stringValue": "Name"}, "note": "From the warehouse"}, {}, {}],
+        [
+            {"userEnteredValue": {"stringValue": "Sprive"}},
+            {"userEnteredValue": {"numberValue": 2118460}, "userEnteredFormat": CURRENCY},
+            {"userEnteredValue": {"stringValue": "Yes"}, "dataValidation": LIST_RULE},
+        ],
+        [
+            {},
+            {"userEnteredValue": {"formulaValue": "=SUM(B2:B2)"}, "userEnteredFormat": CURRENCY},
+            {"dataValidation": LIST_RULE},
+        ],
+    ]
+    grid = _grid_sheet(
+        cells,
+        merges=[_gr(0, 1, 1, 3)],
+        basicFilter={
+            "range": _gr(0, 3, 0, 3),
+            "filterSpecs": [
+                {
+                    "columnIndex": 1,
+                    "filterCriteria": {
+                        "condition": {
+                            "type": "NUMBER_GREATER",
+                            "values": [{"userEnteredValue": "0"}],
+                        },
+                        "hiddenValues": ["n/a"],
+                    },
+                }
+            ],
+            "sortSpecs": [{"dimensionIndex": 1, "sortOrder": "DESCENDING"}],
+        },
+        filterViews=[{"title": "Big buyers", "range": _gr(0, 3, 0, 3), "criteria": {}}],
+        conditionalFormats=[
+            {
+                "ranges": [_gr(1, 3, 1, 2)],
+                "booleanRule": {
+                    "condition": {"type": "NUMBER_LESS", "values": [{"userEnteredValue": "0"}]},
+                    "format": {"backgroundColor": {"red": 1}},
+                },
+            },
+            {"ranges": [_gr(1, 3, 1, 2)], "gradientRule": {"minpoint": {"type": "MIN"}}},
+        ],
+        protectedRanges=[{"range": _gr(0, 1, 0, 3), "description": "Header", "warningOnly": True}],
+        bandedRanges=[{"range": _gr(0, 3, 0, 3)}],
+        charts=[{"chartId": 42, "spec": {"title": "Revenue"}}],
+    )
+    outline = {
+        **TWO_TABS,
+        "namedRanges": [
+            {"name": "Totals", "range": _gr(1, 3, 1, 2)},
+            {"name": "Elsewhere", "range": _gr(0, 1, 0, 1, sheet_id=785146063)},
+        ],
+    }
+    calls = _fake_grid(monkeypatch, grid, outline=outline)
+    result = await sheets.inspect("s1")
+    assert calls[1] == ("grid", {"id": "s1", "range": "'Buyer 2026 YTD'!A1:Z200"})
+    assert result["tab"] == "Buyer 2026 YTD"
+    assert result["range"] == "A1:Z200"
+    assert result["truncated"] is True and result["next_range"] == "A201:Z1000"
+    assert result["formulas"] == [{"cell": "B3", "formula": "=SUM(B2:B2)"}]
+    assert result["notes"] == [{"cell": "A1", "note": "From the warehouse"}]
+    assert result["data_validation"] == [
+        {
+            "condition": "ONE_OF_LIST",
+            "values": ["Yes", "No"],
+            "strict": True,
+            "cells": 2,
+            "sample": ["C2", "C3"],
+        }
+    ]
+    assert result["number_formats"] == [
+        {"column": "B", "type": "CURRENCY", "pattern": "£#,##0", "cells": 2}
+    ]
+    assert result["merges"] == ["B1:C1"]
+    assert result["basic_filter"] == {
+        "range": "A1:C3",
+        "criteria": [
+            {
+                "column": "B",
+                "condition": "NUMBER_GREATER",
+                "values": ["0"],
+                "hidden_values": ["n/a"],
+            }
+        ],
+        "sort": [{"column": "B", "order": "DESCENDING"}],
+    }
+    assert result["filter_views"] == [
+        {"title": "Big buyers", "range": "A1:C3", "criteria": [], "sort": []}
+    ]
+    assert result["conditional_formats"] == [
+        {"ranges": ["B2:B3"], "kind": "boolean", "condition": "NUMBER_LESS", "values": ["0"]},
+        {"ranges": ["B2:B3"], "kind": "gradient", "condition": None, "values": []},
+    ]
+    assert result["protected_ranges"] == [
+        {"range": "A1:C1", "description": "Header", "warning_only": True}
+    ]
+    assert result["banded_ranges"] == ["A1:C3"]
+    assert result["charts"] == [{"chart_id": 42, "title": "Revenue"}]
+    assert result["named_ranges"] == [{"name": "Totals", "range": "'Buyer 2026 YTD'!B2:B3"}]
+    assert not any(result["list_truncated"].values())
+    assert result["provenance"] == "google.sheets"
+
+
+async def test_inspect_offsets_cells_by_grid_start(monkeypatch):
+    grid = _grid_sheet()
+    grid["sheets"][0]["data"] = [
+        {
+            "startRow": 4,
+            "startColumn": 2,
+            "rowData": [{"values": [{"userEnteredValue": {"formulaValue": "=1"}}]}],
+        }
+    ]
+    _fake_grid(monkeypatch, grid)
+    result = await sheets.inspect("s1", range="C5:D6")
+    assert result["formulas"] == [{"cell": "C5", "formula": "=1"}]
+    assert result["truncated"] is False and result["next_range"] is None
+
+
+@pytest.mark.parametrize(
+    ("outline", "kwargs", "requested", "next_range"),
+    [
+        (_outline(_sheet("T", 0, 0, rows=1000, columns=100)), {}, "A1:CV100", "A101:CV1000"),
+        (
+            _outline(_sheet("T", 0, 0, rows=10000, columns=26)),
+            {"range": "A1:Z5000"},
+            "A1:Z200",
+            "A201:Z5000",
+        ),
+        (_outline(_sheet("T", 0, 0, rows=50, columns=26)), {}, "A1:Z50", None),
+        (_outline(_sheet("T", 0, 0, rows=10, columns=18278)), {}, "A1:ZZZ1", "A2:ZZZ10"),
+    ],
+)
+async def test_inspect_bounds_the_grid_window(monkeypatch, outline, kwargs, requested, next_range):
+    calls = _fake_grid(monkeypatch, {"sheets": []}, outline=outline)
+    result = await sheets.inspect("s1", **kwargs)
+    assert calls[1][1]["range"] == f"'T'!{requested}"
+    assert result["next_range"] == next_range
+
+
+async def test_inspect_caps_lists(monkeypatch):
+    row = [{"userEnteredValue": {"formulaValue": "=1"}}] * 26
+    _fake_grid(monkeypatch, _grid_sheet([row] * 39))  # 1,014 formula cells
+    result = await sheets.inspect("s1")
+    assert len(result["formulas"]) == 1_000
+    assert result["list_truncated"]["formulas"] is True
+    assert result["list_truncated"]["notes"] is False
+
+
+async def test_inspect_grid_request(json_calls):
+    await sheets.sheets_request("grid", {"id": "s1", "range": "'T'!A1:B2"}, "t")
+    [(url, params, kwargs)] = json_calls
+    assert url == "https://sheets.googleapis.com/v4/spreadsheets/s1"
+    assert params["ranges"] == "'T'!A1:B2"
+    assert "rowData(values(userEnteredValue,note,dataValidation" in params["fields"]
+    assert kwargs["max_response_bytes"] == 10 * 1024 * 1024
+    assert isinstance(kwargs["oversize_error"], GoogleTransportError)

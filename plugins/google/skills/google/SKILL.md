@@ -4,7 +4,7 @@ description: >
   Use for bounded Google Workspace discovery, Gmail reads, attachment downloads and
   label/archive operations, Calendar reads, Drive search and reads (My Drive and shared
   drives, including file downloads, format exports and comments), Google Sheets reads (every tab: outline
-  cell values and CSV downloads), and Meet artifact references through the exec Google namespaces. Not for credentials, raw Google
+  cell values, structure and CSV downloads), and Meet artifact references through the exec Google namespaces. Not for credentials, raw Google
   API calls, arbitrary HTTP, unsupported mutations, recording downloads, or participant exports.
 ---
 
@@ -44,7 +44,7 @@ description: >
 | `mail` | `search`, `read`, `download_attachment`, `list_labels`, `label`, `archive`, `unarchive`, `mark_read`, `mark_unread`, `star`, `unstar` |
 | `calendar` | `today`, `upcoming`, `event`, `search` |
 | `drive` | `search`, `list`, `metadata`, `read`, `export`, `comments` |
-| `sheets` | `tabs`, `read`, `download` |
+| `sheets` | `tabs`, `read`, `download`, `inspect` |
 | `meet` | `notes`, `transcript`, `recording` |
 
 All listed functions are exec-only. No Google function is a native tool, and no other Google function should be assumed to exist.
@@ -406,9 +406,9 @@ async def main():
 
 Sheets is read-only and reads native Google Sheets through the Sheets API: every tab, not only the first. All Sheets tools require the Google read flag. `file_id` is the `<id>` in a `docs.google.com/spreadsheets/d/<id>/...` link. An uploaded `.xlsx` (a link with `rtpof=true`) is not a native Sheet; the Sheets API rejects it, so use `drive.read` to download it.
 
-Use `sheets.tabs` first to see the tabs, then `sheets.read` for one tab's cells. `drive.read` on a Sheet returns only the first tab as CSV.
+Use `sheets.tabs` first to see the tabs, then `sheets.read` for one tab's cells, `sheets.download` for a CSV file, and `sheets.inspect` for formulas, formats, filters and other structure. `drive.read` on a Sheet returns only the first tab as CSV.
 
-`tab` arguments take a tab title (exact, case-sensitive), a `sheet_id` integer, or `None` for the first tab. An unknown tab raises `GoogleNotFoundError`, whose message lists the tab titles. `range` arguments take A1 notation without a tab name: `A1:F200`, `A:C` (whole columns), `2:10` (whole rows), `B5:D` (from B5 to the end of column D) or `B5` (one cell). A range is clipped to the tab's grid; one that starts outside the grid raises `GoogleValidationError`.
+`tab` arguments take a tab title (exact, case-sensitive), a `sheet_id` integer, or `None` for the first tab. An unknown tab raises `GoogleNotFoundError`, whose message lists the tab titles and their `sheet_id`s. A tab's position is not a valid `tab`: `tab=1` means `sheet_id` 1. `range` arguments take A1 notation without a tab name: `A1:F200`, `A:C` (whole columns), `2:10` (whole rows), `B5:D` (from B5 to the end of column D) or `B5` (one cell). A range is clipped to the tab's grid; one that starts outside the grid raises `GoogleValidationError`.
 
 ### `sheets.tabs(file_id)`
 
@@ -468,6 +468,23 @@ async def main():
     header, *rows = data["rows"]
     return {"tabs": titles, "header": header, "rows": len(rows), "more": data["next_range"]}
 ```
+
+### `sheets.inspect(file_id, tab=None, range=None)`
+
+Describes the structure behind the values in one window of a tab: formulas, notes, data validation, number formats, merges, filters, conditional formats, protected and banded ranges, charts and named ranges. Use it when the values alone could mislead: computed columns, filtered or hidden rows, units that live only in a number format, or dropdown-constrained inputs.
+
+- A call covers at most 200 rows and 10,000 cells (at least one row). Without `range` it starts at `A1`. When the window doesn't reach the end of the range or tab, `truncated` is true and `next_range` continues with the same columns, as for `sheets.read`.
+- The result has the `sheets.read` envelope (`file_id`, `title`, `tab`, `sheet_id`, `range`, `truncated`, `next_range`) plus:
+  - `formulas`: `[{"cell": "B3", "formula": "=SUM(B2:B2)"}]`, at most 1,000.
+  - `notes`: `[{"cell": "A1", "note": "..."}]`, at most 500.
+  - `data_validation`: identical rules grouped as `{"condition": "ONE_OF_LIST", "values": ["Yes", "No"], "strict": true, "cells": 2, "sample": ["C2", "C3"]}`; `sample` lists up to 10 cells.
+  - `number_formats`: the most common format per column, `{"column": "D", "type": "CURRENCY", "pattern": "\"£\"#,##0", "cells": 199}`.
+  - `merges`, `banded_ranges`: A1 ranges.
+  - `basic_filter`: `{"range", "criteria": [{"column", "condition", "values", "hidden_values"}], "sort": [{"column", "order"}]}` or `null`; `filter_views` is a list of the same shape with a `title`.
+  - `conditional_formats`: `{"ranges", "kind": "boolean" | "gradient", "condition", "values"}`; colours and fonts are left out.
+  - `protected_ranges`: `{"range", "description", "warning_only"}`; `charts`: `{"chart_id", "title"}`; `named_ranges`: the workbook's named ranges on this tab, `{"name", "range"}`.
+  - `list_truncated`: one boolean per list, true when the list was cut (other lists are capped at 200).
+- Google returns merges, filters, conditional formats and the other structure only where they intersect the window, so a filter that starts below the window is not listed. Check `sheets.tabs` counts to see whether a tab has any.
 
 ### `sheets.download(file_id, tab=None, range=None, values="raw")`
 

@@ -168,13 +168,13 @@ The plugin test row below is `scripts/dev test plugins/google/tests tests/test_p
 - **Verify:** the plugin test row passes.
 - **Outcome:** `drive_request` gained `export_file` (`google_bytes`, 50 MiB, 120 s); `drive.export` validates the format before any call, checks the source type after the metadata pre-read, and returns the download envelope with the exported `mime_type`. Formats use the MIME types from Google's export-formats reference. Skill (surface table, Drive section, `.xlsx` follow-up, Unsupported list) and README updated. Plugin row: 397 passed; ruff clean.
 
-### [ ] M4 — Describe structure with sheets.inspect
+### [x] M4 — Describe structure with sheets.inspect
 
 - **Approach:** `grid` operation and `inspect` tool per D13/D14; GridRange → A1 helper shared with `sheets.tabs` named ranges; skill + README.
 - **Test seam:** `sheets.inspect` with `sheets_request` monkeypatched with a realistic grid payload.
 - **Deliverable:** formulas, filters, validation, formats and other structure for a tab.
 - **Verify:** the plugin test row passes.
-- **Outcome:**
+- **Outcome:** `grid` operation (10 MiB cap) and `sheets.inspect` with D13 windowing and D14 grouping; lists capped with `list_truncated`. Plugin row: 406 passed; ruff clean. Live check against the user's workbook: `inspect(tab="Brand 2026 YTD")` accepted the grid `fields` mask and returned `range: A1:AA200`, `next_range: A201:AA3828` and CURRENCY `"£"#,##0` formats on columns D-F; `download(tab=785146063)` wrote a 3,828-row CSV with raw numbers.
 
 ### [ ] M5 — Point drive.read and google.search at sheets
 
@@ -185,6 +185,8 @@ The plugin test row below is `scripts/dev test plugins/google/tests tests/test_p
 - **Outcome:**
 
 ## Deviations
+
+- M4: the tab-not-found message now also lists each `sheet_id` and says `tab` is not a position. A live call with `tab=1` (meaning the second tab) failed with only titles listed, which doesn't show the agent what an integer means. Behaviour (D10) is unchanged; only the message and its test changed.
 
 ## Risks
 

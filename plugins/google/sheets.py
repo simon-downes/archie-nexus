@@ -1,4 +1,4 @@
-"""Read-only Google Sheets tools: the workbook outline, any tab's cells and CSV downloads.
+"""Read-only Google Sheets tools: workbook outline, any tab's cells, CSV downloads and structure.
 
 Every call goes through ``sheets_request`` so tests can replace the provider boundary.
 Tools that read cells first fetch a light outline to resolve the tab and its grid size.
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -43,6 +44,17 @@ _TOO_LARGE_TO_READ = "Sheet range is too large to read; pass a smaller range or 
 _MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 _DOWNLOAD_TIMEOUT = 120
 _TOO_LARGE_TO_DOWNLOAD = "Sheet range exceeds 50 MiB; pass a smaller range"
+# Grid data (per-cell detail) is the expensive call, so inspect reads a small window.
+_INSPECT_MAX_ROWS = 200
+_INSPECT_MAX_CELLS = 10_000
+_INSPECT_MAX_BYTES = 10 * 1024 * 1024
+_TOO_LARGE_TO_INSPECT = "Sheet range is too large to inspect; pass a smaller range"
+_MAX_FORMULAS = 1_000
+_MAX_NOTES = 500
+_MAX_LIST = 200
+_MAX_VALUES = 50
+_MAX_SAMPLE = 10
+_MAX_TEXT = 2_000
 
 _VALUE_OPTIONS = {
     "formatted": {"valueRenderOption": "FORMATTED_VALUE"},
@@ -57,6 +69,14 @@ _STRUCTURE_FIELDS = (
     f"sheets({_TAB_PROPERTIES},merges(sheetId),basicFilter(range(sheetId)),"
     "filterViews(filterViewId),conditionalFormats(ranges(sheetId)),"
     "protectedRanges(protectedRangeId),bandedRanges(bandedRangeId),charts(chartId))"
+)
+_GRID_FIELDS = (
+    f"sheets({_TAB_PROPERTIES},merges,basicFilter,"
+    "filterViews(title,range,criteria,filterSpecs,sortSpecs),conditionalFormats,"
+    "protectedRanges(range,description,warningOnly),bandedRanges(range),"
+    "charts(chartId,spec(title)),"
+    "data(startRow,startColumn,rowData(values(userEnteredValue,note,dataValidation,"
+    "userEnteredFormat(numberFormat)))))"
 )
 
 # One side of an A1 range: column letters, row number, or both (``B5``, ``B``, ``5``).
@@ -84,6 +104,14 @@ async def sheets_request(operation: str, payload: dict[str, Any], token: str) ->
                 if download
                 else GoogleTransportError(_TOO_LARGE_TO_READ)
             ),
+        )
+    if operation == "grid":
+        return await google_json(
+            url,
+            token,
+            params={"ranges": payload["range"], "fields": _GRID_FIELDS},
+            max_response_bytes=_INSPECT_MAX_BYTES,
+            oversize_error=GoogleTransportError(_TOO_LARGE_TO_INSPECT),
         )
     raise ValueError(f"unknown Sheets operation: {operation}")
 
@@ -289,8 +317,12 @@ def _select_tab(tabs: list[dict[str, Any]], tab: Any) -> dict[str, Any]:
         wanted = text(tab, "tab", maximum=256)
         found = next((item for item in tabs if item["title"].strip() == wanted), None)
     if found is None:
-        names = ", ".join(item["title"] for item in tabs[:_MAX_ERROR_TITLES])
-        raise GoogleNotFoundError(f"Tab not found; tabs are: {names}")
+        names = ", ".join(
+            f"{item['title']} (sheet_id {item['sheet_id']})" for item in tabs[:_MAX_ERROR_TITLES]
+        )
+        raise GoogleNotFoundError(
+            f"Tab not found; tab is a title or a sheet_id, not an index: {names}"
+        )
     return found
 
 
@@ -494,4 +526,242 @@ async def download(
     }
 
 
-__all__ = ["tabs", "read", "download"]
+# --- Structure -----------------------------------------------------------------------------
+
+
+def _condition(raw: Any) -> tuple[str | None, list[str]]:
+    """Project a ``BooleanCondition`` to (type, values)."""
+    if not isinstance(raw, dict):
+        return None, []
+    values = []
+    for item in raw.get("values") if isinstance(raw.get("values"), list) else []:
+        if isinstance(item, dict):
+            value = item.get("userEnteredValue", item.get("relativeDate"))
+            if isinstance(value, str):
+                values.append(value[:_MAX_TEXT])
+    return clean(raw.get("type"), 64), values[:_MAX_VALUES]
+
+
+def _criteria(column_index: Any, raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict) or isinstance(column_index, bool):
+        return None
+    try:
+        column = column_letters(int(column_index) + 1)
+    except (TypeError, ValueError):
+        return None
+    condition, values = _condition(raw.get("condition"))
+    hidden = raw.get("hiddenValues")
+    return {
+        "column": column,
+        "condition": condition,
+        "values": values,
+        "hidden_values": [value[:_MAX_TEXT] for value in hidden if isinstance(value, str)][
+            :_MAX_VALUES
+        ]
+        if isinstance(hidden, list)
+        else [],
+    }
+
+
+def _filter(raw: Any) -> dict[str, Any] | None:
+    """Project a basic filter or filter view to ``{range, criteria, sort}`` (+ ``title``)."""
+    if not isinstance(raw, dict):
+        return None
+    criteria = []
+    specs = raw.get("filterSpecs")
+    for spec in specs if isinstance(specs, list) else []:
+        if isinstance(spec, dict):
+            criteria.append(_criteria(spec.get("columnIndex"), spec.get("filterCriteria")))
+    legacy = raw.get("criteria")
+    if not criteria and isinstance(legacy, dict):
+        criteria = [_criteria(index, value) for index, value in legacy.items()]
+    sort = []
+    sort_specs = raw.get("sortSpecs")
+    for spec in sort_specs if isinstance(sort_specs, list) else []:
+        index = spec.get("dimensionIndex") if isinstance(spec, dict) else None
+        if isinstance(index, int) and not isinstance(index, bool):
+            sort.append(
+                {"column": column_letters(index + 1), "order": clean(spec.get("sortOrder"), 32)}
+            )
+    result = {
+        "range": grid_range_a1(raw.get("range")),
+        "criteria": [item for item in criteria if item][:_MAX_LIST],
+        "sort": sort[:_MAX_LIST],
+    }
+    if "title" in raw:
+        result = {"title": clean(raw.get("title"), 256), **result}
+    return result
+
+
+def _conditional_format(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    ranges = raw.get("ranges") if isinstance(raw.get("ranges"), list) else []
+    a1 = [value for value in (grid_range_a1(item) for item in ranges) if value][:_MAX_VALUES]
+    if isinstance(raw.get("gradientRule"), dict):
+        return {"ranges": a1, "kind": "gradient", "condition": None, "values": []}
+    rule = raw.get("booleanRule")
+    condition, values = _condition(rule.get("condition") if isinstance(rule, dict) else None)
+    return {"ranges": a1, "kind": "boolean", "condition": condition, "values": values}
+
+
+def _protected_range(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    return {
+        "range": grid_range_a1(raw.get("range")),
+        "description": clean(raw.get("description"), _MAX_TEXT),
+        "warning_only": raw.get("warningOnly") is True,
+    }
+
+
+def _chart(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    spec = raw.get("spec") if isinstance(raw.get("spec"), dict) else {}
+    return {"chart_id": _int(raw.get("chartId")), "title": clean(spec.get("title"), 256)}
+
+
+def _cells(sheet: dict[str, Any]):
+    """Yield (A1 cell, CellData) for every cell in the grid response."""
+    data = sheet.get("data") if isinstance(sheet.get("data"), list) else []
+    for grid in data:
+        if not isinstance(grid, dict):
+            continue
+        start_row, start_column = _int(grid.get("startRow")), _int(grid.get("startColumn"))
+        rows = grid.get("rowData") if isinstance(grid.get("rowData"), list) else []
+        for row_offset, row in enumerate(rows):
+            values = row.get("values") if isinstance(row, dict) else None
+            for column_offset, cell in enumerate(values if isinstance(values, list) else []):
+                if isinstance(cell, dict) and cell:
+                    column = start_column + column_offset + 1
+                    yield column, f"{column_letters(column)}{start_row + row_offset + 1}", cell
+
+
+def _cell_details(sheet: dict[str, Any]) -> dict[str, list]:
+    """Collect formulas and notes per cell; group validation rules and number formats."""
+    formulas, notes = [], []
+    validation: dict[str, dict[str, Any]] = {}
+    formats: dict[str, dict[tuple, int]] = {}
+    for column, cell, data in _cells(sheet):
+        entered = data.get("userEnteredValue")
+        formula = entered.get("formulaValue") if isinstance(entered, dict) else None
+        if isinstance(formula, str):
+            formulas.append({"cell": cell, "formula": formula[:_MAX_TEXT]})
+        note = data.get("note")
+        if isinstance(note, str) and note.strip():
+            notes.append({"cell": cell, "note": note[:_MAX_TEXT]})
+        rule = data.get("dataValidation")
+        if isinstance(rule, dict):
+            condition, values = _condition(rule.get("condition"))
+            strict = rule.get("strict") is True
+            key = json.dumps([condition, values, strict])
+            group = validation.setdefault(
+                key,
+                {
+                    "condition": condition,
+                    "values": values,
+                    "strict": strict,
+                    "cells": 0,
+                    "sample": [],
+                },
+            )
+            group["cells"] += 1
+            if len(group["sample"]) < _MAX_SAMPLE:
+                group["sample"].append(cell)
+        entered_format = data.get("userEnteredFormat")
+        number = entered_format.get("numberFormat") if isinstance(entered_format, dict) else None
+        if isinstance(number, dict):
+            shape = (clean(number.get("type"), 32), clean(number.get("pattern"), 256))
+            counts = formats.setdefault(column_letters(column), {})
+            counts[shape] = counts.get(shape, 0) + 1
+    number_formats = []
+    for column, counts in formats.items():
+        (kind, pattern), cells = max(counts.items(), key=lambda item: item[1])
+        number_formats.append({"column": column, "type": kind, "pattern": pattern, "cells": cells})
+    number_formats.sort(key=lambda item: column_number(item["column"]))
+    return {
+        "formulas": formulas,
+        "notes": notes,
+        "data_validation": list(validation.values()),
+        "number_formats": number_formats,
+    }
+
+
+def _projected(raw: Any, project) -> list:
+    return (
+        [item for item in (project(value) for value in raw or []) if item]
+        if isinstance(raw, list)
+        else []
+    )
+
+
+@tool(namespace="sheets")
+async def inspect(
+    file_id: str, tab: str | int | None = None, range: str | None = None
+) -> dict[str, Any]:
+    """Describe a tab's structure: formulas, notes, validation, formats, filters and more."""
+    file_id = safe_id(file_id, "file_id")
+    parse_range(range)  # validate before any provider call
+    require_read()
+    token = credential().access_token or ""
+    outline, selected, rectangle = await _selection(file_id, tab, range, token)
+    titles = {item["sheet_id"]: item["title"] for item, _ in _tabs(outline)}
+    named = _named_ranges(outline, titles, selected["sheet_id"])
+    sheet: dict[str, Any] = {}
+    covered = truncated = None
+    if rectangle is not None:
+        rows = min(
+            rectangle.last_row - rectangle.first_row + 1,
+            _INSPECT_MAX_ROWS,
+            max(1, _INSPECT_MAX_CELLS // rectangle.width),
+        )
+        covered = rectangle.first_row + rows - 1
+        truncated = covered < rectangle.last_row
+        raw = await sheets_request(
+            "grid",
+            {"id": file_id, "range": f"{quote_title(selected['title'])}!{rectangle.a1(covered)}"},
+            token,
+        )
+        found = _tabs(raw if isinstance(raw, dict) else {})
+        sheet = next((s for t, s in found if t["sheet_id"] == selected["sheet_id"]), {})
+    lists = {
+        **_cell_details(sheet),
+        "merges": [value for value in map(grid_range_a1, sheet.get("merges") or []) if value],
+        "filter_views": _projected(sheet.get("filterViews"), _filter),
+        "conditional_formats": _projected(sheet.get("conditionalFormats"), _conditional_format),
+        "protected_ranges": _projected(sheet.get("protectedRanges"), _protected_range),
+        "banded_ranges": [
+            value
+            for value in (
+                grid_range_a1(item.get("range")) if isinstance(item, dict) else None
+                for item in sheet.get("bandedRanges") or []
+            )
+            if value
+        ],
+        "charts": _projected(sheet.get("charts"), _chart),
+        "named_ranges": named,
+    }
+    caps = {"formulas": _MAX_FORMULAS, "notes": _MAX_NOTES}
+    capped = {name: items[: caps.get(name, _MAX_LIST)] for name, items in lists.items()}
+    return {
+        **_envelope(file_id, outline, selected),
+        "range": rectangle.a1(covered) if rectangle else None,
+        "truncated": bool(truncated),
+        "next_range": (
+            Rectangle(
+                covered + 1, rectangle.first_column, rectangle.last_row, rectangle.last_column
+            ).a1()
+            if truncated
+            else None
+        ),
+        "basic_filter": _filter(sheet.get("basicFilter")),
+        **capped,
+        "list_truncated": {
+            name: len(items) > caps.get(name, _MAX_LIST) for name, items in lists.items()
+        },
+        "provenance": _PROVENANCE,
+    }
+
+
+__all__ = ["tabs", "read", "download", "inspect"]
