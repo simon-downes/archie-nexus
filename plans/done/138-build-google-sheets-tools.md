@@ -1,6 +1,6 @@
 # 138 — Google Sheets tools
 
-Status: reviewing
+Status: done
 Branch: build-it/138-google-sheets-tools (base: main @ 9e1b503)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/138-google-sheets-tools
 
@@ -186,8 +186,6 @@ The plugin test row below is `scripts/dev test plugins/google/tests tests/test_p
 
 ## Deviations
 
-- Code review: `tab=None` selects the first `GRID` tab rather than index 0 (D10), so a leading chart sheet doesn't make the default read empty. `sheets.read` gained a one-time smaller retry on an oversize response (D11 unchanged otherwise).
-
 - M4: the tab-not-found message now also lists each `sheet_id` and says `tab` is not a position. A live call with `tab=1` (meaning the second tab) failed with only titles listed, which doesn't show the agent what an integer means. Behaviour (D10) is unchanged; only the message and its test changed.
 
 - Code review: `tab=None` now picks the first `GRID` tab instead of index 0 (a chart sheet first in the workbook made the default read return nothing), and string titles match exactly without stripping whitespace (D10 said exact; the first build stripped). `sheets.read` retries once with `50,000 // width` rows when the 200,000-cell request exceeds the 20 MiB cap (long text cells), keeping D11's continuation rule.
@@ -202,10 +200,13 @@ The plugin test row below is `scripts/dev test plugins/google/tests tests/test_p
 ## Review
 
 - Code review: `general` and `risk` run in one round (risk ran because the diff adds public tool interfaces and handles provider input and file writes). Fixed: skill description comma; filter views always carry `title` (None when absent); `grid_range_a1` returns None for one-axis-open ranges A1 can't express, keeps `B2:C`; tests added for the empty-rectangle branch (chart sheet) in read/download/inspect and the 200-title `tab_titles` cap; exact title match (❓ answered: D10 meant exact, the strip was a bug); ⚠️ oversize `sheets.read` now retries once with a request sized to the 50,000-cell cap; default tab skips chart sheets. Accepted as risks (no change): the extra outline call per Sheet `drive.read`, and `sheets.download` memory for very large tabs. No ❌, so no second round. Plugin row after fixes: 425 passed; ruff clean.
+- Merge risk: Medium: every change is read-only and reversible, but `drive.read` on a Sheet now makes an extra Sheets call (failing open) and a bug in the range arithmetic would give agents incomplete data without an error; tests pin the continuation rules and a live workbook check passed.
 - Plan review pass 2: one ❌ (D11's +1-row detection misses data after empty rows) fixed by making truncation depend on the requested end row; D13 unified with D11 (same rows-per-call rule for ranged and unranged, continuation in both, floor of 1 row); envelopes pinned (`range` = covered rectangle, `row_count`/`column_count` = returned size, `tabs` grid fields renamed `grid_rows`/`grid_columns`, `drive.export` `mime_type` = exported type); start-past-grid raises; CSV rows padded; download timeout 120 s; caps on `tabs`/`named_ranges`; `basic_filter` shape; inspect ACs for ranged cut and list caps; `temp_root` moved to `google_fakes.py`. Accepted the note that the `drive.os.open` patch needs no change.
 - Plan review pass 1: all findings accepted and fixed. Result envelopes for `sheets.*` and `drive.export` are now in Requirements; `format="text"` on a Sheet is included (same export path); D11 rewritten as one rectangle rule with `next_range` for ranged and unranged reads; D13 given a mechanism and consistent ACs; D10 rejects `bool`/negative ints; D9 states the prefix and message stay; `google_json` gains `oversize_error` (Code structure); discovery carries `mimeType` through `search_sources`; README/skill/manifest/docstring updates listed, with a Sheets API setup note; M2 names the tests to repoint; D18 adds a light outline mask; inspect named ranges come from the outline; A1 path encoding stated; Verify commands written out.
 
 ## Outcome
+
+Delivered a `sheets` namespace (`sheets.tabs`, `sheets.read`, `sheets.download`, `sheets.inspect`), `drive.export`, a tab list and handoff on `drive.read` for Sheets, and a `sheets.tabs` handoff from `google.search`. Evidence: full suite `scripts/dev test` 8,523 passed before review; plugin row 425 passed after review fixes; `scripts/dev ruff check .` and `ruff format --check .` clean. Live checks on the user's two-tab workbook exercised every new provider call (see milestone Outcomes). Not verified: `sheets.inspect` projections of formulas, filters, validation and conditional formats on a real workbook that has them (fakes only); behaviour with the Sheets API disabled (fakes only).
 
 PR: pending
 
