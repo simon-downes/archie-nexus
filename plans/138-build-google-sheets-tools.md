@@ -176,13 +176,13 @@ The plugin test row below is `scripts/dev test plugins/google/tests tests/test_p
 - **Verify:** the plugin test row passes.
 - **Outcome:** `grid` operation (10 MiB cap) and `sheets.inspect` with D13 windowing and D14 grouping; lists capped with `list_truncated`. Plugin row: 406 passed; ruff clean. Live check against the user's workbook: `inspect(tab="Brand 2026 YTD")` accepted the grid `fields` mask and returned `range: A1:AA200`, `next_range: A201:AA3828` and CURRENCY `"£"#,##0` formats on columns D-F; `download(tab=785146063)` wrote a 3,828-row CSV with raw numbers.
 
-### [ ] M5 — Point drive.read and google.search at sheets
+### [x] M5 — Point drive.read and google.search at sheets
 
 - **Approach:** `read_reference` calls `sheets.tab_titles` (lazy import, as `meet.py` imports `drive`) after a successful Sheet CSV export; `discovery.search_sources` carries `mimeType` and `_reference` picks the handoff from it; skill + README.
 - **Test seam:** `drive.read` with `drive_request` and `sheets.tab_titles` monkeypatched; `google.search` with `discovery.google_json` monkeypatched to return a `files` payload with `mimeType`.
 - **Deliverable:** agents reading a Sheet through Drive see all tab names and the handoff.
 - **Verify:** the plugin test row passes, including the Meet tests.
-- **Outcome:**
+- **Outcome:** `read_reference` adds `tabs`/`handoff` after a Sheet CSV export via a lazy `sheets.tab_titles` import, failing open on `GoogleError`, with `content` kept last; `google.search` carries `mimeType` and hands Sheets to `sheets.tabs`. Skill (discovery handoff table, `drive.read` bullets) and README updated. Plugin row: 414 passed; ruff clean. Live check (worktree `drive` loaded in exec): `drive.read` on the user's workbook returned the first-tab CSV with `tabs: ["Buyer 2026 YTD", "Brand 2026 YTD"]`, `handoff: "sheets.tabs"`; `drive.export(..., "xlsx")` wrote a 186,715-byte workbook containing `sheet1.xml` and `sheet2.xml`; `export(..., "docx")` raised `GoogleValidationError`.
 
 ## Deviations
 
@@ -191,7 +191,7 @@ The plugin test row below is `scripts/dev test plugins/google/tests tests/test_p
 ## Risks
 
 - Drive's export endpoint rejects files over about 10 MB with a 403 (`exportSizeLimitExceeded`); `drive.export` surfaces it as `GoogleAuthorizationError` with Google's message rather than a custom error.
-- I plan a live check of the new tools against the user's sheet after M4 by importing the worktree module in exec with the borrowed plugin context; until then the live prototype only exercised `spreadsheets.get` and `values:batchGet`; `values.get` with a path range and grid-data field masks are verified only against fakes.
+- Live checks covered every new call on one real workbook with no formulas, filters or validation; projections of those structures (`sheets.inspect` lists) are verified only against fake payloads built from the API reference.
 
 ## Review
 

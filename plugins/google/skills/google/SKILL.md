@@ -199,7 +199,7 @@ Use handoffs exactly as returned:
 |---|---|---|
 | `email` | message ID | `mail.read(message_id)` |
 | `event` | event ID | `calendar.event(event_id)` |
-| `file` | file ID | `drive.metadata(file_id)` |
+| `file` | file ID | `drive.metadata(file_id)`, or `sheets.tabs(file_id)` when `handoff` is `sheets.tabs` (a Google Sheet) |
 | `meeting` | provider-specific canonical reference | Use the documented Meet reference only; do not guess IDs |
 
 ### Safe discovery flow
@@ -350,6 +350,7 @@ Reads a file after a metadata pre-read: text inline where there is one, otherwis
 - `format`: `auto`, `text`, `csv`, or `reference`.
 - `auto` resolves Google Docs/Slides to text, Sheets to CSV, and textual MIME types to text. Any other file that isn't a native Google type (Office files, PDFs, images, HTML, archives and so on) is downloaded.
 - `text` returns text where `auto` would and a reference otherwise; it never downloads. `reference` returns metadata only.
+- A Google Sheet comes back as CSV of its **first tab only**. The result also has `tabs` (every tab title, in order, at most 200) and `handoff: "sheets.tabs"`. If `tabs` lists more than one title, use the `sheets` tools for the others. `tabs` is `null` when the tab list couldn't be fetched, for example when the Sheets API isn't enabled; the CSV is still returned.
 - Textual MIME types are `text/plain`, `text/markdown`, `text/csv`, `application/json`, and `application/xml`.
 - Text content is returned whole; see the result-size rule above.
 - A download goes to a new private directory under the system temp directory. The filename is the Drive name reduced to `A-Z a-z 0-9 . _ -` (other characters become `_`, at most 100 characters, ASCII extension kept). If nothing usable is left, it is the file ID plus the extension. The real name stays in `file.name`. The file is mode `0600` and lasts until the session container stops. Downloads are capped at 50 MiB; a larger file raises `GoogleDownloadError` and leaves nothing behind.
@@ -406,7 +407,7 @@ async def main():
 
 Sheets is read-only and reads native Google Sheets through the Sheets API: every tab, not only the first. All Sheets tools require the Google read flag. `file_id` is the `<id>` in a `docs.google.com/spreadsheets/d/<id>/...` link. An uploaded `.xlsx` (a link with `rtpof=true`) is not a native Sheet; the Sheets API rejects it, so use `drive.read` to download it.
 
-Use `sheets.tabs` first to see the tabs, then `sheets.read` for one tab's cells, `sheets.download` for a CSV file, and `sheets.inspect` for formulas, formats, filters and other structure. `drive.read` on a Sheet returns only the first tab as CSV.
+Use `sheets.tabs` first to see the tabs, then `sheets.read` for one tab's cells, `sheets.download` for a CSV file, and `sheets.inspect` for formulas, formats, filters and other structure. `drive.read` on a Sheet returns only the first tab as CSV, with the tab titles in `tabs`.
 
 `tab` arguments take a tab title (exact, case-sensitive), a `sheet_id` integer, or `None` for the first tab. An unknown tab raises `GoogleNotFoundError`, whose message lists the tab titles and their `sheet_id`s. A tab's position is not a valid `tab`: `tab=1` means `sheet_id` 1. `range` arguments take A1 notation without a tab name: `A1:F200`, `A:C` (whole columns), `2:10` (whole rows), `B5:D` (from B5 to the end of column D) or `B5` (one cell). A range is clipped to the tab's grid; one that starts outside the grid raises `GoogleValidationError`.
 

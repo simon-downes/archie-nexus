@@ -8,7 +8,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from archie_plugins.google import common, drive
+from archie_plugins.google import common, drive, sheets
 from archie_plugins.google.common import (
     GoogleAuthorizationError,
     GoogleDownloadError,
@@ -617,3 +617,55 @@ async def test_drive_export_request_is_bounded(monkeypatch):
     assert kwargs["max_response_bytes"] == 50 * 1024 * 1024
     assert kwargs["timeout"] == 120
     assert isinstance(kwargs["oversize_error"], GoogleDownloadError)
+
+
+# --- drive.read on a Sheet points at the sheets namespace ------------------------------------
+
+
+def _fake_sheet_read(monkeypatch, *, mime=SHEET, titles=("Buyers", "Brands"), error=None):
+    calls = []
+
+    async def fake_request(operation, payload, token):
+        calls.append(operation)
+        if operation == "metadata":
+            return {"id": "f1", "name": "Book", "mimeType": mime}
+        if operation == "export":
+            return "RANK,NAME\n1,Sprive\n"
+        raise AssertionError(operation)
+
+    async def fake_tab_titles(file_id, token):
+        calls.append("tab_titles")
+        if error:
+            raise error
+        return list(titles)
+
+    monkeypatch.setattr(drive, "drive_request", fake_request)
+    monkeypatch.setattr(sheets, "tab_titles", fake_tab_titles)
+    return calls
+
+
+@pytest.mark.parametrize("format", ["auto", "text", "csv"])
+async def test_drive_read_sheet_lists_tabs_and_hands_off(monkeypatch, format):
+    calls = _fake_sheet_read(monkeypatch)
+    result = await drive.read("f1", format=format)
+    assert calls == ["metadata", "export", "tab_titles"]
+    assert result["format"] == "csv"
+    assert result["tabs"] == ["Buyers", "Brands"]
+    assert result["handoff"] == "sheets.tabs"
+    assert result["content"] == "RANK,NAME\n1,Sprive\n"
+    assert list(result)[-1] == "content"
+
+
+async def test_drive_read_sheet_fails_open_when_tabs_unavailable(monkeypatch):
+    _fake_sheet_read(monkeypatch, error=GoogleAuthorizationError("Sheets API has not been used"))
+    result = await drive.read("f1")
+    assert result["tabs"] is None
+    assert result["handoff"] == "sheets.tabs"
+    assert result["content"] == "RANK,NAME\n1,Sprive\n"
+
+
+async def test_drive_read_doc_has_no_tab_hint(monkeypatch):
+    calls = _fake_sheet_read(monkeypatch, mime="application/vnd.google-apps.document")
+    result = await drive.read("f1")
+    assert "tabs" not in result and "handoff" not in result
+    assert "tab_titles" not in calls

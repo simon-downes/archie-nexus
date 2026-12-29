@@ -104,6 +104,10 @@ first fetches a light outline (titles, ids, grid sizes) to resolve the tab, then
 at most 50,000 cells cut at whole rows, and caps the response at 20 MiB. Truncation is
 decided by whether the request reached the rectangle's last row, because the API drops
 trailing empty rows; `next_range` continues with the same columns.
+`drive.read` on a Sheet still returns Drive's first-tab CSV, and adds `tabs` (titles from
+one outline call through the private `sheets.tab_titles`) and `handoff: "sheets.tabs"`; a
+failed tab lookup leaves `tabs: null` and keeps the CSV. `google.search` hands Sheets off to
+`sheets.tabs` instead of `drive.metadata`.
 `sheets.download` reads the whole rectangle in one `values.get` call (50 MiB, 120 s, no
 cell cap) and writes CSV through `common.write_download`, the same private temp-file writer
 Drive downloads use. `sheets.inspect` makes one `spreadsheets.get` call with `ranges` and a

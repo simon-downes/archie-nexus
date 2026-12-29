@@ -12,6 +12,7 @@ from .common import (
     DRIVE_ALL_DRIVES,
     DRIVE_SHARED_DRIVES,
     GoogleDownloadError,
+    GoogleError,
     GoogleNotFoundError,
     GoogleTransportError,
     GoogleValidationError,
@@ -250,13 +251,27 @@ async def read_reference(file_id: str, purpose: str, *, download: bool = False) 
     content = await drive_request(operation, {"id": file_id, "mime_type": mime_type}, token)
     if not isinstance(content, str):
         return envelope
-    envelope.update(
-        {
-            "format": "csv" if mime_type == "application/vnd.google-apps.spreadsheet" else "text",
-            "content": content,
-        }
-    )
+    # Re-insert ``content`` after the new keys so it stays the last key.
+    envelope.pop("content")
+    envelope["format"] = "csv" if mime_type == _SHEET else "text"
+    if mime_type == _SHEET:
+        envelope.update(await _sheet_hint(file_id, token))
+    envelope["content"] = content
     return envelope
+
+
+async def _sheet_hint(file_id: str, token: str) -> dict[str, Any]:
+    """Name every tab of a Sheet, because Drive's CSV export holds only the first one.
+
+    Fails open: the CSV already succeeded, and the tab list is only a pointer to ``sheets``.
+    """
+    from .sheets import tab_titles
+
+    try:
+        tabs = await tab_titles(file_id, token)
+    except GoogleError:
+        tabs = None
+    return {"tabs": tabs, "handoff": "sheets.tabs"}
 
 
 @tool(namespace="drive")

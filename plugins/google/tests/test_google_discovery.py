@@ -69,3 +69,24 @@ async def test_discovery_drive_source_includes_shared_drives(monkeypatch):
     assert params["supportsAllDrives"] == "true"
     assert params["includeItemsFromAllDrives"] == "true"
     assert params["corpora"] == "allDrives"
+
+
+@pytest.mark.parametrize(
+    ("mime", "handoff"),
+    [
+        ("application/vnd.google-apps.spreadsheet", "sheets.tabs"),
+        ("application/vnd.google-apps.document", "drive.metadata"),
+        (None, "drive.metadata"),
+    ],
+)
+async def test_discovery_hands_sheets_to_sheets_tabs(monkeypatch, mime, handoff):
+    async def fake_google_json(url, token, *, params=None, **kwargs):
+        item = {"id": "f1", "name": "Book", "modifiedTime": "2026-12-18T10:22:33Z"}
+        if mime:
+            item["mimeType"] = mime
+        return {"files": [item]}
+
+    monkeypatch.setattr(discovery, "google_json", fake_google_json)
+    [result] = await search("book", types=["file"])
+    assert result["handoff"] == handoff
+    assert "mime_type" not in result

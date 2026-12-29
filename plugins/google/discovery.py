@@ -23,6 +23,7 @@ from .common import (
 )
 
 _TYPES = ("email", "event", "file", "meeting")
+_SHEET = "application/vnd.google-apps.spreadsheet"
 _HANDOFFS = {
     "email": "mail.read",
     "event": "calendar.event",
@@ -61,7 +62,10 @@ def _reference(item: Any, kind: str) -> dict[str, Any] | None:
         "timestamp": clean(item.get("timestamp"), 64),
         "url": safe_url(item.get("url")),
         "provenance": clean(item.get("provenance") or source, 256),
-        "handoff": _HANDOFFS.get(kind),
+        # A Sheet's tabs are only visible through the sheets namespace.
+        "handoff": "sheets.tabs"
+        if kind == "file" and item.get("mime_type") == _SHEET
+        else _HANDOFFS.get(kind),
     }
 
 
@@ -123,6 +127,7 @@ async def search_sources(
                 "source": "drive",
                 "timestamp": item.get("modifiedTime"),
                 "url": item.get("webViewLink"),
+                "mime_type": item.get("mimeType"),
             }
             for item in data.get("files", [])
             if isinstance(item, dict)
