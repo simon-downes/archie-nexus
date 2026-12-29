@@ -1,7 +1,7 @@
 name: google
 title: Google Workspace
-summary: Gmail, Calendar, Drive and Meet.
-namespaces: [mail, calendar, drive, meet, google]
+summary: Gmail, Calendar, Drive, Sheets and Meet.
+namespaces: [mail, calendar, drive, sheets, meet, google]
 entry: archie_plugins.google
 credential:
   kind: oauth
@@ -22,7 +22,7 @@ credential:
     A Web application OAuth client from Google Cloud → APIs & Services → Credentials,
     with the redirect URI below.
 policy:
-  read: {enabled: true, hint: "Read mail, calendars, Drive files and Meet artifacts."}
+  read: {enabled: true, hint: "Read mail, calendars, Drive files, Sheets and Meet artifacts."}
   write: {enabled: false, hint: Change Gmail labels and archive messages.}
 settings:
   timezone:

@@ -1,0 +1,430 @@
+"""Read-only Google Sheets tools: the workbook outline and any tab's cells.
+
+Every call goes through ``sheets_request`` so tests can replace the provider boundary.
+Tools that read cells first fetch a light outline to resolve the tab and its grid size.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import quote
+
+from archie_agent.exec.plugin import tool
+
+from .common import (
+    GoogleNotFoundError,
+    GoogleTransportError,
+    GoogleValidationError,
+    clean,
+    credential,
+    google_json,
+    require_read,
+    safe_id,
+    text,
+)
+
+_SHEETS_URL = "https://sheets.googleapis.com/v4/spreadsheets"
+_PROVENANCE = "google.sheets"
+_MAX_TABS = 200
+_MAX_NAMED_RANGES = 200
+_MAX_ERROR_TITLES = 50
+_READ_MAX_CELLS = 50_000
+# Grid width overstates data width (trailing empty columns are trimmed by the API), so a
+# read requests more cells than it returns and then cuts to ``_READ_MAX_CELLS``.
+_READ_REQUEST_CELLS = 200_000
+_READ_MAX_BYTES = 20 * 1024 * 1024
+_TOO_LARGE_TO_READ = "Sheet range is too large to read; pass a smaller range or use sheets.download"
+
+_VALUE_OPTIONS = {
+    "formatted": {"valueRenderOption": "FORMATTED_VALUE"},
+    # Raw numbers for arithmetic, but dates as text rather than serial numbers.
+    "raw": {"valueRenderOption": "UNFORMATTED_VALUE", "dateTimeRenderOption": "FORMATTED_STRING"},
+    "formula": {"valueRenderOption": "FORMULA"},
+}
+_TAB_PROPERTIES = "properties(sheetId,title,index,sheetType,hidden,gridProperties)"
+_OUTLINE_FIELDS = f"properties(title),namedRanges(name,range),sheets({_TAB_PROPERTIES})"
+_STRUCTURE_FIELDS = (
+    "properties(title,locale,timeZone),namedRanges(name,range),"
+    f"sheets({_TAB_PROPERTIES},merges(sheetId),basicFilter(range(sheetId)),"
+    "filterViews(filterViewId),conditionalFormats(ranges(sheetId)),"
+    "protectedRanges(protectedRangeId),bandedRanges(bandedRangeId),charts(chartId))"
+)
+
+# One side of an A1 range: column letters, row number, or both (``B5``, ``B``, ``5``).
+_SIDE = r"([A-Za-z]{1,3})?([0-9]{1,7})?"
+_RANGE = re.compile(rf"{_SIDE}(?::{_SIDE})?")
+
+
+async def sheets_request(operation: str, payload: dict[str, Any], token: str) -> Any:
+    """Make one Sheets API call; the only provider boundary in this module."""
+    url = f"{_SHEETS_URL}/{quote(payload['id'], safe='')}"
+    if operation == "outline":
+        return await google_json(url, token, params={"fields": _OUTLINE_FIELDS})
+    if operation == "structure":
+        return await google_json(url, token, params={"fields": _STRUCTURE_FIELDS})
+    if operation == "values":
+        return await google_json(
+            f"{url}/values/{quote(payload['range'], safe='')}",
+            token,
+            params={**_VALUE_OPTIONS[payload["values"]], "majorDimension": "ROWS"},
+            max_response_bytes=_READ_MAX_BYTES,
+            oversize_error=GoogleTransportError(_TOO_LARGE_TO_READ),
+        )
+    raise ValueError(f"unknown Sheets operation: {operation}")
+
+
+# --- A1 notation -------------------------------------------------------------------------
+
+
+def column_letters(number: int) -> str:
+    """Return the A1 letters for a 1-based column number (1 -> A, 27 -> AA)."""
+    letters = ""
+    while number > 0:
+        number, remainder = divmod(number - 1, 26)
+        letters = chr(ord("A") + remainder) + letters
+    return letters
+
+
+def column_number(letters: str) -> int:
+    """Return the 1-based column number for A1 letters (A -> 1, AA -> 27)."""
+    number = 0
+    for char in letters.upper():
+        number = number * 26 + ord(char) - ord("A") + 1
+    return number
+
+
+def quote_title(title: str) -> str:
+    """Quote a tab title for A1 notation, doubling any single quotes."""
+    return "'" + title.replace("'", "''") + "'"
+
+
+def grid_range_a1(grid: Any, title: str | None = None) -> str | None:
+    """Convert a Sheets ``GridRange`` (0-based, end-exclusive) to A1, optionally prefixed."""
+    if not isinstance(grid, dict):
+        return None
+    bounds = {}
+    for key in ("startRowIndex", "endRowIndex", "startColumnIndex", "endColumnIndex"):
+        value = grid.get(key)
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
+            return None
+        bounds[key] = value
+    rows = bounds["startRowIndex"] is not None or bounds["endRowIndex"] is not None
+    columns = bounds["startColumnIndex"] is not None or bounds["endColumnIndex"] is not None
+    start = end = ""
+    if columns:
+        start += column_letters((bounds["startColumnIndex"] or 0) + 1)
+        if bounds["endColumnIndex"]:
+            end += column_letters(bounds["endColumnIndex"])
+    if rows:
+        start += str((bounds["startRowIndex"] or 0) + 1)
+        if bounds["endRowIndex"]:
+            end += str(bounds["endRowIndex"])
+    a1 = f"{start}:{end}" if start and end else start
+    if title is None:
+        return a1 or None
+    return f"{quote_title(title)}!{a1}" if a1 else quote_title(title)
+
+
+@dataclass(frozen=True)
+class Rectangle:
+    """A 1-based, inclusive cell rectangle inside one tab."""
+
+    first_row: int
+    first_column: int
+    last_row: int
+    last_column: int
+
+    @property
+    def width(self) -> int:
+        return self.last_column - self.first_column + 1
+
+    def a1(self, last_row: int | None = None) -> str:
+        end = self.last_row if last_row is None else last_row
+        return (
+            f"{column_letters(self.first_column)}{self.first_row}:"
+            f"{column_letters(self.last_column)}{end}"
+        )
+
+
+def parse_range(value: Any) -> tuple[int | None, int | None, int | None, int | None] | None:
+    """Validate an A1 range without a tab prefix; return (row, col, row, col) bounds.
+
+    ``None`` means "no range". Missing bounds come back as ``None`` and are filled from the
+    tab's grid later. A single side must be a cell (``B5``).
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise GoogleValidationError("range must be an A1 string such as A1:F200")
+    match = _RANGE.fullmatch(value.strip())
+    if not match:
+        raise GoogleValidationError(
+            "range must be A1 notation without a tab name, such as A1:F200, A:C, 2:10 or B5"
+        )
+    start_col, start_row, end_col, end_row = match.groups()
+    has_end = ":" in value
+    if not (start_col or start_row) or (has_end and not (end_col or end_row)):
+        raise GoogleValidationError("range has an empty side")
+    if not has_end and not (start_col and start_row):
+        raise GoogleValidationError("a single-cell range needs a column and a row, such as B5")
+    if not has_end:
+        end_col, end_row = start_col, start_row
+    bounds = (
+        int(start_row) if start_row else None,
+        column_number(start_col) if start_col else None,
+        int(end_row) if end_row else None,
+        column_number(end_col) if end_col else None,
+    )
+    if any(bound == 0 for bound in bounds):
+        raise GoogleValidationError("range rows start at 1")
+    return bounds
+
+
+def resolve_rectangle(bounds: tuple | None, tab: dict[str, Any]) -> Rectangle | None:
+    """Fill missing bounds from the tab's grid and clip to it; None for an empty grid."""
+    grid_rows, grid_columns = tab["grid_rows"], tab["grid_columns"]
+    first_row, first_column, last_row, last_column = bounds or (None, None, None, None)
+    first_row, first_column = first_row or 1, first_column or 1
+    last_row = min(last_row or grid_rows, grid_rows)
+    last_column = min(last_column or grid_columns, grid_columns)
+    if bounds is None and (grid_rows < 1 or grid_columns < 1):
+        return None
+    if first_row > grid_rows or first_column > grid_columns:
+        raise GoogleValidationError(
+            f"range starts outside the tab ({grid_rows} rows x {grid_columns} columns)"
+        )
+    if first_row > last_row or first_column > last_column:
+        raise GoogleValidationError("range must run from top-left to bottom-right")
+    return Rectangle(first_row, first_column, last_row, last_column)
+
+
+# --- Outline and tabs --------------------------------------------------------------------
+
+
+def _count(value: Any) -> int:
+    return len(value) if isinstance(value, list) else 0
+
+
+def _int(value: Any, default: int = 0) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+
+def _tab(raw: Any) -> dict[str, Any] | None:
+    properties = raw.get("properties") if isinstance(raw, dict) else None
+    if not isinstance(properties, dict):
+        return None
+    title = properties.get("title")
+    if not isinstance(title, str):
+        return None
+    grid = properties.get("gridProperties")
+    grid = grid if isinstance(grid, dict) else {}
+    return {
+        "title": title,
+        "sheet_id": _int(properties.get("sheetId")),
+        "index": _int(properties.get("index")),
+        "type": clean(properties.get("sheetType"), 32) or "GRID",
+        "hidden": properties.get("hidden") is True,
+        "grid_rows": _int(grid.get("rowCount")),
+        "grid_columns": _int(grid.get("columnCount")),
+        "frozen_rows": _int(grid.get("frozenRowCount")),
+        "frozen_columns": _int(grid.get("frozenColumnCount")),
+    }
+
+
+def _tabs(raw: Any) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Return (projected tab, raw sheet) pairs in index order."""
+    sheets = raw.get("sheets") if isinstance(raw, dict) else None
+    pairs = [(tab, sheet) for sheet in sheets or [] if (tab := _tab(sheet))]
+    return sorted(pairs, key=lambda pair: pair[0]["index"])
+
+
+def _title(raw: Any) -> str | None:
+    properties = raw.get("properties") if isinstance(raw, dict) else None
+    return clean(properties.get("title"), 500) if isinstance(properties, dict) else None
+
+
+def _named_ranges(raw: Any, titles: dict[int, str], sheet_id: int | None = None) -> list:
+    """Project named ranges to ``{name, range}``; ``sheet_id`` keeps one tab's only."""
+    named = raw.get("namedRanges") if isinstance(raw, dict) else None
+    result = []
+    for item in named if isinstance(named, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("range"), dict):
+            continue
+        owner = _int(item["range"].get("sheetId"))
+        if sheet_id is not None and owner != sheet_id:
+            continue
+        name = clean(item.get("name"), 256)
+        if name:
+            result.append({"name": name, "range": grid_range_a1(item["range"], titles.get(owner))})
+    return result
+
+
+def _select_tab(tabs: list[dict[str, Any]], tab: Any) -> dict[str, Any]:
+    if not tabs:
+        raise GoogleNotFoundError("Spreadsheet has no tabs")
+    if tab is None:
+        return tabs[0]
+    if isinstance(tab, bool) or not isinstance(tab, (str, int)):
+        raise GoogleValidationError("tab must be a tab title or a sheet_id")
+    if isinstance(tab, int):
+        if tab < 0:
+            raise GoogleValidationError("sheet_id must not be negative")
+        found = next((item for item in tabs if item["sheet_id"] == tab), None)
+    else:
+        wanted = text(tab, "tab", maximum=256)
+        found = next((item for item in tabs if item["title"].strip() == wanted), None)
+    if found is None:
+        names = ", ".join(item["title"] for item in tabs[:_MAX_ERROR_TITLES])
+        raise GoogleNotFoundError(f"Tab not found; tabs are: {names}")
+    return found
+
+
+async def _outline(file_id: str, token: str) -> dict[str, Any]:
+    raw = await sheets_request("outline", {"id": file_id}, token)
+    return raw if isinstance(raw, dict) else {}
+
+
+async def tab_titles(file_id: str, token: str) -> list[str]:
+    """Private seam for ``drive.read``: tab titles in index order, at most 200."""
+    return [tab["title"] for tab, _ in _tabs(await _outline(file_id, token))][:_MAX_TABS]
+
+
+@tool(namespace="sheets")
+async def tabs(file_id: str) -> dict[str, Any]:
+    """Return the workbook outline: tabs, grid sizes and structure counts; no cell data."""
+    file_id = safe_id(file_id, "file_id")
+    require_read()
+    raw = await sheets_request("structure", {"id": file_id}, credential().access_token or "")
+    raw = raw if isinstance(raw, dict) else {}
+    pairs = _tabs(raw)
+    projected = [
+        {
+            **tab,
+            "has_basic_filter": isinstance(sheet.get("basicFilter"), dict),
+            "filter_views": _count(sheet.get("filterViews")),
+            "merges": _count(sheet.get("merges")),
+            "conditional_formats": _count(sheet.get("conditionalFormats")),
+            "protected_ranges": _count(sheet.get("protectedRanges")),
+            "banded_ranges": _count(sheet.get("bandedRanges")),
+            "charts": _count(sheet.get("charts")),
+        }
+        for tab, sheet in pairs
+    ]
+    titles = {tab["sheet_id"]: tab["title"] for tab, _ in pairs}
+    named = _named_ranges(raw, titles)
+    properties = raw.get("properties") if isinstance(raw.get("properties"), dict) else {}
+    return {
+        "file_id": file_id,
+        "title": _title(raw),
+        "locale": clean(properties.get("locale"), 32),
+        "time_zone": clean(properties.get("timeZone"), 64),
+        "named_ranges": named[:_MAX_NAMED_RANGES],
+        "tabs": projected[:_MAX_TABS],
+        "truncated": len(projected) > _MAX_TABS or len(named) > _MAX_NAMED_RANGES,
+        "provenance": _PROVENANCE,
+    }
+
+
+# --- Cell values -------------------------------------------------------------------------
+
+
+def _values_option(values: Any) -> str:
+    if not isinstance(values, str) or values not in _VALUE_OPTIONS:
+        raise GoogleValidationError("values must be formatted, raw or formula")
+    return values
+
+
+def _rows(raw: Any, limit: int) -> list[list[Any]]:
+    """Return the response rows, at most ``limit``, padded to a common width with ``""``."""
+    values = raw.get("values") if isinstance(raw, dict) else None
+    rows = [list(row) if isinstance(row, list) else [] for row in values or []][:limit]
+    width = max((len(row) for row in rows), default=0)
+    return [row + [""] * (width - len(row)) for row in rows]
+
+
+async def _selection(
+    file_id: str, tab: Any, range: Any, token: str
+) -> tuple[dict[str, Any], dict[str, Any], Rectangle | None]:
+    """Fetch the outline and resolve (outline, tab, rectangle) for a cell read."""
+    outline = await _outline(file_id, token)
+    selected = _select_tab([item for item, _ in _tabs(outline)], tab)
+    return outline, selected, resolve_rectangle(parse_range(range), selected)
+
+
+def _envelope(file_id: str, outline: dict, selected: dict) -> dict[str, Any]:
+    return {
+        "file_id": file_id,
+        "title": _title(outline),
+        "tab": selected["title"],
+        "sheet_id": selected["sheet_id"],
+    }
+
+
+@tool(namespace="sheets")
+async def read(
+    file_id: str, tab: str | int | None = None, range: str | None = None, values: str = "formatted"
+) -> dict[str, Any]:
+    """Read one tab's cells, at most 50,000 per call, with a continuation range."""
+    file_id = safe_id(file_id, "file_id")
+    values = _values_option(values)
+    parse_range(range)  # validate before any provider call
+    require_read()
+    token = credential().access_token or ""
+    outline, selected, rectangle = await _selection(file_id, tab, range, token)
+    result = _envelope(file_id, outline, selected)
+    if rectangle is None:
+        return {
+            **result,
+            "range": None,
+            "values": values,
+            "rows": [],
+            "row_count": 0,
+            "column_count": 0,
+            "truncated": False,
+            "next_range": None,
+            "provenance": _PROVENANCE,
+        }
+    requested = min(
+        rectangle.last_row - rectangle.first_row + 1,
+        max(1, _READ_REQUEST_CELLS // rectangle.width),
+    )
+    requested_end = rectangle.first_row + requested - 1
+    raw = await sheets_request(
+        "values",
+        {
+            "id": file_id,
+            "range": f"{quote_title(selected['title'])}!{rectangle.a1(requested_end)}",
+            "values": values,
+        },
+        token,
+    )
+    rows = _rows(raw, requested)
+    width = len(rows[0]) if rows else 0
+    keep = max(1, _READ_MAX_CELLS // width) if width else len(rows)
+    cut = len(rows) > keep
+    rows = rows[:keep]
+    covered_end = rectangle.first_row + len(rows) - 1 if cut else requested_end
+    # The API trims trailing empty rows, so only the requested end tells whether rows remain.
+    truncated = cut or requested_end < rectangle.last_row
+    return {
+        **result,
+        "range": rectangle.a1(covered_end),
+        "values": values,
+        "rows": rows,
+        "row_count": len(rows),
+        "column_count": width,
+        "truncated": truncated,
+        "next_range": (
+            Rectangle(
+                covered_end + 1, rectangle.first_column, rectangle.last_row, rectangle.last_column
+            ).a1()
+            if truncated
+            else None
+        ),
+        "provenance": _PROVENANCE,
+    }
+
+
+__all__ = ["tabs", "read"]

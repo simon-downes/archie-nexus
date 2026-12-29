@@ -261,8 +261,13 @@ async def google_json(
     timeout: float = 30,
     allow_empty: bool = False,
     max_response_bytes: int | None = None,
+    oversize_error: GoogleError | None = None,
 ) -> Any:
-    """Fetch one bounded Google JSON response without exposing credentials."""
+    """Fetch one bounded Google JSON response without exposing credentials.
+
+    ``oversize_error`` replaces the default transport error when the body exceeds
+    ``max_response_bytes``.
+    """
     response = await _google_get(
         url,
         token,
@@ -271,6 +276,7 @@ async def google_json(
         json=json,
         timeout=timeout,
         max_response_bytes=max_response_bytes,
+        oversize_error=oversize_error,
     )
     if allow_empty and not response.content:
         return None

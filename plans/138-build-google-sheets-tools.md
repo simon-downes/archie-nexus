@@ -143,14 +143,14 @@ Follow `drive.py` for the request seam, projection style (`clean`, bounded lists
 
 The plugin test row below is `scripts/dev test plugins/google/tests tests/test_plugin_layout.py tests/test_skills.py tests/test_plugin_manifest.py`, plus `scripts/dev ruff check plugins/google` and `scripts/dev ruff format --check plugins/google`.
 
-### [ ] M1 — Read any tab with sheets.tabs and sheets.read
+### [x] M1 — Read any tab with sheets.tabs and sheets.read
 
 - **Approach:** create `sheets.py` with `sheets_request` (`outline`, `structure`, `values`), A1 helpers, tab and rectangle resolution, `tabs` and `read`; add `oversize_error` to `common.google_json`; register in `__init__.py`; update `plugin.yaml` namespaces, summary, read hint; document both in SKILL.md (frontmatter, surface table, Sheets section) and README (intro, counts, functions, Sheets API setup note). ⚠️ The `values` API trims trailing empty rows and cells, so truncation comes from comparing the requested end row with the rectangle's end row (D11), never from how many rows came back.
 - **Test seam:** `sheets.tabs` / `sheets.read` with `sheets.sheets_request` monkeypatched; `sheets_request` URL/params with `sheets.google_json` monkeypatched.
 - **Edge cases:** reads disabled → `GoogleAuthorizationError`; unknown tab → `GoogleNotFoundError`; bad range/values/tab type → `GoogleValidationError`; empty tab → `rows: []`, `truncated: false`; range ending beyond the grid → clipped; range starting beyond it → `GoogleValidationError`.
 - **Deliverable:** an agent can list tabs and read any tab's cells.
 - **Verify:** the plugin test row passes.
-- **Outcome:**
+- **Outcome:** `sheets.py` with `sheets_request` (`outline`/`structure`/`values`), A1 helpers, tab and rectangle resolution, `sheets.tabs`, `sheets.read`, private `tab_titles`; `google_json` gained `oversize_error`; manifest, `__init__`, skill (frontmatter, surface table, Sheets section) and README updated. Plugin row: 378 passed; ruff check/format clean. Live check against the user's workbook through exec (worktree modules loaded under `archie_plugins.google`): `sheets.tabs` returned both tabs with grid sizes; `sheets.read(tab="Brand 2026 YTD")` returned 3,828 rows x 6 columns, `truncated: false`; `range="A400:E", values="raw"` returned numbers; an unknown tab raised `GoogleNotFoundError` listing both titles.
 
 ### [ ] M2 — Download a tab as CSV with sheets.download
 

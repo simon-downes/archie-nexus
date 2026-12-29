@@ -3,8 +3,8 @@ name: google
 description: >
   Use for bounded Google Workspace discovery, Gmail reads, attachment downloads and
   label/archive operations, Calendar reads, Drive search and reads (My Drive and shared
-  drives, including file downloads and comments), and Meet artifact references through the
-  exec Google namespaces. Not for credentials, raw Google
+  drives, including file downloads and comments), Google Sheets reads (every tab: outline
+  and cell values), and Meet artifact references through the exec Google namespaces. Not for credentials, raw Google
   API calls, arbitrary HTTP, unsupported mutations, recording downloads, or participant exports.
 ---
 
@@ -44,6 +44,7 @@ description: >
 | `mail` | `search`, `read`, `download_attachment`, `list_labels`, `label`, `archive`, `unarchive`, `mark_read`, `mark_unread`, `star`, `unstar` |
 | `calendar` | `today`, `upcoming`, `event`, `search` |
 | `drive` | `search`, `list`, `metadata`, `read`, `comments` |
+| `sheets` | `tabs`, `read` |
 | `meet` | `notes`, `transcript`, `recording` |
 
 All listed functions are exec-only. No Google function is a native tool, and no other Google function should be assumed to exist.
@@ -384,6 +385,73 @@ async def main():
             for item in [c, *c["replies"]]
         )
     ]
+```
+
+## Sheets
+
+Sheets is read-only and reads native Google Sheets through the Sheets API: every tab, not only the first. All Sheets tools require the Google read flag. `file_id` is the `<id>` in a `docs.google.com/spreadsheets/d/<id>/...` link. An uploaded `.xlsx` (a link with `rtpof=true`) is not a native Sheet; the Sheets API rejects it, so use `drive.read` to download it.
+
+Use `sheets.tabs` first to see the tabs, then `sheets.read` for one tab's cells. `drive.read` on a Sheet returns only the first tab as CSV.
+
+`tab` arguments take a tab title (exact, case-sensitive), a `sheet_id` integer, or `None` for the first tab. An unknown tab raises `GoogleNotFoundError`, whose message lists the tab titles. `range` arguments take A1 notation without a tab name: `A1:F200`, `A:C` (whole columns), `2:10` (whole rows), `B5:D` (from B5 to the end of column D) or `B5` (one cell). A range is clipped to the tab's grid; one that starts outside the grid raises `GoogleValidationError`.
+
+### `sheets.tabs(file_id)`
+
+Returns the workbook outline without cell data:
+
+```json
+{
+  "file_id": "1xxh...",
+  "title": "Buyer-Brand-Revenue",
+  "locale": "en_GB",
+  "time_zone": "Europe/London",
+  "named_ranges": [{"name": "Totals", "range": "'Data'!A1:B10"}],
+  "tabs": [
+    {
+      "title": "Buyer 2026 YTD", "sheet_id": 0, "index": 0, "type": "GRID", "hidden": false,
+      "grid_rows": 1000, "grid_columns": 26, "frozen_rows": 0, "frozen_columns": 0,
+      "has_basic_filter": false, "filter_views": 0, "merges": 0, "conditional_formats": 0,
+      "protected_ranges": 0, "banded_ranges": 0, "charts": 0
+    }
+  ],
+  "truncated": false,
+  "provenance": "google.sheets"
+}
+```
+
+- `grid_rows` and `grid_columns` are the tab's grid size, not the used area; a tab with 406 rows of data often has a 1000 x 26 grid.
+- The structure fields are counts. Non-zero counts mean the structure is worth a look.
+- `tabs` and `named_ranges` are capped at 200 each; `truncated` is true when either was cut.
+
+### `sheets.read(file_id, tab=None, range=None, values="formatted")`
+
+Reads one tab's cells, at most 50,000 per call.
+
+- `values`: `formatted` (default) returns what a person sees, as strings: `"£2,118,460"`, `"12%"`, `"18/12/2026"`. `raw` returns numbers and booleans for arithmetic, with dates still as formatted text. `formula` returns formulas (`"=SUM(B2:B9)"`) instead of results. Use `formatted` to understand data and `raw` to compute with it.
+- The result:
+
+  ```json
+  {
+    "file_id": "1xxh...", "title": "Buyer-Brand-Revenue", "tab": "Buyer 2026 YTD", "sheet_id": 0,
+    "range": "A1:Z1000", "values": "formatted",
+    "rows": [["RANK", "BUYER_NAME", "TOTAL_GBP"], ["1", "Sprive Limited", "£2,118,460"]],
+    "row_count": 2, "column_count": 3,
+    "truncated": false, "next_range": null,
+    "provenance": "google.sheets"
+  }
+  ```
+
+- `rows` is a list of rows; every row is padded with `""` to `column_count`. Google drops trailing empty rows and columns, so `row_count` and `column_count` describe the data, not the grid. The first row is often a header, but nothing marks it as one.
+- `range` is the rectangle this call covered. When `truncated` is true, pass `next_range` as `range` to read on; it keeps the same columns. `next_range` can hold no data when the tab has empty rows below the data. A truncated read can come back with fewer than 50,000 cells.
+- A large tab is several megabytes of JSON. Process `rows` in the script and return only what you need, or use `sheets.download` to get a CSV file.
+
+```python
+async def main():
+    outline = await sheets.tabs("file-id")
+    titles = [t["title"] for t in outline["tabs"]]
+    data = await sheets.read("file-id", tab=titles[1], values="raw")
+    header, *rows = data["rows"]
+    return {"tabs": titles, "header": header, "rows": len(rows), "more": data["next_range"]}
 ```
 
 ## Meet

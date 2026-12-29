@@ -2,12 +2,12 @@
 
 Gives the agent the signed-in user's Google Workspace: Gmail search, read and label/archive
 changes, Calendar reads, Drive search and reads, Meet notes/transcripts/recordings, and a
-cross-service search. It calls the Gmail, Calendar v3, Drive v3 and Meet v2 REST APIs with
-`httpx` and one OAuth token.
+cross-service search. It calls the Gmail, Calendar v3, Drive v3, Sheets v4 and Meet v2 REST
+APIs with `httpx` and one OAuth token.
 
 ## Namespaces and functions
 
-Five namespaces, all documented for the model in `skills/google/SKILL.md`:
+Six namespaces, all documented for the model in `skills/google/SKILL.md`:
 
 - `google`: `google.search` (metadata-only search across mail, calendar and drive).
 - `mail`: read `mail.search`, `mail.read`, `mail.list_labels`, `mail.download_attachment`; write `mail.label`,
@@ -16,13 +16,14 @@ Five namespaces, all documented for the model in `skills/google/SKILL.md`:
 - `calendar`: read `calendar.today`, `calendar.upcoming`, `calendar.event`,
   `calendar.search`.
 - `drive`: read `drive.search`, `drive.list`, `drive.metadata`, `drive.read`, `drive.comments`.
+- `sheets`: read `sheets.tabs`, `sheets.read`.
 - `meet`: read `meet.notes`, `meet.transcript`, `meet.recording`.
 
 Write = gated by `policy.write`; everything else by `policy.read`.
 
 ## Credential
 
-One OAuth credential covers all five namespaces. `archie auth login google` runs the browser
+One OAuth credential covers all six namespaces. `archie auth login google` runs the browser
 flow through the orchestrator with fixed Google endpoints, `access_type=offline` and
 `prompt=consent`, requesting the read-only Gmail, Calendar, Drive and Meet scopes plus
 `gmail.modify` and `userinfo.email`. Google has no dynamic client registration, so an
@@ -32,6 +33,11 @@ page before login can start, and the redirect URI
 client. The client lives encrypted in `oauth_clients`, is sent on the token exchange and
 refresh, and its secret is never returned by the auth API. The orchestrator refreshes the token before it expires. Not
 projected into the container environment.
+
+Sheets needs no extra scope: the Sheets API accepts `drive.readonly` for reads. It does need
+the **Google Sheets API** enabled on the GCP project that owns the OAuth client (APIs &
+Services → Library). Without it every `sheets.*` call fails with a `GoogleAuthorizationError`
+carrying Google's `SERVICE_DISABLED` message.
 
 ## Configuration
 
@@ -55,15 +61,15 @@ policy:
 | `policy.write.enabled` | bool | `false` | every exec call | Mail mutations |
 
 No scope: a non-empty `scope` in either block is a config load error. `enabled: false`
-removes all five namespaces and the skill.
+removes all six namespaces and the skill.
 
 ## How it works
 
 - `common.py`: typed `GoogleError`s, input validation, `require_read()` / `require_write()`,
   `credential()` (token from `context()`) and the shared `google_json()` / `google_text()` /
   `google_bytes()` HTTP helpers, which never follow redirects and sanitise provider errors.
-- `discovery.py` (`google`), `mail.py`, `calendar.py`, `drive.py`, `meet.py`: one module per
-  namespace. `__init__.py` imports them relatively so `calendar` and `mail` never resolve to
+- `discovery.py` (`google`), `mail.py`, `calendar.py`, `drive.py`, `sheets.py`, `meet.py`: one
+  module per namespace. `__init__.py` imports them relatively so `calendar` and `mail` never resolve to
   the stdlib modules.
 
 Label cache: `mail.label` resolves USER label names to IDs through `mail.list_labels`'s data,
@@ -84,6 +90,14 @@ timeout) and returns the path and MIME type. The on-disk name is the Drive name 
 `[A-Za-z0-9._-]`, because the model passes the path to shell commands. Meet's private `read_reference` calls never download.
 `drive.comments` pages `comments.list` (up to 100 per page, 5 pages) and projects comments,
 replies, mentions and assignees.
+
+Sheets: `sheets.py` routes every Sheets API v4 call through `sheets_request`. `sheets.tabs`
+makes one `spreadsheets.get` call with a `fields` mask that has no cell data. `sheets.read`
+first fetches a light outline (titles, ids, grid sizes) to resolve the tab, then one
+`values.get` call on a bounded A1 rectangle. It requests at most 200,000 grid cells, returns
+at most 50,000 cells cut at whole rows, and caps the response at 20 MiB. Truncation is
+decided by whether the request reached the rectangle's last row, because the API drops
+trailing empty rows; `next_range` continues with the same columns.
 
 No startup hook.
 
