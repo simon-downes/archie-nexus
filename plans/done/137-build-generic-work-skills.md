@@ -173,6 +173,6 @@ input, a plan in /tmp, and delivery through raise-pr.
 
 Three persona skills added: `refine`, `build` (with `scripts/worktree.py` and adapted review references) and `raise-pr` (with `scripts/pr.py` and PR-BODY). Evidence: full suite 8474 passed before review; after the review fixes, the persona-skill row passed 165 tests; `ruff check .` and `ruff format --check .` clean. Not verified: a real `/build` or `/refine` run by an agent; pr.py's fork filter and GitHub calls (tests stop before GitHub, as in the rework branch).
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/120
 
 ## Follow-ups
