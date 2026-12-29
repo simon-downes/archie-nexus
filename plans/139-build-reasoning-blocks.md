@@ -346,7 +346,7 @@ CLI must ship together (they do: one repository, one version).
   updated: event-spec, architecture, session-protocol-walkthrough. Evidence: the M3 set, 271
   passed; full `scripts/dev test` 8512 passed; ruff check and format clean.
 
-### [ ] M4 — Kiro thought chunks
+### [x] M4 — Kiro thought chunks
 
 - **Approach:** in `TurnTranslator`, give `_Scope` a reasoning buffer and a block counter (reset
   when an iteration opens); on `agent_thought_chunk` first flush pending message text (D17), then
@@ -362,7 +362,11 @@ CLI must ship together (they do: one repository, one version).
   extended; the translator tests cover the mapping.
 - **Deliverable:** Kiro sessions show Kiro's thinking.
 - **Verify:** `scripts/dev test tests/test_kiro_*.py` passes.
-- **Outcome:**
+- **Outcome:** Built as planned in `kiro/translate.py` (`_Scope.reasoning` and
+  `reasoning_index`, `_thought`, `_flush_reasoning` called from `_open`, `_text`, `_start_tool`,
+  `_start_compaction` and `_end_scope` with the same `interrupted` value); `docs/kiro.md` mapping
+  row added. Evidence: the Kiro row (`tests/test_kiro_*.py tests/test_question_tool.py
+  tests/test_host_config.py tests/test_transcript_model.py`), 314 passed; ruff clean.
 
 ## Deviations
 

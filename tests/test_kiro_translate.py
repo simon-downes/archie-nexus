@@ -14,10 +14,12 @@ from archie_agent.kiro.translate import (
 )
 from archie_shared.events import (
     AssistantMessage,
+    AssistantReasoning,
     CompactionComplete,
     CompactionStart,
     IterationStart,
     LLMRequest,
+    ReasoningDelta,
     TextDelta,
     ToolCall,
     ToolResult,
@@ -559,3 +561,134 @@ def test_dispatch_to_a_tier_worker_logs_its_tier(tmp_path):
     dispatch = next(e for e in events if isinstance(e, ToolCall) and e.scope is None)
     assert dispatch.input["tasks"][0]["agent"] == "archie-worker-deep"
     assert dispatch.input["tasks"][0]["tier"] == "deep"
+
+
+# --- thought chunks (139) -------------------------------------------------------------
+
+
+def _think(text: str, subtask: str | None = None) -> dict:
+    update = {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": text}}
+    if subtask:
+        update["_meta"] = {"kiro": {"agentSubtaskId": subtask}}
+    return update
+
+
+def _done(call_id: str = "tc1") -> dict:
+    return {
+        "sessionUpdate": "tool_call_update",
+        "toolCallId": call_id,
+        "status": "completed",
+        "rawOutput": "ok",
+    }
+
+
+def _segments(events, scope=None):
+    """(kind, iteration, index or content) for reasoning, messages and tool calls."""
+    out = []
+    for e in events:
+        if getattr(e, "scope", None) != scope:
+            continue
+        if isinstance(e, AssistantReasoning):
+            out.append(("reasoning", e.iteration, e.index, e.content))
+        elif isinstance(e, AssistantMessage):
+            out.append(("message", e.iteration, e.content))
+        elif isinstance(e, ToolCall):
+            out.append(("tool", e.iteration, e.tool_use_id))
+    return out
+
+
+def test_thought_then_text_share_one_iteration():
+    events = _feed([_think("Let me "), _think("check."), _say("Done.")])
+    assert _segments(events) == [
+        ("reasoning", 0, 0, "Let me check."),
+        ("message", 0, "Done."),
+    ]
+    reasoning = next(e for e in events if isinstance(e, AssistantReasoning))
+    message = next(e for e in events if isinstance(e, AssistantMessage))
+    assert reasoning.request_id == message.request_id
+    assert reasoning.interrupted is False
+    assert len([e for e in events if isinstance(e, IterationStart)]) == 1
+
+
+def test_thought_after_text_splits_the_message_into_the_next_iteration():
+    """D17: thought, text A, thought, text B."""
+    events = _feed([_think("T0"), _say("A"), _think("T1"), _say("B")])
+    assert _segments(events) == [
+        ("reasoning", 0, 0, "T0"),
+        ("message", 0, "A"),
+        ("reasoning", 0, 1, "T1"),
+        ("message", 1, "B"),
+    ]
+
+
+def test_reasoning_deltas_carry_the_request_id_and_index_of_their_block():
+    events = _feed([_think("a"), _think("b"), _say("A"), _think("c"), _say("B")])
+    deltas = [e for e in events if isinstance(e, ReasoningDelta)]
+    blocks = [e for e in events if isinstance(e, AssistantReasoning)]
+    assert [(d.text, d.index) for d in deltas] == [("a", 0), ("b", 0), ("c", 1)]
+    by_index = {b.index: b for b in blocks}
+    for delta in deltas:
+        block = by_index[delta.index]
+        assert (delta.request_id, delta.iteration) == (block.request_id, block.iteration)
+    assert all(events.index(d) < events.index(by_index[d.index]) for d in deltas)
+
+
+def test_thought_before_a_tool_call_is_flushed_first():
+    events = _feed([_think("Run it."), _shell_call(), _done()])
+    assert _segments(events) == [("reasoning", 0, 0, "Run it."), ("tool", 0, "tc1")]
+    reasoning = next(e for e in events if isinstance(e, AssistantReasoning))
+    call = next(e for e in events if isinstance(e, ToolCall))
+    assert reasoning.request_id == call.request_id
+
+
+def test_thought_after_a_tool_result_opens_a_new_iteration():
+    events = _feed([_shell_call(), _done(), _think("Next."), _say("Answer.")])
+    assert _segments(events) == [
+        ("tool", 0, "tc1"),
+        ("reasoning", 1, 0, "Next."),
+        ("message", 1, "Answer."),
+    ]
+    reasoning = next(e for e in events if isinstance(e, AssistantReasoning))
+    call = next(e for e in events if isinstance(e, ToolCall))
+    assert reasoning.request_id != call.request_id
+
+
+def test_thought_at_turn_end_is_flushed():
+    events = _feed([_say("A"), _think("Trailing.")])
+    assert _segments(events) == [("message", 0, "A"), ("reasoning", 0, 0, "Trailing.")]
+    names = [type(e).__name__ for e in events]
+    assert names.index("AssistantReasoning") < names.index("LLMRequest")
+    assert next(e for e in events if isinstance(e, AssistantReasoning)).interrupted is False
+
+
+def test_cancelled_turn_persists_partial_reasoning_as_interrupted():
+    """D13: a cancelled turn end keeps the thought, marked interrupted."""
+    events = _feed([_think("Half a th")], stop="cancelled")
+    (reasoning,) = [e for e in events if isinstance(e, AssistantReasoning)]
+    assert (reasoning.content, reasoning.interrupted) == ("Half a th", True)
+    assert isinstance(events[-1], TurnInterrupted)
+
+
+def test_compaction_start_flushes_reasoning():
+    events = _feed([_think("Thinking."), _started(), _completed()])
+    names = [type(e).__name__ for e in events]
+    assert names.index("AssistantReasoning") < names.index("CompactionStart")
+
+
+def test_subagent_thought_is_scoped_to_its_dispatch():
+    tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
+    events = tr.feed(_dispatch(), 1.0)
+    events += tr.feed(_think("Worker thinks.", subtask="sub-1"), 1.5)
+    events += tr.feed(_dispatch("completed"), 2.0)
+    events += _finish(tr)
+    delta = next(e for e in events if isinstance(e, ReasoningDelta))
+    (reasoning,) = [e for e in events if isinstance(e, AssistantReasoning)]
+    assert (delta.scope, delta.subagent_index) == ("disp1", 0)
+    assert (reasoning.scope, reasoning.subagent_index, reasoning.content) == (
+        "disp1",
+        0,
+        "Worker thinks.",
+    )
+    assert reasoning.request_id == delta.request_id
+    child_end = next(e for e in events if isinstance(e, TurnComplete) and e.scope == "disp1")
+    assert events.index(reasoning) < events.index(child_end)
