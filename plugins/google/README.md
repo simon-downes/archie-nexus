@@ -16,7 +16,7 @@ Six namespaces, all documented for the model in `skills/google/SKILL.md`:
 - `calendar`: read `calendar.today`, `calendar.upcoming`, `calendar.event`,
   `calendar.search`.
 - `drive`: read `drive.search`, `drive.list`, `drive.metadata`, `drive.read`, `drive.comments`.
-- `sheets`: read `sheets.tabs`, `sheets.read`.
+- `sheets`: read `sheets.tabs`, `sheets.read`, `sheets.download`.
 - `meet`: read `meet.notes`, `meet.transcript`, `meet.recording`.
 
 Write = gated by `policy.write`; everything else by `policy.read`.
@@ -88,6 +88,7 @@ other non-native file into a new `tempfile.mkdtemp(prefix="archie-drive-")` dire
 mode `0600`, 50 MiB cap checked against metadata `size` and while streaming, 120 s httpx
 timeout) and returns the path and MIME type. The on-disk name is the Drive name reduced to
 `[A-Za-z0-9._-]`, because the model passes the path to shell commands. Meet's private `read_reference` calls never download.
+`download_name` / `write_download` live in `common.py`.
 `drive.comments` pages `comments.list` (up to 100 per page, 5 pages) and projects comments,
 replies, mentions and assignees.
 
@@ -98,6 +99,9 @@ first fetches a light outline (titles, ids, grid sizes) to resolve the tab, then
 at most 50,000 cells cut at whole rows, and caps the response at 20 MiB. Truncation is
 decided by whether the request reached the rectangle's last row, because the API drops
 trailing empty rows; `next_range` continues with the same columns.
+`sheets.download` reads the whole rectangle in one `values.get` call (50 MiB, 120 s, no
+cell cap) and writes CSV through `common.write_download`, the same private temp-file writer
+Drive downloads use.
 
 No startup hook.
 

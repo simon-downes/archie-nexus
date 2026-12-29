@@ -1,4 +1,4 @@
-"""Read-only Google Sheets tools: the workbook outline and any tab's cells.
+"""Read-only Google Sheets tools: the workbook outline, any tab's cells and CSV downloads.
 
 Every call goes through ``sheets_request`` so tests can replace the provider boundary.
 Tools that read cells first fetch a light outline to resolve the tab and its grid size.
@@ -6,6 +6,8 @@ Tools that read cells first fetch a light outline to resolve the tab and its gri
 
 from __future__ import annotations
 
+import csv
+import io
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -14,6 +16,7 @@ from urllib.parse import quote
 from archie_agent.exec.plugin import tool
 
 from .common import (
+    GoogleDownloadError,
     GoogleNotFoundError,
     GoogleTransportError,
     GoogleValidationError,
@@ -23,6 +26,7 @@ from .common import (
     require_read,
     safe_id,
     text,
+    write_download,
 )
 
 _SHEETS_URL = "https://sheets.googleapis.com/v4/spreadsheets"
@@ -36,6 +40,9 @@ _READ_MAX_CELLS = 50_000
 _READ_REQUEST_CELLS = 200_000
 _READ_MAX_BYTES = 20 * 1024 * 1024
 _TOO_LARGE_TO_READ = "Sheet range is too large to read; pass a smaller range or use sheets.download"
+_MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
+_DOWNLOAD_TIMEOUT = 120
+_TOO_LARGE_TO_DOWNLOAD = "Sheet range exceeds 50 MiB; pass a smaller range"
 
 _VALUE_OPTIONS = {
     "formatted": {"valueRenderOption": "FORMATTED_VALUE"},
@@ -65,12 +72,18 @@ async def sheets_request(operation: str, payload: dict[str, Any], token: str) ->
     if operation == "structure":
         return await google_json(url, token, params={"fields": _STRUCTURE_FIELDS})
     if operation == "values":
+        download = payload.get("download") is True
         return await google_json(
             f"{url}/values/{quote(payload['range'], safe='')}",
             token,
             params={**_VALUE_OPTIONS[payload["values"]], "majorDimension": "ROWS"},
-            max_response_bytes=_READ_MAX_BYTES,
-            oversize_error=GoogleTransportError(_TOO_LARGE_TO_READ),
+            timeout=_DOWNLOAD_TIMEOUT if download else 30,
+            max_response_bytes=_MAX_DOWNLOAD_BYTES if download else _READ_MAX_BYTES,
+            oversize_error=(
+                GoogleDownloadError(_TOO_LARGE_TO_DOWNLOAD)
+                if download
+                else GoogleTransportError(_TOO_LARGE_TO_READ)
+            ),
         )
     raise ValueError(f"unknown Sheets operation: {operation}")
 
@@ -427,4 +440,58 @@ async def read(
     }
 
 
-__all__ = ["tabs", "read"]
+def _csv_cell(value: Any) -> Any:
+    """Write booleans as Sheets shows them, not as Python's ``True``/``False``."""
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    return value
+
+
+@tool(namespace="sheets")
+async def download(
+    file_id: str, tab: str | int | None = None, range: str | None = None, values: str = "raw"
+) -> dict[str, Any]:
+    """Write one tab (or a range of it) as UTF-8 CSV to a private temp file."""
+    file_id = safe_id(file_id, "file_id")
+    values = _values_option(values)
+    parse_range(range)  # validate before any provider call
+    require_read()
+    token = credential().access_token or ""
+    outline, selected, rectangle = await _selection(file_id, tab, range, token)
+    rows: list[list[Any]] = []
+    if rectangle is not None:
+        raw = await sheets_request(
+            "values",
+            {
+                "id": file_id,
+                "range": f"{quote_title(selected['title'])}!{rectangle.a1()}",
+                "values": values,
+                "download": True,
+            },
+            token,
+        )
+        rows = _rows(raw, rectangle.last_row - rectangle.first_row + 1)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerows([_csv_cell(cell) for cell in row] for row in rows)
+    content = buffer.getvalue().encode("utf-8")
+    envelope = _envelope(file_id, outline, selected)
+    path = write_download(
+        f"{envelope['title'] or file_id}-{selected['title']}.csv", file_id, content
+    )
+    return {
+        **envelope,
+        "range": rectangle.a1() if rectangle else None,
+        "values": values,
+        "format": "file",
+        "path": path,
+        "mime_type": "text/csv",
+        "size": len(content),
+        "row_count": len(rows),
+        "column_count": len(rows[0]) if rows else 0,
+        "provenance": _PROVENANCE,
+        "content": None,
+    }
+
+
+__all__ = ["tabs", "read", "download"]

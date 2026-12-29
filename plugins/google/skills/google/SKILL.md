@@ -4,7 +4,7 @@ description: >
   Use for bounded Google Workspace discovery, Gmail reads, attachment downloads and
   label/archive operations, Calendar reads, Drive search and reads (My Drive and shared
   drives, including file downloads and comments), Google Sheets reads (every tab: outline
-  and cell values), and Meet artifact references through the exec Google namespaces. Not for credentials, raw Google
+  cell values and CSV downloads), and Meet artifact references through the exec Google namespaces. Not for credentials, raw Google
   API calls, arbitrary HTTP, unsupported mutations, recording downloads, or participant exports.
 ---
 
@@ -44,7 +44,7 @@ description: >
 | `mail` | `search`, `read`, `download_attachment`, `list_labels`, `label`, `archive`, `unarchive`, `mark_read`, `mark_unread`, `star`, `unstar` |
 | `calendar` | `today`, `upcoming`, `event`, `search` |
 | `drive` | `search`, `list`, `metadata`, `read`, `comments` |
-| `sheets` | `tabs`, `read` |
+| `sheets` | `tabs`, `read`, `download` |
 | `meet` | `notes`, `transcript`, `recording` |
 
 All listed functions are exec-only. No Google function is a native tool, and no other Google function should be assumed to exist.
@@ -453,6 +453,15 @@ async def main():
     header, *rows = data["rows"]
     return {"tabs": titles, "header": header, "rows": len(rows), "more": data["next_range"]}
 ```
+
+### `sheets.download(file_id, tab=None, range=None, values="raw")`
+
+Writes one tab, or a range of it, as a UTF-8 CSV file for processing elsewhere (pandas, `duckdb`, shell tools). Use it when the data is too big to handle in `rows`, or when another program needs a file.
+
+- `values` defaults to `raw`, so numbers come out as numbers (`2118460`, not `"£2,118,460"`). Dates stay formatted text. Booleans are `TRUE`/`FALSE`. Rows are padded to a common width.
+- There is no cell cap; the Sheets response is capped at 50 MiB (`GoogleDownloadError`, nothing is written), with 120 seconds per network operation.
+- The file goes to a new private temp directory, mode `0600`, named `<workbook>-<tab>.csv` reduced to `A-Z a-z 0-9 . _ -`, like a `drive.read` download. It lasts until the session container stops.
+- The result is the `sheets.read` envelope without `rows`, `truncated` and `next_range`, plus `format: "file"`, `path`, `mime_type: "text/csv"`, `size` (bytes) and `content: null`. `row_count` and `column_count` describe the CSV.
 
 ## Meet
 

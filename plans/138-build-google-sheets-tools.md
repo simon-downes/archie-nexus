@@ -152,13 +152,13 @@ The plugin test row below is `scripts/dev test plugins/google/tests tests/test_p
 - **Verify:** the plugin test row passes.
 - **Outcome:** `sheets.py` with `sheets_request` (`outline`/`structure`/`values`), A1 helpers, tab and rectangle resolution, `sheets.tabs`, `sheets.read`, private `tab_titles`; `google_json` gained `oversize_error`; manifest, `__init__`, skill (frontmatter, surface table, Sheets section) and README updated. Plugin row: 378 passed; ruff check/format clean. Live check against the user's workbook through exec (worktree modules loaded under `archie_plugins.google`): `sheets.tabs` returned both tabs with grid sizes; `sheets.read(tab="Brand 2026 YTD")` returned 3,828 rows x 6 columns, `truncated: false`; `range="A400:E", values="raw"` returned numbers; an unknown tab raised `GoogleNotFoundError` listing both titles.
 
-### [ ] M2 — Download a tab as CSV with sheets.download
+### [x] M2 — Download a tab as CSV with sheets.download
 
 - **Approach:** move `_download_name` / `_write_download` to `common.py` as `download_name` / `write_download`; update `drive.py` and point the `drive.tempfile.mkdtemp` patch in `test_google_drive.py` at `common` (the `drive.os.open` patch keeps working because it patches the shared `os` module); move the `temp_root` fixture to `google_fakes.py` and import it in `conftest.py`; add `download` to `sheets.py` using `csv.writer` over `io.StringIO`, encoded UTF-8; skill + README.
 - **Test seam:** `sheets.download` with `sheets_request` monkeypatched and the `temp_root` pattern from `test_google_drive.py`.
 - **Deliverable:** a per-tab CSV file on disk for processing elsewhere.
 - **Verify:** the plugin test row passes, including the existing Drive download tests.
-- **Outcome:**
+- **Outcome:** `download_name` / `write_download` moved to `common.py`; `sheets.download` writes padded UTF-8 CSV (booleans as `TRUE`/`FALSE`) with a 50 MiB / 120 s values call; `temp_root` moved to `google_fakes.py`. Both Drive failure-path patches had to move to `common` (`drive.os` no longer exists once `drive.py` stops importing `os`, so the plan-review note that the `os.open` patch needed no change was wrong). Plugin row: 383 passed; ruff clean.
 
 ### [ ] M3 — Export whole files with drive.export
 

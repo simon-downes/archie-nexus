@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import json
 import stat
-import tempfile
 from pathlib import Path
 
 import httpx
 import pytest
-from archie_plugins.google import drive
+from archie_plugins.google import common, drive
 from archie_plugins.google.common import (
     GoogleAuthorizationError,
     GoogleDownloadError,
@@ -83,13 +82,6 @@ async def test_drive_metadata_projects_size(monkeypatch, raw, expected):
 
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-
-
-@pytest.fixture
-def temp_root(monkeypatch, tmp_path):
-    """Point ``tempfile`` at a per-test directory so downloads can be inspected."""
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    return tmp_path
 
 
 def _fake_drive(monkeypatch, *, mime=DOCX, name="Assessment.docx", size=None, body=b"PK\x03\x04"):
@@ -209,7 +201,7 @@ async def test_drive_download_refuses_streamed_oversize(monkeypatch, temp_root):
 async def test_drive_download_write_failure_leaves_nothing(monkeypatch, temp_root):
     _fake_drive(monkeypatch)
 
-    real_open = drive.os.open
+    real_open = common.os.open
 
     def broken_open(path, *args, **kwargs):
         # Fail only the download file, so rmtree's own os.open calls still work.
@@ -217,7 +209,7 @@ async def test_drive_download_write_failure_leaves_nothing(monkeypatch, temp_roo
             raise OSError("disk full")
         return real_open(path, *args, **kwargs)
 
-    monkeypatch.setattr(drive.os, "open", broken_open)
+    monkeypatch.setattr(common.os, "open", broken_open)
     with pytest.raises(GoogleDownloadError, match="^Drive file could not be written$"):
         await drive.read("f1")
     assert list(temp_root.iterdir()) == []
@@ -229,7 +221,7 @@ async def test_drive_download_temp_dir_failure(monkeypatch, temp_root):
     def broken_mkdtemp(*args, **kwargs):
         raise OSError("read-only file system")
 
-    monkeypatch.setattr(drive.tempfile, "mkdtemp", broken_mkdtemp)
+    monkeypatch.setattr(common.tempfile, "mkdtemp", broken_mkdtemp)
     with pytest.raises(GoogleDownloadError, match="^Drive file could not be written$"):
         await drive.read("f1")
 

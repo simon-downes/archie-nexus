@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import tempfile
 from typing import Any
 from urllib.parse import urlparse
 
@@ -53,6 +56,11 @@ class GoogleDownloadError(GoogleError):
 
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# Downloaded files get a conservative ASCII name, because the model passes the path to
+# shell commands and Drive names are chosen by whoever shared the file.
+_UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
+_EXTENSION = re.compile(r"[A-Za-z0-9]{1,15}")
+_MAX_NAME = 100
 # Without these, Drive files.get returns 404 for shared-drive files and files.list omits them.
 DRIVE_SHARED_DRIVES = {"supportsAllDrives": "true"}
 DRIVE_ALL_DRIVES = {
@@ -315,3 +323,43 @@ async def google_bytes(
         oversize_error=oversize_error,
     )
     return response.content
+
+
+def download_name(name: Any, file_id: str) -> str:
+    """Return a shell-safe ASCII filename from the Drive name, else the file ID.
+
+    An ASCII alphanumeric extension of up to 15 characters is kept. In the stem, runs of
+    other characters become ``_`` and leading or trailing ``.``, ``_`` and ``-`` are dropped
+    (no hidden files or option-like names). A stem with nothing left falls back to the file
+    ID, still with the extension, so tools that pick a reader by extension keep working.
+    """
+
+    def stem_of(value: str) -> str:
+        return _UNSAFE_NAME.sub("_", value).strip("._-")
+
+    raw = name.strip() if isinstance(name, str) else ""
+    base, dot, suffix = raw.rpartition(".")
+    if dot and _EXTENSION.fullmatch(suffix):
+        extension = f".{suffix}"
+    else:
+        base, extension = raw, ""
+    stem = stem_of(base) or stem_of(file_id) or "download"
+    return stem[: _MAX_NAME - len(extension)] + extension
+
+
+def write_download(name: Any, file_id: str, content: bytes) -> str:
+    """Write ``content`` into a new private temp directory and return the file's path."""
+    filename = download_name(name, file_id)
+    try:
+        directory = tempfile.mkdtemp(prefix="archie-drive-")
+    except OSError as exc:
+        raise GoogleDownloadError("Drive file could not be written") from exc
+    path = os.path.join(directory, filename)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
+    except OSError as exc:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise GoogleDownloadError("Drive file could not be written") from exc
+    return path

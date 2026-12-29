@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import csv
+import stat
+from pathlib import Path
+
 import pytest
 from archie_plugins.google import sheets
 from archie_plugins.google.common import (
     GoogleAuthorizationError,
+    GoogleDownloadError,
     GoogleNotFoundError,
     GoogleTransportError,
     GoogleValidationError,
@@ -242,6 +247,7 @@ async def test_tabs_caps_tab_list(monkeypatch):
     [
         lambda: sheets.tabs("s1"),
         lambda: sheets.read("s1"),
+        lambda: sheets.download("s1"),
     ],
 )
 async def test_reads_disabled_fail_before_provider(monkeypatch, policy, call):
@@ -386,3 +392,66 @@ async def test_read_range_starting_outside_grid_is_rejected(monkeypatch):
 async def test_tab_titles_seam_returns_titles_in_index_order(monkeypatch):
     _fake(monkeypatch)
     assert await sheets.tab_titles("s1", "t") == ["Buyer 2026 YTD", "Brand 2026 YTD"]
+
+
+# --- sheets.download -------------------------------------------------------------------------
+
+
+async def test_download_writes_private_csv_of_whole_tab(monkeypatch, temp_root):
+    rows = [["RANK", "NAME", "GBP", "ACTIVE"], [1, "Sprive, Ltd", 2118460.5, True], [2, "Bob's"]]
+    calls = _fake(monkeypatch, values=rows)
+    result = await sheets.download("s1", tab="Brand 2026 YTD")
+    operation, payload = calls[1]
+    assert operation == "values"
+    assert payload == {
+        "id": "s1",
+        "range": "'Brand 2026 YTD'!A1:AA3828",
+        "values": "raw",
+        "download": True,
+    }
+    path = Path(result["path"])
+    assert path.parent.parent == temp_root
+    assert path.name == "Book-Brand_2026_YTD.csv"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    with path.open(newline="", encoding="utf-8") as handle:
+        assert list(csv.reader(handle)) == [
+            ["RANK", "NAME", "GBP", "ACTIVE"],
+            ["1", "Sprive, Ltd", "2118460.5", "TRUE"],
+            ["2", "Bob's", "", ""],
+        ]
+    assert result["format"] == "file"
+    assert result["mime_type"] == "text/csv"
+    assert result["size"] == path.stat().st_size
+    assert result["row_count"] == 3 and result["column_count"] == 4
+    assert result["range"] == "A1:AA3828"
+    assert result["content"] is None
+    assert result["provenance"] == "google.sheets"
+
+
+async def test_download_has_no_cell_cap(monkeypatch, temp_root):
+    calls = _fake(monkeypatch, outline=BIG, values=[["x", "y", "z"]] * 100_000)
+    result = await sheets.download("s1")
+    assert calls[1][1]["range"] == "'Big'!A1:C100000"
+    assert result["row_count"] == 100_000
+
+
+async def test_download_oversize_raises_and_writes_nothing(monkeypatch, temp_root):
+    async def fake_request(operation, payload, token):
+        if operation == "outline":
+            return TWO_TABS
+        raise GoogleDownloadError("Sheet range exceeds 50 MiB; pass a smaller range")
+
+    monkeypatch.setattr(sheets, "sheets_request", fake_request)
+    with pytest.raises(GoogleDownloadError):
+        await sheets.download("s1")
+    assert list(temp_root.iterdir()) == []
+
+
+async def test_download_values_request_uses_download_limits(json_calls):
+    await sheets.sheets_request(
+        "values", {"id": "s1", "range": "'T'!A1:B2", "values": "raw", "download": True}, "t"
+    )
+    [(_, _, kwargs)] = json_calls
+    assert kwargs["max_response_bytes"] == 50 * 1024 * 1024
+    assert kwargs["timeout"] == 120
+    assert isinstance(kwargs["oversize_error"], GoogleDownloadError)

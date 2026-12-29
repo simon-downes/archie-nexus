@@ -3,10 +3,6 @@
 from __future__ import annotations
 
 import builtins
-import os
-import re
-import shutil
-import tempfile
 from typing import Any
 from urllib.parse import quote
 
@@ -31,6 +27,7 @@ from .common import (
     safe_text,
     safe_url,
     text,
+    write_download,
 )
 
 _FIELDS = "id,name,mimeType,modifiedTime,webViewLink,trashed,parents,size"
@@ -39,11 +36,6 @@ _MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 _DOWNLOAD_TIMEOUT = 120
 _TOO_LARGE = "Drive file exceeds 50 MiB"
 _NATIVE_PREFIX = "application/vnd.google-apps."
-# Downloaded files get a conservative ASCII name, because the model passes the path to
-# shell commands and Drive names are chosen by whoever shared the file.
-_UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
-_EXTENSION = re.compile(r"[A-Za-z0-9]{1,15}")
-_MAX_NAME = 100
 _MAX_COMMENTS = 500
 _COMMENT_PAGE_SIZE = 100
 _MAX_COMMENT_PAGES = 5
@@ -144,46 +136,6 @@ async def search_references(query: str, limit: int) -> list[dict[str, Any]]:
     return _normalize(raw, limit)
 
 
-def _download_name(name: Any, file_id: str) -> str:
-    """Return a shell-safe ASCII filename from the Drive name, else the file ID.
-
-    An ASCII alphanumeric extension of up to 15 characters is kept. In the stem, runs of
-    other characters become ``_`` and leading or trailing ``.``, ``_`` and ``-`` are dropped
-    (no hidden files or option-like names). A stem with nothing left falls back to the file
-    ID, still with the extension, so tools that pick a reader by extension keep working.
-    """
-
-    def stem_of(value: str) -> str:
-        return _UNSAFE_NAME.sub("_", value).strip("._-")
-
-    raw = name.strip() if isinstance(name, str) else ""
-    base, dot, suffix = raw.rpartition(".")
-    if dot and _EXTENSION.fullmatch(suffix):
-        extension = f".{suffix}"
-    else:
-        base, extension = raw, ""
-    stem = stem_of(base) or stem_of(file_id) or "download"
-    return stem[: _MAX_NAME - len(extension)] + extension
-
-
-def _write_download(name: Any, file_id: str, content: bytes) -> str:
-    """Write ``content`` into a new private temp directory and return the file's path."""
-    filename = _download_name(name, file_id)
-    try:
-        directory = tempfile.mkdtemp(prefix="archie-drive-")
-    except OSError as exc:
-        raise GoogleDownloadError("Drive file could not be written") from exc
-    path = os.path.join(directory, filename)
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(content)
-    except OSError as exc:
-        shutil.rmtree(directory, ignore_errors=True)
-        raise GoogleDownloadError("Drive file could not be written") from exc
-    return path
-
-
 async def _download(envelope: dict[str, Any], file_id: str) -> dict[str, Any]:
     file_result = envelope["file"]
     declared = file_result.get("size")
@@ -192,7 +144,7 @@ async def _download(envelope: dict[str, Any], file_id: str) -> dict[str, Any]:
     content = await drive_request("download", {"id": file_id}, credential().access_token or "")
     if not isinstance(content, bytes):
         raise GoogleDownloadError("Google returned an invalid file")
-    path = _write_download(file_result.get("name"), file_id, content)
+    path = write_download(file_result.get("name"), file_id, content)
     # Re-insert ``content`` so it stays the last key, as in text results.
     envelope.pop("content")
     envelope.update(
