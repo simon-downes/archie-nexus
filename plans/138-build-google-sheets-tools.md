@@ -1,6 +1,6 @@
 # 138 — Google Sheets tools
 
-Status: building
+Status: reviewing
 Branch: build-it/138-google-sheets-tools (base: main @ 9e1b503)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/138-google-sheets-tools
 
