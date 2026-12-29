@@ -514,3 +514,106 @@ def test_drive_comments_is_a_registered_tool():
     from archie_agent.exec.plugin import plugin_tools
 
     assert "drive.comments" in plugin_tools()
+
+
+# --- drive.export ----------------------------------------------------------------------------
+
+SHEET = "application/vnd.google-apps.spreadsheet"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _fake_export(monkeypatch, *, mime=SHEET, name="Buyer-Brand Revenue", body=b"PK\x03\x04xlsx"):
+    calls = []
+
+    async def fake_request(operation, payload, token):
+        calls.append((operation, payload))
+        if operation == "metadata":
+            return {"id": "f1", "name": name, "mimeType": mime, "parents": ["folder"]}
+        if operation == "export_file":
+            return body
+        raise AssertionError(operation)
+
+    monkeypatch.setattr(drive, "drive_request", fake_request)
+    return calls
+
+
+async def test_drive_export_sheet_as_xlsx(monkeypatch, temp_root):
+    calls = _fake_export(monkeypatch)
+    result = await drive.export("f1", "xlsx")
+    assert calls[1] == ("export_file", {"id": "f1", "mime_type": XLSX})
+    path = Path(result["path"])
+    assert path.parent.parent == temp_root
+    assert path.name == "Buyer-Brand_Revenue.xlsx"
+    assert path.read_bytes() == b"PK\x03\x04xlsx"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert result["format"] == "file"
+    assert result["mime_type"] == XLSX
+    assert result["file"]["mime_type"] == SHEET
+    assert result["folder_id"] == "folder"
+    assert result["size"] == len(b"PK\x03\x04xlsx")
+    assert result["content"] is None
+    assert result["provenance"] == "google.drive"
+
+
+@pytest.mark.parametrize(
+    ("mime", "format", "expected"),
+    [
+        ("application/vnd.google-apps.document", "docx", "wordprocessingml.document"),
+        ("application/vnd.google-apps.document", "md", "text/markdown"),
+        ("application/vnd.google-apps.presentation", "pptx", "presentationml.presentation"),
+        (SHEET, "pdf", "application/pdf"),
+    ],
+)
+async def test_drive_export_maps_formats(monkeypatch, temp_root, mime, format, expected):
+    calls = _fake_export(monkeypatch, mime=mime, name="Doc")
+    result = await drive.export("f1", format)
+    assert calls[1][1]["mime_type"].endswith(expected)
+    assert Path(result["path"]).name == f"Doc.{format}"
+
+
+@pytest.mark.parametrize(
+    ("mime", "format", "message"),
+    [
+        (SHEET, "docx", "Google Sheet exports as xlsx, ods, pdf"),
+        ("application/pdf", "pdf", "use drive.read"),
+        (DOCX, "docx", "use drive.read"),
+    ],
+)
+async def test_drive_export_rejects_unsupported_conversions(monkeypatch, mime, format, message):
+    calls = _fake_export(monkeypatch, mime=mime)
+    with pytest.raises(GoogleValidationError, match=message):
+        await drive.export("f1", format)
+    assert [op for op, _ in calls] == ["metadata"]
+
+
+@pytest.mark.parametrize("format", ["csv", "XLSX", "", None])
+async def test_drive_export_validates_format_before_provider(monkeypatch, format):
+    calls = _fake_export(monkeypatch)
+    with pytest.raises(GoogleValidationError):
+        await drive.export("f1", format)
+    assert calls == []
+
+
+async def test_drive_export_requires_read(monkeypatch, policy):
+    calls = _fake_export(monkeypatch)
+    policy({"google": {"read": {"enabled": False}}})
+    with pytest.raises(GoogleAuthorizationError):
+        await drive.export("f1", "xlsx")
+    assert calls == []
+
+
+async def test_drive_export_request_is_bounded(monkeypatch):
+    calls = []
+
+    async def fake_google_bytes(url, token, **kwargs):
+        calls.append((url, kwargs))
+        return b"x"
+
+    monkeypatch.setattr(drive, "google_bytes", fake_google_bytes)
+    await drive.drive_request("export_file", {"id": "a/b", "mime_type": XLSX}, "t")
+    [(url, kwargs)] = calls
+    assert url == "https://www.googleapis.com/drive/v3/files/a%2Fb/export"
+    assert kwargs["params"] == {"mimeType": XLSX}
+    assert kwargs["max_response_bytes"] == 50 * 1024 * 1024
+    assert kwargs["timeout"] == 120
+    assert isinstance(kwargs["oversize_error"], GoogleDownloadError)

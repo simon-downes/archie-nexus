@@ -36,6 +36,36 @@ _MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 _DOWNLOAD_TIMEOUT = 120
 _TOO_LARGE = "Drive file exceeds 50 MiB"
 _NATIVE_PREFIX = "application/vnd.google-apps."
+_SHEET = "application/vnd.google-apps.spreadsheet"
+_PDF = "application/pdf"
+# Whole-file conversions per native type. CSV/TSV are left out: Drive exports only the first
+# tab of a Sheet, and sheets.download covers any tab.
+_EXPORT_FORMATS = {
+    "application/vnd.google-apps.document": {
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "odt": "application/vnd.oasis.opendocument.text",
+        "pdf": _PDF,
+        "md": "text/markdown",
+        "txt": "text/plain",
+    },
+    _SHEET: {
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ods": "application/vnd.oasis.opendocument.spreadsheet",
+        "pdf": _PDF,
+    },
+    "application/vnd.google-apps.presentation": {
+        "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odp": "application/vnd.oasis.opendocument.presentation",
+        "pdf": _PDF,
+        "txt": "text/plain",
+    },
+}
+_EXPORT_KINDS = {
+    "application/vnd.google-apps.document": "Google Doc",
+    _SHEET: "Google Sheet",
+    "application/vnd.google-apps.presentation": "Google Slides deck",
+}
+_ALL_EXPORT_FORMATS = sorted({name for formats in _EXPORT_FORMATS.values() for name in formats})
 _MAX_COMMENTS = 500
 _COMMENT_PAGE_SIZE = 100
 _MAX_COMMENT_PAGES = 5
@@ -64,6 +94,15 @@ async def drive_request(operation: str, payload: dict[str, Any], token: str) -> 
             else "text/plain"
         )
         return await google_text(f"{url}/export", token, params={"mimeType": export_mime})
+    if operation == "export_file":
+        return await google_bytes(
+            f"{url}/export",
+            token,
+            params={"mimeType": payload["mime_type"]},
+            timeout=_DOWNLOAD_TIMEOUT,
+            max_response_bytes=_MAX_DOWNLOAD_BYTES,
+            oversize_error=GoogleDownloadError(_TOO_LARGE),
+        )
     if operation == "comments":
         params = {"pageSize": payload["pageSize"], "fields": _COMMENT_FIELDS}
         if payload.get("pageToken"):
@@ -253,6 +292,47 @@ async def read(file_id: str, format: str = "auto") -> dict[str, Any]:
     return await read_content(file_id, format)
 
 
+@tool(namespace="drive")
+async def export(file_id: str, format: str) -> dict[str, Any]:
+    """Convert a native Google Doc, Sheet or Slides deck to another format in a temp file."""
+    file_id = safe_id(file_id, "file_id")
+    if not isinstance(format, str) or format not in _ALL_EXPORT_FORMATS:
+        raise GoogleValidationError(f"format must be one of {', '.join(_ALL_EXPORT_FORMATS)}")
+    require_read()
+    envelope = await read_reference(file_id, "metadata")
+    source = envelope["file"].get("mime_type")
+    formats = _EXPORT_FORMATS.get(source)
+    if formats is None:
+        raise GoogleValidationError(
+            "drive.export converts only native Google Docs, Sheets and Slides; "
+            "use drive.read to download other files"
+        )
+    if format not in formats:
+        raise GoogleValidationError(
+            f"A {_EXPORT_KINDS[source]} exports as {', '.join(formats)}, not {format}"
+        )
+    content = await drive_request(
+        "export_file",
+        {"id": file_id, "mime_type": formats[format]},
+        credential().access_token or "",
+    )
+    if not isinstance(content, bytes):
+        raise GoogleDownloadError("Google returned an invalid file")
+    name = envelope["file"].get("name") or file_id
+    path = write_download(f"{name}.{format}", file_id, content)
+    envelope.pop("content")
+    envelope.update(
+        {
+            "format": "file",
+            "path": path,
+            "mime_type": formats[format],
+            "size": len(content),
+            "content": None,
+        }
+    )
+    return envelope
+
+
 def _author(raw: Any) -> str | None:
     return clean(raw.get("displayName"), 200) if isinstance(raw, dict) else None
 
@@ -364,4 +444,4 @@ async def comments(file_id: str, limit: int = 100) -> dict[str, Any]:
     }
 
 
-__all__ = ["search", "list", "metadata", "read", "comments"]
+__all__ = ["search", "list", "metadata", "read", "export", "comments"]

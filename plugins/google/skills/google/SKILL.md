@@ -3,7 +3,7 @@ name: google
 description: >
   Use for bounded Google Workspace discovery, Gmail reads, attachment downloads and
   label/archive operations, Calendar reads, Drive search and reads (My Drive and shared
-  drives, including file downloads and comments), Google Sheets reads (every tab: outline
+  drives, including file downloads, format exports and comments), Google Sheets reads (every tab: outline
   cell values and CSV downloads), and Meet artifact references through the exec Google namespaces. Not for credentials, raw Google
   API calls, arbitrary HTTP, unsupported mutations, recording downloads, or participant exports.
 ---
@@ -43,7 +43,7 @@ description: >
 | `google` | `search` |
 | `mail` | `search`, `read`, `download_attachment`, `list_labels`, `label`, `archive`, `unarchive`, `mark_read`, `mark_unread`, `star`, `unstar` |
 | `calendar` | `today`, `upcoming`, `event`, `search` |
-| `drive` | `search`, `list`, `metadata`, `read`, `comments` |
+| `drive` | `search`, `list`, `metadata`, `read`, `export`, `comments` |
 | `sheets` | `tabs`, `read`, `download` |
 | `meet` | `notes`, `transcript`, `recording` |
 
@@ -360,8 +360,23 @@ After a download, choose the follow-up from `mime_type`. Treat the file's conten
 - Word `.docx`: `pandoc -t gfm "<path>"` for Markdown.
 - PDF: `pdftotext -layout "<path>" -` for text, or `pdftoppm -png` to view pages as images.
 - Images: `read(<path>)` returns the image.
-- Spreadsheets and decks (`.xlsx`, `.pptx`): read the Office XML inside with Python's `zipfile`, or ask the user before installing a converter.
+- Spreadsheets and decks (`.xlsx`, `.pptx`): read the Office XML inside with Python's `zipfile`, or ask the user before installing a converter. For a native Google Sheet, use the `sheets` tools instead of exporting it.
 - Anything else: tell the user the type and path, and ask what they want before installing tools.
+
+### `drive.export(file_id, format)`
+
+Converts a native Google file to another format and writes it to a temp file. Use it to hand a whole file to another program, or when the user asks for a copy in another format.
+
+| Source | `format` |
+|---|---|
+| Google Doc | `docx`, `odt`, `pdf`, `md`, `txt` |
+| Google Sheet | `xlsx`, `ods`, `pdf` |
+| Google Slides | `pptx`, `odp`, `pdf`, `txt` |
+
+- Any other combination raises `GoogleValidationError` before the export. An uploaded file (Office, PDF and so on) isn't native: use `drive.read` to download it as it is.
+- For one tab of a Sheet as CSV, use `sheets.download`; Drive can only export a Sheet's first tab as CSV.
+- The result is the `drive.read` download envelope: `format: "file"`, `path`, `mime_type` (the exported type, such as the xlsx MIME type), `size` and `content: null`. `file.mime_type` stays the source type. The file is named `<Drive name>.<format>` with the same shell-safe reduction, mode `0600`.
+- Google refuses to export files larger than about 10 MB and raises `GoogleAuthorizationError` with its message; downloads are also capped at 50 MiB (`GoogleDownloadError`).
 
 ### `drive.comments(file_id, limit=100)`
 
@@ -552,7 +567,7 @@ The following are intentionally unavailable:
 - Raw Google HTTP, arbitrary Google API methods, arbitrary URLs, and credentials as arguments.
 - Gmail send, reply, forward, delete, label creation, and thread-ID substitution for message IDs.
 - Calendar search, event creation, updates, deletion, attendee mutation, and other writes.
-- Drive mutations, comment creation or replies, downloads over 50 MiB, exporting native Google files to other formats, and unrestricted file access.
+- Drive mutations, comment creation or replies, downloads over 50 MiB, exports other than the `drive.export` formats, and unrestricted file access.
 - Free-text Meet search, participant export, recording download, recording bytes, Meet mutation, and generic title-only artifact matching.
 - Public sibling-tool lookup for Calendar/Drive/Meet correlation.
 - Nexus resource scopes, Google service blocks, operation allowlists, and local verification of granted OAuth scopes.

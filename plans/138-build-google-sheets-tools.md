@@ -160,13 +160,13 @@ The plugin test row below is `scripts/dev test plugins/google/tests tests/test_p
 - **Verify:** the plugin test row passes, including the existing Drive download tests.
 - **Outcome:** `download_name` / `write_download` moved to `common.py`; `sheets.download` writes padded UTF-8 CSV (booleans as `TRUE`/`FALSE`) with a 50 MiB / 120 s values call; `temp_root` moved to `google_fakes.py`. Both Drive failure-path patches had to move to `common` (`drive.os` no longer exists once `drive.py` stops importing `os`, so the plan-review note that the `os.open` patch needed no change was wrong). Plugin row: 383 passed; ruff clean.
 
-### [ ] M3 — Export whole files with drive.export
+### [x] M3 — Export whole files with drive.export
 
 - **Approach:** `export_file` operation in `drive_request`; `export` tool with the D15 format table; metadata pre-read through `read_reference(file_id, "metadata")`; skill (Drive section, Unsupported list, `.xlsx` follow-up) + README.
 - **Test seam:** `drive.export` with `drive.drive_request` monkeypatched.
 - **Deliverable:** xlsx/docx/pptx/pdf exports land as temp files.
 - **Verify:** the plugin test row passes.
-- **Outcome:**
+- **Outcome:** `drive_request` gained `export_file` (`google_bytes`, 50 MiB, 120 s); `drive.export` validates the format before any call, checks the source type after the metadata pre-read, and returns the download envelope with the exported `mime_type`. Formats use the MIME types from Google's export-formats reference. Skill (surface table, Drive section, `.xlsx` follow-up, Unsupported list) and README updated. Plugin row: 397 passed; ruff clean.
 
 ### [ ] M4 — Describe structure with sheets.inspect
 
