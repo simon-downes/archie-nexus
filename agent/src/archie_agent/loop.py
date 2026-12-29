@@ -10,14 +10,19 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from archie_shared.types import TextBlock, ToolResultBlock, ToolUseBlock
+from archie_shared.types import ContentBlock, TextBlock, ToolResultBlock, ToolUseBlock
 
 from archie_agent.llm._types import Done, StreamEvent, ToolUseEvent, ToolUseStart
+from archie_agent.llm._types import ReasoningComplete as LLMReasoningComplete
+from archie_agent.llm._types import ReasoningDelta as LLMReasoningDelta
 from archie_agent.llm._types import TextDelta as LLMTextDelta
 from archie_agent.llm._types import Usage as LLMUsage
 from archie_agent.loop_events import (
     AgentEvent,
+    AssistantContent,
     IterationStart,
+    Reasoning,
+    ReasoningDelta,
     RequestContext,
     RequestFinished,
     TextDelta,
@@ -52,8 +57,13 @@ class _WorkerError:
 
 @dataclass
 class _RequestResult:
+    # One block per text delta; compaction reads these.
     text_blocks: list[TextBlock] = field(default_factory=list)
     tool_use_blocks: list[ToolUseBlock] = field(default_factory=list)
+    # The assistant message in stream order: reasoning, text merged per run of
+    # deltas, and tool uses. This is what the next request sends back.
+    content: list[ContentBlock] = field(default_factory=list)
+    reasoning_count: int = 0
     stop_reason: str | None = None
     usage: Usage | None = None
     interrupted: bool = False
@@ -247,6 +257,7 @@ async def run_loop(
                     )
             yield TurnInterrupted()
             return
+        yield AssistantContent(blocks=list(result.content))
         has_tool_use = bool(result.tool_use_blocks)
         if result.usage is not None:
             yield result.usage
@@ -258,9 +269,7 @@ async def run_loop(
         if has_tool_use and result.stop_reason == "tool_use" and execute_tool:
             from archie_agent.session import Turn as TurnType
 
-            working_messages.append(
-                TurnType(role="assistant", content=result.text_blocks + result.tool_use_blocks)
-            )
+            working_messages.append(TurnType(role="assistant", content=list(result.content)))
             for block in result.tool_use_blocks:
                 yield ToolCall(tool_use_id=block.tool_use_id, name=block.name, input=block.input)
             tool_results: list[ToolResultBlock | None] = [None] * len(result.tool_use_blocks)
@@ -392,17 +401,31 @@ async def stream_once(
                 break
             if isinstance(event, LLMTextDelta):
                 result.text_blocks.append(TextBlock(text=event.text))
+                if result.content and isinstance(result.content[-1], TextBlock):
+                    result.content[-1] = TextBlock(text=result.content[-1].text + event.text)
+                else:
+                    result.content.append(TextBlock(text=event.text))
                 yield TextDelta(text=event.text, request_id=request_id)
+            elif isinstance(event, LLMReasoningDelta):
+                yield ReasoningDelta(
+                    text=event.text, index=result.reasoning_count, request_id=request_id
+                )
+            elif isinstance(event, LLMReasoningComplete):
+                result.content.append(event.block)
+                yield Reasoning(
+                    block=event.block, index=result.reasoning_count, request_id=request_id
+                )
+                result.reasoning_count += 1
             elif isinstance(event, ToolUseStart):
                 current_tool_use_id, current_tool_name = event.tool_use_id, event.name
             elif isinstance(event, ToolUseEvent):
-                result.tool_use_blocks.append(
-                    ToolUseBlock(
-                        tool_use_id=event.tool_use_id or current_tool_use_id,
-                        name=event.name or current_tool_name,
-                        input=event.input,
-                    )
+                block = ToolUseBlock(
+                    tool_use_id=event.tool_use_id or current_tool_use_id,
+                    name=event.name or current_tool_name,
+                    input=event.input,
                 )
+                result.tool_use_blocks.append(block)
+                result.content.append(block)
             elif isinstance(event, LLMUsage):
                 result.usage = Usage(
                     input_tokens=event.input_tokens,

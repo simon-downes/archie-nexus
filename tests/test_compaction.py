@@ -17,7 +17,7 @@ from archie_agent.llm._types import TextDelta, Usage
 from archie_agent.session import Session, Turn
 from archie_shared.models import BedrockProvider, CostConfig, ModelEntry, Rate
 from archie_shared.schemas import CompactionConfig
-from archie_shared.types import ImageBlock, TextBlock, ToolResultBlock, ToolUseBlock
+from archie_shared.types import ImageBlock, ReasoningBlock, TextBlock, ToolResultBlock, ToolUseBlock
 
 
 def _model(context: int = 100_000) -> ModelEntry:
@@ -58,6 +58,19 @@ def test_image_bytes_do_not_enter_token_estimate():
     image = ImageBlock("png", b"x" * 500_000, 1, 1)
     turns = [Turn("user", [ToolResultBlock("id", "text", images=(image,))])]
     assert estimate_tokens(None, None, turns) < 1000
+
+
+def test_reasoning_blocks_count_every_replayable_byte():
+    plain = [Turn("assistant", [TextBlock("answer")])]
+    reasoning = ReasoningBlock(
+        source="converse", text="t" * 400, signature="s" * 400, redacted=b"r" * 400
+    )
+    encrypted = ReasoningBlock(source="responses", text="t" * 400, encrypted="e" * 400)
+    base = estimate_tokens(None, None, plain)
+    with_converse = [Turn("assistant", [reasoning, TextBlock("answer")])]
+    with_responses = [Turn("assistant", [encrypted, TextBlock("answer")])]
+    assert estimate_tokens(None, None, with_converse) == base + 300
+    assert estimate_tokens(None, None, with_responses) == base + 200
 
 
 def test_effective_limit_is_the_lower_of_percent_and_tokens():

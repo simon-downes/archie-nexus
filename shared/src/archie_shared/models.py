@@ -1,6 +1,7 @@
 """Model catalog and billable token accounting."""
 
 import math
+from typing import Literal
 
 import msgspec
 
@@ -145,6 +146,12 @@ class ModelEntry(msgspec.Struct):
     max_output_tokens: int = 32_768
     context_warning_threshold: float = 0.8
     cache_ttl_seconds: int | None = None
+    # How far back the client passes reasoning blocks back to the model: the
+    # assistant messages of the current user turn, every turn, or never.
+    reasoning_replay: Literal["current_turn", "all_turns", "none"] = "none"
+    # Ask the provider for readable reasoning summaries (Converse
+    # ``thinking.display: summarized``, Responses ``reasoning.summary``).
+    reasoning_summary: bool = False
 
 
 DEFAULT_MODELS: dict[str, ModelEntry] = {
@@ -161,6 +168,8 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
         # Global price assumed at 10% below the published Geo/In-region rate (11/55/0.275/13.75);
         # AWS does not yet list a global row for Fable 5.1. Pending confirmation.
         cost=CostConfig(rates=[Rate(input=10.0, output=50.0, cache_read=0.25, cache_write=12.50)]),
+        reasoning_replay="current_turn",
+        reasoning_summary=True,
     ),
     # Model card: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html
     "bedrock-claude-sonnet-5-5": ModelEntry(
@@ -172,6 +181,8 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
         can_see=True,
         max_output_tokens=128_000,
         cost=CostConfig(rates=[Rate(input=2.0, output=10.0, cache_read=0.20, cache_write=2.50)]),
+        reasoning_replay="current_turn",
+        reasoning_summary=True,
     ),
     # Model card: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-4-6.html
     "bedrock-claude-sonnet-4-6": ModelEntry(
@@ -182,6 +193,7 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
         cache_ttl_seconds=300,
         can_see=True,
         cost=CostConfig(rates=[Rate(input=3, output=15, cache_read=0.3, cache_write=3.75)]),
+        reasoning_replay="current_turn",
     ),
     # Model card: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-4-5.html
     "bedrock-claude-haiku-4-5": ModelEntry(
@@ -192,6 +204,7 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
         cache_ttl_seconds=300,
         can_see=True,
         cost=CostConfig(rates=[Rate(input=1, output=5, cache_read=0.1, cache_write=1.25)]),
+        reasoning_replay="current_turn",
     ),
     # Model card: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html
     "bedrock-claude-opus-5-5": ModelEntry(
@@ -203,6 +216,8 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
         can_see=True,
         max_output_tokens=128_000,
         cost=CostConfig(rates=[Rate(input=4.0, output=20.0, cache_read=0.20, cache_write=5.0)]),
+        reasoning_replay="current_turn",
+        reasoning_summary=True,
     ),
     # Model card: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-luna.html
     "bedrock-openai-gpt-5-6-luna": ModelEntry(
@@ -230,6 +245,8 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
                 ),
             ]
         ),
+        reasoning_replay="current_turn",
+        reasoning_summary=True,
     ),
     # Model card: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-luna.html
     "bedrock-openai-gpt-6-luna": ModelEntry(
@@ -257,6 +274,8 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
                 ),
             ]
         ),
+        reasoning_replay="current_turn",
+        reasoning_summary=True,
     ),
     # Model card: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-sol.html
     "bedrock-openai-gpt-6-1-sol": ModelEntry(
@@ -285,6 +304,8 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
                 ),
             ]
         ),
+        reasoning_replay="current_turn",
+        reasoning_summary=True,
     ),
     # Model card: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-56-terra.html
     # GPT-5.6 Terra is the latest Terra on Bedrock; GPT-6 Terra has no model card or pricing.
@@ -314,6 +335,8 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
                 ),
             ]
         ),
+        reasoning_replay="current_turn",
+        reasoning_summary=True,
     ),
     # Model card: https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5.html
     "bedrock-glm-5": ModelEntry(
@@ -378,6 +401,8 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
                 ),
             ]
         ),
+        reasoning_replay="current_turn",
+        reasoning_summary=True,
     ),
     # Model card: https://developers.openai.com/api/docs/models/gpt-6.1-sol
     "openai-gpt-6-1-sol": ModelEntry(
@@ -406,6 +431,8 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
                 ),
             ]
         ),
+        reasoning_replay="current_turn",
+        reasoning_summary=True,
     ),
     # Model card: https://developers.openai.com/api/docs/models/gpt-6-luna
     # ``context`` is the maximum input (922K of the 1.05M window).
@@ -435,6 +462,8 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
                 ),
             ]
         ),
+        reasoning_replay="current_turn",
+        reasoning_summary=True,
     ),
     # Model card: https://developers.openai.com/api/docs/models/gpt-5.6-cyber
     # Daybreak Red only: the key's OpenAI org needs Daybreak approval. Max input is 272K
@@ -450,6 +479,8 @@ DEFAULT_MODELS: dict[str, ModelEntry] = {
         cost=CostConfig(
             rates=[Rate(input=12.50, output=75.00, cache_read=1.25, cache_write=15.625)]
         ),
+        reasoning_replay="current_turn",
+        reasoning_summary=True,
     ),
     "ollama-qwen3-6-35b": ModelEntry(
         name="Qwen 3.6 35B",

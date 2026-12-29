@@ -7,7 +7,7 @@ behavior.
 
 from dataclasses import dataclass
 
-from archie_shared.types import ImageBlock
+from archie_shared.types import ContentBlock, ImageBlock, ReasoningBlock
 
 
 @dataclass
@@ -23,6 +23,40 @@ class TextDelta:
 
     text: str
     request_id: str = ""
+
+
+@dataclass
+class ReasoningDelta:
+    """A chunk of readable reasoning text from one request, for display only.
+
+    ``index`` is the 0-based ordinal of the reasoning block among the reasoning
+    blocks of the request.
+    """
+
+    text: str
+    index: int
+    request_id: str = ""
+
+
+@dataclass
+class Reasoning:
+    """A reasoning block of one request has finished streaming."""
+
+    block: ReasoningBlock
+    index: int
+    request_id: str = ""
+
+
+@dataclass
+class AssistantContent:
+    """The ordered content of a completed request's assistant message.
+
+    Reasoning, text (one block per run of text deltas) and tool uses in stream
+    order. Yielded once per completed request, before its usage and tool calls,
+    so the caller can rebuild history in the order the provider requires.
+    """
+
+    blocks: list[ContentBlock]
 
 
 @dataclass
@@ -99,6 +133,9 @@ class ToolResult:
 type AgentEvent = (
     IterationStart
     | TextDelta
+    | ReasoningDelta
+    | Reasoning
+    | AssistantContent
     | Usage
     | TurnComplete
     | TurnError

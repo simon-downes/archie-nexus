@@ -7,6 +7,7 @@ These types are internal to the agent — NOT the same as wire protocol events.
 from dataclasses import dataclass
 
 from archie_shared.models import sanitize_billable_usage
+from archie_shared.types import ReasoningBlock
 
 
 @dataclass
@@ -89,4 +90,20 @@ class Done:
     stop_reason: str
 
 
-type StreamEvent = TextDelta | ToolUseStart | ToolUseEvent | Usage | Done
+@dataclass
+class ReasoningDelta:
+    """A chunk of readable reasoning text, for display only."""
+
+    text: str
+
+
+@dataclass(frozen=True)
+class ReasoningComplete:
+    """A reasoning block has finished streaming; ``block`` is what may be replayed."""
+
+    block: ReasoningBlock
+
+
+type StreamEvent = (
+    TextDelta | ToolUseStart | ToolUseEvent | Usage | Done | ReasoningDelta | ReasoningComplete
+)

@@ -7,7 +7,16 @@ import sys
 
 import pytest
 from archie_agent.harness import AgentHarness, _shell_result_is_error
-from archie_agent.llm._types import Done, TextDelta, ToolUseEvent, ToolUseStart, Usage
+from archie_agent.llm._types import (
+    Done,
+    ReasoningComplete,
+    ReasoningDelta,
+    TextDelta,
+    ToolUseEvent,
+    ToolUseStart,
+    Usage,
+)
+from archie_agent.llm.bedrock import _turns_to_bedrock_messages
 from archie_agent.llm.fake import FakeLLMClient
 from archie_agent.loop_events import (
     IterationStart as AgentIterationStart,
@@ -41,6 +50,7 @@ from archie_shared.events import (
 from archie_shared.models import DEFAULT_MODELS, BedrockProvider, CostConfig, ModelEntry, Rate
 from archie_shared.schemas import NativeSubagentTiers, SubagentsConfig
 from archie_shared.session.log import EventIdConflict, LogAppendError
+from archie_shared.types import ReasoningBlock, TextBlock, ToolUseBlock
 
 
 def test_shell_result_error_uses_only_first_line():
@@ -935,3 +945,235 @@ async def test_interrupt_kills_tool_process_that_ignores_sigterm(tmp_path):
         if proc.returncode is None:
             proc.kill()
             await proc.wait()
+
+
+# --- Reasoning blocks in the native history ---
+
+_FAKE_MODEL_ID = FakeLLMClient.model_id
+
+
+def _thought(text: str, *, model_id: str = _FAKE_MODEL_ID) -> ReasoningBlock:
+    return ReasoningBlock(source="converse", text=text, signature=f"sig-{text}", model_id=model_id)
+
+
+def _reasoning_tool_request(thought: ReasoningBlock, tool_use_id: str) -> list:
+    """A response that reasons, says something, and calls ``probe``."""
+    return [
+        ReasoningDelta(text=thought.text),
+        ReasoningComplete(block=thought),
+        TextDelta(text="Let me "),
+        TextDelta(text="check."),
+        ToolUseStart(tool_use_id=tool_use_id, name="probe"),
+        ToolUseEvent(tool_use_id=tool_use_id, name="probe", input={}),
+        Usage(input_tokens=10, output_tokens=5),
+        Done(stop_reason="tool_use"),
+    ]
+
+
+def _reasoning_answer(thought: ReasoningBlock) -> list:
+    return [
+        ReasoningComplete(block=thought),
+        TextDelta(text="done"),
+        Usage(input_tokens=20, output_tokens=5),
+        Done(stop_reason="end_turn"),
+    ]
+
+
+def _reasoning_harness(
+    tmp_path, responses: list[list], replay: str = "current_turn", **kwargs
+) -> AgentHarness:
+    """A harness whose model replays reasoning per ``replay`` and has a ``probe`` tool."""
+    harness = _make_harness(tmp_path, responses, **kwargs)
+    harness.session.model.reasoning_replay = replay
+
+    async def handler(**kwargs) -> str:
+        return "probed"
+
+    harness._registry.register(ToolSpec("probe", "test tool", {"type": "object"}, handler))
+    return harness
+
+
+def _reasoning_in(turn) -> list[str]:
+    return [block.text for block in turn.content if isinstance(block, ReasoningBlock)]
+
+
+@pytest.mark.asyncio
+async def test_tool_loop_turn_keeps_reasoning_blocks_in_order(tmp_path):
+    harness = _reasoning_harness(
+        tmp_path,
+        [_reasoning_tool_request(_thought("plan"), "tu_1"), _reasoning_answer(_thought("wrap"))],
+    )
+    await harness.handle_message("go")
+
+    turns = harness.session.turns
+    assert [turn.role for turn in turns] == ["user", "assistant", "user", "assistant"]
+    assert turns[1].content == [
+        _thought("plan"),
+        TextBlock(text="Let me check."),
+        ToolUseBlock(tool_use_id="tu_1", name="probe", input={}),
+    ]
+    assert [block.tool_use_id for block in turns[2].content] == ["tu_1"]
+    assert turns[3].content == [_thought("wrap"), TextBlock(text="done")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("replay", "carrying"),
+    [("current_turn", [5, 7]), ("all_turns", [1, 3, 5, 7]), ("none", [])],
+)
+async def test_two_turn_history_replays_reasoning_per_policy(tmp_path, replay, carrying):
+    harness = _reasoning_harness(
+        tmp_path,
+        [
+            _reasoning_tool_request(_thought("a1"), "tu_1"),
+            _reasoning_answer(_thought("a2")),
+            _reasoning_tool_request(_thought("b1"), "tu_2"),
+            _reasoning_answer(_thought("b2")),
+        ],
+        replay=replay,
+    )
+    await harness.handle_message("first")
+    await harness.handle_message("second")
+
+    messages = _turns_to_bedrock_messages(
+        harness.session.turns, reasoning_replay=replay, model_id=_FAKE_MODEL_ID
+    )
+    assert len(messages) == 8
+    assert [
+        index
+        for index, message in enumerate(messages)
+        if any("reasoningContent" in block for block in message["content"])
+    ] == carrying
+
+
+@pytest.mark.asyncio
+async def test_earlier_turn_reasoning_is_pruned_at_the_next_user_turn(tmp_path):
+    harness = _reasoning_harness(
+        tmp_path,
+        [
+            _reasoning_tool_request(_thought("a1"), "tu_1"),
+            _reasoning_answer(_thought("a2")),
+            _reasoning_answer(_thought("b")),
+        ],
+    )
+    await harness.handle_message("first")
+    await harness.handle_message("second")
+
+    assert [_reasoning_in(turn) for turn in harness.session.turns] == [
+        [],
+        [],
+        [],
+        [],
+        [],
+        ["b"],
+    ]
+    # Only the reasoning went; the rest of the earlier turn is intact.
+    assert harness.session.turns[1].content == [
+        TextBlock(text="Let me check."),
+        ToolUseBlock(tool_use_id="tu_1", name="probe", input={}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_all_turns_reasoning_survives_the_next_user_turn(tmp_path):
+    harness = _reasoning_harness(
+        tmp_path,
+        [_reasoning_answer(_thought("a")), _reasoning_answer(_thought("b"))],
+        replay="all_turns",
+    )
+    await harness.handle_message("first")
+    await harness.handle_message("second")
+
+    assert [_reasoning_in(turn) for turn in harness.session.turns] == [[], ["a"], [], ["b"]]
+
+
+@pytest.mark.asyncio
+async def test_switch_model_prunes_reasoning_from_other_models(tmp_path):
+    harness = _reasoning_harness(tmp_path, [_reasoning_answer(_thought("a"))], replay="all_turns")
+    await harness.handle_message("first")
+    model = harness.session.model
+
+    harness.switch_model("test-model", model, FakeLLMClient(responses=[]))
+    assert _reasoning_in(harness.session.turns[1]) == ["a"]
+
+    other = FakeLLMClient(responses=[])
+    other.model_id = "other-model"
+    harness.switch_model("other", model, other)
+    assert harness.session.turns[1].content == [TextBlock(text="done")]
+
+
+@pytest.mark.asyncio
+async def test_interrupt_mid_reasoning_keeps_no_reasoning_block(tmp_path):
+    harness = _reasoning_harness(
+        tmp_path,
+        [
+            [
+                ReasoningDelta(text="thinking"),
+                ReasoningDelta(text=" more"),
+                ReasoningComplete(block=_thought("thinking more")),
+                TextDelta(text="answer"),
+                Done(stop_reason="end_turn"),
+            ]
+        ],
+        delay=0.05,
+    )
+
+    async def _interrupt_soon():
+        await asyncio.sleep(0.08)
+        harness.interrupt()
+
+    interrupter = asyncio.create_task(_interrupt_soon())
+    await harness.handle_message("think hard")
+    await interrupter
+
+    assert len(_of(_read_events(harness.log_path), TurnInterrupted)) == 1
+    assert not any(_reasoning_in(turn) for turn in harness.session.turns)
+
+
+@pytest.mark.asyncio
+async def test_interrupt_during_tool_batch_keeps_the_completed_request_blocks(tmp_path):
+    harness = _reasoning_harness(
+        tmp_path,
+        [_reasoning_tool_request(_thought("plan"), "tu_1"), _reasoning_answer(_thought("x"))],
+    )
+
+    async def interrupting_handler(**kwargs) -> str:
+        harness.interrupt()
+        return "probed"
+
+    harness._registry.register(
+        ToolSpec("probe", "test tool", {"type": "object"}, interrupting_handler)
+    )
+    await harness.handle_message("go")
+
+    turns = harness.session.turns
+    assert len(_of(_read_events(harness.log_path), TurnInterrupted)) == 1
+    assert [turn.role for turn in turns] == ["user", "assistant", "user"]
+    assert turns[1].content == [
+        _thought("plan"),
+        TextBlock(text="Let me check."),
+        ToolUseBlock(tool_use_id="tu_1", name="probe", input={}),
+    ]
+    assert [block.tool_use_id for block in turns[2].content] == ["tu_1"]
+
+
+@pytest.mark.asyncio
+async def test_max_tokens_after_truncated_tool_call_keeps_no_tool_use(tmp_path):
+    harness = _reasoning_harness(
+        tmp_path,
+        [
+            [
+                ReasoningComplete(block=_thought("plan")),
+                TextDelta(text="partial"),
+                ToolUseStart(tool_use_id="tu_1", name="probe"),
+                ToolUseEvent(tool_use_id="tu_1", name="probe", input={}, input_truncated=True),
+                Usage(input_tokens=10, output_tokens=5),
+                Done(stop_reason="max_tokens"),
+            ]
+        ],
+    )
+    await harness.handle_message("go")
+
+    assert len(_of(_read_events(harness.log_path), TurnComplete)) == 1
+    assert harness.session.turns[-1].role == "assistant"
+    assert harness.session.turns[-1].content == [_thought("plan"), TextBlock(text="partial")]

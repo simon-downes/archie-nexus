@@ -56,6 +56,8 @@ def create_llm_client(model: ModelEntry, default_region: str) -> LLMClient:
                 max_output_tokens=model.max_output_tokens,
                 can_cache=model.can_cache,
                 can_see=model.can_see,
+                reasoning_replay=model.reasoning_replay,
+                reasoning_summary=model.reasoning_summary,
             )
         case BedrockOpenAIProvider(model_id=model_id, region=region):
             return BedrockOpenAIClient(

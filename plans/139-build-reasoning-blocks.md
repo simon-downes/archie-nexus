@@ -242,7 +242,7 @@ CLI must ship together (they do: one repository, one version).
 
 ## Milestones
 
-### [ ] M1 — Converse reasoning captured and replayed in the native loop
+### [x] M1 — Converse reasoning captured and replayed in the native loop
 
 - **Approach:** add `ReasoningBlock`, the two `ModelEntry` fields and catalog values,
   `llm/_types.py` events, `llm/_reasoning.py`. In `bedrock.py`: track a reasoning block when a
@@ -274,7 +274,17 @@ CLI must ship together (they do: one repository, one version).
   tests/test_native_dispatch.py tests/test_subagent_tool.py tests/test_subagent_interrupt.py
   tests/test_prompt_caching.py tests/test_ollama.py tests/test_models_catalog.py`); then the full
   `scripts/dev test` passes, because M1 changes `shared/`.
-- **Outcome:**
+- **Outcome:** Built as planned. `ReasoningBlock` + `ModelEntry.reasoning_replay` /
+  `reasoning_summary` (catalog per D2-D5); `llm/_reasoning.py` (`replayable`, `prune_reasoning`);
+  `BedrockClient` captures reasoning deltas into blocks at `contentBlockStop`, replays per policy
+  in stream order, drops reasoning from a reasoning-final message, sends the summary fields, and
+  retries once without reasoning on a matching `ValidationException`; `stream_once` keeps ordered
+  `content` (text merged per run) and yields `ReasoningDelta`/`Reasoning`; `run_loop` yields
+  `AssistantContent`; the harness rebuilds history from it (D15, D16) and prunes (D9a) at each
+  user turn and in `switch_model`; `estimate_tokens` counts reasoning bytes. Evidence: the M1
+  file set, 277 passed; full `scripts/dev test` 8466 passed (baseline 8431); ruff check and
+  format clean. The first two implementation workers failed on provider errors; their edits were
+  reviewed and completed in place.
 
 ### [ ] M2 — Responses reasoning items captured and replayed
 

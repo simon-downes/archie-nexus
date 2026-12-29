@@ -31,7 +31,7 @@ from archie_shared.events import TurnError as CanonicalTurnError
 from archie_shared.models import DEFAULT_MODELS, calculate_cost
 from archie_shared.schemas import CompactionConfig, SubagentsConfig
 from archie_shared.session.log import LogAppendError, SessionLog
-from archie_shared.types import ImageBlock, TextBlock, ToolResultBlock, ToolUseBlock
+from archie_shared.types import ContentBlock, ImageBlock, TextBlock, ToolResultBlock, ToolUseBlock
 from ulid import ULID
 
 from archie_agent.agents import AgentEntry, create_subagent_tool, discover_agents
@@ -41,8 +41,10 @@ from archie_agent.exec.tool import create_registry, format_result, run_exec
 from archie_agent.exec.tools._subprocess import kill_process_group
 from archie_agent.exec.tools.images import ToolImage
 from archie_agent.llm import create_llm_client
+from archie_agent.llm._reasoning import prune_reasoning
 from archie_agent.loop import PreRequest, run_loop
 from archie_agent.loop_events import (
+    AssistantContent,
     IterationStart,
     RequestContext,
     RequestFinished,
@@ -268,6 +270,15 @@ class AgentHarness:
         self._baseline_context_tokens = None
         self._baseline_turn_count = 0
         self._cache_cold = True
+        self._prune_reasoning()
+
+    def _prune_reasoning(self) -> None:
+        """Drop reasoning blocks from the transcript that will never be sent again."""
+        prune_reasoning(
+            self.session.turns,
+            self.session.model.reasoning_replay,
+            getattr(self._llm, "model_id", ""),
+        )
 
     @property
     def log_path(self) -> Path:
@@ -666,6 +677,9 @@ class AgentHarness:
         )
         await self._emit_status()
 
+        # Earlier turns' reasoning the model won't see again; done before the new
+        # user message so every block in the transcript belongs to an earlier turn.
+        self._prune_reasoning()
         # Add user message to in-memory transcript
         merged = self.session.add_turn(role="user", content=content, turn_index=turn_index)
         if merged.compacted:
@@ -683,20 +697,28 @@ class AgentHarness:
         iter_text = ""
         iter_tool_uses: list[ToolUseBlock] = []
         iter_tool_results: list[ToolResultBlock] = []
+        # The iteration's completed assistant message in stream order (reasoning,
+        # text, tool uses); None until its request completes.
+        iter_content: list[ContentBlock] | None = None
         assistant_event_logged = False
 
         def _flush_iteration() -> None:
             """Persist the current iteration's assistant(tool_use)+user(tool_result)
             turns into the in-memory transcript. Text-only iterations are left to
             the terminal-event handlers (which record the final assistant turn)."""
-            nonlocal iter_text, iter_tool_uses, iter_tool_results
+            nonlocal iter_text, iter_tool_uses, iter_tool_results, iter_content
             if not iter_tool_uses:
                 iter_text = ""
+                iter_content = None
                 return
             assistant_blocks: list = []
-            if iter_text:
-                assistant_blocks.append(TextBlock(text=iter_text))
-            assistant_blocks.extend(iter_tool_uses)
+            if iter_content is not None:
+                # The request completed: keep its blocks, reasoning included.
+                assistant_blocks.extend(iter_content)
+            else:
+                if iter_text:
+                    assistant_blocks.append(TextBlock(text=iter_text))
+                assistant_blocks.extend(iter_tool_uses)
             self.session.add_turn(role="assistant", content=assistant_blocks, turn_index=turn_index)
             if iter_tool_results:
                 self.session.add_turn(
@@ -705,6 +727,7 @@ class AgentHarness:
             iter_text = ""
             iter_tool_uses = []
             iter_tool_results = []
+            iter_content = None
 
         try:
             gen = run_loop(
@@ -735,6 +758,7 @@ class AgentHarness:
                     if event.index > 0:
                         _flush_iteration()
                     iter_text = ""
+                    iter_content = None
                     assistant_event_logged = False
                     current_iteration = event.index
                     iteration = self._event_factory.iteration_start(
@@ -752,6 +776,9 @@ class AgentHarness:
                         text=event.text,
                     )
                     await self._event_bus.emit(delta)
+
+                elif isinstance(event, AssistantContent):
+                    iter_content = list(event.blocks)
 
                 elif isinstance(event, RequestFinished):
                     request = self._event_factory.request(
@@ -843,11 +870,21 @@ class AgentHarness:
                 elif isinstance(event, TurnComplete):
                     # Final iteration is text-only (stop_reason=end_turn); any
                     # earlier tool iterations were already flushed. Record only
-                    # the trailing text to avoid duplicating flushed turns.
-                    if iter_text or not self.session.turns or self.session.turns[-1].role != "user":
+                    # the trailing message to avoid duplicating flushed turns.
+                    # Tool uses are dropped: a max_tokens stop can end the turn
+                    # with a tool call that never gets a result.
+                    final_blocks = [
+                        block for block in iter_content or [] if not isinstance(block, ToolUseBlock)
+                    ]
+                    if (
+                        final_blocks
+                        or iter_text
+                        or not self.session.turns
+                        or self.session.turns[-1].role != "user"
+                    ):
                         self.session.add_turn(
                             role="assistant",
-                            content=iter_text,
+                            content=final_blocks or iter_text,
                             turn_index=turn_index,
                             output_tokens=last_usage.output_tokens if last_usage else 0,
                         )

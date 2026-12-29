@@ -5,10 +5,14 @@ import threading
 
 import pytest
 from archie_agent.llm._types import Done, TextDelta, ToolUseEvent, ToolUseStart, Usage
+from archie_agent.llm._types import ReasoningComplete as LLMReasoningComplete
+from archie_agent.llm._types import ReasoningDelta as LLMReasoningDelta
 from archie_agent.llm.fake import FakeLLMClient
 from archie_agent.loop import PreRequest, run_loop
 from archie_agent.loop_events import (
+    AssistantContent,
     IterationStart,
+    Reasoning,
     RequestContext,
     RequestFinished,
     ToolCall,
@@ -18,13 +22,16 @@ from archie_agent.loop_events import (
     TurnInterrupted,
 )
 from archie_agent.loop_events import (
+    ReasoningDelta as AgentReasoningDelta,
+)
+from archie_agent.loop_events import (
     TextDelta as AgentTextDelta,
 )
 from archie_agent.loop_events import (
     Usage as AgentUsage,
 )
 from archie_agent.session import Turn
-from archie_shared.types import TextBlock, ToolResultBlock
+from archie_shared.types import ReasoningBlock, TextBlock, ToolResultBlock, ToolUseBlock
 
 # --- Helpers ---
 
@@ -115,6 +122,7 @@ async def test_normal_flow():
         IterationStart(index=0),
         AgentTextDelta(text="Hello"),
         AgentTextDelta(text=" world"),
+        AssistantContent(blocks=[TextBlock(text="Hello world")]),
         AgentUsage(input_tokens=100, output_tokens=10, cache_read_tokens=5, cache_write_tokens=2),
         TurnComplete(stop_reason="end_turn"),
     ]
@@ -151,7 +159,11 @@ async def test_empty_response():
     gen = run_loop(messages=_make_messages(), system="test", llm=llm, interrupt=interrupt)
     events = await _collect(gen)
 
-    assert events == [IterationStart(index=0), TurnComplete(stop_reason="end_turn")]
+    assert events == [
+        IterationStart(index=0),
+        AssistantContent(blocks=[]),
+        TurnComplete(stop_reason="end_turn"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -402,6 +414,91 @@ async def test_single_tool_round_trip():
     assert not tool_results[0].is_error
 
     assert events[-1] == TurnComplete(stop_reason="end_turn")
+
+
+@pytest.mark.asyncio
+async def test_tool_loop_replays_reasoning_and_merged_text_in_stream_order():
+    """The next request's assistant turn is the response's blocks in arrival order."""
+    thought = ReasoningBlock(source="converse", text="plan", signature="sig", model_id="m")
+    tool_use = ToolUseBlock(tool_use_id="tu_1", name="exec", input={"source": "code"})
+    llm = FakeLLMClient(
+        responses=[
+            [
+                LLMReasoningDelta(text="pl"),
+                LLMReasoningDelta(text="an"),
+                LLMReasoningComplete(block=thought),
+                TextDelta(text="Let me "),
+                TextDelta(text="check."),
+                ToolUseStart(tool_use_id="tu_1", name="exec"),
+                ToolUseEvent(tool_use_id="tu_1", name="exec", input={"source": "code"}),
+                Usage(input_tokens=100, output_tokens=20),
+                Done(stop_reason="tool_use"),
+            ],
+            [TextDelta(text="done"), Done(stop_reason="end_turn")],
+        ]
+    )
+
+    async def execute_tool(block):
+        return ToolResultBlock(tool_use_id=block.tool_use_id, content="ok")
+
+    events = await _collect(
+        run_loop(
+            messages=_make_messages(),
+            system="test",
+            llm=llm,
+            interrupt=threading.Event(),
+            tool_config=[{"name": "exec", "description": "test", "input_schema": {}}],
+            execute_tool=execute_tool,
+            request_context_factory=lambda: RequestContext("req-1", "2025-01-01T00:00:00Z"),
+        )
+    )
+
+    expected_content = [thought, TextBlock(text="Let me check."), tool_use]
+    assert events[1:5] == [
+        AgentReasoningDelta(text="pl", index=0, request_id="req-1"),
+        AgentReasoningDelta(text="an", index=0, request_id="req-1"),
+        Reasoning(block=thought, index=0, request_id="req-1"),
+        AgentTextDelta(text="Let me ", request_id="req-1"),
+    ]
+    contents = [e for e in events if isinstance(e, AssistantContent)]
+    assert contents == [
+        AssistantContent(blocks=expected_content),
+        AssistantContent(blocks=[TextBlock(text="done")]),
+    ]
+    # AssistantContent comes before the request's usage and tool calls.
+    first_content = events.index(contents[0])
+    assert first_content < events.index(next(e for e in events if isinstance(e, AgentUsage)))
+    assert first_content < events.index(next(e for e in events if isinstance(e, ToolCall)))
+
+    second_request = llm.calls[1]["messages"]
+    assert second_request[1].role == "assistant"
+    assert second_request[1].content == expected_content
+    assert second_request[2].content == [ToolResultBlock(tool_use_id="tu_1", content="ok")]
+
+
+@pytest.mark.asyncio
+async def test_reasoning_index_counts_reasoning_blocks_of_one_request():
+    first = ReasoningBlock(source="converse", text="a", signature="s1")
+    second = ReasoningBlock(source="converse", text="b", signature="s2")
+    llm = FakeLLMClient(
+        responses=[
+            [
+                LLMReasoningComplete(block=first),
+                TextDelta(text="x"),
+                LLMReasoningDelta(text="b"),
+                LLMReasoningComplete(block=second),
+                TextDelta(text="y"),
+                Done(stop_reason="end_turn"),
+            ]
+        ]
+    )
+    events = await _collect(
+        run_loop(messages=_make_messages(), system="test", llm=llm, interrupt=threading.Event())
+    )
+
+    assert [e.index for e in events if isinstance(e, Reasoning | AgentReasoningDelta)] == [0, 1, 1]
+    (content,) = [e for e in events if isinstance(e, AssistantContent)]
+    assert content.blocks == [first, TextBlock(text="x"), second, TextBlock(text="y")]
 
 
 @pytest.mark.asyncio

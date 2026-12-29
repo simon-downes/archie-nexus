@@ -1,5 +1,6 @@
 """AWS Bedrock Converse API client."""
 
+import copy
 import json
 import logging
 import time
@@ -7,15 +8,31 @@ from collections.abc import Generator
 from typing import Any
 
 import boto3
-from archie_shared.types import TextBlock, ToolResultBlock, ToolUseBlock
+from archie_shared.types import ReasoningBlock, TextBlock, ToolResultBlock, ToolUseBlock
 from botocore.config import Config
 
 from archie_agent.llm._images import text_with_image_note
-from archie_agent.llm._types import Done, StreamEvent, TextDelta, ToolUseEvent, ToolUseStart, Usage
+from archie_agent.llm._reasoning import ReplayPolicy, replayable
+from archie_agent.llm._types import (
+    Done,
+    ReasoningComplete,
+    ReasoningDelta,
+    StreamEvent,
+    TextDelta,
+    ToolUseEvent,
+    ToolUseStart,
+    Usage,
+)
 from archie_agent.prompt import SystemPrompt, flatten_system_prompt
 from archie_agent.session import Turn
 
 log = logging.getLogger(__name__)
+
+# Claude 5.x thinks adaptively and by default streams no readable text; this asks
+# for summarized thinking instead.
+_SUMMARY_FIELDS = {"thinking": {"type": "adaptive", "display": "summarized"}}
+# Words in a ValidationException that point at the reasoning features (D9).
+_REASONING_ERROR_WORDS = ("thinking", "reasoning", "signature", "redacted")
 
 
 def _shape_tool_config_for_bedrock(neutral_config: list[dict]) -> list[dict]:
@@ -32,17 +49,44 @@ def _shape_tool_config_for_bedrock(neutral_config: list[dict]) -> list[dict]:
     ]
 
 
-def _turns_to_bedrock_messages(turns: list[Turn], can_see: bool = False) -> list[dict]:
+def _reasoning_content(block: ReasoningBlock) -> dict[str, Any] | None:
+    """Converse ``reasoningContent`` for ``block``, or ``None`` when it carries nothing."""
+    if block.redacted:
+        return {"reasoningContent": {"redactedContent": block.redacted}}
+    if not block.text and not block.signature:
+        return None
+    reasoning_text: dict[str, Any] = {"text": block.text}
+    if block.signature:
+        reasoning_text["signature"] = block.signature
+    return {"reasoningContent": {"reasoningText": reasoning_text}}
+
+
+def _turns_to_bedrock_messages(
+    turns: list[Turn],
+    can_see: bool = False,
+    *,
+    reasoning_replay: ReplayPolicy = "none",
+    model_id: str = "",
+) -> list[dict]:
     """Translate internal Turn objects to Bedrock's message format.
 
     Tool-result images become Converse ``image`` blocks when the model can see;
     otherwise the result text carries a note that image content was omitted.
+
+    Reasoning blocks are sent back unmodified and in their original order when
+    ``reasoning_replay`` covers their turn and ``model_id`` wrote them. A message
+    whose last block would be reasoning keeps none of its reasoning: Converse
+    rejects an assistant message that ends in reasoning.
     """
     messages = []
-    for turn in turns:
+    for turn in replayable(turns, reasoning_replay, "converse", model_id):
         content_blocks: list[dict[str, Any]] = []
         for block in turn.content:
             match block:
+                case ReasoningBlock():
+                    reasoning = _reasoning_content(block)
+                    if reasoning is not None:
+                        content_blocks.append(reasoning)
                 case TextBlock(text=text):
                     if text:
                         content_blocks.append({"text": text})
@@ -68,9 +112,33 @@ def _turns_to_bedrock_messages(turns: list[Turn], can_see: bool = False) -> list
                             }
                         }
                     )
+        if content_blocks and "reasoningContent" in content_blocks[-1]:
+            content_blocks = [b for b in content_blocks if "reasoningContent" not in b]
         if content_blocks:
             messages.append({"role": turn.role, "content": content_blocks})
     return messages
+
+
+def _mentions_reasoning(message: str) -> bool:
+    """Whether a provider error message points at the reasoning features."""
+    lowered = message.lower()
+    return any(word in lowered for word in _REASONING_ERROR_WORDS)
+
+
+def _strip_reasoning(params: dict) -> bool:
+    """Remove replayed reasoning and the summary request from ``params``.
+
+    Returns:
+        Whether anything was removed.
+    """
+    removed = params.pop("additionalModelRequestFields", None) is not None
+    for message in params.get("messages", []):
+        content = message.get("content", [])
+        kept = [block for block in content if "reasoningContent" not in block]
+        if len(kept) != len(content):
+            message["content"] = kept
+            removed = True
+    return removed
 
 
 class BedrockClient:
@@ -83,6 +151,8 @@ class BedrockClient:
         max_output_tokens: int = 32_768,
         can_cache: bool = False,
         can_see: bool = False,
+        reasoning_replay: ReplayPolicy = "none",
+        reasoning_summary: bool = False,
     ):
         self.model_id = model_id
         self._region = region
@@ -90,6 +160,10 @@ class BedrockClient:
         self.client = self._create_client(region)
         self._cache_supported: bool = can_cache
         self.can_see = can_see
+        self.reasoning_replay: ReplayPolicy = reasoning_replay
+        self.reasoning_summary = reasoning_summary
+        # Set once the provider rejected the reasoning features (D9).
+        self._reasoning_disabled = False
 
     def _create_client(self, region: str):
         """Create a boto3 client using Archie credentials or the default chain."""
@@ -121,7 +195,13 @@ class BedrockClient:
     ) -> Generator[StreamEvent]:
         """Send a conversation to Bedrock and yield response events."""
         del history_boundary
-        bedrock_messages = _turns_to_bedrock_messages(messages, getattr(self, "can_see", False))
+        reasoning_on = not getattr(self, "_reasoning_disabled", False)
+        bedrock_messages = _turns_to_bedrock_messages(
+            messages,
+            getattr(self, "can_see", False),
+            reasoning_replay=getattr(self, "reasoning_replay", "none") if reasoning_on else "none",
+            model_id=self.model_id,
+        )
         system_blocks: list[dict[str, Any]] = [{"text": flatten_system_prompt(system)}]
         if self._cache_supported:
             system_blocks.append({"cachePoint": {"type": "default"}})
@@ -136,6 +216,8 @@ class BedrockClient:
         }
         if tool_config:
             params["toolConfig"] = {"tools": _shape_tool_config_for_bedrock(tool_config)}
+        if reasoning_on and getattr(self, "reasoning_summary", False):
+            params["additionalModelRequestFields"] = copy.deepcopy(_SUMMARY_FIELDS)
 
         t0 = time.time()
         response = self._call_with_retry(params)
@@ -145,6 +227,9 @@ class BedrockClient:
         current_tool_use_id = ""
         current_tool_name = ""
         current_tool_input_json = ""
+        reasoning_text = ""
+        reasoning_signature = ""
+        reasoning_redacted = b""
         usage: Usage | None = None
         stop_reason = "unknown"
 
@@ -169,8 +254,32 @@ class BedrockClient:
                         yield TextDelta(text=delta["text"])
                     elif "toolUse" in delta:
                         current_tool_input_json += delta["toolUse"].get("input", "")
+                    elif "reasoningContent" in delta:
+                        # Reasoning blocks have no contentBlockStart; the first
+                        # delta opens one and contentBlockStop closes it.
+                        if current_block_type != "reasoning":
+                            current_block_type = "reasoning"
+                            reasoning_text = ""
+                            reasoning_signature = ""
+                            reasoning_redacted = b""
+                        part = delta["reasoningContent"]
+                        if part.get("text"):
+                            reasoning_text += part["text"]
+                            yield ReasoningDelta(text=part["text"])
+                        reasoning_signature += part.get("signature") or ""
+                        reasoning_redacted += part.get("redactedContent") or b""
                 elif "contentBlockStop" in event:
-                    if current_block_type == "tool_use":
+                    if current_block_type == "reasoning":
+                        yield ReasoningComplete(
+                            block=ReasoningBlock(
+                                source="converse",
+                                text=reasoning_text,
+                                signature=reasoning_signature,
+                                redacted=reasoning_redacted,
+                                model_id=self.model_id,
+                            )
+                        )
+                    elif current_block_type == "tool_use":
                         input_truncated = False
                         try:
                             parsed_input = (
@@ -280,6 +389,19 @@ class BedrockClient:
                             b for b in msg.get("content", []) if "cachePoint" not in b
                         ]
                     return self.client.converse_stream(**params)
+                if (
+                    isinstance(e, self.client.exceptions.ValidationException)
+                    and _mentions_reasoning(msg_text)
+                    and _strip_reasoning(params)
+                ):
+                    # Retry once without reasoning; keep it off only if that works.
+                    response = self.client.converse_stream(**params)
+                    log.warning(
+                        "Reasoning features rejected, disabling them for this client: %s",
+                        msg_text,
+                    )
+                    self._reasoning_disabled = True
+                    return response
                 if self._try_refresh_credentials():
                     return self.client.converse_stream(**params)
                 raise
