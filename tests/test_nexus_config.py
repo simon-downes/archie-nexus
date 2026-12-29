@@ -378,6 +378,7 @@ def test_policy_snapshot_defaults_and_overrides(tmp_path):
     config = _load(tmp_path, PLUGINS_YAML)
     snapshot = policy_snapshot(config.plugins, load_manifests())
     assert set(snapshot) == {
+        "circleci",
         "dash0",
         "datadog",
         "google",
@@ -394,6 +395,7 @@ def test_policy_snapshot_defaults_and_overrides(tmp_path):
     assert snapshot["notion"]["write"] == {"enabled": True, "scope": {"pages": ["abc"]}}
     assert snapshot["slack"]["read"] == {"enabled": True, "scope": {"deny": ["#hr"]}}
     assert snapshot["incident_io"]["write"] == {"enabled": False, "scope": None}
+    assert snapshot["circleci"]["write"] == {"enabled": False, "scope": None}
     # Credentialed plugins are off until enabled in config (plan 127); dash0 has no write tools.
     assert snapshot["dash0"] == {
         "read": {"enabled": False, "scope": None},

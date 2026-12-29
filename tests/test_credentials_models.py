@@ -28,6 +28,7 @@ def test_all_agent_kit_providers_have_typed_definitions():
         "datadog",
         "dash0",
         "incident_io",
+        "circleci",
         "openai",
         "kiro",
     }
@@ -38,6 +39,7 @@ def test_all_agent_kit_providers_have_typed_definitions():
     assert CREDENTIAL_TYPES["datadog"].__struct_fields__ == ("api_key", "app_key")
     assert CREDENTIAL_TYPES["dash0"].__struct_fields__ == ("auth_token",)
     assert CREDENTIAL_TYPES["incident_io"].__struct_fields__ == ("api_key",)
+    assert CREDENTIAL_TYPES["circleci"].__struct_fields__ == ("api_token",)
     assert CREDENTIAL_TYPES["aws"].__struct_fields__ == (
         "access_key_id",
         "secret_access_key",

@@ -24,6 +24,7 @@ def test_all_services_present():
         "datadog",
         "dash0",
         "incident_io",
+        "circleci",
         "openai",
         "kiro",
         "google",
@@ -43,6 +44,7 @@ def test_static_providers():
         "datadog",
         "dash0",
         "incident_io",
+        "circleci",
         "openai",
         "kiro",
     }
@@ -75,6 +77,14 @@ def test_incident_io_uses_api_key_only():
     incident_io = PROVIDERS["incident_io"]
     assert isinstance(incident_io, StaticProvider)
     assert incident_io.fields == ["api_key"]
+
+
+def test_circleci_uses_api_token_only_and_does_not_export_it():
+    circleci = PROVIDERS["circleci"]
+    assert isinstance(circleci, StaticProvider)
+    assert circleci.fields == ["api_token"]
+    assert circleci.env == {}
+    assert circleci.set_env is False
 
 
 def test_openai_reads_api_key_from_env_and_is_not_exported():
@@ -211,6 +221,7 @@ EXPECTED_PROVIDERS = {
         set_env=False,
         login="aws_chain",
     ),
+    "circleci": StaticProvider(name="circleci", fields=["api_token"]),
     "cloudflare": StaticProvider(
         name="cloudflare",
         fields=["api_token"],
