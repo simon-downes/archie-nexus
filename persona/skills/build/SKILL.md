@@ -98,7 +98,7 @@ end. Keep the plan's `Status:` line the same.
    is two to four hyphenated words.
    - If `uncommitted` lists changes to the files or features the input is about, ask once
      whether to commit them first (not counted). If yes, `worktree.py remove`, delete the
-     branch, let the user commit, and run `start` again. Otherwise go ahead without them.
+     branch and the plan file, let the user commit, and run `start` again. Otherwise go ahead without them.
    - Check any `initial_commit` files for secrets and generated files.
 6. **Set up and baseline.** Run setup in the worktree, copying untracked config the checks
    need (such as `.env`) from the user's checkout. Run the checks and note what already fails:
@@ -188,11 +188,12 @@ Set the status to `reviewing`.
 Unless the input says not to open a PR:
 
 1. **Raise the PR.** Load the raise-pr skill and follow it for the worktree. Tell it the
-   commits are final and reviewed, the checks passed, and that it should wait for CI. Give it:
+   branch (`build/<slug>`) is this change's own and its base is recorded, the commits are
+   final and reviewed, the checks passed, and that it should wait for CI. Give it:
    the why (from the input), the testing CI won't show, the merge risk and its reason, at most
    three `self` decisions worth a second look, and a Plan summary (the approach, the key
    decisions with the option rejected, and any deviations). If raise-pr isn't available, push
-   nothing and report the branch and worktree instead.
+   nothing, keep the worktree, and report the branch and worktree instead.
 2. **Record the PR.** Run `worktree.py set ... --pr <url>`, and put the URL, or raise-pr's
    outcome, in the plan's Outcome.
 3. **CI.** If a check fails because of this change, fix it once, run the checks, commit, and
@@ -204,10 +205,10 @@ result, and the Plan summary goes in the Final report.
 
 Then, either way:
 
-4. **Clean up.** Run `worktree.py remove --repo <target> --worktree <wt> [--leftover <path>
-   ...]`, naming each Setup leftover. If it refuses, keep the worktree and report why. Set the
-   status to `done`, then delete the plan file.
-5. Write the Final report.
+4. **Clean up.** Unless the worktree is being kept for the user, run `worktree.py remove
+   --repo <target> --worktree <wt> [--leftover <path> ...]`, naming each Setup leftover. If it
+   refuses, keep the worktree and report why. Set the status to `done`.
+5. Write the Final report, then delete the plan file.
 
 ---
 
@@ -227,10 +228,10 @@ Run `worktree.py resume --repo <target> --branch <branch>`, and redo setup if it
 - If `plan_exists` is true, reconcile the plan with `git log` and the working tree: a
   milestone is done only if a commit subject ends with its title and its Verify step passes
   now. The `user` rows in Decisions are the questions already spent.
-- If it is false (the session that started the build has ended), write a new plan at
-  `plan_path` from the input, the branch's commits and the recorded `pr`. Treat every
-  milestone as unverified until its Verify step passes now, and note the rebuild under
-  Deviations.
+- If it is false (the session that started the build has ended), redo stage 1 step 6 (setup
+  and baseline) and write a new plan at `plan_path` from the input, the branch's commits and
+  the recorded `pr`. Treat every milestone as unverified until its Verify step passes now,
+  and note the rebuild under Deviations. A rebuilt plan in `planning` has no milestones yet.
 
 Keep uncommitted work you find, and verify it before committing. Then continue from the
 recorded `status`:

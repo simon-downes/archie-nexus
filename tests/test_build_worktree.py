@@ -213,6 +213,36 @@ def test_remove_deletes_named_leftovers_and_keeps_the_branch(repo: Path, start, 
     assert git("branch", "--list", "build/demo", cwd=repo)
 
 
+def test_start_leaves_no_branch_when_the_plan_file_cannot_be_created(repo: Path, tmp_path: Path):
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_text("", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), "start", "--repo", str(repo), "--slug", "demo"],
+        capture_output=True,
+        text=True,
+        env={**os.environ, **GIT_ENV, "BUILD_PLANS_DIR": str(blocker / "plans")},
+    )
+
+    assert proc.returncode == 1
+    assert "can't create the plan file" in json.loads(proc.stdout)["error"]
+    assert not git("branch", "--list", "build/demo", cwd=repo)
+    assert not (repo / ".git" / "build-worktrees" / "demo").exists()
+
+
+def test_remove_deletes_a_nested_repository_named_as_a_leftover(repo: Path, start, worktree_py):
+    """git lists a nested repo as one directory entry, not as its files."""
+    wt = Path(start()["worktree"])
+    dep = wt / "dep"
+    dep.mkdir()
+    git("init", "-q", cwd=dep)
+    (dep / "x.txt").write_text("x\n", encoding="utf-8")
+
+    removed = worktree_py("remove", "--repo", str(repo), "--worktree", str(wt), "--leftover", "dep")
+
+    assert removed["deleted_leftovers"] == ["dep/"]
+    assert not wt.exists()
+
+
 def test_remove_refuses_the_main_checkout_before_deleting_anything(repo: Path, start, worktree_py):
     start()
     (repo / "stuff").mkdir()

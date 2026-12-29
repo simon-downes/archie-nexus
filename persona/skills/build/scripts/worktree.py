@@ -43,6 +43,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -172,8 +173,11 @@ def describe(root: Path, branch: str, worktree: Path | None) -> dict:
 
 def new_plan_file(slug: str) -> Path:
     plans_dir = Path(os.environ.get("BUILD_PLANS_DIR") or DEFAULT_PLANS_DIR)
-    plans_dir.mkdir(parents=True, exist_ok=True)
-    fd, path = tempfile.mkstemp(prefix=f"{slug}-", suffix=".md", dir=plans_dir)
+    try:
+        plans_dir.mkdir(parents=True, exist_ok=True)
+        fd, path = tempfile.mkstemp(prefix=f"{slug}-", suffix=".md", dir=plans_dir)
+    except OSError as error:
+        raise ScriptError(f"can't create the plan file in {plans_dir}: {error}") from None
     os.close(fd)
     return Path(path)
 
@@ -195,8 +199,12 @@ def cmd_start(args: argparse.Namespace) -> dict:
     )
     base_sha = git("rev-parse", "HEAD", cwd=root)
     uncommitted = git("status", "--porcelain", cwd=root).splitlines()
-    git("worktree", "add", "-b", branch, str(worktree), base_sha, cwd=root)
-    plan = new_plan_file(args.slug)
+    plan = new_plan_file(args.slug)  # first, so a failure leaves no branch behind
+    try:
+        git("worktree", "add", "-b", branch, str(worktree), base_sha, cwd=root)
+    except ScriptError:
+        plan.unlink()
+        raise
     for key, value in (
         (BASE_KEY, f"{base_branch} {base_sha}"),
         (PLAN_KEY, str(plan)),
@@ -280,7 +288,12 @@ def cmd_remove(args: argparse.Namespace) -> dict:
         raise ScriptError("worktree has uncommitted files; kept it: " + "; ".join(blocking))
     deleted = []
     for _, rel in entries:
-        (worktree / rel).unlink()
+        path = worktree / rel.rstrip("/")
+        # git lists a nested repository as one directory entry, even with --untracked-files=all.
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
         deleted.append(rel)
     git("worktree", "remove", str(worktree), cwd=root)
     return {"removed": str(worktree), "deleted_leftovers": deleted}

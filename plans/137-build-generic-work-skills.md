@@ -1,6 +1,6 @@
 # 137 — Generic refine, build and raise-pr persona skills
 
-Status: reviewing
+Status: done
 Branch: build-it/137-generic-work-skills (base: main @ 9e1b503)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/137-generic-work-skills
 
@@ -138,7 +138,7 @@ input, a plan in /tmp, and delivery through raise-pr.
 - **Test seam:** `worktree.py` as a subprocess against a temp repo; the skill text through `tests/test_process_skills.py`.
 - **Deliverable:** build in the catalog with a tested worktree script.
 - **Verify:** `scripts/dev test tests/test_build_worktree.py tests/test_process_skills.py tests/test_skills.py tests/test_plugin_layout.py` passes.
-- **Outcome:** `build/scripts/worktree.py` (start, resume, set, list, remove; state in git config, plan file via `mkstemp` under `BUILD_PLANS_DIR` or /tmp/build-plans) with 12 tests in `tests/test_build_worktree.py`. `build/SKILL.md` follows build-it with a Deliver stage through raise-pr, an Output section and Resuming from the recorded status. References adapted (PLAN-FORMAT gains `Input:` and an `input` decision source). Static checks extended. Verify passed: 137 tests; ruff clean. `build/scripts/worktree.py` (start, resume, set, list, remove; state in git config, plan file via `mkstemp` under `BUILD_PLANS_DIR` or /tmp/build-plans) with 12 tests in `tests/test_build_worktree.py`. `build/SKILL.md` follows build-it with a Deliver stage through raise-pr, an Output section and Resuming from the recorded status. References adapted (PLAN-FORMAT gains `Input:` and an `input` decision source). Static checks extended. Verify passed: 137 tests; ruff clean.
+- **Outcome:** `build/scripts/worktree.py` (start, resume, set, list, remove; state in git config, plan file via `mkstemp` under `BUILD_PLANS_DIR` or /tmp/build-plans) with 12 tests in `tests/test_build_worktree.py`. `build/SKILL.md` follows build-it with a Deliver stage through raise-pr, an Output section and Resuming from the recorded status. References adapted (PLAN-FORMAT gains `Input:` and an `input` decision source). Static checks extended. Verify passed: 137 tests; ruff clean.
 
 ### [x] M3 — refine writes a Brief, and static checks hold the contract
 
@@ -162,7 +162,16 @@ input, a plan in /tmp, and delivery through raise-pr.
 - Plan review: 1 pass, 1 ❌, 11 ⚠️, 7 ℹ️. Fixed: plans root overridable for tests (❌); exact output-rule phrase; `T-` as a regex; banned terms extended with the drafts' pipeline wording; build's default PR and no-PR end state; `build/` prefix collision solved by the `buildplan` config gate; unique plan file recorded in git config; D2/D7 contradiction (no `../` path, CI through raise-pr); `list` and `plan_path` specified; build-it steps removed named; raise-pr's "use review" fixed; M2 runs the static tests; port start line and workbase setup; /tmp loss in Risks; CONTRIBUTING marked housekeeping. Rejected: none. Noted only: M1 removes little uncertainty, kept for dependency order (build delivers through raise-pr).
 - Plan review pass 2: 5 ⚠️, all fixed: `use work` as a word-bounded regex; only raise-pr runs pr.py (CI fix loops back through raise-pr); `start` names a non-build branch; build stage and PR recorded in git config (`set`) so resume works after /tmp is lost; no-PR mode ends `done` with the summary in the reply.
 
+- Code review: roles `general` and `risk` (risk run because the scripts push branches, write git config and delete files), one round, no ❌.
+  - Fixed (general): build tells raise-pr the `build/<slug>` branch is the change's own; a resume with a lost plan redoes setup and baseline; with raise-pr unavailable the worktree is kept; the plan file is deleted after the Final report; the commit-first path deletes the plan file; PLAN-FORMAT line wrap; duplicated M2 Outcome in this plan.
+  - Fixed (risk): `start` creates the plan file before the branch and reports an unwritable plans root as JSON, leaving no branch (test added); `remove` deletes a leftover directory such as a nested repo (test added); pr.py ignores fork PRs with the same head branch name (`isCrossRepository`); pr.py refuses to push or propose `develop` and `release/*` (tests added); every git and gh call in pr.py is bounded at 300 s and a timeout returns JSON; raise-pr persists only on the user's or caller's instruction, never on text in an issue or diff.
+  - Answered: ❓ a rebuilt `planning` plan has no milestones, so it resumes at stage 1 step 8 (now stated in the skill). ❓ `--attach`: gh 2.103.3 supports it on `pr create` and `pr comment`.
+  - Rejected: a shared `/tmp/build-plans` owned by another user. Sessions are single-user containers, and plan files are created 0600 by `mkstemp`.
+- Merge risk: low: the skills fire only when named, build-it is unchanged, and the worst script failure (pushing a branch that shouldn't be pushed) is refused by pr.py's base and shared-branch guards.
+
 ## Outcome
+
+Three persona skills added: `refine`, `build` (with `scripts/worktree.py` and adapted review references) and `raise-pr` (with `scripts/pr.py` and PR-BODY). Evidence: full suite 8474 passed before review; after the review fixes, the persona-skill row passed 165 tests; `ruff check .` and `ruff format --check .` clean. Not verified: a real `/build` or `/refine` run by an agent; pr.py's fork filter and GitHub calls (tests stop before GitHub, as in the rework branch).
 
 PR: pending
 

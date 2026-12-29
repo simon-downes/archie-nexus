@@ -7,8 +7,8 @@ stdout. Exit code 0 means success; on failure the exit code is 1 and the JSON is
 
   open --worktree PATH --title TITLE --body-file FILE [--base BRANCH] [--draft]
        [--attach FILE[#alt] ...]
-      Run from a checkout on the branch to propose (never the base branch itself, never
-      a detached HEAD). The base is --base, else a base recorded in git config
+      Run from a checkout on the branch to propose (never a base or shared branch: the
+      ones push refuses; never a detached HEAD). The base is --base, else a base recorded in git config
       (branch.<branch>.workbase, as the build skill's worktree.py writes), else the remote's
       default branch. Picks the remote (the base branch's upstream remote, then origin, then the
       only remote), pushes the branch (never force), and opens a PR against the base.
@@ -20,7 +20,7 @@ stdout. Exit code 0 means success; on failure the exit code is 1 and the JSON is
 
   push --worktree PATH
       Push the current branch again (for commits made after "open"). Refuses main,
-      master, the recorded base and the remote's default branch (asking GitHub when
+      master, develop, release/*, the recorded base and the remote's default branch (asking GitHub when
       <remote>/HEAD isn't known locally).
 
   ci --worktree PATH --url URL [--timeout SECONDS] [--settle SECONDS]
@@ -44,8 +44,11 @@ import time
 from pathlib import Path
 
 BASE_KEY = "workbase"
-PROTECTED = ("main", "master")
+PROTECTED = ("main", "master", "develop")
+PROTECTED_PREFIXES = ("release/",)
 GH_CALL_TIMEOUT = 60
+# Bounds every other git and gh call, so a stalled push or prompt can't hang the caller.
+CALL_TIMEOUT = 300
 REMOTE_URL_RE = re.compile(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$")
 
 
@@ -55,7 +58,7 @@ class ScriptError(Exception):
         self.done = done
 
 
-def run(cmd: list[str], cwd: Path, check: bool = True, timeout: float | None = None):
+def run(cmd: list[str], cwd: Path, check: bool = True, timeout: float = CALL_TIMEOUT):
     try:
         proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
     except FileNotFoundError:
@@ -107,7 +110,7 @@ def github_repo(wt: Path, remote: str) -> str:
     return f"{match.group(1)}/{match.group(2)}"
 
 
-def gh_json(args: list[str], wt: Path, timeout: float | None = None):
+def gh_json(args: list[str], wt: Path, timeout: float = CALL_TIMEOUT):
     out = run(["gh", *args], wt, timeout=timeout).stdout
     return json.loads(out) if out.strip() else None
 
@@ -144,7 +147,7 @@ def resolve(wt: Path, base: str | None = None) -> dict:
 
 def refuse_base_branch(info: dict, *others: str | None) -> None:
     protected = {info["base_branch"], *PROTECTED, *others} - {None}
-    if info["branch"] in protected:
+    if info["branch"] in protected or info["branch"].startswith(PROTECTED_PREFIXES):
         raise ScriptError(
             f"{info['branch']} is a base branch: create a branch for the change first", **info
         )
@@ -248,12 +251,14 @@ def cmd_open(args: argparse.Namespace) -> dict:
                     "--state",
                     "open",
                     "--json",
-                    "url",
+                    "url,isCrossRepository",
                 ],
                 wt,
             )
             or []
         )
+        # --head matches the branch name in any fork; only this repo's branch is ours.
+        existing = [p for p in existing if not p.get("isCrossRepository")]
         if existing:
             url = existing[0]["url"]
             run(
@@ -419,6 +424,10 @@ def main() -> int:
         result = handlers[args.command](args)
     except ScriptError as error:
         print(json.dumps({"error": str(error), **error.done}, indent=2))
+        return 1
+    except subprocess.TimeoutExpired as error:
+        command = " ".join(str(part) for part in error.cmd[:3])
+        print(json.dumps({"error": f"{command} timed out after {error.timeout:.0f}s"}))
         return 1
     print(json.dumps(result, indent=2))
     return 0

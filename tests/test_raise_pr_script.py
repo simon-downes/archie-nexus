@@ -150,6 +150,16 @@ def test_pr_push_refuses_main(repo: Path, tmp_path: Path):
     assert "main is a base branch" in failed["error"]
 
 
+@pytest.mark.parametrize("branch", ["develop", "release/1.2"])
+def test_pr_push_refuses_a_shared_branch(repo: Path, tmp_path: Path, branch: str):
+    add_origin(repo, tmp_path)
+    git("switch", "-q", "-c", branch, cwd=repo)
+
+    failed = pr_py("push", "--worktree", str(repo), ok=False)
+
+    assert f"{branch} is a base branch" in failed["error"]
+
+
 FAKE_GH = """#!/bin/sh
 # A stand-in for gh. `pr checks` reports no checks on the first plain call (or on every
 # call with FAKE_GH_NO_CHECKS=always), then passing checks.
