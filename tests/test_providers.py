@@ -22,6 +22,7 @@ def test_all_services_present():
         "scalr",
         "jira",
         "datadog",
+        "dash0",
         "incident_io",
         "circleci",
         "openai",
@@ -41,6 +42,7 @@ def test_static_providers():
         "scalr",
         "jira",
         "datadog",
+        "dash0",
         "incident_io",
         "circleci",
         "openai",
@@ -61,6 +63,14 @@ def test_oauth_providers():
         assert isinstance(provider, OAuthProvider), f"{name} should be OAuthProvider"
         assert provider.name == name
         assert provider.can_refresh_noninteractive is True
+
+
+def test_dash0_uses_auth_token_only():
+    dash0 = PROVIDERS["dash0"]
+    assert isinstance(dash0, StaticProvider)
+    assert dash0.fields == ["auth_token"]
+    assert dash0.env == {}
+    assert dash0.set_env is False
 
 
 def test_incident_io_uses_api_key_only():
@@ -131,6 +141,7 @@ def test_slack_requests_scopes_for_every_tool():
         "reactions:read",
         "reactions:write",
         "chat:write",
+        "files:read",
     }
     # The legacy bundled scope is not used by assistant.search.context.
     assert "search:read" not in scopes
@@ -179,7 +190,7 @@ _SLACK_USER_SCOPE = (
     "search:read.public search:read.private search:read.im search:read.mpim "
     "search:read.files search:read.users "
     "reactions:read reactions:write "
-    "chat:write"
+    "chat:write files:read"
 )
 
 # Hard-coded snapshot of the hand-written registry before plan 070 M3; the
@@ -218,6 +229,7 @@ EXPECTED_PROVIDERS = {
         set_env=True,
     ),
     "datadog": StaticProvider(name="datadog", fields=["api_key", "app_key"]),
+    "dash0": StaticProvider(name="dash0", fields=["auth_token"]),
     "github": StaticProvider(
         name="github",
         fields=["personal_token", "work_token"],

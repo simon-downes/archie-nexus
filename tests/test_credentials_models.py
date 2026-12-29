@@ -26,6 +26,7 @@ def test_all_agent_kit_providers_have_typed_definitions():
         "google",
         "bedrock",
         "datadog",
+        "dash0",
         "incident_io",
         "circleci",
         "openai",
@@ -36,6 +37,7 @@ def test_all_agent_kit_providers_have_typed_definitions():
     for name in ("notion", "slack", "google"):
         assert CREDENTIAL_TYPES[name] is OAuthCredential
     assert CREDENTIAL_TYPES["datadog"].__struct_fields__ == ("api_key", "app_key")
+    assert CREDENTIAL_TYPES["dash0"].__struct_fields__ == ("auth_token",)
     assert CREDENTIAL_TYPES["incident_io"].__struct_fields__ == ("api_key",)
     assert CREDENTIAL_TYPES["circleci"].__struct_fields__ == ("api_token",)
     assert CREDENTIAL_TYPES["aws"].__struct_fields__ == (

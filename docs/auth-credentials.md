@@ -29,6 +29,7 @@ Credentials are stored encrypted in the orchestrator's database, `<ARCHIE_HOME_D
 | `datadog` | Static | `api_key`, `app_key` | Prompt or JSON stdin; site defaults to `app.datadoghq.eu` |
 | `incident_io` | Static | `api_key` | Prompt or JSON stdin; API host is `https://api.incident.io/` |
 | `circleci` | Static | `api_token` | Prompt or JSON stdin; API host is `https://circleci.com/api/v3` (Cloud only) |
+| `dash0` | Static | `auth_token` | Prompt or JSON stdin; the API URL is a setting (`plugins.dash0.settings`) and the token's dataset restriction limits which datasets tools can read; no env projection |
 | `kiro` | Static | `api_key` | `KIRO_API_KEY`; runs Kiro sessions (`archie start --kiro`) and their titles |
 | `openai` | Static | `api_key` | `OPENAI_API_KEY`; used by the `openai-*` models |
 
@@ -99,7 +100,7 @@ For example:
 - Slack uses nested token paths such as `authed_user.access_token` and requests `user_scope`
   covering every `slack.*` tool: conversation read/history for all four conversation types,
   `users:read` + `users:read.email`, the granular `search:read.*` scopes, `reactions:read`,
-  `reactions:write`, and `chat:write`. Slack grants are additive — re-running
+  `reactions:write`, `chat:write`, and `files:read`. Slack grants are additive — re-running
   `archie auth login slack` adds newly requested scopes to the existing token.
 - Google requests offline access with consent.
 

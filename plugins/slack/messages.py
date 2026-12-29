@@ -7,12 +7,15 @@ from datetime import UTC, datetime
 
 from archie_agent.exec.plugin import tool
 
+from .blocks import structured_text
 from .client import api_call
 from .errors import SlackResponseError, SlackValidationError
+from .files import file_projection
 from .policy import require_read
 from .resolver import resolve_conversation_reference
 
 _TS = re.compile(r"^[0-9]+\.[0-9]{1,6}$")
+_MAX_FILES = 20
 
 
 def _parse(value: str) -> tuple[str, datetime]:
@@ -25,9 +28,20 @@ def _parse(value: str) -> tuple[str, datetime]:
     return instant.isoformat(timespec="microseconds").replace("+00:00", "Z"), instant
 
 
+def _files(record: dict) -> list[dict]:
+    raw = record.get("files")
+    if not isinstance(raw, list):
+        return []
+    projected = (file_projection(item) for item in raw)
+    return [item for item in projected if item is not None][:_MAX_FILES]
+
+
 def _project(record: dict) -> dict:
     timestamp, _ = _parse(record["ts"])
     text = record.get("text")
+    if text is None:
+        # Block-only messages from apps may omit text; their content is in structured_text.
+        text = ""
     if not isinstance(text, str):
         raise SlackResponseError("Slack returned malformed message data")
     author_id = record.get("user") if isinstance(record.get("user"), str) else None
@@ -44,6 +58,8 @@ def _project(record: dict) -> dict:
             "is_bot": None,
         },
         "text": text,
+        "structured_text": structured_text(record),
+        "files": _files(record),
         "thread_timestamp": record.get("thread_ts"),
         "reply_count": record.get("reply_count")
         if isinstance(record.get("reply_count"), int) and record.get("reply_count") >= 0

@@ -19,6 +19,9 @@ def test_slack_skill_documents_safety_rules_and_hides_api_details():
         "Do not automatically repeat",
         "Choose the right function",
         "When multiple people or conversations match",
+        "slack.download_file",
+        "SlackDownloadError",
+        "files:read",
     ):
         assert term in text
     for leaked_detail in (
@@ -26,6 +29,8 @@ def test_slack_skill_documents_safety_rules_and_hides_api_details():
         "conversations.history",
         "conversations.replies",
         "results.messages",
+        "files.info",
+        "url_private",
     ):
         assert leaked_detail not in text
     for block in ("header", "section", "context", "divider"):
