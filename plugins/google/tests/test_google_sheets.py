@@ -665,3 +665,95 @@ async def test_inspect_grid_request(json_calls):
     assert "rowData(values(userEnteredValue,note,dataValidation" in params["fields"]
     assert kwargs["max_response_bytes"] == 10 * 1024 * 1024
     assert isinstance(kwargs["oversize_error"], GoogleTransportError)
+
+
+# --- Review fixes ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("grid", "expected"),
+    [
+        ({"startRowIndex": 1}, None),
+        ({"startColumnIndex": 1, "startRowIndex": 0, "endRowIndex": 10}, None),
+        ({"startRowIndex": 1, "startColumnIndex": 1, "endColumnIndex": 3}, "B2:C"),
+        ({"startColumnIndex": 2}, None),
+    ],
+)
+def test_grid_range_a1_open_ended(grid, expected):
+    assert sheets.grid_range_a1(grid) == expected
+
+
+async def test_tab_titles_seam_caps_at_200(monkeypatch):
+    _fake(monkeypatch, outline=_outline(*[_sheet(f"T{i}", i, i) for i in range(205)]))
+    titles = await sheets.tab_titles("s1", "t")
+    assert len(titles) == 200 and titles[0] == "T0"
+
+
+CHART_FIRST = _outline(
+    {"properties": {"sheetId": 5, "title": "Chart1", "index": 0, "sheetType": "OBJECT"}},
+    _sheet("Data", 0, 1, rows=10, columns=2),
+)
+
+
+async def test_default_tab_skips_chart_sheets(monkeypatch):
+    calls = _fake(monkeypatch, outline=CHART_FIRST)
+    result = await sheets.read("s1")
+    assert result["tab"] == "Data"
+    assert calls[1][1]["range"] == "'Data'!A1:B10"
+
+
+async def test_chart_sheet_has_no_cells(monkeypatch, temp_root):
+    calls = _fake(monkeypatch, outline=CHART_FIRST)
+    read = await sheets.read("s1", tab="Chart1")
+    assert read["rows"] == [] and read["range"] is None and read["truncated"] is False
+    download = await sheets.download("s1", tab="Chart1")
+    assert Path(download["path"]).read_bytes() == b""
+    assert download["row_count"] == 0 and download["range"] is None
+    inspect = await sheets.inspect("s1", tab=5)
+    assert inspect["range"] is None and inspect["formulas"] == []
+    assert [op for op, _ in calls] == ["outline", "outline", "outline"]
+
+
+async def test_tab_title_match_is_exact(monkeypatch):
+    _fake(monkeypatch, outline=_outline(_sheet("Data ", 0, 0), _sheet("Data", 1, 1)))
+    assert (await sheets.read("s1", tab="Data"))["sheet_id"] == 1
+    assert (await sheets.read("s1", tab="Data "))["sheet_id"] == 0
+
+
+async def test_inspect_filter_view_without_title(monkeypatch):
+    grid = _grid_sheet(filterViews=[{"range": _gr(0, 2, 0, 2)}])
+    _fake_grid(monkeypatch, grid)
+    result = await sheets.inspect("s1")
+    assert result["filter_views"] == [{"title": None, "range": "A1:B2", "criteria": [], "sort": []}]
+    assert result["basic_filter"] is None
+
+
+async def test_read_retries_smaller_when_response_too_large(monkeypatch):
+    calls = []
+    wide = _outline(_sheet("T", 0, 0, rows=30_000, columns=8))
+
+    async def fake_request(operation, payload, token):
+        calls.append((operation, payload))
+        if operation == "outline":
+            return wide
+        if len(calls) == 2:
+            raise sheets._ReadTooLargeError("too large")
+        return {"values": [["long text"] * 8] * 6_250}
+
+    monkeypatch.setattr(sheets, "sheets_request", fake_request)
+    result = await sheets.read("s1")
+    assert [payload["range"] for op, payload in calls[1:]] == ["'T'!A1:H25000", "'T'!A1:H6250"]
+    assert result["row_count"] == 6_250
+    assert result["range"] == "A1:H6250"
+    assert result["next_range"] == "A6251:H30000"
+
+
+async def test_read_too_large_single_row_window_raises(monkeypatch):
+    async def fake_request(operation, payload, token):
+        if operation == "outline":
+            return _outline(_sheet("T", 0, 0, rows=1, columns=8))
+        raise sheets._ReadTooLargeError("too large")
+
+    monkeypatch.setattr(sheets, "sheets_request", fake_request)
+    with pytest.raises(GoogleTransportError):
+        await sheets.read("s1")

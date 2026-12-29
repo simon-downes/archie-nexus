@@ -84,6 +84,10 @@ _SIDE = r"([A-Za-z]{1,3})?([0-9]{1,7})?"
 _RANGE = re.compile(rf"{_SIDE}(?::{_SIDE})?")
 
 
+class _ReadTooLargeError(GoogleTransportError):
+    """A ``sheets.read`` values response over the byte cap; ``read`` retries smaller once."""
+
+
 async def sheets_request(operation: str, payload: dict[str, Any], token: str) -> Any:
     """Make one Sheets API call; the only provider boundary in this module."""
     url = f"{_SHEETS_URL}/{quote(payload['id'], safe='')}"
@@ -102,7 +106,7 @@ async def sheets_request(operation: str, payload: dict[str, Any], token: str) ->
             oversize_error=(
                 GoogleDownloadError(_TOO_LARGE_TO_DOWNLOAD)
                 if download
-                else GoogleTransportError(_TOO_LARGE_TO_READ)
+                else _ReadTooLargeError(_TOO_LARGE_TO_READ)
             ),
         )
     if operation == "grid":
@@ -142,7 +146,11 @@ def quote_title(title: str) -> str:
 
 
 def grid_range_a1(grid: Any, title: str | None = None) -> str | None:
-    """Convert a Sheets ``GridRange`` (0-based, end-exclusive) to A1, optionally prefixed."""
+    """Convert a Sheets ``GridRange`` (0-based, end-exclusive) to A1, optionally prefixed.
+
+    Returns ``None`` for a range A1 can't express without the grid size, such as "row 2 to
+    the end, all columns" (an axis with a start but no end, other than ``B2:C``).
+    """
     if not isinstance(grid, dict):
         return None
     bounds = {}
@@ -153,19 +161,23 @@ def grid_range_a1(grid: Any, title: str | None = None) -> str | None:
         bounds[key] = value
     rows = bounds["startRowIndex"] is not None or bounds["endRowIndex"] is not None
     columns = bounds["startColumnIndex"] is not None or bounds["endColumnIndex"] is not None
-    start = end = ""
-    if columns:
-        start += column_letters((bounds["startColumnIndex"] or 0) + 1)
-        if bounds["endColumnIndex"]:
-            end += column_letters(bounds["endColumnIndex"])
-    if rows:
-        start += str((bounds["startRowIndex"] or 0) + 1)
-        if bounds["endRowIndex"]:
-            end += str(bounds["endRowIndex"])
-    a1 = f"{start}:{end}" if start and end else start
-    if title is None:
-        return a1 or None
-    return f"{quote_title(title)}!{a1}" if a1 else quote_title(title)
+    first_row = str((bounds["startRowIndex"] or 0) + 1)
+    last_row = str(bounds["endRowIndex"]) if bounds["endRowIndex"] else None
+    first_column = column_letters((bounds["startColumnIndex"] or 0) + 1)
+    last_column = column_letters(bounds["endColumnIndex"]) if bounds["endColumnIndex"] else None
+    if rows and columns:
+        if not last_column:
+            return None
+        a1 = f"{first_column}{first_row}:{last_column}{last_row or ''}"
+    elif columns:
+        a1 = f"{first_column}:{last_column}" if last_column else None
+    elif rows:
+        a1 = f"{first_row}:{last_row}" if last_row else None
+    else:
+        return quote_title(title) if title is not None else None
+    if a1 is None or title is None:
+        return a1
+    return f"{quote_title(title)}!{a1}"
 
 
 @dataclass(frozen=True)
@@ -306,7 +318,8 @@ def _select_tab(tabs: list[dict[str, Any]], tab: Any) -> dict[str, Any]:
     if not tabs:
         raise GoogleNotFoundError("Spreadsheet has no tabs")
     if tab is None:
-        return tabs[0]
+        # Skip chart (OBJECT) tabs, which have no cells.
+        return next((item for item in tabs if item["type"] == "GRID"), tabs[0])
     if isinstance(tab, bool) or not isinstance(tab, (str, int)):
         raise GoogleValidationError("tab must be a tab title or a sheet_id")
     if isinstance(tab, int):
@@ -314,8 +327,8 @@ def _select_tab(tabs: list[dict[str, Any]], tab: Any) -> dict[str, Any]:
             raise GoogleValidationError("sheet_id must not be negative")
         found = next((item for item in tabs if item["sheet_id"] == tab), None)
     else:
-        wanted = text(tab, "tab", maximum=256)
-        found = next((item for item in tabs if item["title"].strip() == wanted), None)
+        text(tab, "tab", maximum=256)  # validate; titles are matched exactly, unstripped
+        found = next((item for item in tabs if item["title"] == tab), None)
     if found is None:
         names = ", ".join(
             f"{item['title']} (sheet_id {item['sheet_id']})" for item in tabs[:_MAX_ERROR_TITLES]
@@ -407,6 +420,21 @@ def _envelope(file_id: str, outline: dict, selected: dict) -> dict[str, Any]:
     }
 
 
+async def _read_values(
+    file_id: str, selected: dict, rectangle: Rectangle, rows: int, values: str, token: str
+) -> Any:
+    end = rectangle.first_row + rows - 1
+    return await sheets_request(
+        "values",
+        {
+            "id": file_id,
+            "range": f"{quote_title(selected['title'])}!{rectangle.a1(end)}",
+            "values": values,
+        },
+        token,
+    )
+
+
 @tool(namespace="sheets")
 async def read(
     file_id: str, tab: str | int | None = None, range: str | None = None, values: str = "formatted"
@@ -435,16 +463,17 @@ async def read(
         rectangle.last_row - rectangle.first_row + 1,
         max(1, _READ_REQUEST_CELLS // rectangle.width),
     )
+    try:
+        raw = await _read_values(file_id, selected, rectangle, requested, values, token)
+    except _ReadTooLargeError:
+        # Long text cells: 200,000 requested cells can exceed the byte cap when the
+        # 50,000 kept would not. Ask for only the rows that can be kept.
+        smaller = min(requested, max(1, _READ_MAX_CELLS // rectangle.width))
+        if smaller == requested:
+            raise
+        requested = smaller
+        raw = await _read_values(file_id, selected, rectangle, requested, values, token)
     requested_end = rectangle.first_row + requested - 1
-    raw = await sheets_request(
-        "values",
-        {
-            "id": file_id,
-            "range": f"{quote_title(selected['title'])}!{rectangle.a1(requested_end)}",
-            "values": values,
-        },
-        token,
-    )
     rows = _rows(raw, requested)
     width = len(rows[0]) if rows else 0
     keep = max(1, _READ_MAX_CELLS // width) if width else len(rows)
@@ -563,8 +592,11 @@ def _criteria(column_index: Any, raw: Any) -> dict[str, Any] | None:
     }
 
 
-def _filter(raw: Any) -> dict[str, Any] | None:
-    """Project a basic filter or filter view to ``{range, criteria, sort}`` (+ ``title``)."""
+def _filter(raw: Any, *, view: bool = False) -> dict[str, Any] | None:
+    """Project a basic filter, or with ``view`` a filter view, to ``{range, criteria, sort}``.
+
+    A filter view also gets ``title`` (``None`` when Google omits it).
+    """
     if not isinstance(raw, dict):
         return None
     criteria = []
@@ -588,7 +620,7 @@ def _filter(raw: Any) -> dict[str, Any] | None:
         "criteria": [item for item in criteria if item][:_MAX_LIST],
         "sort": sort[:_MAX_LIST],
     }
-    if "title" in raw:
+    if view:
         result = {"title": clean(raw.get("title"), 256), **result}
     return result
 
@@ -728,7 +760,7 @@ async def inspect(
     lists = {
         **_cell_details(sheet),
         "merges": [value for value in map(grid_range_a1, sheet.get("merges") or []) if value],
-        "filter_views": _projected(sheet.get("filterViews"), _filter),
+        "filter_views": _projected(sheet.get("filterViews"), lambda item: _filter(item, view=True)),
         "conditional_formats": _projected(sheet.get("conditionalFormats"), _conditional_format),
         "protected_ranges": _projected(sheet.get("protectedRanges"), _protected_range),
         "banded_ranges": [

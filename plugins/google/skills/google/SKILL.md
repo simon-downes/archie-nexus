@@ -3,7 +3,7 @@ name: google
 description: >
   Use for bounded Google Workspace discovery, Gmail reads, attachment downloads and
   label/archive operations, Calendar reads, Drive search and reads (My Drive and shared
-  drives, including file downloads, format exports and comments), Google Sheets reads (every tab: outline
+  drives, including file downloads, format exports and comments), Google Sheets reads (every tab: outline,
   cell values, structure and CSV downloads), and Meet artifact references through the exec Google namespaces. Not for credentials, raw Google
   API calls, arbitrary HTTP, unsupported mutations, recording downloads, or participant exports.
 ---
@@ -409,7 +409,7 @@ Sheets is read-only and reads native Google Sheets through the Sheets API: every
 
 Use `sheets.tabs` first to see the tabs, then `sheets.read` for one tab's cells, `sheets.download` for a CSV file, and `sheets.inspect` for formulas, formats, filters and other structure. `drive.read` on a Sheet returns only the first tab as CSV, with the tab titles in `tabs`.
 
-`tab` arguments take a tab title (exact, case-sensitive), a `sheet_id` integer, or `None` for the first tab. An unknown tab raises `GoogleNotFoundError`, whose message lists the tab titles and their `sheet_id`s. A tab's position is not a valid `tab`: `tab=1` means `sheet_id` 1. `range` arguments take A1 notation without a tab name: `A1:F200`, `A:C` (whole columns), `2:10` (whole rows), `B5:D` (from B5 to the end of column D) or `B5` (one cell). A range is clipped to the tab's grid; one that starts outside the grid raises `GoogleValidationError`.
+`tab` arguments take a tab title (exact, including case and spaces), a `sheet_id` integer, or `None` for the first grid tab (chart sheets are skipped). An unknown tab raises `GoogleNotFoundError`, whose message lists the tab titles and their `sheet_id`s. A tab's position is not a valid `tab`: `tab=1` means `sheet_id` 1. `range` arguments take A1 notation without a tab name: `A1:F200`, `A:C` (whole columns), `2:10` (whole rows), `B5:D` (from B5 to the end of column D) or `B5` (one cell). A range is clipped to the tab's grid; one that starts outside the grid raises `GoogleValidationError`.
 
 ### `sheets.tabs(file_id)`
 
@@ -459,6 +459,7 @@ Reads one tab's cells, at most 50,000 per call.
 
 - `rows` is a list of rows; every row is padded with `""` to `column_count`. Google drops trailing empty rows and columns, so `row_count` and `column_count` describe the data, not the grid. The first row is often a header, but nothing marks it as one.
 - `range` is the rectangle this call covered. When `truncated` is true, pass `next_range` as `range` to read on; it keeps the same columns. `next_range` can hold no data when the tab has empty rows below the data. A truncated read can come back with fewer than 50,000 cells.
+- A chart sheet (`type: "OBJECT"` in `sheets.tabs`) has no cells: `sheets.read` returns `rows: []` with `range: null`.
 - A large tab is several megabytes of JSON. Process `rows` in the script and return only what you need, or use `sheets.download` to get a CSV file.
 
 ```python
