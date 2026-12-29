@@ -140,13 +140,13 @@ input, a plan in /tmp, and delivery through raise-pr.
 - **Verify:** `scripts/dev test tests/test_build_worktree.py tests/test_process_skills.py tests/test_skills.py tests/test_plugin_layout.py` passes.
 - **Outcome:** `build/scripts/worktree.py` (start, resume, set, list, remove; state in git config, plan file via `mkstemp` under `BUILD_PLANS_DIR` or /tmp/build-plans) with 12 tests in `tests/test_build_worktree.py`. `build/SKILL.md` follows build-it with a Deliver stage through raise-pr, an Output section and Resuming from the recorded status. References adapted (PLAN-FORMAT gains `Input:` and an `input` decision source). Static checks extended. Verify passed: 137 tests; ruff clean. `build/scripts/worktree.py` (start, resume, set, list, remove; state in git config, plan file via `mkstemp` under `BUILD_PLANS_DIR` or /tmp/build-plans) with 12 tests in `tests/test_build_worktree.py`. `build/SKILL.md` follows build-it with a Deliver stage through raise-pr, an Output section and Resuming from the recorded status. References adapted (PLAN-FORMAT gains `Input:` and an `input` decision source). Static checks extended. Verify passed: 137 tests; ruff clean.
 
-### [ ] M3 — refine writes a Brief, and static checks hold the contract
+### [x] M3 — refine writes a Brief, and static checks hold the contract
 
 - **Approach:** adapt refine from the rework branch per D8: remove the `work` and `build-it` routing lines ("use work", "continue <slug>"), the temp file and `Output:` line, and "Planning comes back here"; add publishing only when instructed. Add refine to `tests/test_process_skills.py` (follow the rework branch's `tests/test_work_skills.py`). Update the CONTRIBUTING persona-skill row.
 - **Test seam:** the SKILL.md files read from disk.
 - **Deliverable:** all three skills checked by tests.
 - **Verify:** `scripts/dev test tests/test_process_skills.py tests/test_skills.py tests/test_plugin_layout.py tests/test_build_it_worktree.py` passes.
-- **Outcome:**
+- **Outcome:** refine adapted from the rework draft: routing to `work`/build-it and the temp file removed; `# Output` section persists as instructed, publishes nothing unless told, never rewrites an issue description unless told, else the Brief goes in the reply. refine added to `tests/test_process_skills.py` with a publishing check; CONTRIBUTING persona row lists the new tests. Verify passed: 161 tests (whole persona row); ruff clean.
 
 ## Deviations
 

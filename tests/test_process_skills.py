@@ -12,7 +12,7 @@ import pytest
 from archie_agent.skills import _parse_skill_file
 
 SKILLS_DIR = Path(__file__).resolve().parents[1] / "persona" / "skills"
-PROCESS_SKILLS = ("build", "raise-pr")
+PROCESS_SKILLS = ("build", "raise-pr", "refine")
 BUILD_IT_PHRASES = ("build it", "build-it", "build this end to end", "run with it")
 # Wording that only makes sense inside a task or pipeline the skills must not know about.
 FORBIDDEN_TERMS = (
@@ -97,3 +97,9 @@ def test_build_keeps_its_plan_out_of_the_repo_and_delivers_through_raise_pr():
     assert "plan_path" in text and "Never stage or commit the plan file" in text
     assert "Load the raise-pr skill" in text
     assert "pr.py" not in text, "only raise-pr runs pr.py"
+
+
+def test_refine_publishes_only_when_told_and_keeps_issue_descriptions():
+    output = _skill_md("refine").partition("\n# Output\n")[2].partition("\n# ")[0]
+    assert "Publish nothing unless told to" in output
+    assert "never rewrite an existing issue's" in output
