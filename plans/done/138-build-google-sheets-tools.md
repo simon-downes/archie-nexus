@@ -208,6 +208,6 @@ The plugin test row below is `scripts/dev test plugins/google/tests tests/test_p
 
 Delivered a `sheets` namespace (`sheets.tabs`, `sheets.read`, `sheets.download`, `sheets.inspect`), `drive.export`, a tab list and handoff on `drive.read` for Sheets, and a `sheets.tabs` handoff from `google.search`. Evidence: full suite `scripts/dev test` 8,523 passed before review; plugin row 425 passed after review fixes; `scripts/dev ruff check .` and `ruff format --check .` clean. Live checks on the user's two-tab workbook exercised every new provider call (see milestone Outcomes). Not verified: `sheets.inspect` projections of formulas, filters, validation and conditional formats on a real workbook that has them (fakes only); behaviour with the Sheets API disabled (fakes only).
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/121
 
 ## Follow-ups
