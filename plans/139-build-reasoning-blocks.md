@@ -80,17 +80,21 @@ because this session has no Bedrock invoke permission or Archie provider credent
 | #  | Decision | Chosen | Rejected | Why | Source |
 |----|----------|--------|----------|-----|--------|
 | D1 | How far reasoning is surfaced | Persisted `assistant_reasoning` + live `reasoning_delta` events; dim collapsed row in TUI and web viewer; Kiro thought chunks map to the same events | Record only; pass-back only | User wants it visible on both backends | user Q1 |
-| D2 | How far back reasoning is replayed | Per-model catalog field `reasoning_replay: "current_turn" \| "all_turns" \| "none"`, default `"none"`; Claude and GPT entries `"current_turn"` | Always current turn; always all turns | Keeps today's context growth while meeting the tool-loop MUST, and lets a model move to all turns without code | user Q2 |
+| D2 | How far back reasoning is replayed | Per-model catalog field `reasoning_replay: "current_turn" \| "all_turns" \| "none"`, default `"none"`; Claude and GPT entries `"current_turn"` | Always current turn; always all turns | The model keeps its reasoning across tool calls (both vendors recommend it), and a model can move to all turns without code | user Q2 |
+| D2a | Cost of current-turn replay | Accepted: thinking from earlier requests of the turn adds to context (mostly cache reads at 0.1x), and the first request of a new user turn strips the previous turn's reasoning, which rewrites that turn's cache if the message arrives within the TTL | `none` until measured; `all_turns` | User re-confirmed after the correction that today nothing is replayed | user Q3 |
 | D3 | Replay for Kimi, GLM, Qwen, Ollama | `"none"` (today's behaviour); their reasoning is still captured and shown | `current_turn` for Kimi | The Kimi card reports InternalServerException with earlier-turn reasoning, and nothing could be verified live; Kimi K3 is being replaced by K3.1 | self |
-| D4 | Readable reasoning from Claude 5.x and GPT | Catalog flag `reasoning_summary: bool` (default False). Converse sends `additionalModelRequestFields={"thinking": {"type": "adaptive", "display": "summarized"}}`; Responses sends `reasoning={"summary": "auto"}`. On for Opus 5.5, Sonnet 5.5, Fable 5.1 and every GPT entry | Leave provider defaults (Claude 5 shows nothing: empty text + signature) | Without it there is nothing to show for Claude, and the 15 Oct live test showed summarized display keeps the stream active (fixes the 300 s silent-thinking timeout) at about the same token use | self |
+| D4 | Readable reasoning from Claude 5.x and GPT | Catalog flag `reasoning_summary: bool` (default False). Converse sends `additionalModelRequestFields={"thinking": {"type": "adaptive", "display": "summarized"}}`; Responses sends `reasoning={"summary": "auto"}`. On for Opus 5.5, Sonnet 5.5, Fable 5.1 and every GPT entry | Leave provider defaults (Claude 5 shows nothing: empty text + signature) | Without it there is nothing to show for Claude. The 15 Oct live test on Opus 5.5 (brain: `projects/archie/session-efficiency-analysis-01m4xzzebb.md`) showed summarized display streaming continuously at about the same token use, which should also avoid Opus 5.5's 300 s silent-thinking timeout; 5.6 may deliver the summary only at block end (Risks) | self |
 | D5 | Sonnet 4.6, Haiku 4.5 | `reasoning_summary` False, `reasoning_replay` "current_turn" | Turn summaries on | They don't think unless thinking is enabled; enabling it changes cost and behaviour | self |
 | D6 | Which blocks a translator replays | Only blocks whose `source` matches the client's wire format and whose `model_id` equals the client's `model_id`; Converse needs non-empty text, signature or redacted data; Responses needs `encrypted_content` | Replay across models | A block is bound to the model that wrote it; Anthropic drops foreign blocks silently, other providers are undocumented | self |
 | D7 | Block order in an assistant turn | Preserve stream order: `stream_once` builds one ordered content list (reasoning, text merged per run of deltas, tool uses) and the loop hands it to the harness in a new loop event | Rebuild as reasoning + text + tools in the harness | Anthropic rejects reordered or modified thinking runs; the harness sees tool calls only after the stream ends, so it can't recover the order | self |
 | D8 | Assistant message ending in reasoning, or a partial (interrupted) block | Converse: drop all reasoning from a message whose last block would be reasoning. Interrupted/failed requests keep today's text-only history | Send it | "The final block in an assistant message cannot be thinking"; dropping all blocks of a message is allowed; an unfinished block has no signature | self |
-| D9 | Provider rejects reasoning features | Retry the request once without them (no replayed reasoning, no summary request); if the retry succeeds, keep them off for that client and log a warning. Converse: `ValidationException` mentioning thinking, reasoning, signature or redacted. Responses: 4xx mentioning reasoning, summary, encrypted or verif | Fail the turn | Same pattern as the existing cachePoint and Responses cache fallbacks; protects GPT-5.6 Luna (the default model) from an unverified Bedrock reasoning round-trip | self |
+| D9 | Provider rejects reasoning features | Retry the request once without them (no replayed reasoning, no summary request); if the retry succeeds, keep them off for that client and log a warning; if it fails, raise the retry's error. Converse: in the existing `ValidationException` branch, after the cachePoint check and before the credential refresh, a message mentioning thinking, reasoning, signature or redacted. Responses: 4xx mentioning reasoning, summary, encrypted or verif, checked after the cache check | Fail the turn | Same pattern as the existing cachePoint and Responses cache fallbacks; protects GPT-5.6 Luna (the default model) from an unverified Bedrock reasoning round-trip | self |
 | D10 | Opaque reasoning data in session logs | Not persisted: the persisted event carries display text only; signatures and encrypted content live on in-memory turns | Persist everything | Native history is never rebuilt from the log, and encrypted data has no reader | self |
 | D11 | Reasoning identity in events | Events carry `index: int` (0-based block number within the request), and the transcript builder keys reasoning nodes by request key + index | One reasoning node per request | Claude can emit several thinking blocks per response and Kiro thinks, speaks and thinks again within one iteration | self |
 | D12 | Kiro | Translate `agent_thought_chunk` into the same events; nothing is passed back | Ignore | Kiro manages its own model context; the chunks carry real summary text in the recorded ACP logs | self |
+| D13 | Partial reasoning (request interrupted or failed mid-reasoning) | Shown and persisted, never replayed: native harness and subagents persist streamed-but-unfinished reasoning text as `assistant_reasoning` with `interrupted=True` (as they do for partial text, `harness.py` l.871-907); the Kiro translator does the same at a cancelled turn end; the builder's `_close_streams` finalizes a non-empty unfinished reasoning stream like a text stream | Drop it | One rule for native, Kiro and reload; mirrors partial assistant text | self |
+| D14 | Compaction requests | Unchanged: `Compactor` keeps reading `_RequestResult.text_blocks` (kept alongside the new ordered `content`) and emits no reasoning events; the summary request flag applies to its requests too, which only adds summary text that is ignored | A separate client without reasoning flags | Compaction already uses the session client; Claude thinks on it either way | self |
+| D15 | Interrupt during the tool batch after a completed request | `_flush_iteration` uses that iteration's `AssistantContent` (signed reasoning is complete), followed by the cancelled tool results | Text + tool uses only | The blocks are valid, and the next request in that turn would replay them | self |
 
 ## Requirements
 
@@ -103,8 +107,10 @@ because this session has no Bedrock invoke permission or Archie provider credent
     message; for earlier turns, other models, `"none"`, or a reasoning-final message it emits none.
   - AC: a `run_loop` test with `FakeLLMClient` shows the second request's assistant turn content is
     `[ReasoningBlock, TextBlock(merged), ToolUseBlock]`; a harness test shows `session.turns`
-    holds the same blocks after the turn, and the next user turn's request omits them under
-    `"current_turn"` but keeps them under `"all_turns"`.
+    holds the same blocks after the turn.
+  - AC: `replayable` unit tests, and `_turns_to_bedrock_messages(harness.session.turns, ...)`
+    after a two-turn harness run: under `"current_turn"` only the last turn's assistant messages
+    carry reasoning, under `"all_turns"` both do, under `"none"` neither.
 - MUST send `thinking: {type: adaptive, display: summarized}` through
   `additionalModelRequestFields` only for entries with `reasoning_summary`.
   - AC: `converse_stream` kwargs include it for such an entry and omit it otherwise.
@@ -123,8 +129,11 @@ because this session has no Bedrock invoke permission or Archie provider credent
   `turn, iteration, scope, request_id, index, text|content, subagent_index`, emitted by the root
   harness and by subagents for every reasoning block with non-empty text.
   - AC: encode/decode round trip; `decode_event(..., persisted=True)` rejects `reasoning_delta`.
-  - AC: a harness test sees `assistant_reasoning` before `assistant_message` for a request.
+  - AC: a harness test sees `assistant_reasoning` before `assistant_message` for a request, with
+    the same `request_id` as that request's `text_delta`s.
   - AC: no event is emitted for a block with empty text (Claude's default `display: omitted`).
+  - AC: an interrupt mid-reasoning persists `assistant_reasoning(interrupted=True)` with the
+    streamed text, and `session.turns` holds no `ReasoningBlock` for that request (D13).
 - MUST render reasoning as a dim, collapsed "Thinking" row in the TUI (expandable) and as a closed
   `<details>` block in the web session viewer, both fed by the shared `TranscriptBuilder`; a live
   reasoning stream is replaced by its persisted event.
@@ -137,7 +146,9 @@ because this session has no Bedrock invoke permission or Archie provider credent
   - AC: `test_kiro_translate.py` cases for each flush point and for a subagent thought chunk.
 - MUST keep existing behaviour for models whose entries leave the new fields at their defaults.
   - AC: the full suite passes with existing tests unchanged, except tests that pin the catalog
-    entries this plan changes.
+    entries this plan changes and tests that pin one `TextBlock` per text delta in the
+    intra-turn history (text is now merged per run of deltas for every model; the request still
+    carries the same text).
 
 Out of scope: Ollama `thinking` output; reasoning effort settings; handling Claude `refusal` /
 `schema_enforcement_failed` stop reasons; the model catalog refresh itself (Opus 5.6 etc.);
@@ -168,16 +179,24 @@ web viewer render collapsed.
   the last user turn that has a `TextBlock`, the same boundary as `compaction._round_starts`).
 - `agent/src/archie_agent/llm/bedrock.py`, `bedrock_openai.py`, `openai_api.py`: capture, replay,
   request fields, D9 fallback (follow the existing cachePoint fallback in
-  `BedrockClient._call_with_retry` and `_create_with_cache_fallback`).
+  `BedrockClient._call_with_retry` and `_create_with_cache_fallback`). New Responses helpers live
+  in `bedrock_openai.py`; `openai_api.py` imports them, as it already does.
 - `agent/src/archie_agent/llm/__init__.py`: pass the two new fields from `create_llm_client`.
-- `agent/src/archie_agent/loop_events.py`: `ReasoningDelta`, `Reasoning`, `AssistantContent`.
-- `agent/src/archie_agent/loop.py`: ordered `_RequestResult.content`; yield the new events.
-- `agent/src/archie_agent/harness.py`, `agents.py`, `event_factory.py`: emit public events; harness
-  rebuild uses `AssistantContent`.
+- `agent/src/archie_agent/loop_events.py`: `ReasoningDelta(text, index, request_id)`,
+  `Reasoning(block, index, request_id)`, `AssistantContent(blocks)`.
+- `agent/src/archie_agent/loop.py`: `_RequestResult.content` (ordered) added; `text_blocks` and
+  `tool_use_blocks` kept for `compaction.py` and `tests/test_agent_shutdown.py`.
+- `agent/src/archie_agent/compaction.py`: `estimate_tokens` counts a `ReasoningBlock` as the
+  bytes of its text, signature, encrypted content and redacted data.
+- `agent/src/archie_agent/harness.py`, `agents.py`, `event_factory.py`: emit public events using
+  the loop event's own `request_id` (`current_request_id` is only set at `RequestFinished`, after
+  the stream); harness rebuild uses `AssistantContent`.
 - `agent/src/archie_agent/kiro/translate.py`: thought chunks.
 - `shared/src/archie_shared/transcript.py`: `ReasoningNode` (kind `reasoning`).
 - `cli/src/archie_cli/tui/conversation.py` + `transcript_view.py`: `ReasoningMessage` widget
   (follow `PromptMessage`/`PromptToggle` for the collapsed preview and toggle).
+- `cli/src/archie_cli/tui/session.py`: a `reasoning_delta` counts toward `estimated_output`
+  like a `text_delta` (l.575-582) but leaves the phase at "Thinking".
 - `orchestrator/src/archie_orchestrator/templates/viewer/_nodes.html` (+ viewer CSS):
   `reasoning` macro (follow the compaction summary `<details>`).
 - Docs: `docs/event-spec.md`, `docs/architecture.md`, `docs/session-protocol-walkthrough.md`,
@@ -185,12 +204,13 @@ web viewer render collapsed.
 
 ### Data model
 
-`ReasoningBlock` (frozen dataclass, all optional except `source`):
+`ReasoningBlock` (frozen dataclass; `source` is the first, required field, the rest default):
+- `source: Literal["converse", "responses"]`.
 - `text: str = ""` — readable reasoning (Converse text, or Responses summary parts joined by a
   blank line).
 - `signature: str = ""`, `redacted: bytes = b""` — Converse.
 - `item_id: str = ""`, `summary: tuple[str, ...] = ()`, `encrypted: str = ""` — Responses.
-- `source: Literal["converse", "responses"]`, `model_id: str = ""`.
+- `model_id: str = ""`.
 Lifecycle: lives on in-memory `Turn.content` until compaction replaces the turns or the session
 ends. Never serialized.
 
@@ -206,10 +226,13 @@ CLI must ship together (they do: one repository, one version).
 ### Error handling
 
 - Provider rejects reasoning features → D9 retry-once-and-disable.
-- Interrupted or failed request → no `AssistantContent`; history keeps today's text-only rebuild;
-  any reasoning text already streamed is not persisted (as for partial text today, the live
-  deltas are dropped by the builder at turn end).
+- Interrupted or failed request → no `AssistantContent`; history keeps today's text-only rebuild
+  and holds no `ReasoningBlock`; streamed-but-unfinished reasoning text is persisted as
+  `assistant_reasoning(interrupted=True)` (D13).
 - Compaction → replaces all turns, so no reasoning survives; nothing extra to do.
+- Responses cache markers: `_apply_conversation_boundary` fingerprints marker blocks by item
+  index, so reasoning items that disappear at a new user turn would shift indices and lose the
+  previous marker. The fingerprint index counts only non-reasoning items (M2).
 
 ## Milestones
 
@@ -225,10 +248,11 @@ CLI must ship together (they do: one repository, one version).
   `ReasoningDelta`/`Reasoning`; `run_loop` yields `AssistantContent(result.content)` after a
   successful request (before `Usage`/`ToolCall`), and appends
   `Turn("assistant", result.content)`. In `harness.py`: keep the latest `AssistantContent` per
-  iteration and use it in `_flush_iteration` and the `TurnComplete` handler (text-only fallback
-  stays for interrupts and errors). Wire the fields through `create_llm_client`. ⚠️ Merging text
-  changes the intra-turn request shape from one block per delta to one block per run; update tests
-  that pinned the old shape. ⚠️ `estimate_tokens` should count reasoning text.
+  iteration and use it in `_flush_iteration` (including the interrupt-after-request case, D15) and
+  the `TurnComplete` handler; the text-only rebuild stays for requests that never completed. Wire
+  the fields through `create_llm_client`. ⚠️ Merging text changes the intra-turn request shape
+  from one block per delta to one block per run; update tests that pinned the old shape.
+  ⚠️ `estimate_tokens` counts reasoning (see Code structure).
 - **Test seam:** `BedrockClient.stream` / `_turns_to_bedrock_messages` with a mocked boto3 client
   (`tests/test_bedrock.py`), `run_loop` and `AgentHarness` with `FakeLLMClient`
   (`tests/test_loop.py`, `tests/test_harness.py`).
@@ -248,7 +272,9 @@ CLI must ship together (they do: one repository, one version).
   (`ReasoningDelta`; a blank line between summary parts); `_turns_to_responses_input` walks
   assistant blocks in order, flushing text into a message item before a non-text block, and emits
   replayable reasoning items; `_request_kwargs` adds `include` and `reasoning`; D9 fallback next to
-  `_create_with_cache_fallback`. Reuse the same helpers from `openai_api.py`.
+  `_create_with_cache_fallback`; `_iter_eligible_blocks` counts only non-reasoning items in the
+  index it fingerprints (Error handling). `openai_api.py` imports the new helpers from
+  `bedrock_openai.py`.
 - **Test seam:** `BedrockOpenAIClient` / `OpenAIClient` with a stubbed SDK client
   (`tests/test_bedrock_openai.py`, `tests/test_openai_api.py`).
 - **Edge cases:** item without `encrypted_content` → shown, not replayed; summary rejected
@@ -262,30 +288,37 @@ CLI must ship together (they do: one repository, one version).
 
 - **Approach:** add the two public events and `EventFactory` methods; emit them from
   `harness.py` and `agents.py` on loop `ReasoningDelta` (non-empty) and `Reasoning` (non-empty
-  text); `TranscriptBuilder`: `ReasoningNode(id, text, index, done)` keyed by request key + index,
-  created on the first delta or on the persisted event, replaced on the persisted event, removed
-  if empty at turn end (follow `TextDelta`/`AssistantMessage`/`_close_streams`); child activity
-  stays "Thinking...". TUI `ReasoningMessage`: dim, header "∴ Thinking", collapsed to a one-line
-  preview with a toggle, appendable while streaming. Viewer: `<details class="reasoning">` with
-  Markdown body and an id for live `append_text`. Update the four docs.
+  text), using the event's `request_id`; keep a per-request buffer of streamed reasoning text not
+  yet completed and persist it with `interrupted=True` on `TurnInterrupted`/`TurnError` (D13).
+  `TranscriptBuilder`: `ReasoningNode(id, text, index, interrupted)` keyed by request key +
+  index, created on the first delta or on the persisted event, replaced on the persisted event,
+  and in `_close_streams` finalized if non-empty, removed if empty (follow
+  `TextDelta`/`AssistantMessage`); child activity stays "Thinking...". TUI `ReasoningMessage`:
+  dim, header "∴ Thinking", collapsed to a one-line preview with a toggle, appendable while
+  streaming; `session.py` counts reasoning deltas toward `estimated_output` without changing the
+  phase. Viewer: `<details class="reasoning">` with Markdown body and an id for live
+  `append_text`. Update the four docs.
 - **Test seam:** `TranscriptBuilder.apply` (`tests/test_transcript_model.py`), harness events
   (`tests/test_harness.py`), TUI app tests (`tests/test_tui_canonical.py` pattern), viewer render
   (`tests/test_web_session_detail.py` pattern), event schema (`tests/test_session_events.py`).
 - **Deliverable:** reasoning appears collapsed in both UIs for native sessions.
 - **Verify:** `scripts/dev test tests/test_session_events.py tests/test_transcript_model.py
-  tests/test_harness.py tests/test_subagent_tool.py tests/test_tui_*.py tests/test_web_*.py`
-  passes.
+  tests/test_harness.py tests/test_subagent_tool.py tests/test_tui_canonical.py
+  tests/test_tui_streaming.py tests/test_tui_subagents.py tests/test_web_session_detail.py
+  tests/test_web_session_live.py` passes, then the full TUI and web rows from CONTRIBUTING.md.
 - **Outcome:**
 
 ### [ ] M4 — Kiro thought chunks
 
-- **Approach:** in `TurnTranslator`, give `_Scope` a reasoning buffer and block counter; on
-  `agent_thought_chunk` open the iteration as `_text` does, emit `reasoning_delta`, and flush an
-  `assistant_reasoning` before message text, a tool call, a compaction start and at turn end
-  (where `_flush` runs today). Replayed history during a restart is already skipped by
-  `kiro/harness.py` (`_restoring`).
-- **Test seam:** `TurnTranslator.feed` (`tests/test_kiro_translate.py`), plus one
-  `tests/test_kiro_harness.py` case with a fake-Kiro thought chunk if the fake supports it.
+- **Approach:** in `TurnTranslator`, give `_Scope` a reasoning buffer and a block counter (reset
+  when an iteration opens); on `agent_thought_chunk` open the iteration as `_text` does, but set
+  `boundary` only when `result_written` (a thought after an `assistant_message` stays in the same
+  iteration with the next index); emit `reasoning_delta`; flush an `assistant_reasoning` before
+  message text, a tool call, a compaction start and at turn end (where `_flush` runs today, with
+  the same `interrupted` value). A reasoning flush sets neither `flushed` nor `had_text`.
+  Replayed history during a restart is already skipped by `kiro/harness.py` (`_restoring`).
+- **Test seam:** `TurnTranslator.feed` (`tests/test_kiro_translate.py`). `tests/fake_kiro.py`
+  sends no thought chunks and is not extended; the translator tests cover the mapping.
 - **Deliverable:** Kiro sessions show Kiro's thinking.
 - **Verify:** `scripts/dev test tests/test_kiro_*.py` passes.
 - **Outcome:**
@@ -304,6 +337,21 @@ CLI must ship together (they do: one repository, one version).
   only summaries are shown.
 
 ## Review
+
+- Plan review pass 1 (deep reviewer): 2 ❌, 7 ⚠️, 6 ℹ️, all accepted.
+  - ❌ current-turn AC untestable through `FakeLLMClient` → AC now inspects
+    `_turns_to_bedrock_messages(harness.session.turns, ...)` plus `replayable` unit tests.
+  - ❌ partial-reasoning rule contradicted current code → D13 (persist with `interrupted=True`,
+    never replay; builder finalizes non-empty streams).
+  - ⚠️ text-merge vs "existing tests unchanged" → AC exception added.
+  - ⚠️ fake Kiro has no thought chunks → M4 uses translator tests only.
+  - ⚠️ current-turn cache cost → corrected and re-asked as Q3 (user kept current turn, D2a);
+    Responses marker fingerprint fix added to M2.
+  - ⚠️ D4 timeout claim → qualified with its source; 5.6 caveat in Risks.
+  - ⚠️ compaction path → D14; `text_blocks` kept.
+  - ⚠️ interrupt after a completed request → D15.
+  - ℹ️ D9 check order, request_id on loop events, TUI `session.py`, helper direction, dataclass
+    field order, `estimate_tokens` scope, M3 Verify file list → all written into the plan.
 
 ## Outcome
 
