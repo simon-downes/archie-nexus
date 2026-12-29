@@ -5,30 +5,31 @@ from __future__ import annotations
 from archie_agent.exec.plugin import tool
 
 from . import validation
-from .client import dash0_client, dataset
+from .client import dash0_client
 from .formatting import spans_result, trace_result
 from .policy import require_read
 
 
 @tool(namespace="dash0")
 async def query_spans(
+    dataset: str,
     filters: list | None = None,
     start: str = "now-15m",
     end: str = "now",
     limit: int = 50,
     precision: str = "adaptive",
 ) -> dict:
-    """Query spans in the configured dataset, as OTLP resource/scope/span groups.
+    """Query spans in ``dataset``, as OTLP resource/scope/span groups.
 
     ``filters`` is a list of Dash0 UI filters such as
     ``{"key": "otel.span.status.code", "operator": "is", "value": "ERROR"}``.
     """
     require_read()
+    slug = validation.dataset(dataset)
     criteria = validation.filters(filters)
     window, _ = validation.time_range(start, end)
     count = validation.limit(limit)
     mode = validation.precision(precision)
-    slug = dataset()
     body: dict = {"dataset": slug}
     if criteria:
         body["filter"] = criteria
@@ -42,6 +43,7 @@ async def query_spans(
 
 @tool(namespace="dash0")
 async def get_trace(
+    dataset: str,
     trace_id: str,
     start: str | None = None,
     end: str | None = None,
@@ -49,10 +51,10 @@ async def get_trace(
 ) -> dict:
     """Fetch one trace's spans and correlated logs; pass ``start`` and ``end`` to bound the lookup."""
     require_read()
+    slug = validation.dataset(dataset)
     trace = validation.trace_id(trace_id)
     window = validation.optional_time_range(start, end)
     linked = validation.include_flag(include_linked, "include_linked")
-    slug = dataset()
     body: dict = {"traceId": trace, "dataset": slug}
     if window is not None:
         body["timeRange"] = window

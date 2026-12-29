@@ -17,6 +17,7 @@ from .assets import (
     list_views,
 )
 from .checks import query_failed_checks
+from .datasets import list_datasets
 from .logs import query_logs
 from .metrics import query_metric_range, query_metrics
 from .traces import get_trace, query_spans
@@ -32,6 +33,7 @@ __all__ = [
     "get_view",
     "list_check_rules",
     "list_dashboards",
+    "list_datasets",
     "list_recording_rules",
     "list_signal_to_metrics",
     "list_slos",

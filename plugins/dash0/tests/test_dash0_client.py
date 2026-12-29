@@ -9,6 +9,7 @@ import httpx
 import pytest
 from archie_agent.exec.plugin import CredentialSource, PluginContextError, install_context
 from archie_plugins.dash0 import client as client_module
+from archie_plugins.dash0 import validation
 from archie_plugins.dash0.client import (
     Dash0AuthenticationError,
     Dash0AuthorizationError,
@@ -25,7 +26,6 @@ from archie_plugins.dash0.client import (
     allowed,
     api_base,
     dash0_client,
-    dataset,
 )
 from archie_plugins.dash0.logs import query_logs
 from archie_plugins.dash0.policy import require_read
@@ -205,7 +205,7 @@ async def test_missing_api_url_is_configuration_error_at_call_time(tmp_path):
 async def test_tool_call_without_api_url_fails_before_any_request(tmp_path):
     install_context(dash0_context(tmp_path, settings={"api_url": ""}))
     with pytest.raises(Dash0ConfigurationError):
-        await query_logs()
+        await query_logs("default")
 
 
 async def test_non_dash0_api_url_fails_before_request(tmp_path):
@@ -235,17 +235,19 @@ async def test_configured_url_and_token_reach_the_request(monkeypatch):
     assert seen[0].headers["Authorization"] == f"Bearer {AUTH_TOKEN}"
 
 
-def test_dataset_defaults_and_overrides(tmp_path):
-    assert dataset() == "default"
-    install_context(dash0_context(tmp_path, settings={"dataset": "production"}))
-    assert dataset() == "production"
+def test_dataset_argument_is_trimmed():
+    assert validation.dataset("default") == "default"
+    assert validation.dataset(" prod.eu_1-a ") == "prod.eu_1-a"
 
 
 @pytest.mark.parametrize("value", [None, "", "  ", "a b", "x/y", "../other", "a" * 200, 7])
-def test_invalid_dataset_is_configuration_error(tmp_path, value):
-    install_context(dash0_context(tmp_path, settings={"dataset": value}))
-    with pytest.raises(Dash0ConfigurationError, match="dataset"):
-        dataset()
+async def test_invalid_dataset_is_input_error_before_any_request(fake, value):
+    client = fake({}, "logs")
+    with pytest.raises(Dash0InputError, match="list_datasets"):
+        validation.dataset(value)
+    with pytest.raises(Dash0InputError, match="dataset"):
+        await query_logs(value)
+    assert client.calls == []
 
 
 @pytest.mark.parametrize(
@@ -432,5 +434,5 @@ async def test_disabled_read_makes_no_request(policy, monkeypatch):
 
     monkeypatch.setattr("archie_plugins.dash0.logs.dash0_client", factory)
     with pytest.raises(Dash0PolicyError):
-        await query_logs()
+        await query_logs("default")
     assert calls == []

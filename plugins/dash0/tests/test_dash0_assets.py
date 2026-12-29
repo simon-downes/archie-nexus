@@ -64,7 +64,7 @@ async def test_list_calls_the_family_root_with_only_the_dataset(
     fake, family, list_name, get_name, root
 ):
     client = _install(fake, ("GET", root), _list_response(family, [asset(1), asset(2)]))
-    result = await _tool(list_name)()
+    result = await _tool(list_name)("default")
     assert client.calls == [("GET", root, None)]
     assert client.queries == [{"dataset": "default"}]
     assert result == {
@@ -82,7 +82,7 @@ async def test_get_calls_the_family_item_path_with_only_the_dataset(
 ):
     definition = asset(7, spec={"display": {"name": "x"}})
     client = _install(fake, ("GET", f"{root}/origin_7"), definition)
-    result = await _tool(get_name)("origin_7")
+    result = await _tool(get_name)("default", "origin_7")
     assert client.calls == [("GET", f"{root}/origin_7", None)]
     assert client.queries == [{"dataset": "default"}]
     assert result == {
@@ -99,26 +99,38 @@ async def test_results_are_json_serializable(fake, family, list_name, get_name, 
     import json
 
     _install(fake, ("GET", root), _list_response(family, [asset(1)]))
-    json.dumps(await _tool(list_name)())
+    json.dumps(await _tool(list_name)("default"))
     _install(fake, ("GET", f"{root}/a"), asset(1))
-    json.dumps(await _tool(get_name)("a"))
+    json.dumps(await _tool(get_name)("default", "a"))
 
 
-async def test_configured_dataset_is_the_only_query_parameter(fake, tmp_path):
-    install_context(dash0_context(tmp_path, settings={"dataset": "production"}))
+async def test_given_dataset_is_the_only_query_parameter(fake):
     client = _install(fake, ("GET", "/api/dashboards"), [])
-    result = await assets.list_dashboards(limit=3)
+    result = await assets.list_dashboards("production", limit=3)
     assert client.queries == [{"dataset": "production"}]
     assert result["dataset"] == "production"
     client = _install(fake, ("GET", "/api/dashboards/abc"), asset(1))
-    assert (await assets.get_dashboard("abc"))["dataset"] == "production"
+    assert (await assets.get_dashboard(" production ", "abc"))["dataset"] == "production"
     assert client.queries == [{"dataset": "production"}]
+
+
+@pytest.mark.parametrize("bad", [None, "", "a b", "x/y", "../other", "a" * 200, 7], ids=repr)
+@pytest.mark.parametrize(("family", "list_name", "get_name", "root"), LIST_TOOLS)
+async def test_invalid_dataset_is_an_input_error_before_any_request(
+    fake, family, list_name, get_name, root, bad
+):
+    client = fake({("GET", root): [], ("GET", f"{root}/a"): asset(1)}, "assets")
+    with pytest.raises(Dash0InputError, match="dataset"):
+        await _tool(list_name)(bad)
+    with pytest.raises(Dash0InputError, match="dataset"):
+        await _tool(get_name)(bad, "a")
+    assert client.calls == []
 
 
 async def test_get_accepts_an_origin_as_well_as_an_id(fake):
     origin = "dash0-operator_cluster-1_ns:my.rule@v1~x=y"
     client = _install(fake, ("GET", f"/api/slos/{origin}"), asset(1))
-    assert (await assets.get_slo(origin))["asset_id"] == origin
+    assert (await assets.get_slo("default", origin))["asset_id"] == origin
     assert client.calls[0][1] == f"/api/slos/{origin}"
 
 
@@ -128,7 +140,7 @@ async def test_get_accepts_an_origin_as_well_as_an_id(fake):
 async def test_list_limit_defaults_to_50_and_truncates_locally(fake):
     items = [asset(n) for n in range(80)]
     _install(fake, ("GET", "/api/views"), items)
-    result = await assets.list_views()
+    result = await assets.list_views("default")
     assert result["returned"] == 50
     assert result["assets"] == items[:50]
     assert result["truncated"] is True
@@ -138,20 +150,20 @@ async def test_list_limit_defaults_to_50_and_truncates_locally(fake):
 @pytest.mark.parametrize("limit", [1, 100])
 async def test_list_limit_bounds_are_inclusive(fake, limit):
     _install(fake, ("GET", "/api/slos"), [asset(n) for n in range(150)])
-    assert (await assets.list_slos(limit))["returned"] == limit
+    assert (await assets.list_slos("default", limit))["returned"] == limit
 
 
 @pytest.mark.parametrize("limit", [0, -1, 101, True, 1.5, "5", None])
 async def test_invalid_limit_is_an_input_error_before_any_request(fake, limit):
     client = _install(fake, ("GET", "/api/slos"), [])
     with pytest.raises(Dash0InputError, match="limit"):
-        await assets.list_slos(limit)
+        await assets.list_slos("default", limit)
     assert client.calls == []
 
 
 async def test_exact_limit_is_not_truncated(fake):
     _install(fake, ("GET", "/api/slos"), [asset(n) for n in range(5)])
-    result = await assets.list_slos(5)
+    result = await assets.list_slos("default", 5)
     assert (result["returned"], result["truncated"]) == (5, False)
     assert "total" not in result
 
@@ -162,14 +174,14 @@ async def test_signal_to_metrics_has_more_marks_truncated(fake):
         ("GET", "/api/signal-to-metrics"),
         {"signalToMetrics": [asset(1)], "hasMore": True, "total": 9},
     )
-    result = await assets.list_signal_to_metrics()
+    result = await assets.list_signal_to_metrics("default")
     assert (result["returned"], result["truncated"]) == (1, True)
 
 
 async def test_large_list_items_are_bounded_and_flagged(fake):
     items = [asset(1, spec={"expr": "x" * (MAX_STRING + 50), "many": list(range(900))})]
     _install(fake, ("GET", "/api/recording-rules"), items)
-    result = await assets.list_recording_rules()
+    result = await assets.list_recording_rules("default")
     spec = result["assets"][0]["spec"]
     assert spec["expr"] == "x" * MAX_STRING + TRUNCATED_MARK
     assert len(spec["many"]) == 500
@@ -184,7 +196,7 @@ async def test_large_definition_is_bounded_and_flagged(fake):
         cursor = cursor["a"]
     definition = asset(1, query="q" * (MAX_STRING + 1), nested=deep)
     _install(fake, ("GET", "/api/dashboards/big"), definition)
-    result = await assets.get_dashboard("big")
+    result = await assets.get_dashboard("default", "big")
     assert result["definition"]["query"].endswith(TRUNCATED_MARK)
     assert TRUNCATED_MARK in str(result["definition"]["nested"])
     assert result["truncated"] is True
@@ -193,7 +205,7 @@ async def test_large_definition_is_bounded_and_flagged(fake):
 
 async def test_empty_list_is_valid(fake):
     _install(fake, ("GET", "/api/dashboards"), [])
-    assert (await assets.list_dashboards())["returned"] == 0
+    assert (await assets.list_dashboards("default"))["returned"] == 0
 
 
 # --- identifier validation -----------------------------------------------------------------
@@ -238,14 +250,14 @@ async def test_invalid_asset_id_is_an_input_error_before_any_request(
 ):
     client = _install(fake, ("GET", f"{root}/x"), asset(1))
     with pytest.raises(Dash0InputError, match="asset_id"):
-        await _tool(get_name)(bad)
+        await _tool(get_name)("default", bad)
     assert client.calls == []
 
 
 @pytest.mark.parametrize("good", ["a", "0", "_x", "a" * 256, "abc-123_x.y", "A:b@c~d=e"])
 async def test_valid_asset_ids_are_sent_unchanged(fake, good):
     client = _install(fake, ("GET", f"/api/views/{good}"), asset(1))
-    assert (await assets.get_view(good))["asset_id"] == good
+    assert (await assets.get_view("default", good))["asset_id"] == good
     assert client.calls[0][1] == f"/api/views/{good}"
 
 
@@ -256,7 +268,7 @@ async def test_reserved_asset_routes_are_not_asset_ids(fake):
     ):
         client = _install(fake, ("GET", f"{ASSET_ROOTS[family]}/x"), asset(1))
         with pytest.raises(Dash0InputError, match="asset_id"):
-            await _tool(name)("locations" if family == "synthetic_checks" else "test")
+            await _tool(name)("default", "locations" if family == "synthetic_checks" else "test")
         assert client.calls == []
 
 
@@ -271,7 +283,7 @@ async def test_reserved_asset_routes_are_not_asset_ids(fake):
 async def test_malformed_array_lists_are_response_errors(fake, response):
     _install(fake, ("GET", "/api/dashboards"), response)
     with pytest.raises(Dash0ResponseError, match="malformed dashboards list"):
-        await assets.list_dashboards()
+        await assets.list_dashboards("default")
 
 
 @pytest.mark.parametrize(
@@ -282,14 +294,14 @@ async def test_malformed_array_lists_are_response_errors(fake, response):
 async def test_malformed_signal_to_metrics_lists_are_response_errors(fake, response):
     _install(fake, ("GET", "/api/signal-to-metrics"), response)
     with pytest.raises(Dash0ResponseError, match="malformed signal_to_metrics list"):
-        await assets.list_signal_to_metrics()
+        await assets.list_signal_to_metrics("default")
 
 
 @pytest.mark.parametrize("response", [[], [asset(1)], "x", 1, None], ids=repr)
 async def test_malformed_definitions_are_response_errors(fake, response):
     _install(fake, ("GET", "/api/slos/a"), response)
     with pytest.raises(Dash0ResponseError, match="malformed slos definition"):
-        await assets.get_slo("a")
+        await assets.get_slo("default", "a")
 
 
 # --- errors and policy ---------------------------------------------------------------------
@@ -305,14 +317,18 @@ async def test_malformed_definitions_are_response_errors(fake, response):
 async def test_client_errors_pass_through_unchanged(fake, error):
     fake({("GET", "/api/views"): error, ("GET", "/api/views/a"): error}, "assets")
     with pytest.raises(type(error), match=str(error)):
-        await assets.list_views()
+        await assets.list_views("default")
     with pytest.raises(type(error), match=str(error)):
-        await assets.get_view("a")
+        await assets.get_view("default", "a")
 
 
 CALLS = [
-    pytest.param(lambda n=name: _tool(n)(), id=name) for _, (name, _, _) in FAMILIES.items()
-] + [pytest.param(lambda n=name: _tool(n)("a"), id=name) for _, (_, name, _) in FAMILIES.items()]
+    pytest.param(lambda n=name: _tool(n)("default"), id=name)
+    for _, (name, _, _) in FAMILIES.items()
+] + [
+    pytest.param(lambda n=name: _tool(n)("default", "a"), id=name)
+    for _, (_, name, _) in FAMILIES.items()
+]
 
 
 @pytest.mark.parametrize("call", CALLS)
@@ -335,9 +351,9 @@ async def test_every_asset_tool_is_gated_by_read_policy(fake, policy, call):
 async def test_bad_api_url_fails_before_any_request(tmp_path, url):
     install_context(dash0_context(tmp_path, settings={"api_url": url}))
     with pytest.raises(Dash0ConfigurationError):
-        await assets.list_dashboards()
+        await assets.list_dashboards("default")
     with pytest.raises(Dash0ConfigurationError):
-        await assets.get_dashboard("a")
+        await assets.get_dashboard("default", "a")
 
 
 # --- registry and signatures ---------------------------------------------------------------
@@ -354,9 +370,11 @@ def test_registered_asset_tools_are_exactly_the_fourteen_reads():
 
 
 @pytest.mark.parametrize(("family", "list_name", "get_name", "root"), LIST_TOOLS)
-def test_signatures_have_no_kind_path_or_dataset_argument(family, list_name, get_name, root):
-    assert str(inspect.signature(_tool(list_name))) == "(limit: 'int' = 50) -> 'dict'"
-    assert str(inspect.signature(_tool(get_name))) == "(asset_id: 'str') -> 'dict'"
+def test_signatures_take_a_dataset_and_no_kind_or_path_argument(family, list_name, get_name, root):
+    assert (
+        str(inspect.signature(_tool(list_name))) == "(dataset: 'str', limit: 'int' = 50) -> 'dict'"
+    )
+    assert str(inspect.signature(_tool(get_name))) == "(dataset: 'str', asset_id: 'str') -> 'dict'"
 
 
 def test_no_write_or_other_resource_tools_are_registered():
@@ -371,13 +389,14 @@ def test_no_write_or_other_resource_tools_are_registered():
         "notification",
         "team",
         "member",
-        "dataset",
         "token",
         "raw",
         "request",
         "asset",
     )
     names = [key.removeprefix("dash0.") for key in plugin_tools() if key.startswith("dash0.")]
+    # Datasets are only listed; no tool reads, creates or changes one dataset.
+    assert [name for name in names if "dataset" in name] == ["list_datasets"]
     for name in names:
         assert name.split("_")[0] in {"list", "get", "query"}, name
         assert not any(word in name for word in forbidden), name
@@ -461,7 +480,8 @@ async def test_asset_roots_refuse_every_non_get_method(root, method):
         "/api/notification-channels",
         "/api/teams",
         "/api/members",
-        "/api/datasets",
+        "/api/datasets/",
+        "/api/datasets/default",
         "/api/auth-tokens",
         "/api/auth-tokens/a",
         "/api/logs",

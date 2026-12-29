@@ -439,7 +439,6 @@ settings:
 # plugin:dash0
 settings:
   api_url: https://api.eu-west-1.aws.dash0.com   # no default; https on a dash0.com host
-  dataset: default         # default
 policy:
   read: {enabled: true}    # default
 
@@ -476,8 +475,9 @@ Per-plugin notes (each plugin's full settings, policy and scope rules are in its
   `scope` is not supported.
 - `dash0` accepts only `policy.read.enabled` (default `true`): its tools are read-only and
   have no write policy, and a `scope` is not supported. `settings.api_url` (no default) must
-  be an `https` URL on a `dash0.com` host with no port or path, and `settings.dataset`
-  (default `default`) is the one dataset every call reads; neither is a tool argument.
+  be an `https` URL on a `dash0.com` host with no port or path. There is no dataset setting:
+  each tool takes the dataset as an argument, and the token's dataset restriction limits
+  which datasets it can read.
 - `google` takes `policy.read.enabled` (default `true`) and `policy.write.enabled`
   (default `false`, needed for mail label/archive changes); a `scope` is not supported.
   `settings.timezone` (default `Europe/London`) sets the day boundaries for

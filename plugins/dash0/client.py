@@ -1,9 +1,10 @@
 """Async Dash0 REST client limited to an allowlist of read requests, with sanitized errors.
 
 Dash0 query endpoints are POST requests, so the client cannot be GET-only. It sends only the
-``(method, path)`` pairs in ``_ALLOWED`` (each a read-only query) and ``GET`` requests for the
-fixed asset roots in ``ASSET_ROOTS``, optionally followed by one validated asset ID. This guards
-the tool interface; it is not process isolation (exec code runs in the same process).
+``(method, path)`` pairs in ``_ALLOWED`` (each a read-only query), ``GET`` of the dataset list,
+and ``GET`` requests for the fixed asset roots in ``ASSET_ROOTS``, optionally followed by one
+validated asset ID. This guards the tool interface; it is not process isolation (exec code runs
+in the same process).
 """
 
 from __future__ import annotations
@@ -32,6 +33,10 @@ _ALLOWED: frozenset[tuple[str, str]] = frozenset(
     }
 )
 
+# The organization's dataset list: a GET with no query parameters. Single datasets
+# (``/api/datasets/<id>``) are not readable.
+DATASETS_PATH = "/api/datasets"
+
 # Dataset-scoped configuration asset families, by name. Reads are ``GET <root>`` (list) and
 # ``GET <root>/<id>`` (one asset); nothing else under these roots is permitted.
 ASSET_ROOTS: dict[str, str] = {
@@ -57,7 +62,8 @@ _ASSET_RESERVED_BY_ROOT = {
 }
 
 _HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*")
-_DATASET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+# A dataset slug, as sent in query bodies and the ``dataset`` query parameter.
+DATASET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _SUFFIX = ".dash0.com"
 
 
@@ -115,12 +121,12 @@ class Dash0TransportError(Dash0Error):
 
 
 def allowed(method: str, path: str) -> bool:
-    """Whether ``method path`` is a permitted read: a listed POST query or an asset GET."""
+    """Whether ``method path`` is a permitted read: a query, the dataset list or an asset GET."""
     if (method, path) in _ALLOWED:
         return True
     if method != "GET":
         return False
-    if path in _ASSET_ROOT_PATHS:
+    if path == DATASETS_PATH or path in _ASSET_ROOT_PATHS:
         return True
     root, _, asset_id = path.rpartition("/")
     return (
@@ -179,14 +185,6 @@ def api_base(api_url: Any) -> str:
 
 def _api_url() -> Any:
     return context().settings.get("api_url")
-
-
-def dataset() -> str:
-    """Return the configured dataset slug; every request is pinned to it."""
-    value = context().settings.get("dataset")
-    if not isinstance(value, str) or not _DATASET.fullmatch(value.strip()):
-        raise Dash0ConfigurationError("Dash0 dataset is not configured or is invalid")
-    return value.strip()
 
 
 def _credential() -> str:
@@ -250,16 +248,20 @@ class Dash0Client:
 
         POST queries return a JSON object. Asset GETs take no body, must carry exactly the
         ``dataset`` query parameter, and return a JSON object or array (the caller checks which).
+        The dataset list GET takes no body and no query parameters.
         """
         if not allowed(method, path):
             raise Dash0PolicyError(f"Dash0 request {method} {path} is not permitted")
-        if method == "GET":
+        if method == "GET" and path == DATASETS_PATH:
+            if json is not None or params is not None:
+                raise Dash0PolicyError("Dash0 dataset list requests take no parameters")
+        elif method == "GET":
             if (
                 json is not None
                 or not isinstance(params, dict)
                 or set(params) != {"dataset"}
                 or not isinstance(params["dataset"], str)
-                or not _DATASET.fullmatch(params["dataset"])
+                or not DATASET.fullmatch(params["dataset"])
             ):
                 raise Dash0PolicyError("Dash0 GET requests take only the dataset query parameter")
         elif params is not None:

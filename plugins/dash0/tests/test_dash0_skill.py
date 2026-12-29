@@ -40,7 +40,8 @@ def test_skill_states_the_safety_rules():
         "read-only",
         "Credentials are implicit",
         "raw HTTP",
-        "fixed dataset",
+        "required `dataset` argument",
+        "list_datasets",
         "Choose the right function",
         "customer data",
         "24 hours",
@@ -51,31 +52,32 @@ def test_skill_states_the_safety_rules():
 def test_skill_shows_every_tool_signature():
     text = _text()
     for signature in (
-        '`dash0.query_logs(filters=None, start="now-15m", end="now", limit=50, precision="adaptive")`',
-        "`dash0.query_metrics(promql, time=None, limit=50)`",
-        '`dash0.query_metric_range(promql, start, end, step="1m", limit=50)`',
-        '`dash0.query_spans(filters=None, start="now-15m", end="now", limit=50, precision="adaptive")`',
-        "`dash0.get_trace(trace_id, start=None, end=None, include_linked=False)`",
-        '`dash0.query_failed_checks(filters=None, start="now-15m", end="now", active=False, limit=50)`',
+        "`dash0.list_datasets()`",
+        '`dash0.query_logs(dataset, filters=None, start="now-15m", end="now", limit=50, precision="adaptive")`',
+        "`dash0.query_metrics(dataset, promql, time=None, limit=50)`",
+        '`dash0.query_metric_range(dataset, promql, start, end, step="1m", limit=50)`',
+        '`dash0.query_spans(dataset, filters=None, start="now-15m", end="now", limit=50, precision="adaptive")`',
+        "`dash0.get_trace(dataset, trace_id, start=None, end=None, include_linked=False)`",
+        '`dash0.query_failed_checks(dataset, filters=None, start="now-15m", end="now", active=False, limit=50)`',
     ):
         assert signature in text, signature
 
 
 ASSET_SIGNATURES = (
-    "list_dashboards(limit=50)",
-    "get_dashboard(asset_id)",
-    "list_check_rules(limit=50)",
-    "get_check_rule(asset_id)",
-    "list_views(limit=50)",
-    "get_view(asset_id)",
-    "list_synthetic_checks(limit=50)",
-    "get_synthetic_check(asset_id)",
-    "list_slos(limit=50)",
-    "get_slo(asset_id)",
-    "list_recording_rules(limit=50)",
-    "get_recording_rule(asset_id)",
-    "list_signal_to_metrics(limit=50)",
-    "get_signal_to_metrics(asset_id)",
+    "list_dashboards(dataset, limit=50)",
+    "get_dashboard(dataset, asset_id)",
+    "list_check_rules(dataset, limit=50)",
+    "get_check_rule(dataset, asset_id)",
+    "list_views(dataset, limit=50)",
+    "get_view(dataset, asset_id)",
+    "list_synthetic_checks(dataset, limit=50)",
+    "get_synthetic_check(dataset, asset_id)",
+    "list_slos(dataset, limit=50)",
+    "get_slo(dataset, asset_id)",
+    "list_recording_rules(dataset, limit=50)",
+    "get_recording_rule(dataset, asset_id)",
+    "list_signal_to_metrics(dataset, limit=50)",
+    "get_signal_to_metrics(dataset, asset_id)",
 )
 
 
@@ -122,6 +124,6 @@ def test_skill_is_discovered():
 def test_readme_names_every_registered_function():
     readme = README.read_text(encoding="utf-8")
     names = sorted(key for key in plugin_tools() if key.startswith("dash0."))
-    assert len(names) == 20
+    assert len(names) == 21
     missing = [name for name in names if f"`{name}`" not in readme]
     assert not missing, missing

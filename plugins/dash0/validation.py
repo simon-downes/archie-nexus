@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from .client import ASSET_ID, ASSET_RESERVED_IDS, MAX_ASSET_ID, Dash0InputError
+from .client import ASSET_ID, ASSET_RESERVED_IDS, DATASET, MAX_ASSET_ID, Dash0InputError
 
 MAX_LIMIT = 100
 MAX_PROMQL = 4_000
@@ -94,6 +94,17 @@ def asset_id(value: Any, family: str | None = None) -> str:
             "starting with a letter, digit or underscore"
         )
     return value
+
+
+def dataset(value: Any) -> str:
+    """A dataset slug, as ``dash0.list_datasets()`` returns it; surrounding whitespace is removed."""
+    text = value.strip() if isinstance(value, str) else ""
+    if not DATASET.fullmatch(text):
+        raise Dash0InputError(
+            "dataset must be a dataset slug of 1-128 letters, digits and . _ -, starting with "
+            "a letter or digit; dash0.list_datasets() lists them"
+        )
+    return text
 
 
 def trace_id(value: Any) -> str:

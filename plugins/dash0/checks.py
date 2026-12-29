@@ -5,7 +5,7 @@ from __future__ import annotations
 from archie_agent.exec.plugin import tool
 
 from . import validation
-from .client import dash0_client, dataset
+from .client import dash0_client
 from .formatting import checks_result
 from .policy import require_read
 
@@ -15,23 +15,24 @@ _ACTIVE_FILTER = {"key": "dash0.issue.end_time", "operator": "is_not_set"}
 
 @tool(namespace="dash0")
 async def query_failed_checks(
+    dataset: str,
     filters: list | None = None,
     start: str = "now-15m",
     end: str = "now",
     active: bool = False,
     limit: int = 50,
 ) -> dict:
-    """Query failed checks (alerting issues) in the configured dataset.
+    """Query failed checks (alerting issues) in ``dataset``.
 
     ``active=True`` keeps only issues that have not resolved. ``filters`` are Dash0 UI filters,
     for example on ``dash0.issue.status`` or an issue label such as ``priority``.
     """
     require_read()
+    slug = validation.dataset(dataset)
     criteria = validation.filters(filters)
     window, _ = validation.time_range(start, end)
     only_active = validation.include_flag(active, "active")
     count = validation.limit(limit)
-    slug = dataset()
     if only_active:
         criteria = [*criteria, dict(_ACTIVE_FILTER)]
     body: dict = {"dataset": slug}

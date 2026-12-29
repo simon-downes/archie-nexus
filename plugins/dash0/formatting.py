@@ -211,7 +211,7 @@ def checks_result(
     return result
 
 
-def prometheus_result(response: dict, limit: int) -> dict:
+def prometheus_result(response: dict, limit: int, dataset: str) -> dict:
     """Keep Prometheus's ``status``/``data``/``warnings`` shape; cap vector and matrix series."""
     status = response.get("status")
     if status != "success":
@@ -226,6 +226,7 @@ def prometheus_result(response: dict, limit: int) -> dict:
     capped = result_type in {"vector", "matrix"}
     kept = series[:limit] if capped else series
     result: dict[str, Any] = {
+        "dataset": dataset,
         "status": status,
         "data": {"resultType": result_type, "result": bound(kept, items=MAX_SAMPLES)},
         "warnings": warnings(response),
@@ -242,6 +243,39 @@ def prometheus_result(response: dict, limit: int) -> dict:
 # Families whose list response is an object holding the array, by family; every other list
 # response is a bare JSON array.
 _LIST_KEYS = {"signal_to_metrics": "signalToMetrics"}
+MAX_DATASETS = 500
+
+
+def _dataset_slug(item: dict) -> Any:
+    """``spec.slug``, else the older ``metadata.labels["dash0.com/id"]`` (as Dash0's client does)."""
+    spec = item.get("spec")
+    slug = spec.get("slug") if isinstance(spec, dict) else None
+    if isinstance(slug, str) and slug:
+        return slug
+    metadata = item.get("metadata")
+    labels = metadata.get("labels") if isinstance(metadata, dict) else None
+    return labels.get("dash0.com/id") if isinstance(labels, dict) else None
+
+
+def datasets_result(response: Any) -> dict:
+    """Reduce the dataset list to each dataset's ``slug`` and ``name``.
+
+    Items without a slug cannot be queried, so they are left out.
+    """
+    if not isinstance(response, list) or not all(isinstance(item, dict) for item in response):
+        raise Dash0ResponseError("Dash0 returned a malformed dataset list")
+    datasets = []
+    for item in response:
+        slug = _dataset_slug(item)
+        if not isinstance(slug, str) or not slug:
+            continue
+        metadata = item.get("metadata")
+        name = metadata.get("name") if isinstance(metadata, dict) else None
+        datasets.append(
+            {"slug": bound(slug), "name": bound(name) if isinstance(name, str) else None}
+        )
+    kept = datasets[:MAX_DATASETS]
+    return {"datasets": kept, "returned": len(kept), "truncated": len(datasets) > len(kept)}
 
 
 def asset_list_result(response: Any, family: str, limit: int, dataset: str) -> dict:
