@@ -10,7 +10,7 @@ user token, using `httpx`.
 One namespace, `slack`. The model learns the functions from `skills/slack/SKILL.md`.
 
 - Read (`policy.read`): `slack.users`, `slack.conversations`, `slack.search`,
-  `slack.messages`, `slack.thread`, `slack.reactions`.
+  `slack.messages`, `slack.thread`, `slack.reactions`, `slack.download_file`.
 - Write (`policy.write`): `slack.send_message`, `slack.react`.
 
 ## Credential
@@ -18,7 +18,9 @@ One namespace, `slack`. The model learns the functions from `skills/slack/SKILL.
 OAuth with a user token. `archie auth login slack` runs the browser flow through the
 orchestrator; it needs an admin-managed Slack OAuth client, set on the plugin's page in Settings › Plugins (Slack has no dynamic registration).
 The manifest requests every `user_scope` the tools use; Slack grants are additive, so
-re-running login adds new scopes to the existing token. The token is read from
+re-running login adds new scopes to the existing token. `slack.download_file` needs `files:read`,
+added after the other scopes: if the Slack app lists its User Token Scopes, add `files:read`
+there too, then re-run login; tokens without it keep working for every other tool. The token is read from
 `authed_user.access_token` and refreshed by the orchestrator when it has a refresh token. Not
 projected into the container environment.
 
@@ -54,18 +56,31 @@ removes the namespace and skill.
 
 - `client.py`: `api_call()` and `search_context()`; one attempt per call, token from
   `context()`, typed errors from `errors.py` (missing OAuth scope →
-  `SlackReauthorizationRequiredError`).
+  `SlackReauthorizationRequiredError`). `download()` fetches a file body: it sends the token
+  only to an https URL whose host is exactly `files.slack.com`, doesn't follow redirects, and
+  streams with a size cap.
 - `policy.py`: validates both blocks on every call; `require_read()` and
   `deny_conversation()`. Writes check `policy()["write"]` directly.
 - `resolver.py`: direct targets accept only canonical IDs (`C`/`G`/`D…`); names are not
   resolved yet.
 - `users.py`, `conversations.py`, `search.py`, `messages.py`, `thread.py`, `reactions.py`,
   `writes.py`: the tools; `models.py` and `records.py` hold projections and cache records.
+- `blocks.py`: renders a message's Block Kit blocks and legacy attachments into the
+  `structured_text` field of `slack.messages` and `slack.thread` items. `rich_text` blocks and
+  link unfurls are rendered only when `text` is empty (shared messages, `is_share` or
+  `is_msg_unfurl`, always are), and lines that repeat `text` are dropped,
+  so ordinary messages get `null`. Interactive blocks are skipped; the result is capped at
+  40,000 characters.
+- `files.py`: the file metadata projection (the `files` list on history and thread items) and
+  `slack.download_file`. It takes a file ID or a
+  Slack file link (only the ID is used), looks the file up, refuses remote (`mode: external`),
+  plan-hidden and over-50 MiB files and HTML sign-in pages, and writes the body to a new
+  `archie-slack-*` temp directory with a shell-safe ASCII name (the Drive rules).
 
 Deny list, as enforced in code: the read list filters `slack.conversations` results and
 `slack.search` results, and refuses `slack.search(conversation=...)` on a denied target. It is
-not checked by `slack.messages`, `slack.thread` or `slack.reactions`, which read any
-canonical ID they are given. The write list refuses `send_message` and `react` before any
+not checked by `slack.messages`, `slack.thread`, `slack.reactions` or `slack.download_file`,
+which read any canonical ID they are given. The write list refuses `send_message` and `react` before any
 request. `send_message` prefixes the text with `:archie: ` and accepts only non-interactive
 Block Kit (`header`, `section`, `context`, `divider`). An uncertain send or reaction raises
 `SlackMutationIndeterminateError`.

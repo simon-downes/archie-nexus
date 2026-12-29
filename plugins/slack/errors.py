@@ -67,3 +67,7 @@ class SlackMutationIndeterminateError(SlackError):
 
 class SlackTransportError(SlackError):
     pass
+
+
+class SlackDownloadError(SlackError):
+    """A Slack file can't be downloaded safely (not Slack-hosted, too large, or not the file)."""

@@ -121,6 +121,7 @@ def test_slack_requests_scopes_for_every_tool():
         "reactions:read",
         "reactions:write",
         "chat:write",
+        "files:read",
     }
     # The legacy bundled scope is not used by assistant.search.context.
     assert "search:read" not in scopes
@@ -169,7 +170,7 @@ _SLACK_USER_SCOPE = (
     "search:read.public search:read.private search:read.im search:read.mpim "
     "search:read.files search:read.users "
     "reactions:read reactions:write "
-    "chat:write"
+    "chat:write files:read"
 )
 
 # Hard-coded snapshot of the hand-written registry before plan 070 M3; the
