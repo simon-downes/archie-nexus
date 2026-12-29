@@ -1,6 +1,6 @@
 # 139 — Reasoning block handling
 
-Status: building
+Status: reviewing
 Branch: build-it/139-reasoning-blocks (base: main @ 9e1b503)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/139-reasoning-blocks
 
