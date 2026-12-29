@@ -77,10 +77,20 @@ def test_build_it_keeps_its_triggers(skill: str):
     assert not [q for q in quoted for p in BUILD_IT_PHRASES if p in q]
 
 
-def test_pr_body_summarises_a_plan_without_linking_it():
+def test_pr_body_puts_risk_before_testing_and_plans_in_artifacts():
     body = (SKILLS_DIR / "raise-pr" / "references" / "PR-BODY.md").read_text(encoding="utf-8")
-    assert "## Plan" in body
-    assert "Never link a plan file" in body
+    template = body.partition("```markdown\n")[2].partition("\n```")[0]
+    headings = re.findall(r"^## (.+)$", template, re.M)
+    assert headings == ["Risk", "Testing", "Worth a second look", "Screenshots"]
+    flat = " ".join(body.split())
+    assert "go in the Artifacts tab, not the body" in flat
+    assert "Never link a local file or a brain path" in flat
+
+
+def test_raise_pr_publishes_artifacts_through_its_script():
+    text = _skill_md("raise-pr")
+    assert "scripts/pr.py artifact" in text
+    assert "Artifacts:" in text.partition("\n# Output\n")[2]
 
 
 def test_build_reviews_its_plan_and_code_with_fresh_subagents():
@@ -92,10 +102,11 @@ def test_build_reviews_its_plan_and_code_with_fresh_subagents():
     assert "self-check" not in text.lower()
 
 
-def test_build_keeps_its_plan_out_of_the_repo_and_delivers_through_raise_pr():
+def test_build_keeps_its_plan_in_the_brain_and_delivers_through_raise_pr():
     text = _skill_md("build")
     assert "plan_path" in text and "Never stage or commit the plan file" in text
-    assert "Load the raise-pr skill" in text
+    assert "<brain>/plans/<repo>/" in text and "Keep the plan file" in text
+    assert "Load the raise-pr skill" in text and "`Plan` artifact" in text
     assert "pr.py" not in text, "only raise-pr runs pr.py"
 
 

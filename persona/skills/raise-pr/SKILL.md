@@ -2,7 +2,8 @@
 name: raise-pr
 description: >
   Raise a pull request for a change in any repo: put it on a branch if needed, push it, and
-  open or update the PR with a title and body a reviewer can act on after one read. Works in
+  open or update the PR with a title and body a reviewer can act on after one read, and
+  publish documents such as a plan to the PR's Artifacts tab. Works in
   any session, on any change, and for any skill that has finished a change. Use when asked to
   "raise a PR", "open a PR", "make this a PR", "put this up for review" or "update the PR".
   Not for reviewing a PR (use workflow-review), merging, or a build-it run (build-it opens
@@ -67,8 +68,9 @@ and tell the user, unless they asked for the PR anyway; then say so in Testing.
 
 Read the final diff (`git diff <base>...HEAD`) and the commit log. Take the why from the
 request or conversation, and the what from the diff. When the caller gives you more (the why,
-the testing done, a risk rating, choices worth a second look, a plan summary), use it as given
-and check it against the diff.
+the testing done, a risk rating, choices worth a second look), use it as given and check it
+against the diff. A plan the caller gives is a source for the what and the choices worth a
+second look; don't summarise it in the body.
 
 ## 5. Evidence
 
@@ -87,7 +89,14 @@ evidence section says.
    - If `warnings` says the PR includes commits from before this change, add that to the body's
      Risk section and run `open` again.
    - `no remote` or `no change`: there is no PR. Say why.
-3. Delete the body file and any evidence directory.
+3. **Artifacts.** When the caller gives documents for reviewers (a plan, a report), publish
+   them after `open` with `python3 <skill-dir>/scripts/pr.py artifact --worktree <path> --url
+   <url> --file '<path>#<name>' ...`, naming a plan `Plan`. Publishing again under the same name
+   replaces the earlier version, so an updated PR gets the current plan. The script installs
+   the pinned `gh-pr-artifact` extension on first use. Artifacts are a GitHub preview the
+   account must enable; if publishing fails, record the error in the output and carry on. The
+   PR stands without them.
+4. Delete the body file and any evidence directory.
 
 To push later commits to an open PR, run `python3 <skill-dir>/scripts/pr.py push --worktree
 <path>`. To wait for CI when asked, run `python3 <skill-dir>/scripts/pr.py ci --worktree <path>
@@ -107,6 +116,7 @@ Status: created | updated | no remote | no change | error: <error>
 PR: <url, or none>
 Branch: <branch> → <base>
 CI: <passed | failed: <checks> | none | timeout | not waited for>
+Artifacts: <names published, the error, or none>
 Left out: <uncommitted files not included, or none>
 Not verified: <mismatches, checks not run, or nothing>
 ```

@@ -30,21 +30,19 @@ commits. Write it from the final diff, not from the request.
 
 ## Body
 
-Write for a reviewer who didn't do the work and won't read anything but the PR. Delete any
-section marked optional that has nothing useful to say.
+Write for a reviewer who didn't do the work. Between them, the sections answer four questions,
+each once: why the change was needed, what changed, what the reviewer should check, and how it
+was verified. Keep the length in proportion to the change: a two-line fix needs a few
+sentences. Delete any section marked optional that has nothing useful to say.
 
 ```markdown
-<Why: one short paragraph on the problem or need, in the user's terms.>
+<Why: the problem or need, in the user's terms. Usually one paragraph.>
 
-<What: one short paragraph on what changed and the choices that matter. Group by idea, not
-by file or commit.>
+<What: what changed and the choices that matter, including any approach rejected and why. As
+long as the change needs: one paragraph for a small change; for a larger one, a few paragraphs
+or a short list grouped by idea. Never by file or commit.>
 
-<Closes #<n>, or a link to the source issue. Optional.>
-
-## Testing
-
-<Optional. Only what CI won't show: manual checks, Verify steps outside the test suite, and
-anything not verified.>
+<Optional: `Closes #<n>`, or a link to the source issue or ticket.>
 
 ## Risk
 
@@ -52,27 +50,31 @@ anything not verified.>
 rating when it gives one.
 <pr.py's warning about commits from before this change, when it reported one.>
 
+## Testing
+
+<Optional. Only what CI won't show: manual checks, verification outside the test suite, and
+anything not verified.>
+
 ## Worth a second look
 
 <Optional. At most three choices with the most impact that a reviewer might make
 differently, one line each.>
 
-## Plan
+## Screenshots
 
-<Optional. Only when the caller gives a plan: a summary a reviewer can check the diff against.
-The approach in two or three sentences, the decisions that shaped it (each with the option
-rejected and why), and any deviation from the plan during the work. Not the whole plan.>
-
-## Evidence
-
-<Optional. Only if collected: what each artifact proves, the URL path and viewport.>
+<Optional. Only browser evidence you collected: what each capture proves, with its URL path
+and viewport.>
 ```
 
-- Risk levels: **low** (narrow, no credible failure path that matters, easy to notice and
-  revert), **medium** (a reachable failure with limited impact; the default for ordinary code),
-  **high** (a credible failure on a critical path, with sensitive data, or affecting many
-  users), **severe** (a reachable path to an outage, data loss or a security exposure).
-- Never link a plan file or a brain path: they are private to the session or the brain.
+- Risk is required. Levels: **low** (narrow, no credible failure path that matters, easy to
+  notice and revert), **medium** (a reachable failure with limited impact; the default for
+  ordinary code), **high** (a credible failure on a critical path, with sensitive data, or
+  affecting many users), **severe** (a reachable path to an outage, data loss or a security
+  exposure).
+- Documents the caller gives for reviewers, such as a plan or a report, go in the Artifacts
+  tab, not the body. Never link a local file or a brain path: reviewers can't open them.
+- Don't copy the ticket into the body, and don't rely on it either: "See PAY-1842" leaves the
+  reviewer without the why.
 - Use `Closes #<n>` only when merging fully resolves the issue.
 - Bad: "Added a new validation function and updated the controller to call it. Also added some
   tests." (Describes the diff, not the reason.)
@@ -96,14 +98,14 @@ but the app can't run that way, skip it and give the reason in Testing in one li
 3. **Capture** the smallest set that proves the change with a headless browser: a screenshot of
    a stable state, a before-and-after pair for a visual fix, or a short recording (under about
    30 seconds) where the movement matters.
-4. **Store** artifacts in a temporary directory outside the worktree, and delete it after the
+4. **Store** captures in a temporary directory outside the worktree, and delete it after the
    PR step.
-5. **Check every artifact before upload.** Open each one and look at it. Don't upload anything
+5. **Check every capture before upload.** Open each one and look at it. Don't upload anything
    that shows credentials, tokens, cookies, personal data or real customer data. Strip
    sensitive query or fragment values from any URL you mention. If you can't confirm an
-   artifact is safe, don't upload it.
-6. **Attach** each artifact with `pr.py open --attach '<path>#<alt text>'`, and say in Evidence
-   what each one proves.
+   capture is safe, don't upload it.
+6. **Attach** each capture with `pr.py open --attach '<path>#<alt text>'`, and say in
+   Screenshots what each one proves.
 
 Never present a failed attempt as proof. If the flow doesn't behave as intended, that is a
 bug: stop and report it instead of opening the PR.

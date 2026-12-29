@@ -29,6 +29,13 @@ stdout. Exit code 0 means success; on failure the exit code is 1 and the JSON is
       none appear within --settle seconds (default 90). Prints "result": one of "passed", "none",
       "timeout", "failed" and, when failed, the failing checks with their links.
 
+  artifact --worktree PATH --url URL --file FILE[#NAME] [--file ...]
+      Publish each file as a pull request artifact (a Markdown or HTML document in the PR's
+      Artifacts tab), named NAME or after the file. Publishing again under the same name
+      replaces your earlier version. Installs the gh-pr-artifact extension, pinned, when it
+      is missing. Artifacts are a GitHub preview the account must enable; a refusal is
+      reported as the error.
+
 Standard library only. Needs git and an authenticated gh.
 """
 
@@ -47,6 +54,7 @@ BASE_KEY = "workbase"
 PROTECTED = ("main", "master", "develop")
 PROTECTED_PREFIXES = ("release/",)
 GH_CALL_TIMEOUT = 60
+ARTIFACT_EXTENSION = ("github/gh-pr-artifact", "v0.5.1")
 # Bounds every other git and gh call, so a stalled push or prompt can't hang the caller.
 CALL_TIMEOUT = 300
 REMOTE_URL_RE = re.compile(r"github\.com[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$")
@@ -399,6 +407,40 @@ def cmd_ci(args: argparse.Namespace) -> dict:
     return {"url": args.url, "result": "passed", "checks": len(checks)}
 
 
+def ensure_artifact_extension(wt: Path) -> bool:
+    """Install the pinned gh-pr-artifact extension if gh doesn't have it; True if installed."""
+    if run(["gh", "pr-artifact", "--help"], wt, check=False).returncode == 0:
+        return False
+    name, version = ARTIFACT_EXTENSION
+    try:
+        run(["gh", "extension", "install", name, "--pin", version], wt)
+    except ScriptError as error:
+        raise ScriptError(f"the gh-pr-artifact extension is missing and {error}") from None
+    return True
+
+
+def cmd_artifact(args: argparse.Namespace) -> dict:
+    wt = Path(args.worktree).resolve()
+    for item in args.file:
+        if not Path(item.partition("#")[0]).is_file():
+            raise ScriptError(f"artifact file not found: {item}")
+    info = resolve(wt)
+    if info["remote"] is None:
+        raise ScriptError("no remote")
+    repo = github_repo(wt, info["remote"])
+    installed = ensure_artifact_extension(wt)
+    try:
+        proc = run(["gh", "pr-artifact", "publish", args.url, "--repo", repo, *args.file], wt)
+    except ScriptError as error:
+        raise ScriptError(str(error), installed_extension=installed) from error
+    return {
+        "url": args.url,
+        "published": args.file,
+        "installed_extension": installed,
+        "output": proc.stdout.strip(),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -418,8 +460,12 @@ def main() -> int:
     ci.add_argument("--url", required=True)
     ci.add_argument("--timeout", type=float, default=1200)
     ci.add_argument("--settle", type=float, default=90)
+    artifact = sub.add_parser("artifact")
+    artifact.add_argument("--worktree", required=True)
+    artifact.add_argument("--url", required=True)
+    artifact.add_argument("--file", action="append", required=True)
     args = parser.parse_args()
-    handlers = {"open": cmd_open, "push": cmd_push, "ci": cmd_ci}
+    handlers = {"open": cmd_open, "push": cmd_push, "ci": cmd_ci, "artifact": cmd_artifact}
     try:
         result = handlers[args.command](args)
     except ScriptError as error:

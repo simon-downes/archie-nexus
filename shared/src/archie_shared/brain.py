@@ -22,6 +22,9 @@ FRESHNESS_INTERVAL_SECONDS = 24 * 60 * 60
 _ROOT_EXCLUDED_NAMES = {"index.yaml", "BRAIN.md", "SOUL.md"}
 _LOCK_NAME = ".brain.lock"
 _EXCLUDED_DIRS = {".git", ".hg", ".svn"}
+# Top-level directories of working files that are never entries: no frontmatter, not
+# indexed, not searched. plans/<repo>/ holds the build skill's plans.
+UNINDEXED_DIRS = {"plans"}
 
 
 class BrainError(Exception):
@@ -93,11 +96,21 @@ def _lock_path(root: Path) -> Path:
     return root.parent / f".{root.name}.brain.lock"
 
 
+def is_unindexed(path: Path, root: Path) -> bool:
+    """True for a path inside one of the brain's top-level UNINDEXED_DIRS."""
+    try:
+        parts = path.relative_to(root).parts
+    except ValueError:
+        return False
+    return len(parts) > 1 and parts[0] in UNINDEXED_DIRS
+
+
 def _candidate(path: Path, root: Path) -> bool:
     if (
         (path.parent == root and path.name in _ROOT_EXCLUDED_NAMES)
         or path == _lock_path(root)
         or any(part in _EXCLUDED_DIRS for part in path.parts)
+        or is_unindexed(path, root)
     ):
         return False
     try:
@@ -297,6 +310,11 @@ def mutate(path: Path, content: str, *, _already_locked: bool = False) -> str:
     try:
         resolved.relative_to(root)
     except ValueError:
+        return content
+    if is_unindexed(resolved, root):
+        # A working file: written as given, with no timestamp and no index entry.
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(resolved, content)
         return content
     root.mkdir(parents=True, exist_ok=True)
     lock_context = nullcontext() if _already_locked else _lock(root)

@@ -1,7 +1,9 @@
 # Plan format
 
 The standard for a build plan. The build skill writes it at the path `worktree.py start`
-returns, outside the repo, and never commits it; the plan reviewer checks against it. Fill a
+returns, outside the repo, never commits it, and publishes it to the PR as an artifact; the
+plan reviewer checks against it. Write it for a reviewer as well as for the build: it is
+plain Markdown with no frontmatter. Fill a
 section only as far as it carries information an implementor or reviewer needs: a
 one-milestone change gets a short plan.
 

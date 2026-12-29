@@ -162,12 +162,21 @@ def test_pr_push_refuses_a_shared_branch(repo: Path, tmp_path: Path, branch: str
 
 FAKE_GH = """#!/bin/sh
 # A stand-in for gh. `pr checks` reports no checks on the first plain call (or on every
-# call with FAKE_GH_NO_CHECKS=always), then passing checks.
+# call with FAKE_GH_NO_CHECKS=always), then passing checks. `pr-artifact` exists once
+# `extension install` has run (which fails with FAKE_GH_INSTALL=fail).
 calls="$FAKE_GH_DIR/calls"
 echo "$*" >> "$calls"
 case "$*" in
   "auth status"*) exit 0 ;;
   "repo view"*) printf '{"defaultBranchRef": {"name": "%s"}}\n' "$FAKE_GH_DEFAULT" ;;
+  "pr-artifact --help"*)
+    [ -f "$FAKE_GH_DIR/extension" ] && exit 0
+    echo 'unknown command "pr-artifact" for "gh"' >&2
+    exit 1 ;;
+  "extension install"*)
+    [ "$FAKE_GH_INSTALL" = fail ] && { echo "HTTP 403" >&2; exit 1; }
+    touch "$FAKE_GH_DIR/extension" ;;
+  "pr-artifact publish"*) echo "created Plan" ;;
   *--json*) echo '[{"name": "Tests", "state": "SUCCESS", "bucket": "pass", "link": ""}]' ;;
   *--watch*) echo "Tests pass" ;;
   *)
@@ -255,3 +264,53 @@ def test_pr_open_names_a_base_with_no_shared_history(repo: Path, tmp_path: Path)
     failed = open_pr(repo, tmp_path, "--base", "main", ok=False)
 
     assert "fresh shares no history with origin/main" in failed["error"]
+
+
+def artifact(repo: Path, tmp_path: Path, env: dict, ok: bool = True) -> dict:
+    plan = tmp_path / "plan.md"
+    plan.write_text("# Plan\n", encoding="utf-8")
+    return pr_py(
+        "artifact", "--worktree", str(repo), "--url", URL, "--file", f"{plan}#Plan", ok=ok, env=env
+    )
+
+
+def test_pr_artifact_installs_the_pinned_extension_once_and_publishes(
+    repo: Path, tmp_path: Path, fake_gh: dict
+):
+    git("switch", "-q", "-c", "fix/typo", cwd=repo)
+
+    first = artifact(repo, tmp_path, fake_gh)
+    second = artifact(repo, tmp_path, fake_gh)
+
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert (first["installed_extension"], second["installed_extension"]) == (True, False)
+    assert [c for c in calls if c.startswith("extension")] == [
+        "extension install github/gh-pr-artifact --pin v0.5.1"
+    ]
+    assert f"pr-artifact publish {URL} --repo o/r {tmp_path / 'plan.md'}#Plan" in calls
+    assert first["output"] == "created Plan"
+
+
+def test_pr_artifact_reports_a_failed_install(repo: Path, tmp_path: Path, fake_gh: dict):
+    git("switch", "-q", "-c", "fix/typo", cwd=repo)
+
+    failed = artifact(repo, tmp_path, {**fake_gh, "FAKE_GH_INSTALL": "fail"}, ok=False)
+
+    assert "gh-pr-artifact extension is missing" in failed["error"]
+    assert "HTTP 403" in failed["error"]
+
+
+def test_pr_artifact_refuses_a_missing_file(repo: Path, fake_gh: dict):
+    failed = pr_py(
+        "artifact",
+        "--worktree",
+        str(repo),
+        "--url",
+        URL,
+        "--file",
+        "nope.md#Plan",
+        ok=False,
+        env=fake_gh,
+    )
+
+    assert "artifact file not found: nope.md#Plan" in failed["error"]

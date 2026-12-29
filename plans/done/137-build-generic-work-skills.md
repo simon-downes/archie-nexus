@@ -152,10 +152,16 @@ input, a plan in /tmp, and delivery through raise-pr.
 
 - M2: `.gitignore` line `build/` ignored `persona/skills/build/`; added `!/persona/skills/build/`. Touches a file the plan didn't name; no behaviour change.
 
+- After PR review (user feedback, 2026-12-29):
+  - PR-BODY: Risk moved straight after the why and what, before Testing, and required; the Plan section dropped (a plan feeds the what and Worth a second look, and is published as an artifact); Evidence renamed Screenshots, since it only holds browser captures; the what is as long as the change needs; Eos's "four questions, each once" and "don't rely on the ticket" guidance added.
+  - D1 replaced (user): plans go to `<brain>/plans/<repo>/<YYYY-MM-DD>-<slug>.md`, kept after the build, no frontmatter; `<repo>` is the repo directory name (user's choice over the Archie workspace name). `worktree.py start` resolves the brain as `archie_shared.brain.brain_root` does (`ARCHIE_BRAIN_DIR`, else `ARCHIE_HOME_DIR/brain`), takes `--plans-dir`, falls back to `/tmp/build-plans`, and refuses an existing plan file. `BUILD_PLANS_DIR` removed.
+  - Brain: top-level `plans/` added to `archie_shared.brain.UNINDEXED_DIRS`: never indexed or searched (a stale index naming one is rebuilt), and the write and edit tools store files there verbatim with no `updated` stamp. Prompt `persona/prompts/brain.md` and `docs/architecture.md` updated.
+  - New (user): build publishes its plan to the PR as a `Plan` artifact through raise-pr; `pr.py artifact` wraps `gh pr-artifact publish` and installs the extension pinned at v0.5.1 on first use, rather than in the Dockerfile, because `gh extension install` needs an authenticated gh, which only a session has. Publishing under the same name replaces the version, so build republishes the final plan at cleanup.
+
 ## Risks
 
 - Untested in real use: the first real `/build` run may show where the skill text needs work. build-it stays available.
-- /tmp is lost whenever a session ends, so a build resumed in a later session nearly always rebuilds its plan from the input and commits. The PR body's Plan summary is the only lasting record.
+- PR artifacts are a GitHub public preview that each account must enable; when publishing fails, raise-pr reports it and the PR stands without the plan.
 
 ## Review
 

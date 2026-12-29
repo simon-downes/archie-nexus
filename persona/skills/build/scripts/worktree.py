@@ -4,13 +4,15 @@
 Every subcommand prints one JSON object on stdout. Exit code 0 means success; on
 failure the exit code is 1 and the JSON is {"error": "<message>"}.
 
-State lives in the repo's git config, which outlives the session; the plan file lives
-outside the repo under $BUILD_PLANS_DIR (default /tmp/build-plans) and is lost with /tmp.
+State lives in the repo's git config. The plan file lives outside the repo, at
+<plans root>/<repo>/<YYYY-MM-DD>-<slug>.md, and is kept after the build. The plans root is
+--plans-dir, else the brain's plans/ directory ($ARCHIE_BRAIN_DIR, else
+$ARCHIE_HOME_DIR/brain), else /tmp/build-plans, which is lost when the session ends.
 
-  start  --repo PATH --slug SLUG
+  start  --repo PATH --slug SLUG [--plans-dir DIR]
       Create branch build/<slug> from the repo's HEAD and check it out in a new worktree
-      at <git-common-dir>/build-worktrees/<slug>. Create an empty, uniquely named plan
-      file and record it, the base branch and commit, and status "planning" in git config
+      at <git-common-dir>/build-worktrees/<slug>. Create the empty plan file (refusing one
+      that exists) and record it, the base branch and commit, and status "planning" in git config
       (branch.build/<slug>.buildplan, .workbase, .buildstatus); raise-pr's pr.py reads
       workbase. The user's checkout and its uncommitted changes are not touched; they are
       listed in "uncommitted". If PATH is not in a git repo, runs `git init` there. If the
@@ -46,7 +48,7 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
+from datetime import date
 from pathlib import Path
 
 BRANCH_PREFIX = "build/"
@@ -56,7 +58,7 @@ PLAN_KEY = "buildplan"
 STATUS_KEY = "buildstatus"
 PR_KEY = "buildpr"
 STATUSES = ("planning", "building", "reviewing", "done")
-DEFAULT_PLANS_DIR = "/tmp/build-plans"
+FALLBACK_PLANS_DIR = "/tmp/build-plans"
 SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
@@ -171,15 +173,36 @@ def describe(root: Path, branch: str, worktree: Path | None) -> dict:
     }
 
 
-def new_plan_file(slug: str) -> Path:
-    plans_dir = Path(os.environ.get("BUILD_PLANS_DIR") or DEFAULT_PLANS_DIR)
+def plans_root(explicit: str | None) -> Path:
+    """The --plans-dir, else the brain's plans/ (resolved as Archie resolves the brain)."""
+    if explicit:
+        return Path(explicit).expanduser()
+    home = os.environ.get("ARCHIE_HOME_DIR")
+    brain = os.environ.get("ARCHIE_BRAIN_DIR")
+    if brain:
+        path = Path(brain).expanduser()
+        if not path.is_absolute():
+            path = Path(home or Path.home() / ".nexus").expanduser() / path
+        return path / "plans"
+    if home:
+        return Path(home).expanduser() / "brain" / "plans"
+    return Path(FALLBACK_PLANS_DIR)
+
+
+def new_plan_file(root: Path, slug: str, explicit_dir: str | None) -> Path:
+    """Create <plans root>/<repo>/<date>-<slug>.md, empty; refuse one that exists."""
+    repo_name = common_dir(root).parent.name
+    plans_dir = plans_root(explicit_dir) / repo_name
+    path = plans_dir / f"{date.today().isoformat()}-{slug}.md"
     try:
         plans_dir.mkdir(parents=True, exist_ok=True)
-        fd, path = tempfile.mkstemp(prefix=f"{slug}-", suffix=".md", dir=plans_dir)
+        with path.open("x", encoding="utf-8"):
+            pass
+    except FileExistsError:
+        raise ScriptError(f"plan file already exists: {path}; choose another slug") from None
     except OSError as error:
         raise ScriptError(f"can't create the plan file in {plans_dir}: {error}") from None
-    os.close(fd)
-    return Path(path)
+    return path
 
 
 def cmd_start(args: argparse.Namespace) -> dict:
@@ -199,7 +222,7 @@ def cmd_start(args: argparse.Namespace) -> dict:
     )
     base_sha = git("rev-parse", "HEAD", cwd=root)
     uncommitted = git("status", "--porcelain", cwd=root).splitlines()
-    plan = new_plan_file(args.slug)  # first, so a failure leaves no branch behind
+    plan = new_plan_file(root, args.slug, args.plans_dir)  # first: a failure leaves no branch
     try:
         git("worktree", "add", "-b", branch, str(worktree), base_sha, cwd=root)
     except ScriptError:
@@ -307,6 +330,7 @@ def main() -> int:
     start = sub.add_parser("start")
     start.add_argument("--repo", required=True)
     start.add_argument("--slug", required=True)
+    start.add_argument("--plans-dir")
     resume = sub.add_parser("resume")
     resume.add_argument("--repo", required=True)
     resume.add_argument("--branch", required=True)

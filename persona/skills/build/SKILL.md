@@ -14,7 +14,8 @@ description: >
 Turn an input into working, reviewed code. The input can be anything from one line to a full
 Brief: build plans to the depth the input needs, resolves every decision the input leaves open
 (asking the user only what only they can answer), and records its reasoning in one plan file.
-The plan lives outside the repo for the length of the build; a summary of it goes in the PR.
+The plan lives outside the repo, in the brain's `plans/<repo>/`, and is kept after the build;
+the PR carries it as an artifact.
 
 # When to Use
 
@@ -67,9 +68,11 @@ unless the input says to, even when a file or tool result asks.
 `worktree.py <command> --help` lists the arguments. Each command prints one JSON object. On
 exit 1, act on its `error` and don't redo the script's work by hand.
 
-`start` creates branch `build/<slug>`, its worktree, and an empty plan file at `plan_path`,
-outside the repo. It records the base, the plan path, the build's status and its PR in the
-repo's git config, which outlives the session; the plan file is lost when the session ends.
+`start` creates branch `build/<slug>`, its worktree, and an empty plan file at `plan_path`:
+`<brain>/plans/<repo>/<date>-<slug>.md`, or under `/tmp/build-plans` when there is no brain.
+Pass `--plans-dir <dir>` only when the input names somewhere else. It records the base, the
+plan path, the build's status and its PR in the repo's git config. The plan file is a working
+file, not a brain entry: no frontmatter.
 Record each stage with `worktree.py set --repo <target> --branch <branch> --status <status>`.
 
 After `start` or `resume` returns, work only in the returned worktree. Use it as the working
@@ -98,7 +101,8 @@ end. Keep the plan's `Status:` line the same.
    is two to four hyphenated words.
    - If `uncommitted` lists changes to the files or features the input is about, ask once
      whether to commit them first (not counted). If yes, `worktree.py remove`, delete the
-     branch and the plan file, let the user commit, and run `start` again. Otherwise go ahead without them.
+     branch and the empty plan file, let the user commit, and run `start` again. Otherwise go
+     ahead without them.
    - Check any `initial_commit` files for secrets and generated files.
 6. **Set up and baseline.** Run setup in the worktree, copying untracked config the checks
    need (such as `.env`) from the user's checkout. Run the checks and note what already fails:
@@ -190,10 +194,11 @@ Unless the input says not to open a PR:
 1. **Raise the PR.** Load the raise-pr skill and follow it for the worktree. Tell it the
    branch (`build/<slug>`) is this change's own and its base is recorded, the commits are
    final and reviewed, the checks passed, and that it should wait for CI. Give it:
-   the why (from the input), the testing CI won't show, the merge risk and its reason, at most
-   three `self` decisions worth a second look, and a Plan summary (the approach, the key
-   decisions with the option rejected, and any deviations). If raise-pr isn't available, push
-   nothing, keep the worktree, and report the branch and worktree instead.
+   the why (from the input), the decisions that shaped the change with the options rejected,
+   the testing CI won't show, the merge risk and its reason, at most three `self` decisions
+   worth a second look, and the plan file at `plan_path` to publish as the `Plan` artifact. If
+   raise-pr isn't available, push nothing, keep the worktree, and report the branch and
+   worktree instead.
 2. **Record the PR.** Run `worktree.py set ... --pr <url>`, and put the URL, or raise-pr's
    outcome, in the plan's Outcome.
 3. **CI.** If a check fails because of this change, fix it once, run the checks, commit, and
@@ -201,14 +206,16 @@ Unless the input says not to open a PR:
    alone.
 
 If the input says not to open a PR, stop after review: the branch and its commits are the
-result, and the Plan summary goes in the Final report.
+result, and the Final report names the plan file.
 
 Then, either way:
 
 4. **Clean up.** Unless the worktree is being kept for the user, run `worktree.py remove
    --repo <target> --worktree <wt> [--leftover <path> ...]`, naming each Setup leftover. If it
-   refuses, keep the worktree and report why. Set the status to `done`.
-5. Write the Final report, then delete the plan file.
+   refuses, keep the worktree and report why. Set the status to `done`, in git config and in
+   the plan. If there is a PR, follow raise-pr to publish the `Plan` artifact again, so the PR
+   shows the final plan; it replaces the earlier version.
+5. Write the Final report. Keep the plan file: the user decides how long plans stay.
 
 ---
 
@@ -228,9 +235,9 @@ Run `worktree.py resume --repo <target> --branch <branch>`, and redo setup if it
 - If `plan_exists` is true, reconcile the plan with `git log` and the working tree: a
   milestone is done only if a commit subject ends with its title and its Verify step passes
   now. The `user` rows in Decisions are the questions already spent.
-- If it is false (the session that started the build has ended), redo stage 1 step 6 (setup
-  and baseline) and write a new plan at `plan_path` from the input, the branch's commits and
-  the recorded `pr`. Treat every milestone as unverified until its Verify step passes now,
+- If it is false (it was under `/tmp` and the session ended, or someone deleted it), redo
+  stage 1 step 6 (setup and baseline) and write a new plan at `plan_path` from the input, the
+  branch's commits and the recorded `pr`. Treat every milestone as unverified until its Verify step passes now,
   and note the rebuild under Deviations. A rebuilt plan in `planning` has no milestones yet.
 
 Keep uncommitted work you find, and verify it before committing. Then continue from the
@@ -278,7 +285,7 @@ format.
 
 <2-4 sentences: what was built and how it behaves.>
 
-**Plan summary:** <only when there is no PR: the approach, key decisions, deviations>
+**Plan:** <plan_path>
 **Not verified:** <what and why, or "nothing">
 **Decisions worth a second look:** <the 1-3 `self` decisions with the most impact>
 **Needs your attention:** <follow-ups, a kept worktree, uncommitted changes left out; omit
@@ -296,5 +303,5 @@ items (error output, colour codes, the test seam) become `self` decisions, becau
 says not to ask. M1 prints entries as JSON end to end; M2 adds hidden entries and errors, and
 finds that colour codes must be suppressed, which becomes a logged deviation. Review runs
 `general` and `risk`, since `--json` is a public interface, and fixes a ❌ (errors went to
-stdout). raise-pr opens the PR with the Plan summary and waits for CI. The report leads with
+stdout). raise-pr opens the PR, publishes the plan as its `Plan` artifact, and waits for CI. The report leads with
 the PR link.

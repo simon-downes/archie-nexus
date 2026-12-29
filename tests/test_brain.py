@@ -83,6 +83,36 @@ def test_manual_index_cannot_expose_root_infrastructure(monkeypatch, tmp_path):
     assert search("guidance") == []
 
 
+def test_top_level_plans_are_never_indexed_or_searched(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARCHIE_BRAIN_DIR", str(tmp_path))
+    for relative in ("plans/app/2026-12-29-x.md", "notes/plans/y.md"):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_entry(relative, body="plan body"))
+    (tmp_path / "index.yaml").write_text(
+        "entries:\n- path: plans/app/2026-12-29-x.md\n  name: x\n  summary: s\n  tags: []\n"
+        "  updated: '2025-01-01T00:00:00+00:00'\n"
+    )
+    assert [hit["path"] for hit in search("plan body")] == ["notes/plans/y.md"]
+    assert [record["path"] for record in rebuild_index()] == ["notes/plans/y.md"]
+
+
+@pytest.mark.asyncio
+async def test_writing_and_editing_a_plan_keeps_it_verbatim_and_out_of_the_index(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("ARCHIE_BRAIN_DIR", str(tmp_path))
+    plan = tmp_path / "plans" / "app" / "2026-12-29-x.md"
+    await write(str(plan), "# Plan\n\nStatus: planning\n")
+    await edit(str(plan), "Status: planning", "Status: building")
+    with_frontmatter = _entry("looks like an entry", body="plan body")
+    await write(str(plan.with_name("y.md")), with_frontmatter)
+
+    assert plan.read_text() == "# Plan\n\nStatus: building\n"
+    assert plan.with_name("y.md").read_text() == with_frontmatter  # no updated stamp
+    assert search("plan body") == []
+
+
 def test_binary_file_can_be_overwritten(monkeypatch, tmp_path):
     monkeypatch.setenv("ARCHIE_BRAIN_DIR", str(tmp_path))
     path = tmp_path / "binary.dat"

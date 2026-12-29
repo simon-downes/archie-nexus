@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -30,19 +31,33 @@ def git(*args: str, cwd: Path) -> str:
     return proc.stdout.strip()
 
 
-@pytest.fixture
-def plans_dir(tmp_path: Path) -> Path:
-    return tmp_path / "plans"
+TODAY = date.today().isoformat()
 
 
 @pytest.fixture
-def worktree_py(plans_dir: Path):
+def brain(tmp_path: Path) -> Path:
+    return tmp_path / "brain"
+
+
+def run_script(*args: str, env: dict, ok: bool = True) -> dict:
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        capture_output=True,
+        text=True,
+        env={**os.environ, **GIT_ENV, **env},
+    )
+    assert (proc.returncode == 0) is ok, proc.stdout + proc.stderr
+    return json.loads(proc.stdout)
+
+
+@pytest.fixture
+def worktree_py(brain: Path):
     def run(*args: str, ok: bool = True) -> dict:
         proc = subprocess.run(
             [sys.executable, str(SCRIPT), *args],
             capture_output=True,
             text=True,
-            env={**os.environ, **GIT_ENV, "BUILD_PLANS_DIR": str(plans_dir)},
+            env={**os.environ, **GIT_ENV, "ARCHIE_BRAIN_DIR": str(brain)},
         )
         assert (proc.returncode == 0) is ok, proc.stdout + proc.stderr
         return json.loads(proc.stdout)
@@ -69,9 +84,7 @@ def start(repo: Path, worktree_py):
     return run
 
 
-def test_start_records_the_base_and_creates_the_plan_outside_the_repo(
-    repo: Path, plans_dir: Path, start
-):
+def test_start_records_the_base_and_creates_the_plan_in_the_brain(repo: Path, brain: Path, start):
     (repo / "notes.txt").write_text("uncommitted\n", encoding="utf-8")
     head = git("rev-parse", "HEAD", cwd=repo)
 
@@ -84,24 +97,60 @@ def test_start_records_the_base_and_creates_the_plan_outside_the_repo(
     assert git("symbolic-ref", "--short", "HEAD", cwd=wt) == "build/demo"
     assert (started["base_branch"], started["base_sha"]) == ("main", head)
     assert git("config", "--get", "branch.build/demo.workbase", cwd=repo) == f"main {head}"
-    assert plan.parent == plans_dir and plan.name.startswith("demo-") and plan.is_file()
+    assert plan == brain / "plans" / "repo" / f"{TODAY}-demo.md"
+    assert plan.is_file() and plan.read_text(encoding="utf-8") == ""
     assert (started["plan_exists"], started["status"], started["pr"]) == (True, "planning", None)
     assert started["uncommitted"] == ["?? notes.txt"]
     assert not (wt / "notes.txt").exists()
 
 
-def test_two_builds_with_the_same_slug_in_different_repos_get_different_plans(
-    repo: Path, tmp_path: Path, worktree_py, start
+def test_plans_are_grouped_by_repo_and_never_overwritten(
+    repo: Path, tmp_path: Path, brain: Path, worktree_py, start
 ):
-    other = tmp_path / "other" / "repo"
-    other.mkdir(parents=True)
-    git("init", "-q", "-b", "main", cwd=other)
-    git("commit", "-q", "--allow-empty", "-m", "init", cwd=other)
+    def new_repo(path: Path) -> Path:
+        path.mkdir(parents=True)
+        git("init", "-q", "-b", "main", cwd=path)
+        git("commit", "-q", "--allow-empty", "-m", "init", cwd=path)
+        return path
 
-    first = start()
-    second = worktree_py("start", "--repo", str(other), "--slug", "demo")
+    start()
+    other = worktree_py("start", "--repo", str(new_repo(tmp_path / "api")), "--slug", "demo")
+    clash = new_repo(tmp_path / "elsewhere" / "repo")
+    failed = worktree_py("start", "--repo", str(clash), "--slug", "demo", ok=False)
 
-    assert first["plan_path"] != second["plan_path"]
+    assert Path(other["plan_path"]) == brain / "plans" / "api" / f"{TODAY}-demo.md"
+    assert "plan file already exists" in failed["error"]
+    assert not git("branch", "--list", "build/demo", cwd=clash)
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        ({"ARCHIE_HOME_DIR": "{tmp}/home"}, "{tmp}/home/brain/plans"),
+        ({"ARCHIE_HOME_DIR": "{tmp}/home", "ARCHIE_BRAIN_DIR": "mine"}, "{tmp}/home/mine/plans"),
+    ],
+)
+def test_the_plans_root_follows_the_brain(repo: Path, tmp_path: Path, env: dict, expected: str):
+    env = {key: value.format(tmp=tmp_path) for key, value in env.items()}
+
+    started = run_script("start", "--repo", str(repo), "--slug", "demo", env=env)
+
+    assert Path(started["plan_path"]).parent == Path(expected.format(tmp=tmp_path)) / "repo"
+
+
+def test_plans_dir_overrides_the_brain(repo: Path, tmp_path: Path, brain: Path):
+    started = run_script(
+        "start",
+        "--repo",
+        str(repo),
+        "--slug",
+        "demo",
+        "--plans-dir",
+        str(tmp_path / "p"),
+        env={"ARCHIE_BRAIN_DIR": str(brain)},
+    )
+
+    assert Path(started["plan_path"]).parent == tmp_path / "p" / "repo"
 
 
 def test_start_refuses_an_existing_build(start, worktree_py, repo: Path):
@@ -216,15 +265,20 @@ def test_remove_deletes_named_leftovers_and_keeps_the_branch(repo: Path, start, 
 def test_start_leaves_no_branch_when_the_plan_file_cannot_be_created(repo: Path, tmp_path: Path):
     blocker = tmp_path / "not-a-dir"
     blocker.write_text("", encoding="utf-8")
-    proc = subprocess.run(
-        [sys.executable, str(SCRIPT), "start", "--repo", str(repo), "--slug", "demo"],
-        capture_output=True,
-        text=True,
-        env={**os.environ, **GIT_ENV, "BUILD_PLANS_DIR": str(blocker / "plans")},
+
+    failed = run_script(
+        "start",
+        "--repo",
+        str(repo),
+        "--slug",
+        "demo",
+        "--plans-dir",
+        str(blocker),
+        env={},
+        ok=False,
     )
 
-    assert proc.returncode == 1
-    assert "can't create the plan file" in json.loads(proc.stdout)["error"]
+    assert "can't create the plan file" in failed["error"]
     assert not git("branch", "--list", "build/demo", cwd=repo)
     assert not (repo / ".git" / "build-worktrees" / "demo").exists()
 
