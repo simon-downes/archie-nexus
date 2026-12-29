@@ -580,6 +580,15 @@ class SessionController:
             self.estimated_output += len(event.text) // 4
             self.session_output = self.ledger.output_tokens + self.estimated_output
             self._status_changed()
+        elif isinstance(event, ce.ReasoningDelta):
+            if not changes:
+                return  # a late delta for a block that is already final
+            # Reasoning counts toward the streamed output estimate, but the phase stays
+            # "Thinking": the reply hasn't started.
+            self.turn_active = True
+            self.estimated_output += len(event.text) // 4
+            self.session_output = self.ledger.output_tokens + self.estimated_output
+            self._status_changed()
         elif isinstance(event, ce.IterationStart):
             # A new iteration means a new provider request is outstanding.
             self._start_thinking()

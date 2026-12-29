@@ -36,7 +36,7 @@ from ulid import ULID
 
 from archie_agent.agents import AgentEntry, create_subagent_tool, discover_agents
 from archie_agent.compaction import Compactor, build_replacement, effective_limit, estimate_tokens
-from archie_agent.event_factory import EventFactory, now_utc
+from archie_agent.event_factory import EventFactory, ReasoningRecorder, now_utc
 from archie_agent.exec.tool import create_registry, format_result, run_exec
 from archie_agent.exec.tools._subprocess import kill_process_group
 from archie_agent.exec.tools.images import ToolImage
@@ -46,6 +46,8 @@ from archie_agent.loop import PreRequest, run_loop
 from archie_agent.loop_events import (
     AssistantContent,
     IterationStart,
+    Reasoning,
+    ReasoningDelta,
     RequestContext,
     RequestFinished,
     TextDelta,
@@ -701,6 +703,12 @@ class AgentHarness:
         # text, tool uses); None until its request completes.
         iter_content: list[ContentBlock] | None = None
         assistant_event_logged = False
+        reasoning = ReasoningRecorder(self._event_factory)
+
+        async def _emit_unfinished_reasoning() -> None:
+            """Persist reasoning that streamed but never completed (D13)."""
+            for event in reasoning.unfinished(turn=turn_index):
+                await self._event_bus.emit(event)
 
         def _flush_iteration() -> None:
             """Persist the current iteration's assistant(tool_use)+user(tool_result)
@@ -776,6 +784,26 @@ class AgentHarness:
                         text=event.text,
                     )
                     await self._event_bus.emit(delta)
+
+                elif isinstance(event, ReasoningDelta):
+                    reasoning_delta = reasoning.delta(
+                        event,
+                        turn=turn_index,
+                        iteration=current_iteration,
+                        request_id=event.request_id or current_request_id,
+                    )
+                    if reasoning_delta is not None:
+                        await self._event_bus.emit(reasoning_delta)
+
+                elif isinstance(event, Reasoning):
+                    persisted = reasoning.complete(
+                        event,
+                        turn=turn_index,
+                        iteration=current_iteration,
+                        request_id=event.request_id or current_request_id,
+                    )
+                    if persisted is not None:
+                        await self._event_bus.emit(persisted)
 
                 elif isinstance(event, AssistantContent):
                     iter_content = list(event.blocks)
@@ -903,8 +931,9 @@ class AgentHarness:
                     await self._publish_root_terminal(complete)
 
                 elif isinstance(event, TurnError):
-                    # Persist any final assistant text before flushing the
-                    # iteration's tool context.
+                    # Persist any unfinished reasoning, then any final assistant
+                    # text, before flushing the iteration's tool context.
+                    await _emit_unfinished_reasoning()
                     if iter_text and not assistant_event_logged:
                         assistant = self._event_factory.assistant_message(
                             turn=turn_index,
@@ -931,8 +960,9 @@ class AgentHarness:
                     )
 
                 elif isinstance(event, TurnInterrupted):
-                    # Persist any final assistant text before flushing the
-                    # iteration's tool context.
+                    # Persist any unfinished reasoning, then any final assistant
+                    # text, before flushing the iteration's tool context.
+                    await _emit_unfinished_reasoning()
                     if iter_text and not assistant_event_logged:
                         assistant = self._event_factory.assistant_message(
                             turn=turn_index,

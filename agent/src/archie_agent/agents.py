@@ -27,7 +27,7 @@ from archie_shared.session.log import LogAppendError
 from archie_shared.types import ImageBlock, ToolResultBlock, ToolUseBlock
 from ulid import ULID
 
-from archie_agent.event_factory import EventFactory, now_utc
+from archie_agent.event_factory import EventFactory, ReasoningRecorder, now_utc
 from archie_agent.exec.tool import create_registry, format_result, run_exec
 from archie_agent.exec.tools._subprocess import kill_process_group
 from archie_agent.exec.tools.images import ToolImage
@@ -35,6 +35,8 @@ from archie_agent.llm import create_llm_client
 from archie_agent.loop import run_loop
 from archie_agent.loop_events import (
     IterationStart,
+    Reasoning,
+    ReasoningDelta,
     RequestContext,
     RequestFinished,
     TextDelta,
@@ -544,6 +546,12 @@ def create_subagent_tool(
                 assistant_event_logged = False
                 current_iteration = 0
                 current_request_id = ""
+                reasoning = ReasoningRecorder(factory)
+
+                async def _emit_unfinished_reasoning() -> None:
+                    """Persist reasoning that streamed but never completed (D13)."""
+                    for unfinished in reasoning.unfinished(turn=parent_turn):
+                        await emit(unfinished)
 
                 async for event in run_loop(
                     messages=[
@@ -587,6 +595,24 @@ def create_subagent_tool(
                             text=event.text,
                         )
                         await emit(delta)
+                    elif isinstance(event, ReasoningDelta):
+                        reasoning_delta = reasoning.delta(
+                            event,
+                            turn=parent_turn,
+                            iteration=current_iteration,
+                            request_id=event.request_id or current_request_id,
+                        )
+                        if reasoning_delta is not None:
+                            await emit(reasoning_delta)
+                    elif isinstance(event, Reasoning):
+                        persisted = reasoning.complete(
+                            event,
+                            turn=parent_turn,
+                            iteration=current_iteration,
+                            request_id=event.request_id or current_request_id,
+                        )
+                        if persisted is not None:
+                            await emit(persisted)
                     elif isinstance(event, RequestFinished):
                         request = factory.request(
                             turn=parent_turn,
@@ -650,6 +676,7 @@ def create_subagent_tool(
                         )
                         await _publish_child_terminal(complete)
                     elif isinstance(event, TurnError):
+                        await _emit_unfinished_reasoning()
                         if iter_text and not assistant_event_logged:
                             assistant = factory.assistant_message(
                                 turn=parent_turn,
@@ -663,6 +690,7 @@ def create_subagent_tool(
                         await _publish_child_terminal(error_event)
                         return f"[{index}] {agent_name}: {warning}Error: {event.error}"
                     elif isinstance(event, TurnInterrupted):
+                        await _emit_unfinished_reasoning()
                         if iter_text and not assistant_event_logged:
                             assistant = factory.assistant_message(
                                 turn=parent_turn,

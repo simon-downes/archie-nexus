@@ -2,12 +2,13 @@ import json
 
 import pytest
 from archie_agent.agents import AgentEntry, create_subagent_tool
-from archie_agent.llm._types import Done, TextDelta, Usage
+from archie_agent.llm._types import Done, ReasoningComplete, ReasoningDelta, TextDelta, Usage
 from archie_agent.llm.fake import FakeLLMClient
 from archie_agent.session import Session
 from archie_agent.skills import SkillEntry
 from archie_shared.events import encode_event
 from archie_shared.models import BedrockProvider, CostConfig, ModelEntry, Rate
+from archie_shared.types import ReasoningBlock
 
 
 def _model() -> ModelEntry:
@@ -436,3 +437,40 @@ async def test_pinned_model_wins_over_tiers_without_a_tier_warning(tmp_path, mon
     assert result == "[0] local: done"
     assert used == ["pinned"]
     assert "local — Local (fixed model)" in spec.description
+
+
+@pytest.mark.asyncio
+async def test_child_emits_scoped_reasoning_events(tmp_path, monkeypatch):
+    thought = ReasoningBlock(source="converse", text="look first", signature="sig")
+    child_llm = FakeLLMClient(
+        [
+            [
+                ReasoningDelta(text="look "),
+                ReasoningDelta(text="first"),
+                ReasoningComplete(block=thought),
+                TextDelta(text="child result"),
+                Usage(input_tokens=10, output_tokens=5),
+                Done("end_turn"),
+            ]
+        ]
+    )
+    spec, broadcasts = await _make_tool(tmp_path, monkeypatch, [child_llm])
+
+    await spec.handler(
+        tasks=[{"agent": "researcher", "prompt": "Investigate this"}],
+        _launch_scope="root-task-id",
+        _parent_turn=2,
+    )
+
+    events = [json.loads(b) for b in broadcasts]
+    types = [e["type"] for e in events]
+    deltas = [e for e in events if e["type"] == "reasoning_delta"]
+    (persisted,) = [e for e in events if e["type"] == "assistant_reasoning"]
+    (text,) = [e for e in events if e["type"] == "text_delta"]
+    assert [d["text"] for d in deltas] == ["look ", "first"]
+    for event in (*deltas, persisted):
+        assert event["scope"] == "root-task-id" and event["subagent_index"] == 0
+        assert event["turn"] == 2 and event["index"] == 0
+        assert event["request_id"] == text["request_id"]
+    assert persisted["content"] == "look first" and persisted["interrupted"] is False
+    assert types.index("assistant_reasoning") < types.index("assistant_message")

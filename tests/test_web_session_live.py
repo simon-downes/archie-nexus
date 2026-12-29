@@ -247,6 +247,43 @@ async def test_streaming_deltas_then_final_message(session_logs):
 
 
 @pytest.mark.asyncio
+async def test_streaming_reasoning_then_persisted_block(session_logs):
+    w = session_logs
+    user = w.user("hi")
+    w.write(SID, [user])
+
+    def thought(text, n):
+        return json.dumps(
+            {
+                "type": "reasoning_delta",
+                "id": f"rd{n}",
+                "turn": 1,
+                "iteration": 1,
+                "scope": None,
+                "request_id": "r1",
+                "index": 0,
+                "text": text,
+            }
+        )
+
+    final = w.reasoning("Look **first**")
+    agent = FakeAgent(_frames(thought("Look ", 1), thought("<first>", 2), final))
+
+    _, messages = await _live(f"/sessions/{SID}/live?after={user.id}", agent=agent)
+    frags = [m["data"] for m in _fragments(messages)]
+
+    stream_id = "reasoning-1-1-r1-0"
+    create = next(f for f in frags if f'id="{stream_id}"' in f and "<details" in f)
+    assert f'hx-swap-oob="beforeend:#turn-{user.id}-items"' in create
+    assert "Look " in create and "streaming" in create
+    append = next(f for f in frags if f"beforeend:#{stream_id}-text" in f)
+    assert "&lt;first&gt;" in append
+    replace = next(f for f in frags if f'hx-swap-oob="outerHTML:#{stream_id}"' in f)
+    assert 'class="reasoning"' in replace and "<strong>first</strong>" in replace
+    assert frags.index(create) < frags.index(append) < frags.index(replace)
+
+
+@pytest.mark.asyncio
 async def test_final_message_without_local_stream_clears_stale_block(session_logs):
     w = session_logs
     user = w.user("hi")

@@ -314,7 +314,7 @@ CLI must ship together (they do: one repository, one version).
   assistant items follow stream order. Evidence: M2 set + `test_images.py`, 232 passed; ruff check
   and format clean.
 
-### [ ] M3 — Reasoning shown in the TUI and web viewer (native)
+### [x] M3 — Reasoning shown in the TUI and web viewer (native)
 
 - **Approach:** add the two public events and `EventFactory` methods; emit them from
   `harness.py` and `agents.py` on loop `ReasoningDelta` (non-empty) and `Reasoning` (non-empty
@@ -337,7 +337,14 @@ CLI must ship together (they do: one repository, one version).
   tests/test_tui_streaming.py tests/test_tui_subagents.py tests/test_web_session_detail.py
   tests/test_web_session_live.py` passes, then the full `scripts/dev test` (M3 changes
   `shared/events.py` and `shared/transcript.py`).
-- **Outcome:**
+- **Outcome:** Built as planned. Public `ReasoningDelta` / `AssistantReasoning`; a shared
+  `ReasoningRecorder` in `event_factory.py` (buffer per request and index, interrupted flush)
+  used by the harness and subagents; `ReasoningNode` in the transcript builder;
+  `ReasoningMessage` in the TUI (collapsed preview, toggle, live append, finalized in place); a
+  closed `<details class="reasoning">` in the viewer, styled in `static/logs/logs.css` (the
+  viewer's stylesheet). An empty persisted event shows nothing, even when interrupted. Docs
+  updated: event-spec, architecture, session-protocol-walkthrough. Evidence: the M3 set, 271
+  passed; full `scripts/dev test` 8512 passed; ruff check and format clean.
 
 ### [ ] M4 — Kiro thought chunks
 

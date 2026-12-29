@@ -5,6 +5,7 @@ its own styling:
 - UserMessage: the text beside a purple left bar, no header
 - AssistantMessage: rendered Markdown, no header, lined up with the tool rows
 - StreamingMessage: Markdown that updates live during generation
+- ReasoningMessage: dim "Thinking" block, collapsed to a one-line preview
 - ErrorMessage: red styling for agent/server errors (recorded in the session)
 - ClientErrorMessage: warning styling for client/transport errors (local only,
   NOT recorded in the session log)
@@ -211,6 +212,113 @@ class PromptMessage(Widget):
     def get_copy_text(self) -> str:
         """Return the full prompt for clipboard copy, collapsed or not."""
         return self._prompt
+
+
+REASONING_PREVIEW_CHARS = 200
+
+
+def reasoning_preview(text: str) -> str:
+    """Return the one-line preview of a reasoning block: its first non-empty line, cut."""
+    line = next((part.strip() for part in text.split("\n") if part.strip()), "")
+    if len(line) > REASONING_PREVIEW_CHARS:
+        return line[:REASONING_PREVIEW_CHARS] + "…"
+    return line
+
+
+class ReasoningToggle(Static):
+    """The line under a reasoning block. Clicking it expands or collapses the block."""
+
+    DEFAULT_CSS = """
+    ReasoningToggle {
+        height: 1;
+        color: $text-muted;
+        text-style: italic;
+    }
+    ReasoningToggle:hover {
+        background: $boost;
+    }
+    """
+
+    def on_click(self, event) -> None:
+        event.stop()
+        block = next((a for a in self.ancestors if isinstance(a, ReasoningMessage)), None)
+        if block is not None:
+            block.toggle()
+
+
+class ReasoningMessage(Widget):
+    """The model's reasoning for one block, dim and collapsed to a one-line preview.
+
+    Only the toggle line expands or collapses it, so dragging over the text selects it
+    without toggling. Copy takes the full text either way. While the block streams,
+    ``append_text`` adds to it.
+    """
+
+    can_focus = True
+
+    DEFAULT_CSS = """
+    ReasoningMessage {
+        margin: 1 0;
+        padding: 0 2;
+        height: auto;
+        color: $text-muted;
+    }
+    ReasoningMessage > Static {
+        height: auto;
+    }
+    """
+
+    def __init__(self, text: str = "", *, interrupted: bool = False) -> None:
+        super().__init__()
+        self.text = text
+        self.interrupted = interrupted
+        self.expanded = False
+
+    def _body(self) -> Text:
+        text = Text(style=theme.MUTED)
+        header = "∴ Thinking" + (" (interrupted)" if self.interrupted else "")
+        text.append(header, style=Style(color=theme.MUTED, italic=True))
+        body = self.text.rstrip("\n") if self.expanded else reasoning_preview(self.text)
+        if body:
+            text.append("\n" + body)
+        if not self.expanded:
+            text.no_wrap = True
+            text.overflow = "ellipsis"
+        return text
+
+    def _toggle_label(self) -> str:
+        return "▲ collapse" if self.expanded else "… click to expand"
+
+    def compose(self) -> ComposeResult:
+        yield Static(self._body(), classes="reasoning-body")
+        yield ReasoningToggle(self._toggle_label(), classes="reasoning-toggle")
+
+    def _redraw(self) -> None:
+        try:
+            self.query_one(".reasoning-body", Static).update(self._body())
+            self.query_one(ReasoningToggle).update(self._toggle_label())
+        except NoMatches:
+            pass  # not composed yet; compose renders the current state
+
+    def toggle(self) -> None:
+        """Switch between the one-line preview and the full text."""
+        self.expanded = not self.expanded
+        self._redraw()
+
+    def append_text(self, chunk: str) -> None:
+        """Append streamed reasoning text."""
+        self.text += chunk
+        self._redraw()
+
+    def update_text(self, text: str, *, interrupted: bool = False) -> None:
+        """Replace the text, keeping the expanded state (a stream became final)."""
+        self.text = text
+        self.interrupted = interrupted
+        self._redraw()
+
+    def get_copy_text(self) -> str:
+        """Return the full reasoning text for clipboard copy, collapsed or not."""
+        return self.text
 
 
 class AssistantMessage(Widget):

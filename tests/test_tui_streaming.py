@@ -4,9 +4,15 @@ from unittest.mock import patch
 
 import pytest
 from archie_cli.tui.conversation import AssistantMessage as AssistantRow
-from archie_cli.tui.conversation import StreamingMessage
+from archie_cli.tui.conversation import ReasoningMessage, ReasoningToggle, StreamingMessage
 from archie_cli.tui.transcript_view import Conversation
-from archie_shared.events import AssistantMessage, TextDelta, UserMessage
+from archie_shared.events import (
+    AssistantMessage,
+    AssistantReasoning,
+    ReasoningDelta,
+    TextDelta,
+    UserMessage,
+)
 from textual.widgets import Markdown
 from textual.widgets._markdown import MarkdownStream
 
@@ -98,3 +104,87 @@ async def test_a_remounted_stream_row_renders_the_text_so_far_and_keeps_streamin
         widget.append(", friend")
         await _settle(pilot)
         assert widget.query_one(Markdown).source == "hello there, friend"
+
+
+# --- Reasoning rows ---------------------------------------------------------------
+
+
+def _thought(n: int, text: str) -> ReasoningDelta:
+    return ReasoningDelta(
+        id=f"rd{n}", turn=1, iteration=1, scope=None, request_id="r1", index=0, text=text
+    )
+
+
+def _body(row: ReasoningMessage) -> str:
+    return row.query_one(".reasoning-body").content.plain
+
+
+@pytest.mark.asyncio
+async def test_reasoning_row_streams_collapsed_and_toggles():
+    app = _app()
+    async with app.run_test(size=(100, 30)) as pilot:
+        await _feed(app, pilot, USER, _thought(0, "First idea.\n"))
+        await _settle(pilot)
+        row = app.query_one(Conversation).query_one(ReasoningMessage)
+        assert not row.expanded
+        assert _body(row) == "∴ Thinking\nFirst idea."
+
+        await _feed(app, pilot, _thought(1, "Second idea."))
+        await _settle(pilot)
+        assert row.text == "First idea.\nSecond idea."
+        assert _body(row) == "∴ Thinking\nFirst idea."  # still the one-line preview
+
+        await pilot.click(ReasoningToggle)
+        await _settle(pilot)
+        assert row.expanded
+        assert _body(row) == "∴ Thinking\nFirst idea.\nSecond idea."
+        await pilot.click(ReasoningToggle)
+        await _settle(pilot)
+        assert not row.expanded
+        assert row.get_copy_text() == "First idea.\nSecond idea."
+
+
+@pytest.mark.asyncio
+async def test_persisted_reasoning_finalizes_the_streamed_row_in_place():
+    app = _app()
+    async with app.run_test(size=(100, 30)) as pilot:
+        await _feed(app, pilot, USER, _thought(0, "Let me look"))
+        await _settle(pilot)
+        conv = app.query_one(Conversation)
+        row = conv.query_one(ReasoningMessage)
+        row.toggle()
+        final = AssistantReasoning(
+            id="ar1",
+            turn=1,
+            iteration=1,
+            scope=None,
+            request_id="r1",
+            index=0,
+            content="Let me look closer.",
+        )
+        await _feed(app, pilot, final)
+        await _settle(pilot)
+        assert conv.query_one(ReasoningMessage) is row  # kept, still expanded
+        assert row.expanded and row.text == "Let me look closer."
+        assert _body(row) == "∴ Thinking\nLet me look closer."
+
+
+@pytest.mark.asyncio
+async def test_reloaded_reasoning_row_mounts_collapsed():
+    app = _app()
+    async with app.run_test(size=(100, 30)) as pilot:
+        final = AssistantReasoning(
+            id="ar1",
+            turn=1,
+            iteration=1,
+            scope=None,
+            request_id="r1",
+            index=0,
+            content="Line one\nline two",
+            interrupted=True,
+        )
+        await _feed(app, pilot, USER, final)
+        await _settle(pilot)
+        row = app.query_one(Conversation).query_one(ReasoningMessage)
+        assert not row.expanded
+        assert _body(row) == "∴ Thinking (interrupted)\nLine one"

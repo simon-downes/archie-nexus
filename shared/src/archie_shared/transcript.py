@@ -1,6 +1,7 @@
 """Client-neutral transcript model reduced from canonical session events.
 
-``TranscriptBuilder`` turns persisted events (plus live-only ``text_delta``) into a
+``TranscriptBuilder`` turns persisted events (plus live-only ``text_delta`` and
+``reasoning_delta``) into a
 tree of display nodes. Both the TUI and the orchestrator's web viewer use it, so the
 event rules (request reconciliation, iteration grouping, subagent nesting) live in one
 place. Nodes hold data only; each client renders them its own way.
@@ -11,7 +12,8 @@ so a client can update an existing view instead of rebuilding it.
 Tree shape::
 
     preamble items / TurnNode.items
-        TextNode | StreamNode | IterationNode | CompactionNode | NoticeNode | SubagentNode
+        TextNode | StreamNode | ReasoningNode | IterationNode | CompactionNode | NoticeNode
+        | SubagentNode
     IterationNode.tools
         ToolNode
     ToolNode.children
@@ -33,11 +35,13 @@ from typing import Literal
 
 from archie_shared.events import (
     AssistantMessage,
+    AssistantReasoning,
     CompactionComplete,
     CompactionStart,
     ContextCompacted,
     IterationStart,
     LLMRequest,
+    ReasoningDelta,
     TextDelta,
     ToolCall,
     ToolResult,
@@ -115,6 +119,22 @@ class StreamNode:
     id: str
     text: str = ""
     kind: str = "stream"
+
+
+@dataclass
+class ReasoningNode:
+    """One reasoning block's display text; ``streaming`` until its persisted event arrives.
+
+    ``index`` is the block's ordinal among the reasoning blocks of its request. The live
+    text element is ``f"{id}-text"``.
+    """
+
+    id: str
+    text: str
+    index: int
+    streaming: bool
+    interrupted: bool = False
+    kind: str = "reasoning"
 
 
 @dataclass
@@ -497,6 +517,9 @@ class TranscriptBuilder:
         self._compactions: dict[tuple, CompactionNode] = {}
         self._streams: dict[tuple, StreamNode] = {}
         self._finalized: set[tuple] = set()
+        # Reasoning streams by request key + block index, kept apart from text streams.
+        self._reasoning: dict[tuple, ReasoningNode] = {}
+        self._reasoning_finalized: set[tuple] = set()
         self._seen: set[str] = set()
         self._fresh: set[str] = set()  # slots created by the event being applied
         self._created: set[str] = set()  # node ids created by the event being applied
@@ -627,6 +650,13 @@ class TranscriptBuilder:
         scope, index, turn, iteration, request_id = key
         return dom_id("stream", scope, index, turn, iteration, request_id)
 
+    def _reasoning_key(self, event) -> tuple:
+        return (*self._request_key(event), event.index)
+
+    @staticmethod
+    def _reasoning_id(key: tuple) -> str:
+        return dom_id("reasoning", *key)
+
     def _child_of(self, event) -> SubagentNode | None:
         scope = getattr(event, "scope", None)
         index = getattr(event, "subagent_index", None)
@@ -641,7 +671,33 @@ class TranscriptBuilder:
         self._changed(sub, changes, sub.row_id)
 
     def _close_streams(self, scope, index, changes: list[Change]) -> None:
-        """Turn unfinished streams of an ended turn into plain assistant messages."""
+        """Turn unfinished streams of an ended turn into plain assistant messages.
+
+        Unfinished reasoning streams become interrupted reasoning blocks.
+        """
+        for key in [k for k in self._reasoning if k[0] == scope and k[1] == index]:
+            reasoning = self._reasoning.pop(key)
+            self._reasoning_finalized.add(key)
+            slot = self.container_of.get(reasoning.id)
+            owner = self.nodes.get(self.owner_of.get(slot, "")) if slot else None
+            items = owner.items if owner is not None else self.preamble
+            position = next((i for i, item in enumerate(items) if item is reasoning), None)
+            if position is None:
+                continue
+            if reasoning.text.strip():
+                node = ReasoningNode(
+                    dom_id("msg", reasoning.id),
+                    reasoning.text.rstrip("\n"),
+                    reasoning.index,
+                    streaming=False,
+                    interrupted=True,
+                )
+                items[position] = node
+                self._register(node, slot)
+                changes.append(Change("replace", node, target_id=reasoning.id))
+            else:
+                items.pop(position)
+                changes.append(Change("remove", target_id=reasoning.id))
         for key in [k for k in self._streams if k[0] == scope and k[1] == index]:
             stream = self._streams.pop(key)
             self._finalized.add(key)
@@ -713,6 +769,55 @@ class TranscriptBuilder:
                 changes.append(
                     Change("append_text", stream, target_id=f"{stream.id}-text", text=event.text)
                 )
+        elif isinstance(event, ReasoningDelta):
+            key = self._reasoning_key(event)
+            if key in self._reasoning_finalized:
+                return changes
+            reasoning = self._reasoning.get(key)
+            if reasoning is None:
+                reasoning = ReasoningNode(
+                    id=self._reasoning_id(key), text=event.text, index=event.index, streaming=True
+                )
+                self._reasoning[key] = reasoning
+                # A reconnect starts a new builder mid-stream; drop the old partial block.
+                changes.append(Change("remove", target_id=reasoning.id))
+                self._add(event, reasoning, changes)
+            else:
+                reasoning.text += event.text
+                changes.append(
+                    Change(
+                        "append_text", reasoning, target_id=f"{reasoning.id}-text", text=event.text
+                    )
+                )
+        elif isinstance(event, AssistantReasoning):
+            key = self._reasoning_key(event)
+            self._reasoning_finalized.add(key)
+            reasoning = self._reasoning.pop(key, None)
+            stream_id = self._reasoning_id(key)
+            node = ReasoningNode(
+                dom_id("msg", event.id),
+                event.content,
+                event.index,
+                streaming=False,
+                interrupted=event.interrupted,
+            )
+            visible = bool(event.content)
+            items, slot = self._container(event, changes)
+            if reasoning is not None:
+                position = next((i for i, item in enumerate(items) if item is reasoning), None)
+                if visible and position is not None:
+                    items[position] = node
+                    self._register(node, slot)
+                    changes.append(Change("replace", node, target_id=stream_id))
+                else:
+                    if position is not None:
+                        items.pop(position)
+                    changes.append(Change("remove", target_id=stream_id))
+            elif visible:
+                changes.append(Change("remove", target_id=stream_id))
+                self._add(event, node, changes)
+            else:
+                changes.append(Change("remove", target_id=stream_id))
         elif isinstance(event, AssistantMessage):
             key = self._request_key(event)
             self._finalized.add(key)

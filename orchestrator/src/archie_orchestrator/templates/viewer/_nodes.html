@@ -6,6 +6,7 @@
 {%- if n.kind == "turn" %}{{ turn(n) }}
 {%- elif n.kind == "text" %}{{ text(n) }}
 {%- elif n.kind == "stream" %}{{ stream(n) }}
+{%- elif n.kind == "reasoning" %}{{ reasoning(n) }}
 {%- elif n.kind == "iteration" %}{{ iteration(n) }}
 {%- elif n.kind == "tool" %}{{ tool(n) }}
 {%- elif n.kind == "subagent" %}{{ subagent(n) }}
@@ -58,6 +59,19 @@
     <div class="msg-role">Archie <span class="muted">streaming</span></div>
     <div class="prose stream" id="{{ s.id }}-text">{{ s.text }}</div>
 </div>
+{%- endmacro %}
+
+{#- A reasoning block, closed. Markdown once final; plain text (appended live) while it
+    streams. -#}
+{% macro reasoning(n) -%}
+<details class="reasoning{% if n.streaming %} streaming{% endif %}" id="{{ n.id }}">
+    <summary>Thinking{% if n.interrupted %} <span class="muted">interrupted</span>{% elif n.streaming %} <span class="muted">streaming</span>{% endif %}</summary>
+    {%- if n.streaming %}
+    <div class="prose stream" id="{{ n.id }}-text">{{ n.text }}</div>
+    {%- else %}
+    <div class="prose" id="{{ n.id }}-text">{{ markdown(n.text) }}</div>
+    {%- endif %}
+</details>
 {%- endmacro %}
 
 {% macro iteration(it) -%}

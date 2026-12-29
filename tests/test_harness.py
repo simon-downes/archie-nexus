@@ -4,6 +4,7 @@ import asyncio
 import json
 import signal
 import sys
+import threading
 
 import pytest
 from archie_agent.harness import AgentHarness, _shell_result_is_error
@@ -22,6 +23,9 @@ from archie_agent.loop_events import (
     IterationStart as AgentIterationStart,
 )
 from archie_agent.loop_events import (
+    ReasoningDelta as AgentReasoningDelta,
+)
+from archie_agent.loop_events import (
     RequestContext,
     RequestFinished,
 )
@@ -38,6 +42,7 @@ from archie_agent.session import Session
 from archie_agent.tools import ToolSpec
 from archie_shared.events import (
     AssistantMessage,
+    AssistantReasoning,
     LLMRequest,
     ToolCall,
     ToolResult,
@@ -1177,3 +1182,137 @@ async def test_max_tokens_after_truncated_tool_call_keeps_no_tool_use(tmp_path):
     assert len(_of(_read_events(harness.log_path), TurnComplete)) == 1
     assert harness.session.turns[-1].role == "assistant"
     assert harness.session.turns[-1].content == [_thought("plan"), TextBlock(text="partial")]
+
+
+# --- Reasoning events ---
+
+
+@pytest.mark.asyncio
+async def test_reasoning_events_precede_the_assistant_message(tmp_path):
+    harness = _reasoning_harness(
+        tmp_path,
+        [
+            [
+                ReasoningDelta(text="plan"),
+                ReasoningDelta(text=" it"),
+                ReasoningComplete(block=_thought("plan it")),
+                TextDelta(text="done"),
+                Usage(input_tokens=20, output_tokens=5),
+                Done(stop_reason="end_turn"),
+            ]
+        ],
+    )
+    ws = FakeWebSocket()
+    await harness.event_bus.register_client(ws, ())
+    await harness.handle_message("go")
+
+    live = ws.parsed_events()
+    (text_delta,) = [e for e in live if e["type"] == "text_delta"]
+    reasoning = [e for e in live if e["type"] == "reasoning_delta"]
+    assert [(e["text"], e["index"]) for e in reasoning] == [("plan", 0), (" it", 0)]
+    assert {e["request_id"] for e in reasoning} == {text_delta["request_id"]}
+
+    persisted = _read_events(harness.log_path)
+    kinds = [type(e) for e in persisted if isinstance(e, (AssistantReasoning, AssistantMessage))]
+    assert kinds == [AssistantReasoning, AssistantMessage]
+    (thought,) = _of(persisted, AssistantReasoning)
+    (request,) = _of(persisted, LLMRequest)
+    assert thought.content == "plan it" and thought.index == 0 and not thought.interrupted
+    assert thought.request_id == request.id == text_delta["request_id"]
+    assert thought.scope is None and thought.subagent_index is None
+
+
+@pytest.mark.asyncio
+async def test_reasoning_without_display_text_emits_no_events(tmp_path):
+    omitted = ReasoningBlock(source="converse", signature="sig", model_id=_FAKE_MODEL_ID)
+    harness = _reasoning_harness(tmp_path, [_reasoning_answer(omitted)])
+    ws = FakeWebSocket()
+    await harness.event_bus.register_client(ws, ())
+    await harness.handle_message("go")
+
+    types = {e["type"] for e in ws.parsed_events()}
+    assert "reasoning_delta" not in types and "assistant_reasoning" not in types
+    assert not _of(_read_events(harness.log_path), AssistantReasoning)
+
+
+@pytest.mark.asyncio
+async def test_streamed_reasoning_text_is_persisted_when_the_block_has_none(tmp_path):
+    bare = ReasoningBlock(source="converse", signature="sig", model_id=_FAKE_MODEL_ID)
+    harness = _reasoning_harness(
+        tmp_path, [[ReasoningDelta(text="streamed"), *_reasoning_answer(bare)]]
+    )
+    await harness.handle_message("go")
+
+    (thought,) = _of(_read_events(harness.log_path), AssistantReasoning)
+    assert thought.content == "streamed"
+
+
+@pytest.mark.asyncio
+async def test_interrupt_mid_reasoning_persists_the_streamed_text(tmp_path):
+    release = threading.Event()
+
+    class _ThinkingLLM:
+        model_id = _FAKE_MODEL_ID
+
+        def stream(self, messages, system, tool_config=None):
+            yield ReasoningDelta(text="half a ")
+            yield ReasoningDelta(text="thought")
+            release.wait(30)
+            yield ReasoningComplete(block=_thought("half a thought"))
+            yield Done(stop_reason="end_turn")
+
+        def invoke(self, messages, system):
+            return ""
+
+    harness = _reasoning_harness(tmp_path, [])
+    harness._llm = _ThinkingLLM()
+
+    class _InterruptingSocket(FakeWebSocket):
+        async def send_text(self, data: str) -> None:
+            await super().send_text(data)
+            event = json.loads(data)
+            if event["type"] == "reasoning_delta" and event["text"] == "thought":
+                harness.interrupt()
+                release.set()
+
+    ws = _InterruptingSocket()
+    await harness.event_bus.register_client(ws, ())
+    try:
+        await harness.handle_message("think hard")
+    finally:
+        release.set()
+
+    persisted = _read_events(harness.log_path)
+    (thought,) = _of(persisted, AssistantReasoning)
+    assert thought.content == "half a thought" and thought.interrupted is True
+    assert persisted.index(thought) < persisted.index(_of(persisted, TurnInterrupted)[0])
+    assert not any(_reasoning_in(turn) for turn in harness.session.turns)
+
+
+@pytest.mark.asyncio
+async def test_child_interrupt_mid_reasoning_persists_the_streamed_text(tmp_path, monkeypatch):
+    harness = _make_harness(tmp_path, responses=[])
+
+    async def interrupted_child_loop(**kwargs):
+        yield AgentIterationStart(index=0)
+        yield AgentReasoningDelta(text="half", index=0, request_id="child-request")
+        yield AgentTextDelta(text="partial child", request_id="child-request")
+        yield AgentTurnInterrupted()
+
+    monkeypatch.setattr("archie_agent.agents.create_llm_client", lambda *args: object())
+    monkeypatch.setattr("archie_agent.agents.run_loop", interrupted_child_loop)
+    subagent_spec = harness._registry.get("subagent")
+    assert subagent_spec is not None
+
+    await subagent_spec.handler(
+        tasks=[{"agent": "default", "prompt": "child prompt", "tier": "light"}],
+        _launch_scope="task-think",
+        _parent_turn=3,
+    )
+
+    child = [e for e in _read_events(harness.log_path) if getattr(e, "scope", None) == "task-think"]
+    kinds = [type(e) for e in child if not isinstance(e, (UserMessage, LLMRequest))]
+    assert kinds[-3:] == [AssistantReasoning, AssistantMessage, TurnInterrupted]
+    (thought,) = _of(child, AssistantReasoning)
+    assert thought.content == "half" and thought.interrupted is True
+    assert thought.request_id == "child-request" and thought.subagent_index == 0

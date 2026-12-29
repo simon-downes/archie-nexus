@@ -17,9 +17,9 @@ that need event creation time should derive it from the ULID rather than expecti
 universal timestamp field. Domain timestamps remain where they describe a distinct
 operation: `session_started.sent_at` and `llm_request.sent_at` are provider/session timestamps, not a replacement for event ID ordering.
 
-The public event union has exactly four live-only types: `text_delta`, `handshake`,
-`session_status`, and `error_notice`. Every other remaining type below is persisted and may be
-replayed through `GET /events`.
+The public event union has exactly five live-only types: `text_delta`, `reasoning_delta`,
+`handshake`, `session_status`, and `error_notice`. Every other remaining type below is persisted
+and may be replayed through `GET /events`.
 
 ## Client commands
 
@@ -55,6 +55,7 @@ call's `tool_use_id`) with exactly one of a 0-based `option`, a non-empty `text`
 | `user_message` | persisted | `turn: int`, `scope: string?`, `content: string`, `subagent_index: int?` |
 | `iteration_start` | persisted | `turn: int`, `iteration: int`, `scope: string?`, `subagent_index: int?` |
 | `text_delta` | live-only | `turn: int`, `iteration: int`, `scope: string?`, `request_id: string`, `text: string`, `subagent_index: int?` |
+| `reasoning_delta` | live-only | `turn: int`, `iteration: int`, `scope: string?`, `request_id: string`, `index: int`, `text: string`, `subagent_index: int?` |
 | `llm_request` | persisted | `scope: string?`, `turn: int`, `iteration: int`, `model_key: string`, `sent_at: string`, `duration_ms: int`, `status: completed \| interrupted \| error \| no_usage`, `input_tokens: int`, `output_tokens: int`, `cache_read_tokens: int`, `cache_write_tokens: int`, `context_tokens: int`, `cost_usd: float`, `stop_reason: string?`, `error: string?`, `subagent_index: int?`, `purpose: conversation \| compaction`, `credits: float` (Kiro only; absent otherwise), `context_pct: float`, `context_pct_max: float`, `context_samples: int`, `kiro_requests: int` (Kiro only; absent when Kiro didn't report them) |
 | `compaction_start` | persisted | `turn: int`, `iteration: int`, `scope: string?`, `request_id: string`, `reason: manual \| threshold \| cold_cache`, `tokens_before: int`, `estimated_next_request_cost_usd: float?`, `model_key: string`, `sent_at: string`, `subagent_index: int?` |
 | `compaction_complete` | persisted | `turn: int`, `iteration: int`, `scope: string?`, `request_id: string`, `reason: manual \| threshold \| cold_cache`, `status: success \| failure \| interrupted`, `tokens_before: int`, `tokens_after: int?`, `cost_saved_usd: float`, `duration_ms: int`, `error: string?`, `summary: string?`, `debug: string`, `subagent_index: int?`, `estimated_next_request_cost_usd: float?`, `skills_loaded: list[string]` |
@@ -62,6 +63,7 @@ call's `tool_use_id`) with exactly one of a 0-based `option`, a non-empty `text`
 | `tool_call` | persisted | `turn: int`, `iteration: int`, `scope: string?`, `request_id: string`, `tool_use_id: string`, `name: string`, `input: dict[string, object]`, `subagent_index: int?` |
 | `tool_result` | persisted | `turn: int`, `iteration: int`, `scope: string?`, `request_id: string`, `tool_use_id: string`, `content: string`, `is_error: bool`, `duration_ms: int`, `result_bytes: int`, `result_lines: int`, `subagent_index: int?`, `images: list[{format: string, width: int, height: int, bytes: int, source: string}]` |
 | `assistant_message` | persisted | `turn: int`, `iteration: int`, `scope: string?`, `request_id: string`, `content: string`, `interrupted: bool`, `subagent_index: int?` |
+| `assistant_reasoning` | persisted | `turn: int`, `iteration: int`, `scope: string?`, `request_id: string`, `index: int`, `content: string`, `interrupted: bool` (default false), `subagent_index: int?` |
 | `turn_complete` | persisted | `turn: int`, `scope: string?`, `stop_reason: string`, `subagent_index: int?` |
 | `turn_error` | persisted | `turn: int`, `scope: string?`, `message: string`, `subagent_index: int?` |
 | `turn_interrupted` | persisted | `turn: int`, `scope: string?`, `subagent_index: int?` |
@@ -70,6 +72,14 @@ call's `tool_use_id`) with exactly one of a 0-based `option`, a non-empty `text`
 | `error_notice` | live-only | `kind: string`, `message: string` |
 
 Compaction operations are persisted as `compaction_start` followed by the compactor `llm_request` (omitted when the transcript cannot be fitted and no provider request is made) and exactly one `compaction_complete`. Compaction failures are reported only through a `failure` or `interrupted` completion. `estimated_next_request_cost_usd` is the active conversation model's pre-compaction estimate for a cold-cache request; it is set only for `cold_cache` compactions and repeated on the completion. Clients display it when present and `cost_saved_usd` otherwise. `skills_loaded` lists the sorted names of skills whose body was loaded when compaction started; it is set on every status and decodes as `[]` from older logs. `tokens_before` and `tokens_after` are provider-facing context estimates: heuristic estimates include the system prompt and tool configuration; provider-baseline estimates retain the provider's reported boundary. `cost_saved_usd` is a display estimate and is not an accounting source. On success it prices the removed tokens at the active model's cache write rate (its input rate when it has none): the cache write the next request avoids, assuming a cold cache. It ignores cache reads on later requests, and it overstates the saving for a compaction that happens while the cache is warm. Kiro sessions (`model_key` `kiro/<id>` on the start) write no compactor `llm_request`, and their compactions carry `tokens_before` 0, `tokens_after` null and `cost_saved_usd` 0, because Kiro reports no tokens; clients show no token figures for them (see [kiro.md](kiro.md#session-control)).
+
+`reasoning_delta` and `assistant_reasoning` carry the model's readable reasoning (thinking) for
+one reasoning block of a request: `index` is the block's 0-based ordinal among the reasoning
+blocks of that request, and `request_id` matches the request's `text_delta` and
+`assistant_message`. `assistant_reasoning` is the durable copy of a block's `reasoning_delta`
+events and is persisted before the request's `assistant_message`. Only display text is recorded;
+provider signatures and encrypted reasoning are never written to the log. A block with no display
+text (Claude's default omitted display) produces neither event.
 
 There is no public `usage` event. Provider usage is folded into the persisted
 `llm_request`; clients derive cumulative token and cost totals by summing those events,
@@ -104,7 +114,8 @@ notification, and tool-policy reload warnings (`tool_policy_reload_failed`,
 `tool_policy_reloaded`). It is not a persisted turn terminal event. Accepted turns emit exactly
 one persisted `turn_complete`, `turn_error`, or `turn_interrupted`, except when the
 append path itself fails. Available partial assistant text is persisted as an interrupted
-`assistant_message` before the matching terminal event.
+`assistant_message` before the matching terminal event; reasoning text that streamed but never
+completed is persisted first, as an `assistant_reasoning` with `interrupted: true`.
 
 ## Persistence and migration
 

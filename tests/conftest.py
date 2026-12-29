@@ -14,6 +14,7 @@ from collections.abc import Callable
 import pytest
 from archie_shared.events import (
     AssistantMessage,
+    AssistantReasoning,
     CompactionComplete,
     CompactionStart,
     IterationStart,
@@ -290,6 +291,30 @@ class SessionLogWriter:
             subagent_index=index,
         )
 
+    def reasoning(
+        self,
+        content: str,
+        *,
+        turn: int = 1,
+        iteration: int = 1,
+        request_id: str = "r1",
+        block: int = 0,
+        scope=None,
+        index=None,
+        interrupted: bool = False,
+    ) -> AssistantReasoning:
+        return AssistantReasoning(
+            id=self._id("ar"),
+            turn=turn,
+            iteration=iteration,
+            scope=scope,
+            request_id=request_id,
+            index=block,
+            content=content,
+            interrupted=interrupted,
+            subagent_index=index,
+        )
+
     def llm(
         self,
         *,
@@ -472,6 +497,7 @@ def canonical_events():
     return {
         "UserMessage": UserMessage,
         "AssistantMessage": AssistantMessage,
+        "AssistantReasoning": AssistantReasoning,
         "IterationStart": IterationStart,
         "LLMRequest": LLMRequest,
         "ToolCall": ToolCall,
