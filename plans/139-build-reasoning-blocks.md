@@ -286,7 +286,7 @@ CLI must ship together (they do: one repository, one version).
   format clean. The first two implementation workers failed on provider errors; their edits were
   reviewed and completed in place.
 
-### [ ] M2 — Responses reasoning items captured and replayed
+### [x] M2 — Responses reasoning items captured and replayed
 
 - **Approach:** in `bedrock_openai.py`: handle `ResponseOutputItemDoneEvent` with a reasoning item
   (`ReasoningComplete`; take `encrypted_content` from `.done`, not `.added`),
@@ -306,7 +306,13 @@ CLI must ship together (they do: one repository, one version).
 - **Verify:** `scripts/dev test tests/test_bedrock_openai.py tests/test_openai_api.py
   tests/test_prompt_caching.py tests/test_loop.py tests/test_session_titles.py` and the LLM-client
   row of CONTRIBUTING.md pass.
-- **Outcome:**
+- **Outcome:** Built as planned in `bedrock_openai.py` (shared helpers, `_ReasoningStream`,
+  in-order `_assistant_items`, `_add_reasoning_fields`, `_without_reasoning_features`,
+  `_is_reasoning_rejection`, D18 ordinal fingerprint) and `openai_api.py`; `create_llm_client`
+  passes the flags to both Responses clients. Detail choices: a reasoning item with no summary
+  shows its raw `content` text; a non-replayable reasoning block doesn't split assistant text;
+  assistant items follow stream order. Evidence: M2 set + `test_images.py`, 232 passed; ruff check
+  and format clean.
 
 ### [ ] M3 — Reasoning shown in the TUI and web viewer (native)
 
