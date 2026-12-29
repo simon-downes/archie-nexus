@@ -1,14 +1,15 @@
 # 137 — Generic refine, build and raise-pr persona skills
 
-Status: planning
+Status: building
 Branch: build-it/137-generic-work-skills (base: main @ 9e1b503)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/137-generic-work-skills
 
 ## Objective
 
 Add three persona skills that know nothing about tasks and work in any session or agent:
-`refine` (a request becomes a Brief), `build` (any input becomes reviewed code on a branch,
-through its own plan, implement and review cycle) and `raise-pr` (a change becomes a PR). Each
+`refine` (a request becomes a Brief), `build` (any input becomes reviewed code in a PR,
+through its own plan, implement and review cycle; reviewed commits on a branch when the input
+says not to open a PR) and `raise-pr` (a change becomes a PR). Each
 persists its output where it is told, and otherwise gives it to the user. build-it stays
 unchanged until `build` has handled real work.
 
@@ -56,9 +57,9 @@ persona skills lists the tests to run.
 
 | #  | Decision | Chosen | Rejected | Why | Source |
 |----|----------|--------|----------|-----|--------|
-| D1 | Where build keeps its plan | `/tmp/build-plans/<repo>-<slug>.md`, returned by build's `worktree.py`; a summary goes in the PR body | beside the worktree in `.git`; committed then deleted | the user chose /tmp; a fixed path lets the plan be found again after a compaction in the same session | user Q1 |
-| D2 | How build opens its PR | build loads `raise-pr` and gives it the why, risk, worth-a-second-look items and a plan summary, saying the commits are final; pr.py exists only in raise-pr | a PR step and pr.py copy inside build | one PR implementation; the design makes raise-pr the generic PR skill | self |
-| D3 | build's git helper | `build/scripts/worktree.py` ported from the rework branch's work/worktree.py: branch `build/<slug>`, worktrees under `<git-common-dir>/build-worktrees/`, base in `branch.<b>.workbase`, plus `list` and a `plan_path` field | reuse build-it's worktree.py | build-it's script ties the branch, numbering and base to a committed plan file, which D1 removes; workbase is what raise-pr's pr.py already reads | self |
+| D1 | Where build keeps its plan | a new unique file `<plans root>/<slug>-XXXXXX.md` that `worktree.py start` creates (root `/tmp/build-plans`, overridable with `BUILD_PLANS_DIR` for tests) and records in `branch.<b>.buildplan`; never committed; a summary goes in the PR body | beside the worktree in `.git`; committed then deleted | the user chose /tmp; a recorded unique path can't collide across repos or with a stale file, and is found again after a compaction | user Q1 |
+| D2 | How build opens its PR | by default build loads `raise-pr` and follows it with the why, risk, worth-a-second-look items and a plan summary, saying the commits are final, and asks it to wait for CI; later pushes use `pr.py push` from raise-pr's skill directory as raise-pr describes. If the input says not to open a PR, build stops after review and reports the branch and worktree. build names no `../` path | a PR step and pr.py copy inside build | one PR implementation; the design makes raise-pr the generic PR skill | self |
+| D3 | build's git helper | `build/scripts/worktree.py` ported from the rework branch's work/worktree.py: branch `build/<slug>`, worktrees under `<git-common-dir>/build-worktrees/`, base in `branch.<b>.workbase`, plan path in `branch.<b>.buildplan`; `list` and `resume` accept only branches with a `buildplan` entry, so a raise-pr branch named `build/<slug>` (a build-system change) is never taken for a build | reuse build-it's worktree.py; a prefix other than `build/` | build-it's script ties the branch, numbering and base to a committed plan file, which D1 removes; workbase is what raise-pr's pr.py already reads | self |
 | D4 | build's reviewers | the `default` agent on the deep tier (`archie-worker-deep` on Kiro), given the reference path and a read-only rule in the prompt | the `build-it-reviewer` agent | that agent's text says it serves build-it and is quoted in docs/system-prompt.md; build-it stays unchanged | self |
 | D5 | build's interview | ask only what the input leaves open, at most 10; a Brief's Decisions and Assumptions count as answered; if the input says not to ask, every question becomes a recorded `self` decision | always interview as build-it does | the input is now often a refined Brief, and a prompt may set the autonomy level | self |
 | D6 | build's triggers | explicit use only ("/build", "use the build skill"); "build it" phrases stay with build-it, enforced by a test | take over build-it's triggers | build-it stays the default until build has handled real work | self |
@@ -71,19 +72,21 @@ persona skills lists the tests to run.
 - MUST add `persona/skills/refine`, `persona/skills/build` and `persona/skills/raise-pr`, each with a valid `name` and `description`.
   - AC: `discover_skills` lists all three; `tests/test_plugin_layout.py` passes.
 - MUST keep the three skills free of task and pipeline knowledge.
-  - AC: a test finds none of `tasks.`, `T-<n>`, `task record`, `work skill`, `mktemp /tmp/`, `Output: <path>` in their files.
+  - AC: a test finds none of the substrings `tasks.`, `task record`, `work skill`, `use work`, `Journal`, `artefact`, `mktemp /tmp/`, `Output: <path>`, nor a match for the regex `\bT-\d+`, in their files.
 - MUST give each skill the output rule: persist as instructed, else give it to the user.
-  - AC: a test finds the rule in each SKILL.md.
+  - AC: each SKILL.md has a `# Output` section containing the phrase `as instructed`, and a test checks it.
 - MUST leave build-it and its triggers unchanged.
   - AC: `git diff main -- persona/skills/build-it` is empty; a test checks no new skill's Use-when quotes a build-it phrase.
 - MUST keep build's plan outside the repo, at the path its worktree script returns, and put a plan summary in the PR body.
-  - AC: `worktree.py start` returns `plan_path` under `/tmp/build-plans/`; build's SKILL.md names that path and raise-pr's PR-BODY has a Plan section.
+  - AC: `worktree.py start` creates and returns `plan_path` under the plans root, outside the repo; build's SKILL.md says to write the plan there and never stage it; raise-pr's PR-BODY has a Plan section.
 - MUST have build review its plan and its code with fresh-context subagents.
   - AC: a test finds `references/PLAN-REVIEW.md` and `references/CODE-REVIEW.md` named in build's SKILL.md with "Spawn" instructions.
 - MUST ship raise-pr's `pr.py` with the rework branch's behaviour: refuses to propose or push a protected or default branch, reads `branch.<b>.workbase`, reports `no remote`.
   - AC: the ported tests pass.
 - MUST give build's `worktree.py` `start`, `resume`, `list` and `remove`.
-  - AC: tests cover start recording the base and plan path, resume recreating a deleted worktree, list reporting the plan's existence, and remove refusing uncommitted files.
+  - AC: tests (with `BUILD_PLANS_DIR` set to a per-test directory) cover start recording the base and creating the plan file, resume recreating a deleted worktree and reporting a missing plan, list ignoring a `build/` branch without `buildplan`, and remove refusing uncommitted files.
+
+Housekeeping, not a requirement: add the new tests to CONTRIBUTING's persona-skill row.
 - MUST name only files that exist.
   - AC: a test checks every `references/` and `scripts/` path each SKILL.md names.
 
@@ -101,21 +104,26 @@ input, a plan in /tmp, and delivery through raise-pr.
 
 - `persona/skills/refine/SKILL.md` (new): adapted from `origin/work-skills-rework`. Inputs: a request and optionally its source and where to publish. Output: the Brief, persisted as instructed, else in the reply.
 - `persona/skills/raise-pr/SKILL.md`, `references/PR-BODY.md`, `scripts/pr.py` (new): from the rework branch. The result block goes in the reply. PR-BODY gains an optional `## Plan` section (approach, key decisions with the rejected option, deviations) for when the caller gives a plan; it never links the plan file.
-- `persona/skills/build/SKILL.md` (new): build-it's stages, rewritten per D1-D6. Stage 4's PR step becomes "load raise-pr"; CI waiting uses raise-pr's `pr.py ci`; cleanup uses build's `worktree.py remove`.
+- `persona/skills/build/SKILL.md` (new): build-it's stages, rewritten per D1-D6. Removed from build-it's flow: the plans directory and NNN numbering, every plan commit (stage 1 step 6, stage 2, the Status commits), moving the plan to `done/`, and the plan's `PR:` line driving resume. The plan is a file at `plan_path`, edited in place and never staged. Stage 4's PR step becomes "follow raise-pr" (D2); cleanup uses build's `worktree.py remove`, after which build deletes the plan file.
 - `persona/skills/build/references/PLAN-FORMAT.md`, `PLAN-REVIEW.md`, `CODE-REVIEW.md` (new): adapted from build-it's; the header drops `PR:` parsing rules tied to build-it's scripts and names the base and branch.
 - `persona/skills/build/scripts/worktree.py` (new): from the rework branch's `work/scripts/worktree.py`, per D3.
+  - `start --repo --slug`: as the rework script, plus creates the plans root and a unique empty plan file (`tempfile.mkstemp`), records it in `branch.<b>.buildplan`, returns `plan_path`.
+  - `resume --repo --branch`: as the rework script, plus returns `plan_path` and `plan_exists`; refuses a branch with no `buildplan` entry.
+  - `list --repo`: one entry per `build/*` branch with a `buildplan` entry: `branch`, `worktree` (or null), `base_branch`, `base_sha`, `plan_path`, `plan_exists`, and the plan's `Status:` line value when it exists (else null).
+  - `remove`: unchanged from the rework script.
 - Tests per D9. `CONTRIBUTING.md`: add the new tests to the persona-skill row.
 
 ### Error handling
 
 - raise-pr unavailable when build reaches delivery: build pushes nothing, reports the branch and worktree, and says the PR wasn't opened.
-- Plan file missing on resume (a new container): build rebuilds the plan from the branch's commits and the input, and records that under Deviations.
+- Plan file missing on resume (the session ended, so /tmp is gone): build writes a new plan at the same path from the input, the branch's commits and the PR if one exists, and records that under Deviations.
+- `start` on a branch that already exists: refuses ("use resume"), as the rework script does. A unique plan filename means no stale-file case.
 
 ## Milestones
 
 ### [ ] M1 — raise-pr opens a PR for any branch
 
-- **Approach:** copy `persona/skills/raise-pr/` from `origin/work-skills-rework`. Replace the temp result file with the result block in the reply; drop "work skill" wording in pr.py's docstring; add the Plan section to PR-BODY. Port the pr.py tests from `tests/test_work_scripts.py` (lines 200-370 on that branch) into `tests/test_raise_pr_script.py`, building the branch by hand instead of with work's worktree.py.
+- **Approach:** copy `persona/skills/raise-pr/` from `origin/work-skills-rework`. Replace the temp result file with a `# Output` section (result block in the reply, or where the caller says); drop "work skill" wording in pr.py's docstring; remove the Journal, review-round and Plan-rulings wording from step 3 and step 4 (context is "whatever the caller gives"); change "use review" to `workflow-review`; add the Plan section to PR-BODY. Port the pr.py tests from `tests/test_work_scripts.py` (from line 189, the `open_pr` helper, to the end) into `tests/test_raise_pr_script.py`, building the branch by hand with `git worktree add -b` and setting `branch.<b>.workbase` where a test needs a recorded base. Start `tests/test_process_skills.py` with the raise-pr checks.
 - **Test seam:** `pr.py` run as a subprocess against a temp repo and a fake `gh`.
 - **Deliverable:** raise-pr in the skill catalog with a tested script.
 - **Verify:** `scripts/dev test tests/test_raise_pr_script.py tests/test_skills.py tests/test_plugin_layout.py` passes.
@@ -123,15 +131,15 @@ input, a plan in /tmp, and delivery through raise-pr.
 
 ### [ ] M2 — build runs plan, implement and review from any input
 
-- **Approach:** write `build/scripts/worktree.py` per D3 and `tests/test_build_worktree.py` (follow `tests/test_build_it_worktree.py`). Write `build/SKILL.md` from build-it's SKILL.md per D1-D6 and the references per D7.
-- **Test seam:** `worktree.py` as a subprocess against a temp repo; the skill text through the static tests in M3.
+- **Approach:** write `build/scripts/worktree.py` per D3 and `tests/test_build_worktree.py` (follow `tests/test_build_it_worktree.py`). Write `build/SKILL.md` from build-it's SKILL.md per D1-D6 and the Code structure removals, and the references per D7. Add build to `tests/test_process_skills.py`, with the subagent-review and trigger checks.
+- **Test seam:** `worktree.py` as a subprocess against a temp repo; the skill text through `tests/test_process_skills.py`.
 - **Deliverable:** build in the catalog with a tested worktree script.
-- **Verify:** `scripts/dev test tests/test_build_worktree.py tests/test_skills.py tests/test_plugin_layout.py` passes.
+- **Verify:** `scripts/dev test tests/test_build_worktree.py tests/test_process_skills.py tests/test_skills.py tests/test_plugin_layout.py` passes.
 - **Outcome:**
 
 ### [ ] M3 — refine writes a Brief, and static checks hold the contract
 
-- **Approach:** adapt refine from the rework branch per D8. Write `tests/test_process_skills.py` (follow the rework branch's `tests/test_work_skills.py`) for the AC checks above. Update the CONTRIBUTING persona-skill row.
+- **Approach:** adapt refine from the rework branch per D8: remove the `work` and `build-it` routing lines ("use work", "continue <slug>"), the temp file and `Output:` line, and "Planning comes back here"; add publishing only when instructed. Add refine to `tests/test_process_skills.py` (follow the rework branch's `tests/test_work_skills.py`). Update the CONTRIBUTING persona-skill row.
 - **Test seam:** the SKILL.md files read from disk.
 - **Deliverable:** all three skills checked by tests.
 - **Verify:** `scripts/dev test tests/test_process_skills.py tests/test_skills.py tests/test_plugin_layout.py tests/test_build_it_worktree.py` passes.
@@ -142,8 +150,11 @@ input, a plan in /tmp, and delivery through raise-pr.
 ## Risks
 
 - Untested in real use: the first real `/build` run may show where the skill text needs work. build-it stays available.
+- /tmp is lost whenever a session ends, so a build resumed in a later session nearly always rebuilds its plan from the input and commits. The PR body's Plan summary is the only lasting record.
 
 ## Review
+
+- Plan review: 1 pass, 1 ❌, 11 ⚠️, 7 ℹ️. Fixed: plans root overridable for tests (❌); exact output-rule phrase; `T-` as a regex; banned terms extended with the drafts' pipeline wording; build's default PR and no-PR end state; `build/` prefix collision solved by the `buildplan` config gate; unique plan file recorded in git config; D2/D7 contradiction (no `../` path, CI through raise-pr); `list` and `plan_path` specified; build-it steps removed named; raise-pr's "use review" fixed; M2 runs the static tests; port start line and workbase setup; /tmp loss in Risks; CONTRIBUTING marked housekeeping. Rejected: none. Noted only: M1 removes little uncertainty, kept for dependency order (build delivers through raise-pr).
 
 ## Outcome
 
