@@ -403,6 +403,21 @@ CLI must ship together (they do: one repository, one version).
   D18 fingerprint by user/tool-output ordinal (replaces the pass-1 fix); D16 TurnComplete without
   tool uses, TurnError text-only; D17 Kiro thought flushes text, `_open` flushes reasoning.
   Stopped after two passes as the skill requires.
+- Code review: `general` and `risk` (risk ran because the diff changes the public event schema,
+  the shared catalog contract and per-request provider code). One round, no ❌ or ⚠️.
+  - general ℹ️ `llm/__init__.py` didn't re-export the new stream events → fixed.
+  - general ❓ reasoning cut off by a request that completes (max_tokens) was never persisted →
+    fixed: the harness and subagents flush unfinished reasoning on `TurnComplete` too;
+    `test_reasoning_cut_off_by_a_completed_request_is_persisted`.
+  - general ❓ does pruning earlier turns' thinking trip the Claude 5.6 prefix check under
+    `current_turn`? → no change: every request under `current_turn` already omits earlier
+    turns' thinking, so a block is generated against the same stripped prefix it is later
+    replayed with, and pruned blocks are never replayed. Recorded under Risks because it is
+    unverified live.
+  - risk ℹ️ event-spec said reasoning always precedes the request's `assistant_message`, which
+    Kiro doesn't guarantee → sentence corrected.
+  - risk ❓ D9 would miss "Item with id 'rs_…' not found … not persisted" → fixed: Responses
+    trigger words include "item with id" and "persisted"; the D9 test is parametrized with it.
 
 ## Outcome
 

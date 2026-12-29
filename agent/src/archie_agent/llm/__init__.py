@@ -11,7 +11,16 @@ from archie_shared.models import (
     OpenAIProvider,
 )
 
-from archie_agent.llm._types import Done, StreamEvent, TextDelta, ToolUseEvent, ToolUseStart, Usage
+from archie_agent.llm._types import (
+    Done,
+    ReasoningComplete,
+    ReasoningDelta,
+    StreamEvent,
+    TextDelta,
+    ToolUseEvent,
+    ToolUseStart,
+    Usage,
+)
 from archie_agent.llm.bedrock import BedrockClient
 from archie_agent.llm.bedrock_openai import BedrockOpenAIClient
 from archie_agent.llm.fake import FakeLLMClient
@@ -97,6 +106,8 @@ __all__ = [
     "FakeLLMClient",
     "LLMClient",
     "OpenAIClient",
+    "ReasoningComplete",
+    "ReasoningDelta",
     "StreamEvent",
     "TextDelta",
     "ToolUseEvent",

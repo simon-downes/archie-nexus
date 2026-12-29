@@ -77,7 +77,9 @@ Compaction operations are persisted as `compaction_start` followed by the compac
 one reasoning block of a request: `index` is the block's 0-based ordinal among the reasoning
 blocks of that request, and `request_id` matches the request's `text_delta` and
 `assistant_message`. `assistant_reasoning` is the durable copy of a block's `reasoning_delta`
-events and is persisted before the request's `assistant_message`. Only display text is recorded;
+events. On the native backend it is persisted before the request's `assistant_message`; on Kiro a
+thought that follows message text in the same iteration is persisted after that text's
+`assistant_message`, so consumers order reasoning by event order, not by request. Only display text is recorded;
 provider signatures and encrypted reasoning are never written to the log. A block with no display
 text (Claude's default omitted display) produces neither event.
 

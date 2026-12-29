@@ -575,10 +575,18 @@ def _rejection(message: str, status: int = 400) -> RuntimeError:
     return error
 
 
-def test_reasoning_rejection_retries_once_without_reasoning_and_disables_it(caplog):
+@pytest.mark.parametrize(
+    "message",
+    [
+        "400 Your organization must be verified to generate reasoning summaries",
+        "400 Item with id 'rs_abc' not found. Items are not persisted when `store` is set to "
+        "false.",
+    ],
+)
+def test_reasoning_rejection_retries_once_without_reasoning_and_disables_it(caplog, message):
     client, fake_client = _make_client(reasoning_replay="current_turn", reasoning_summary=True)
     fake_client.responses.create.side_effect = [
-        _rejection("400 Your organization must be verified to generate reasoning summaries"),
+        _rejection(message),
         _response_stream([]),
         _response_stream([]),
     ]

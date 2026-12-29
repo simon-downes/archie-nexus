@@ -1248,6 +1248,29 @@ async def test_streamed_reasoning_text_is_persisted_when_the_block_has_none(tmp_
 
 
 @pytest.mark.asyncio
+async def test_reasoning_cut_off_by_a_completed_request_is_persisted(tmp_path):
+    """A request that ends (max_tokens) mid-reasoning still records what streamed."""
+    harness = _reasoning_harness(
+        tmp_path,
+        [
+            [
+                ReasoningDelta(text="ran out "),
+                ReasoningDelta(text="of room"),
+                Usage(input_tokens=20, output_tokens=5),
+                Done(stop_reason="max_tokens"),
+            ]
+        ],
+    )
+    await harness.handle_message("go")
+
+    persisted = _read_events(harness.log_path)
+    (thought,) = _of(persisted, AssistantReasoning)
+    assert thought.content == "ran out of room" and thought.interrupted is True
+    assert persisted.index(thought) < persisted.index(_of(persisted, TurnComplete)[0])
+    assert not any(_reasoning_in(turn) for turn in harness.session.turns)
+
+
+@pytest.mark.asyncio
 async def test_interrupt_mid_reasoning_persists_the_streamed_text(tmp_path):
     release = threading.Event()
 

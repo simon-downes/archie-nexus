@@ -896,6 +896,9 @@ class AgentHarness:
                     await self._event_bus.emit(tool_result)
 
                 elif isinstance(event, TurnComplete):
+                    # A request can end (e.g. max_tokens) before a reasoning block
+                    # completes; persist what streamed so a reload matches the live view.
+                    await _emit_unfinished_reasoning()
                     # Final iteration is text-only (stop_reason=end_turn); any
                     # earlier tool iterations were already flushed. Record only
                     # the trailing message to avoid duplicating flushed turns.

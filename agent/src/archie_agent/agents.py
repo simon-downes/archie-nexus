@@ -662,6 +662,7 @@ def create_subagent_tool(
                         )
                         await emit(tool_result)
                     elif isinstance(event, TurnComplete):
+                        await _emit_unfinished_reasoning()
                         if iter_text and not assistant_event_logged:
                             assistant = factory.assistant_message(
                                 turn=parent_turn,
