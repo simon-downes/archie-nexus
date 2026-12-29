@@ -176,7 +176,9 @@ case "$*" in
   "extension install"*)
     [ "$FAKE_GH_INSTALL" = fail ] && { echo "HTTP 403" >&2; exit 1; }
     touch "$FAKE_GH_DIR/extension" ;;
-  "pr-artifact publish"*) echo "created Plan" ;;
+  "pr-artifact publish"*)
+    [ "$FAKE_GH_PUBLISH" = fail ] && { echo "artifacts are not enabled" >&2; exit 1; }
+    echo "created Plan" ;;
   *--json*) echo '[{"name": "Tests", "state": "SUCCESS", "bucket": "pass", "link": ""}]' ;;
   *--watch*) echo "Tests pass" ;;
   *)
@@ -266,11 +268,20 @@ def test_pr_open_names_a_base_with_no_shared_history(repo: Path, tmp_path: Path)
     assert "fresh shares no history with origin/main" in failed["error"]
 
 
-def artifact(repo: Path, tmp_path: Path, env: dict, ok: bool = True) -> dict:
+def artifact(repo: Path, tmp_path: Path, env: dict, *extra: str, ok: bool = True) -> dict:
     plan = tmp_path / "plan.md"
     plan.write_text("# Plan\n", encoding="utf-8")
     return pr_py(
-        "artifact", "--worktree", str(repo), "--url", URL, "--file", f"{plan}#Plan", ok=ok, env=env
+        "artifact",
+        "--worktree",
+        str(repo),
+        "--url",
+        URL,
+        "--file",
+        f"{plan}#Plan",
+        *extra,
+        ok=ok,
+        env=env,
     )
 
 
@@ -314,3 +325,35 @@ def test_pr_artifact_refuses_a_missing_file(repo: Path, fake_gh: dict):
     )
 
     assert "artifact file not found: nope.md#Plan" in failed["error"]
+
+
+def test_pr_artifact_publishes_unassociated_and_reports_a_refusal(
+    repo: Path, tmp_path: Path, fake_gh: dict
+):
+    git("switch", "-q", "-c", "fix/typo", cwd=repo)
+    artifact(repo, tmp_path, fake_gh, "--any-commit")
+
+    failed = artifact(repo, tmp_path, {**fake_gh, "FAKE_GH_PUBLISH": "fail"}, ok=False)
+
+    calls = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert [c for c in calls if c.startswith("pr-artifact publish")][0].endswith("#Plan --commit=")
+    assert "artifacts are not enabled" in failed["error"]
+    assert failed["installed_extension"] is False
+
+
+def test_pr_artifact_resolves_a_relative_file_from_the_callers_directory(
+    repo: Path, tmp_path: Path, fake_gh: dict
+):
+    git("switch", "-q", "-c", "fix/typo", cwd=repo)
+    (tmp_path / "report.md").write_text("r\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), "artifact", "--worktree", str(repo), "--url", URL]
+        + ["--file", "report.md#Report"],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={**os.environ, **GIT_ENV, **fake_gh},
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert json.loads(proc.stdout)["published"] == [f"{tmp_path / 'report.md'}#Report"]

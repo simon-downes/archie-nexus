@@ -29,10 +29,12 @@ stdout. Exit code 0 means success; on failure the exit code is 1 and the JSON is
       none appear within --settle seconds (default 90). Prints "result": one of "passed", "none",
       "timeout", "failed" and, when failed, the failing checks with their links.
 
-  artifact --worktree PATH --url URL --file FILE[#NAME] [--file ...]
+  artifact --worktree PATH --url URL --file FILE[#NAME] [--file ...] [--any-commit]
       Publish each file as a pull request artifact (a Markdown or HTML document in the PR's
       Artifacts tab), named NAME or after the file. Publishing again under the same name
-      replaces your earlier version. Installs the gh-pr-artifact extension, pinned, when it
+      replaces your earlier version. Each version is tied to the PR's head commit, so it
+      drops out of the default view after a push; --any-commit publishes it unassociated,
+      for documents such as a plan that describe the whole PR. Installs the gh-pr-artifact extension, pinned, when it
       is missing. Artifacts are a GitHub preview the account must enable; a refusal is
       reported as the error.
 
@@ -294,7 +296,7 @@ def cmd_open(args: argparse.Namespace) -> dict:
                         "--repo",
                         repo,
                         "--body",
-                        "Evidence",
+                        "Screenshots",
                         "--attach",
                         item,
                     ],
@@ -421,21 +423,25 @@ def ensure_artifact_extension(wt: Path) -> bool:
 
 def cmd_artifact(args: argparse.Namespace) -> dict:
     wt = Path(args.worktree).resolve()
+    files = []
     for item in args.file:
-        if not Path(item.partition("#")[0]).is_file():
+        path, hash_, name = item.partition("#")
+        if not Path(path).is_file():
             raise ScriptError(f"artifact file not found: {item}")
+        files.append(f"{Path(path).resolve()}{hash_}{name}")  # gh runs in the worktree
     info = resolve(wt)
     if info["remote"] is None:
         raise ScriptError("no remote")
     repo = github_repo(wt, info["remote"])
     installed = ensure_artifact_extension(wt)
     try:
-        proc = run(["gh", "pr-artifact", "publish", args.url, "--repo", repo, *args.file], wt)
+        cmd = ["gh", "pr-artifact", "publish", args.url, "--repo", repo, *files]
+        proc = run([*cmd, "--commit="] if args.any_commit else cmd, wt)
     except ScriptError as error:
         raise ScriptError(str(error), installed_extension=installed) from error
     return {
         "url": args.url,
-        "published": args.file,
+        "published": files,
         "installed_extension": installed,
         "output": proc.stdout.strip(),
     }
@@ -464,6 +470,7 @@ def main() -> int:
     artifact.add_argument("--worktree", required=True)
     artifact.add_argument("--url", required=True)
     artifact.add_argument("--file", action="append", required=True)
+    artifact.add_argument("--any-commit", action="store_true")
     args = parser.parse_args()
     handlers = {"open": cmd_open, "push": cmd_push, "ci": cmd_ci, "artifact": cmd_artifact}
     try:

@@ -111,6 +111,7 @@ def _candidate(path: Path, root: Path) -> bool:
         or path == _lock_path(root)
         or any(part in _EXCLUDED_DIRS for part in path.parts)
         or is_unindexed(path, root)
+        or is_unindexed(path.resolve(), root)
     ):
         return False
     try:
@@ -311,13 +312,14 @@ def mutate(path: Path, content: str, *, _already_locked: bool = False) -> str:
         resolved.relative_to(root)
     except ValueError:
         return content
-    if is_unindexed(resolved, root):
-        # A working file: written as given, with no timestamp and no index entry.
-        resolved.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write(resolved, content)
-        return content
     root.mkdir(parents=True, exist_ok=True)
     lock_context = nullcontext() if _already_locked else _lock(root)
+    if is_unindexed(resolved, root):
+        # A working file: written as given, with no timestamp and no index entry.
+        with lock_context:
+            resolved.parent.mkdir(parents=True, exist_ok=True)
+            _atomic_write(resolved, content)
+        return content
     with lock_context:
         old = resolved.read_bytes() if resolved.exists() else None
         old_index = (root / "index.yaml").read_bytes() if (root / "index.yaml").exists() else None

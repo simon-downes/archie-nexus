@@ -72,7 +72,7 @@ the testing done, a risk rating, choices worth a second look), use it as given a
 against the diff. A plan the caller gives is a source for the what and the choices worth a
 second look; don't summarise it in the body.
 
-## 5. Evidence
+## 5. Screenshots
 
 If the change has a result a user sees in a browser, collect evidence as PR-BODY's Browser
 evidence section says.
@@ -91,7 +91,9 @@ evidence section says.
    - `no remote` or `no change`: there is no PR. Say why.
 3. **Artifacts.** When the caller gives documents for reviewers (a plan, a report), publish
    them after `open` with `python3 <skill-dir>/scripts/pr.py artifact --worktree <path> --url
-   <url> --file '<path>#<name>' ...`, naming a plan `Plan`. Publishing again under the same name
+   <url> --file '<path>#<name>' ... [--any-commit]`, naming a plan `Plan` and passing
+   `--any-commit` for a document about the whole PR, such as a plan, so it stays in view after
+   later pushes. Publishing again under the same name
    replaces the earlier version, so an updated PR gets the current plan. The script installs
    the pinned `gh-pr-artifact` extension on first use. Artifacts are a GitHub preview the
    account must enable; if publishing fails, record the error in the output and carry on. The

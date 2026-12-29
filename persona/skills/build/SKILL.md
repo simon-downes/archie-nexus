@@ -206,16 +206,18 @@ Unless the input says not to open a PR:
    alone.
 
 If the input says not to open a PR, stop after review: the branch and its commits are the
-result, and the Final report names the plan file.
+result, and the Final report names the plan file. If the plan is under `/tmp` (no brain),
+say it is lost when the session ends, and include its Decisions and Deviations in the report.
 
 Then, either way:
 
-4. **Clean up.** Unless the worktree is being kept for the user, run `worktree.py remove
+4. **Finish the plan.** Set the status to `done`, in git config and in the plan. If there is a
+   PR, follow raise-pr to publish the `Plan` artifact again, so the PR shows the final plan; it
+   replaces the earlier version, and it needs the worktree, so do it before cleaning up.
+5. **Clean up.** Unless the worktree is being kept for the user, run `worktree.py remove
    --repo <target> --worktree <wt> [--leftover <path> ...]`, naming each Setup leftover. If it
-   refuses, keep the worktree and report why. Set the status to `done`, in git config and in
-   the plan. If there is a PR, follow raise-pr to publish the `Plan` artifact again, so the PR
-   shows the final plan; it replaces the earlier version.
-5. Write the Final report. Keep the plan file: the user decides how long plans stay.
+   refuses, keep the worktree and report why.
+6. Write the Final report. Keep the plan file: the user decides how long plans stay.
 
 ---
 

@@ -7,7 +7,8 @@ failure the exit code is 1 and the JSON is {"error": "<message>"}.
 State lives in the repo's git config. The plan file lives outside the repo, at
 <plans root>/<repo>/<YYYY-MM-DD>-<slug>.md, and is kept after the build. The plans root is
 --plans-dir, else the brain's plans/ directory ($ARCHIE_BRAIN_DIR, else
-$ARCHIE_HOME_DIR/brain), else /tmp/build-plans, which is lost when the session ends.
+$ARCHIE_HOME_DIR/brain, else ~/.nexus/brain when it exists), else /tmp/build-plans,
+which is lost when the session ends.
 
   start  --repo PATH --slug SLUG [--plans-dir DIR]
       Create branch build/<slug> from the repo's HEAD and check it out in a new worktree
@@ -176,22 +177,22 @@ def describe(root: Path, branch: str, worktree: Path | None) -> dict:
 def plans_root(explicit: str | None) -> Path:
     """The --plans-dir, else the brain's plans/ (resolved as Archie resolves the brain)."""
     if explicit:
-        return Path(explicit).expanduser()
-    home = os.environ.get("ARCHIE_HOME_DIR")
+        return Path(explicit).expanduser().resolve()
+    home = Path(os.environ.get("ARCHIE_HOME_DIR") or Path.home() / ".nexus").expanduser()
     brain = os.environ.get("ARCHIE_BRAIN_DIR")
     if brain:
         path = Path(brain).expanduser()
-        if not path.is_absolute():
-            path = Path(home or Path.home() / ".nexus").expanduser() / path
-        return path / "plans"
-    if home:
-        return Path(home).expanduser() / "brain" / "plans"
-    return Path(FALLBACK_PLANS_DIR)
+        return (path if path.is_absolute() else home / path).resolve() / "plans"
+    if os.environ.get("ARCHIE_HOME_DIR") or (home / "brain").is_dir():
+        return (home / "brain").resolve() / "plans"
+    return Path(FALLBACK_PLANS_DIR)  # no brain: another agent, or Archie not set up
 
 
 def new_plan_file(root: Path, slug: str, explicit_dir: str | None) -> Path:
     """Create <plans root>/<repo>/<date>-<slug>.md, empty; refuse one that exists."""
-    repo_name = common_dir(root).parent.name
+    # The main worktree's directory: a linked worktree or a submodule still gets its repo's name.
+    first = git("worktree", "list", "--porcelain", cwd=root).splitlines()[0]
+    repo_name = Path(first[len("worktree ") :]).name
     plans_dir = plans_root(explicit_dir) / repo_name
     path = plans_dir / f"{date.today().isoformat()}-{slug}.md"
     try:

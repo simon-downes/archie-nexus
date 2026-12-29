@@ -97,6 +97,16 @@ def test_top_level_plans_are_never_indexed_or_searched(monkeypatch, tmp_path):
     assert [record["path"] for record in rebuild_index()] == ["notes/plans/y.md"]
 
 
+def test_a_link_to_a_plan_is_not_indexed(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARCHIE_BRAIN_DIR", str(tmp_path))
+    plan = tmp_path / "plans" / "app" / "p.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text(_entry("plan"))
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / "link.md").symlink_to(plan)
+    assert rebuild_index() == []
+
+
 @pytest.mark.asyncio
 async def test_writing_and_editing_a_plan_keeps_it_verbatim_and_out_of_the_index(
     monkeypatch, tmp_path

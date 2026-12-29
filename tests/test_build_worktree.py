@@ -318,3 +318,30 @@ def test_remove_keeps_a_worktree_with_other_untracked_files(repo: Path, start, w
 
     assert "stray.txt" in failed["error"]
     assert wt.exists()
+
+
+def test_a_relative_plans_dir_is_recorded_absolute(repo: Path, tmp_path: Path):
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), "start", "--repo", str(repo), "--slug", "demo"]
+        + ["--plans-dir", "rel"],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={**os.environ, **GIT_ENV},
+    )
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert json.loads(proc.stdout)["plan_path"] == str(
+        tmp_path / "rel" / "repo" / f"{TODAY}-demo.md"
+    )
+
+
+def test_a_build_started_from_a_linked_worktree_uses_the_repo_name(
+    repo: Path, tmp_path: Path, brain: Path, worktree_py
+):
+    linked = tmp_path / "elsewhere"
+    git("worktree", "add", "-q", "-b", "side", str(linked), cwd=repo)
+
+    started = worktree_py("start", "--repo", str(linked), "--slug", "demo")
+
+    assert Path(started["plan_path"]).parent == brain / "plans" / "repo"

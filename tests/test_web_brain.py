@@ -182,6 +182,16 @@ async def test_markdown_without_frontmatter_shows_not_indexed_notice(brain):
 
 
 @pytest.mark.asyncio
+async def test_plans_render_whole_with_no_notice(brain):
+    _write(brain, "plans/app/2026-12-29-x.md", "# Plan\n\nStatus: done")
+    _write(brain, "plans/app/y.md", _entry("Looks like an entry", body="plan body"))
+    plain = _main((await _get("/brain/plans/app/2026-12-29-x.md")).text)
+    shaped = _main((await _get("/brain/plans/app/y.md")).text)
+    assert "<h1>Plan</h1>" in plain and "Not indexed" not in plain
+    assert "Not indexed" not in shaped and '<span class="tag">' not in shaped
+
+
+@pytest.mark.asyncio
 async def test_root_guidance_files_have_no_notice(brain):
     _write(brain, "SOUL.md", "# Soul\n\nvoice")
     _write(brain, "BRAIN.md", "# Brain rules")
