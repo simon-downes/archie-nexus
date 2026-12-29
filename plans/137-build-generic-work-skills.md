@@ -58,8 +58,8 @@ persona skills lists the tests to run.
 | #  | Decision | Chosen | Rejected | Why | Source |
 |----|----------|--------|----------|-----|--------|
 | D1 | Where build keeps its plan | a new unique file `<plans root>/<slug>-XXXXXX.md` that `worktree.py start` creates (root `/tmp/build-plans`, overridable with `BUILD_PLANS_DIR` for tests) and records in `branch.<b>.buildplan`; never committed; a summary goes in the PR body | beside the worktree in `.git`; committed then deleted | the user chose /tmp; a recorded unique path can't collide across repos or with a stale file, and is found again after a compaction | user Q1 |
-| D2 | How build opens its PR | by default build loads `raise-pr` and follows it with the why, risk, worth-a-second-look items and a plan summary, saying the commits are final, and asks it to wait for CI; later pushes use `pr.py push` from raise-pr's skill directory as raise-pr describes. If the input says not to open a PR, build stops after review and reports the branch and worktree. build names no `../` path | a PR step and pr.py copy inside build | one PR implementation; the design makes raise-pr the generic PR skill | self |
-| D3 | build's git helper | `build/scripts/worktree.py` ported from the rework branch's work/worktree.py: branch `build/<slug>`, worktrees under `<git-common-dir>/build-worktrees/`, base in `branch.<b>.workbase`, plan path in `branch.<b>.buildplan`; `list` and `resume` accept only branches with a `buildplan` entry, so a raise-pr branch named `build/<slug>` (a build-system change) is never taken for a build | reuse build-it's worktree.py; a prefix other than `build/` | build-it's script ties the branch, numbering and base to a committed plan file, which D1 removes; workbase is what raise-pr's pr.py already reads | self |
+| D2 | How build opens its PR | by default build loads `raise-pr` and follows it with the why, risk, worth-a-second-look items and a plan summary, saying the commits are final, and asks it to wait for CI. Only raise-pr runs pr.py: after fixing a CI failure, build follows raise-pr again to update the PR (push) and wait for CI. If the input says not to open a PR, build ends after review with the plan summary in its reply and the same cleanup. build names no path into another skill | a PR step and pr.py copy inside build | one PR implementation; the design makes raise-pr the generic PR skill | self |
+| D3 | build's git helper | `build/scripts/worktree.py` ported from the rework branch's work/worktree.py: branch `build/<slug>`, worktrees under `<git-common-dir>/build-worktrees/`, base in `branch.<b>.workbase`, plan path in `branch.<b>.buildplan`, stage in `branch.<b>.buildstatus`, PR URL in `branch.<b>.buildpr` (git config outlives /tmp, so resume works across sessions); `list` and `resume` accept only branches with a `buildplan` entry, so a raise-pr branch named `build/<slug>` (a build-system change) is never taken for a build | reuse build-it's worktree.py; a prefix other than `build/` | build-it's script ties the branch, numbering and base to a committed plan file, which D1 removes; workbase is what raise-pr's pr.py already reads | self |
 | D4 | build's reviewers | the `default` agent on the deep tier (`archie-worker-deep` on Kiro), given the reference path and a read-only rule in the prompt | the `build-it-reviewer` agent | that agent's text says it serves build-it and is quoted in docs/system-prompt.md; build-it stays unchanged | self |
 | D5 | build's interview | ask only what the input leaves open, at most 10; a Brief's Decisions and Assumptions count as answered; if the input says not to ask, every question becomes a recorded `self` decision | always interview as build-it does | the input is now often a refined Brief, and a prompt may set the autonomy level | self |
 | D6 | build's triggers | explicit use only ("/build", "use the build skill"); "build it" phrases stay with build-it, enforced by a test | take over build-it's triggers | build-it stays the default until build has handled real work | self |
@@ -72,7 +72,7 @@ persona skills lists the tests to run.
 - MUST add `persona/skills/refine`, `persona/skills/build` and `persona/skills/raise-pr`, each with a valid `name` and `description`.
   - AC: `discover_skills` lists all three; `tests/test_plugin_layout.py` passes.
 - MUST keep the three skills free of task and pipeline knowledge.
-  - AC: a test finds none of the substrings `tasks.`, `task record`, `work skill`, `use work`, `Journal`, `artefact`, `mktemp /tmp/`, `Output: <path>`, nor a match for the regex `\bT-\d+`, in their files.
+  - AC: a test finds none of the substrings `tasks.`, `task record`, `work skill`, `Journal`, `artefact`, `mktemp /tmp/`, `Output: <path>`, nor a match for the regexes `\bT-\d+` and `\buse work\b`, in their files.
 - MUST give each skill the output rule: persist as instructed, else give it to the user.
   - AC: each SKILL.md has a `# Output` section containing the phrase `as instructed`, and a test checks it.
 - MUST leave build-it and its triggers unchanged.
@@ -83,8 +83,8 @@ persona skills lists the tests to run.
   - AC: a test finds `references/PLAN-REVIEW.md` and `references/CODE-REVIEW.md` named in build's SKILL.md with "Spawn" instructions.
 - MUST ship raise-pr's `pr.py` with the rework branch's behaviour: refuses to propose or push a protected or default branch, reads `branch.<b>.workbase`, reports `no remote`.
   - AC: the ported tests pass.
-- MUST give build's `worktree.py` `start`, `resume`, `list` and `remove`.
-  - AC: tests (with `BUILD_PLANS_DIR` set to a per-test directory) cover start recording the base and creating the plan file, resume recreating a deleted worktree and reporting a missing plan, list ignoring a `build/` branch without `buildplan`, and remove refusing uncommitted files.
+- MUST give build's `worktree.py` `start`, `resume`, `set`, `list` and `remove`.
+  - AC: tests (with `BUILD_PLANS_DIR` set to a per-test directory) cover start recording the base and creating the plan file, resume recreating a deleted worktree and reporting a missing plan, list ignoring a `build/` branch without `buildplan`, start refusing such a branch with the "not a build" error, set recording status and PR, and remove refusing uncommitted files.
 
 Housekeeping, not a requirement: add the new tests to CONTRIBUTING's persona-skill row.
 - MUST name only files that exist.
@@ -108,15 +108,18 @@ input, a plan in /tmp, and delivery through raise-pr.
 - `persona/skills/build/references/PLAN-FORMAT.md`, `PLAN-REVIEW.md`, `CODE-REVIEW.md` (new): adapted from build-it's; the header drops `PR:` parsing rules tied to build-it's scripts and names the base and branch.
 - `persona/skills/build/scripts/worktree.py` (new): from the rework branch's `work/scripts/worktree.py`, per D3.
   - `start --repo --slug`: as the rework script, plus creates the plans root and a unique empty plan file (`tempfile.mkstemp`), records it in `branch.<b>.buildplan`, returns `plan_path`.
-  - `resume --repo --branch`: as the rework script, plus returns `plan_path` and `plan_exists`; refuses a branch with no `buildplan` entry.
-  - `list --repo`: one entry per `build/*` branch with a `buildplan` entry: `branch`, `worktree` (or null), `base_branch`, `base_sha`, `plan_path`, `plan_exists`, and the plan's `Status:` line value when it exists (else null).
+  - `resume --repo --branch`: as the rework script, plus returns `plan_path`, `plan_exists`, `status` and `pr`; refuses a branch with no `buildplan` entry.
+  - `start` on an existing branch: with a `buildplan` entry, refuses with "use resume"; without one, refuses with "branch exists and is not a build; choose another slug".
+  - `set --repo --branch [--status planning|building|reviewing|done] [--pr URL]`: records `buildstatus` and `buildpr`.
+  - `list --repo`: one entry per `build/*` branch with a `buildplan` entry: `branch`, `worktree` (or null), `base_branch`, `base_sha`, `plan_path`, `plan_exists`, `status`, `pr`.
   - `remove`: unchanged from the rework script.
 - Tests per D9. `CONTRIBUTING.md`: add the new tests to the persona-skill row.
 
 ### Error handling
 
 - raise-pr unavailable when build reaches delivery: build pushes nothing, reports the branch and worktree, and says the PR wasn't opened.
-- Plan file missing on resume (the session ended, so /tmp is gone): build writes a new plan at the same path from the input, the branch's commits and the PR if one exists, and records that under Deviations.
+- Plan file missing on resume (the session ended, so /tmp is gone): build continues from the recorded `status`. It writes a new plan at the same path from the input, the branch's commits and the recorded PR, treats every milestone as unverified until its Verify step passes now, reruns the plan review if `status` is `planning`, and records the rebuild under Deviations.
+- No-PR mode and refused cleanup: build sets `status` to `done` either way, so `list` never offers a finished build for resume; a kept worktree is reported.
 - `start` on a branch that already exists: refuses ("use resume"), as the rework script does. A unique plan filename means no stale-file case.
 
 ## Milestones
@@ -155,6 +158,7 @@ input, a plan in /tmp, and delivery through raise-pr.
 ## Review
 
 - Plan review: 1 pass, 1 ❌, 11 ⚠️, 7 ℹ️. Fixed: plans root overridable for tests (❌); exact output-rule phrase; `T-` as a regex; banned terms extended with the drafts' pipeline wording; build's default PR and no-PR end state; `build/` prefix collision solved by the `buildplan` config gate; unique plan file recorded in git config; D2/D7 contradiction (no `../` path, CI through raise-pr); `list` and `plan_path` specified; build-it steps removed named; raise-pr's "use review" fixed; M2 runs the static tests; port start line and workbase setup; /tmp loss in Risks; CONTRIBUTING marked housekeeping. Rejected: none. Noted only: M1 removes little uncertainty, kept for dependency order (build delivers through raise-pr).
+- Plan review pass 2: 5 ⚠️, all fixed: `use work` as a word-bounded regex; only raise-pr runs pr.py (CI fix loops back through raise-pr); `start` names a non-build branch; build stage and PR recorded in git config (`set`) so resume works after /tmp is lost; no-PR mode ends `done` with the summary in the reply.
 
 ## Outcome
 
