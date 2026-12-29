@@ -449,7 +449,7 @@ passed with one unrelated time-dependent flake that passes on rerun (baseline 84
 check and format clean. Not verified: any live provider call (no Bedrock invoke permission or
 provider credentials in this session); TUI and viewer rendering by eye.
 
-PR: pending
+PR: https://github.com/simon-downes/archie-nexus/pull/122
 
 ## Follow-ups
 
