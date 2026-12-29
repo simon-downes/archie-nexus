@@ -1,6 +1,6 @@
 # 139 — Reasoning block handling
 
-Status: reviewing
+Status: done
 Branch: build-it/139-reasoning-blocks (base: main @ 9e1b503)
 Worktree: /workspace/archie-nexus/.git/build-it-worktrees/139-reasoning-blocks
 
@@ -380,6 +380,16 @@ CLI must ship together (they do: one repository, one version).
   deltas may be empty and the row appears when the block completes.
 - Bedrock's Responses endpoint may not return `encrypted_content`; then GPT replay is a no-op and
   only summaries are shown.
+- If a provider rejects the new request fields with an error that matches none of the D9 trigger
+  words, every request on that model fails. GPT-5.6 Luna (the default) and Opus 5.5 are both
+  affected. The words cover the documented and likely errors (thinking, reasoning, signature,
+  redacted; reasoning, summary, encrypted, verif, include, item with id, persisted). Setting the
+  entry's `reasoning_replay="none"` and `reasoning_summary=False` restores the old requests.
+- Claude 5.6 prefix check under `current_turn`: reasoned to be safe (each block is replayed against
+  the same stripped prefix it was generated with), not verified live.
+- `reasoning_summary` raises the visible-output stream but the effect on tokens per request is
+  measured only for Opus 5.5 (15 Oct test); Kiro sessions now persist thought text, which grows
+  session logs.
 
 ## Review
 
@@ -418,8 +428,26 @@ CLI must ship together (they do: one repository, one version).
     Kiro doesn't guarantee → sentence corrected.
   - risk ❓ D9 would miss "Item with id 'rs_…' not found … not persisted" → fixed: Responses
     trigger words include "item with id" and "persisted"; the D9 test is parametrized with it.
+    While fixing it, "include" was added for an endpoint that rejects the include parameter.
+  - The full-suite rerun after the fixes had one failure, `tests/test_brain.py::
+    test_write_timestamps_indexes_and_searches`, a time-dependent flake unrelated to this change
+    (it asserts "2000" is absent while the new timestamp's microseconds were "420006"); it
+    passes on rerun.
+- Merge risk: High: the default model (GPT-5.6 Luna) and Opus 5.5 now send new, live-unverified
+  request fields and replayed reasoning on every request; a rejection that misses the D9 trigger
+  words would fail every request on that model. Limited by the D9 retry-and-disable fallback, a
+  one-line catalog revert per model, and failures being immediately visible.
 
 ## Outcome
+
+Delivered M1-M4. Native Converse and Responses clients capture reasoning, replay it per the
+model's `reasoning_replay` (Claude and GPT: current turn; others: none), request readable
+summaries per `reasoning_summary`, and fall back once without reasoning when a provider rejects
+it. Reasoning is shown collapsed in the TUI and web viewer from new `reasoning_delta` /
+`assistant_reasoning` events, on native and Kiro sessions. Evidence: full `scripts/dev test` 8522
+passed with one unrelated time-dependent flake that passes on rerun (baseline 8431 passed); ruff
+check and format clean. Not verified: any live provider call (no Bedrock invoke permission or
+provider credentials in this session); TUI and viewer rendering by eye.
 
 PR: pending
 
