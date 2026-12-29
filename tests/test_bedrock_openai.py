@@ -581,6 +581,7 @@ def _rejection(message: str, status: int = 400) -> RuntimeError:
         "400 Your organization must be verified to generate reasoning summaries",
         "400 Item with id 'rs_abc' not found. Items are not persisted when `store` is set to "
         "false.",
+        "400 Unknown parameter: 'include'.",
     ],
 )
 def test_reasoning_rejection_retries_once_without_reasoning_and_disables_it(caplog, message):

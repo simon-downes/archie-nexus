@@ -51,10 +51,19 @@ _CACHE_OPTIONS = {"mode": "explicit", "ttl": "30m"}
 _MARKER = {"mode": "explicit"}
 _ENCRYPTED_INCLUDE = "reasoning.encrypted_content"
 _SUMMARY_REQUEST = {"summary": "auto"}
-# Words in a 4xx error that point at the reasoning features (D9). "item with id" and
-# "persisted" match the error for a replayed item the endpoint can't resolve
+# Words in a 4xx error that point at the reasoning features (D9). "include" covers an
+# endpoint that rejects the encrypted-content include. "item with id" and "persisted"
+# match the error for a replayed item the endpoint can't resolve
 # ("Item with id 'rs_…' not found. Items are not persisted when `store` is false").
-_REASONING_ERROR_WORDS = ("reasoning", "summary", "encrypted", "verif", "item with id", "persisted")
+_REASONING_ERROR_WORDS = (
+    "reasoning",
+    "summary",
+    "encrypted",
+    "verif",
+    "include",
+    "item with id",
+    "persisted",
+)
 
 
 def runtime_base_url(region: str) -> str:
