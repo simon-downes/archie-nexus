@@ -1,0 +1,83 @@
+"""Static checks for the generic process skills: refine, build and raise-pr.
+
+The skills know nothing about tasks or a pipeline: each takes whatever input it is given and
+persists its output as instructed, otherwise in its reply (tasks design, 2026-12-12). These
+tests keep that contract and catch a path that a rename or move left dangling.
+"""
+
+import re
+from pathlib import Path
+
+import pytest
+from archie_agent.skills import _parse_skill_file
+
+SKILLS_DIR = Path(__file__).resolve().parents[1] / "persona" / "skills"
+PROCESS_SKILLS = ("raise-pr",)
+BUILD_IT_PHRASES = ("build it", "build-it", "build this end to end", "run with it")
+# Wording that only makes sense inside a task or pipeline the skills must not know about.
+FORBIDDEN_TERMS = (
+    "tasks.",
+    "task record",
+    "work skill",
+    "Journal",
+    "artefact",
+    "mktemp /tmp/",
+    "Output: <path>",
+)
+FORBIDDEN_PATTERNS = (re.compile(r"\bT-\d+"), re.compile(r"\buse work\b"))
+# A path a skill names relative to its own directory, written either bare
+# (`references/X.md`) or after the `<skill-dir>/` placeholder.
+PATH_RE = re.compile(r"(?:<skill-dir>/)?((?:\.\./|references/|scripts/)[\w./-]+\.(?:md|py))")
+
+
+def _skill_md(skill: str) -> str:
+    return (SKILLS_DIR / skill / "SKILL.md").read_text(encoding="utf-8")
+
+
+def _all_text(skill: str) -> str:
+    files = sorted((SKILLS_DIR / skill).rglob("*"))
+    return "\n".join(
+        p.read_text(encoding="utf-8") for p in files if p.suffix in (".md", ".py") and p.is_file()
+    )
+
+
+@pytest.mark.parametrize("skill", PROCESS_SKILLS)
+def test_skill_is_in_the_catalog(skill: str):
+    entry = _parse_skill_file(SKILLS_DIR / skill / "SKILL.md")
+    assert entry is not None and entry.name == skill
+
+
+@pytest.mark.parametrize("skill", PROCESS_SKILLS)
+def test_skill_knows_nothing_of_tasks_or_a_pipeline(skill: str):
+    text = _all_text(skill)
+    assert not [t for t in FORBIDDEN_TERMS if t in text]
+    assert not [p.pattern for p in FORBIDDEN_PATTERNS if p.search(text)]
+
+
+@pytest.mark.parametrize("skill", PROCESS_SKILLS)
+def test_skill_persists_its_output_as_instructed(skill: str):
+    output = _skill_md(skill).partition("\n# Output\n")[2].partition("\n# ")[0]
+    assert "as instructed" in output
+
+
+@pytest.mark.parametrize("skill", PROCESS_SKILLS)
+def test_every_path_a_skill_names_exists_in_the_skill(skill: str):
+    named = set(PATH_RE.findall(_skill_md(skill)))
+    assert not [p for p in named if p.startswith("../")], "skills must not reach into others"
+    missing = sorted(p for p in named if not (SKILLS_DIR / skill / p).is_file())
+    assert not missing, f"{skill}/SKILL.md names missing files: {missing}"
+
+
+@pytest.mark.parametrize("skill", PROCESS_SKILLS)
+def test_build_it_keeps_its_triggers(skill: str):
+    """build-it stays the default build workflow until build has handled real work."""
+    description = _parse_skill_file(SKILLS_DIR / skill / "SKILL.md").description
+    use_when = description.partition("Not for")[0].lower()
+    quoted = re.findall(r'"([^"]*)"', use_when)
+    assert not [q for q in quoted for p in BUILD_IT_PHRASES if p in q]
+
+
+def test_pr_body_summarises_a_plan_without_linking_it():
+    body = (SKILLS_DIR / "raise-pr" / "references" / "PR-BODY.md").read_text(encoding="utf-8")
+    assert "## Plan" in body
+    assert "Never link a plan file" in body

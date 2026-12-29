@@ -124,13 +124,13 @@ input, a plan in /tmp, and delivery through raise-pr.
 
 ## Milestones
 
-### [ ] M1 — raise-pr opens a PR for any branch
+### [x] M1 — raise-pr opens a PR for any branch
 
 - **Approach:** copy `persona/skills/raise-pr/` from `origin/work-skills-rework`. Replace the temp result file with a `# Output` section (result block in the reply, or where the caller says); drop "work skill" wording in pr.py's docstring; remove the Journal, review-round and Plan-rulings wording from step 3 and step 4 (context is "whatever the caller gives"); change "use review" to `workflow-review`; add the Plan section to PR-BODY. Port the pr.py tests from `tests/test_work_scripts.py` (from line 189, the `open_pr` helper, to the end) into `tests/test_raise_pr_script.py`, building the branch by hand with `git worktree add -b` and setting `branch.<b>.workbase` where a test needs a recorded base. Start `tests/test_process_skills.py` with the raise-pr checks.
 - **Test seam:** `pr.py` run as a subprocess against a temp repo and a fake `gh`.
 - **Deliverable:** raise-pr in the skill catalog with a tested script.
 - **Verify:** `scripts/dev test tests/test_raise_pr_script.py tests/test_skills.py tests/test_plugin_layout.py` passes.
-- **Outcome:**
+- **Outcome:** raise-pr added from the rework draft: `# Output` section replaces the temp result file, Journal/review-round wording removed, `workflow-review` routing, optional Plan section in PR-BODY. 13 pr.py tests ported to `tests/test_raise_pr_script.py` (the base test now builds the worktree by hand and sets `workbase`). `tests/test_process_skills.py` started. Verify passed: 130 tests; ruff clean.
 
 ### [ ] M2 — build runs plan, implement and review from any input
 
