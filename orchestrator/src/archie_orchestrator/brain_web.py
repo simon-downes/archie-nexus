@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
-from archie_shared.brain import BrainError, brain_root, parse_entry, search
+from archie_shared.brain import BrainError, brain_root, is_unindexed, parse_entry, search
 from markupsafe import Markup, escape
 from starlette.requests import Request
 from starlette.responses import HTMLResponse
@@ -175,9 +175,12 @@ def _file_view(root: Path, path: Path, rel: str) -> dict:
         return {**view, "notice": "Empty file."}
     if path.suffix.lower() not in _MARKDOWN_SUFFIXES:
         return {**view, "html": Markup(transcript.highlight_file(text, path.name))}
-    entry = parse_entry(text)
+    entry = None if is_unindexed(path, root) else parse_entry(text)
     if entry is None:
-        guidance = path.parent == root and path.name in _GUIDANCE_NAMES
+        # Root guidance files and working files such as plans are not entries by design.
+        guidance = (path.parent == root and path.name in _GUIDANCE_NAMES) or is_unindexed(
+            path, root
+        )
         return {
             **view,
             "markdown": True,

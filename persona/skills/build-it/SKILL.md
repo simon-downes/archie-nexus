@@ -4,10 +4,10 @@ description: >
   Takes a raw idea to finished, reviewed, PR-ready work as an autonomous agent: a short
   interview (at most 10 questions), self-resolved decisions, one living plan doc that
   tracks progress, verified implementation, independent review with fixes, and a pull
-  request. Use when the user says "build it", "build-it", "build this end to end",
-  "take this idea and run with it", or hands over an idea and expects finished work back.
-  Not for producing only a plan, executing an existing approved plan, reviewing existing
-  changes, or trivial edits that need no plan.
+  request. Use only when the user names this skill: "build-it", "/build-it" or "use
+  build-it". Not for other requests to build something, such as "build it" or an idea handed
+  over to be built (use build), producing only a plan, executing an existing approved plan,
+  reviewing existing changes, or trivial edits that need no plan.
 ---
 
 # Purpose
@@ -18,14 +18,15 @@ written before code, kept true during it, and describing the result at the end.
 
 # When to Use
 
-- The user hands over an idea and expects it built, not just planned, with few questions
-  and a PR to review at the end.
+- The user names build-it for an idea they expect built, not just planned, with few
+  questions and a PR to review at the end.
 
 # When Not to Use
 
 - The user wants a plan to approve before any code: use `workflow-plan`.
 - An approved plan only needs executing: use `workflow-implement`.
 - The change is small or fully specified: just make it.
+- Any other request to build something, including "build it": use build.
 
 ---
 

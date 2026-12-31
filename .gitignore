@@ -2,6 +2,8 @@
 __pycache__/
 *.py[oc]
 build/
+# The build skill's directory is source, not Python build output.
+!/persona/skills/build/
 dist/
 wheels/
 *.egg-info
