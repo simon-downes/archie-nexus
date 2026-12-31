@@ -3,10 +3,6 @@
 from __future__ import annotations
 
 import builtins
-import os
-import re
-import shutil
-import tempfile
 from typing import Any
 from urllib.parse import quote
 
@@ -16,6 +12,7 @@ from .common import (
     DRIVE_ALL_DRIVES,
     DRIVE_SHARED_DRIVES,
     GoogleDownloadError,
+    GoogleError,
     GoogleNotFoundError,
     GoogleTransportError,
     GoogleValidationError,
@@ -31,6 +28,7 @@ from .common import (
     safe_text,
     safe_url,
     text,
+    write_download,
 )
 
 _FIELDS = "id,name,mimeType,modifiedTime,webViewLink,trashed,parents,size"
@@ -39,11 +37,36 @@ _MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 _DOWNLOAD_TIMEOUT = 120
 _TOO_LARGE = "Drive file exceeds 50 MiB"
 _NATIVE_PREFIX = "application/vnd.google-apps."
-# Downloaded files get a conservative ASCII name, because the model passes the path to
-# shell commands and Drive names are chosen by whoever shared the file.
-_UNSAFE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
-_EXTENSION = re.compile(r"[A-Za-z0-9]{1,15}")
-_MAX_NAME = 100
+_SHEET = "application/vnd.google-apps.spreadsheet"
+_PDF = "application/pdf"
+# Whole-file conversions per native type. CSV/TSV are left out: Drive exports only the first
+# tab of a Sheet, and sheets.download covers any tab.
+_EXPORT_FORMATS = {
+    "application/vnd.google-apps.document": {
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "odt": "application/vnd.oasis.opendocument.text",
+        "pdf": _PDF,
+        "md": "text/markdown",
+        "txt": "text/plain",
+    },
+    _SHEET: {
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ods": "application/vnd.oasis.opendocument.spreadsheet",
+        "pdf": _PDF,
+    },
+    "application/vnd.google-apps.presentation": {
+        "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "odp": "application/vnd.oasis.opendocument.presentation",
+        "pdf": _PDF,
+        "txt": "text/plain",
+    },
+}
+_EXPORT_KINDS = {
+    "application/vnd.google-apps.document": "Google Doc",
+    _SHEET: "Google Sheet",
+    "application/vnd.google-apps.presentation": "Google Slides deck",
+}
+_ALL_EXPORT_FORMATS = sorted({name for formats in _EXPORT_FORMATS.values() for name in formats})
 _MAX_COMMENTS = 500
 _COMMENT_PAGE_SIZE = 100
 _MAX_COMMENT_PAGES = 5
@@ -72,6 +95,15 @@ async def drive_request(operation: str, payload: dict[str, Any], token: str) -> 
             else "text/plain"
         )
         return await google_text(f"{url}/export", token, params={"mimeType": export_mime})
+    if operation == "export_file":
+        return await google_bytes(
+            f"{url}/export",
+            token,
+            params={"mimeType": payload["mime_type"]},
+            timeout=_DOWNLOAD_TIMEOUT,
+            max_response_bytes=_MAX_DOWNLOAD_BYTES,
+            oversize_error=GoogleDownloadError(_TOO_LARGE),
+        )
     if operation == "comments":
         params = {"pageSize": payload["pageSize"], "fields": _COMMENT_FIELDS}
         if payload.get("pageToken"):
@@ -144,46 +176,6 @@ async def search_references(query: str, limit: int) -> list[dict[str, Any]]:
     return _normalize(raw, limit)
 
 
-def _download_name(name: Any, file_id: str) -> str:
-    """Return a shell-safe ASCII filename from the Drive name, else the file ID.
-
-    An ASCII alphanumeric extension of up to 15 characters is kept. In the stem, runs of
-    other characters become ``_`` and leading or trailing ``.``, ``_`` and ``-`` are dropped
-    (no hidden files or option-like names). A stem with nothing left falls back to the file
-    ID, still with the extension, so tools that pick a reader by extension keep working.
-    """
-
-    def stem_of(value: str) -> str:
-        return _UNSAFE_NAME.sub("_", value).strip("._-")
-
-    raw = name.strip() if isinstance(name, str) else ""
-    base, dot, suffix = raw.rpartition(".")
-    if dot and _EXTENSION.fullmatch(suffix):
-        extension = f".{suffix}"
-    else:
-        base, extension = raw, ""
-    stem = stem_of(base) or stem_of(file_id) or "download"
-    return stem[: _MAX_NAME - len(extension)] + extension
-
-
-def _write_download(name: Any, file_id: str, content: bytes) -> str:
-    """Write ``content`` into a new private temp directory and return the file's path."""
-    filename = _download_name(name, file_id)
-    try:
-        directory = tempfile.mkdtemp(prefix="archie-drive-")
-    except OSError as exc:
-        raise GoogleDownloadError("Drive file could not be written") from exc
-    path = os.path.join(directory, filename)
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(content)
-    except OSError as exc:
-        shutil.rmtree(directory, ignore_errors=True)
-        raise GoogleDownloadError("Drive file could not be written") from exc
-    return path
-
-
 async def _download(envelope: dict[str, Any], file_id: str) -> dict[str, Any]:
     file_result = envelope["file"]
     declared = file_result.get("size")
@@ -192,7 +184,7 @@ async def _download(envelope: dict[str, Any], file_id: str) -> dict[str, Any]:
     content = await drive_request("download", {"id": file_id}, credential().access_token or "")
     if not isinstance(content, bytes):
         raise GoogleDownloadError("Google returned an invalid file")
-    path = _write_download(file_result.get("name"), file_id, content)
+    path = write_download(file_result.get("name"), file_id, content)
     # Re-insert ``content`` so it stays the last key, as in text results.
     envelope.pop("content")
     envelope.update(
@@ -259,13 +251,27 @@ async def read_reference(file_id: str, purpose: str, *, download: bool = False) 
     content = await drive_request(operation, {"id": file_id, "mime_type": mime_type}, token)
     if not isinstance(content, str):
         return envelope
-    envelope.update(
-        {
-            "format": "csv" if mime_type == "application/vnd.google-apps.spreadsheet" else "text",
-            "content": content,
-        }
-    )
+    # Re-insert ``content`` after the new keys so it stays the last key.
+    envelope.pop("content")
+    envelope["format"] = "csv" if mime_type == _SHEET else "text"
+    if mime_type == _SHEET:
+        envelope.update(await _sheet_hint(file_id, token))
+    envelope["content"] = content
     return envelope
+
+
+async def _sheet_hint(file_id: str, token: str) -> dict[str, Any]:
+    """Name every tab of a Sheet, because Drive's CSV export holds only the first one.
+
+    Fails open: the CSV already succeeded, and the tab list is only a pointer to ``sheets``.
+    """
+    from .sheets import tab_titles
+
+    try:
+        tabs = await tab_titles(file_id, token)
+    except GoogleError:
+        tabs = None
+    return {"tabs": tabs, "handoff": "sheets.tabs"}
 
 
 @tool(namespace="drive")
@@ -299,6 +305,47 @@ async def read_content(
 @tool(namespace="drive")
 async def read(file_id: str, format: str = "auto") -> dict[str, Any]:
     return await read_content(file_id, format)
+
+
+@tool(namespace="drive")
+async def export(file_id: str, format: str) -> dict[str, Any]:
+    """Convert a native Google Doc, Sheet or Slides deck to another format in a temp file."""
+    file_id = safe_id(file_id, "file_id")
+    if not isinstance(format, str) or format not in _ALL_EXPORT_FORMATS:
+        raise GoogleValidationError(f"format must be one of {', '.join(_ALL_EXPORT_FORMATS)}")
+    require_read()
+    envelope = await read_reference(file_id, "metadata")
+    source = envelope["file"].get("mime_type")
+    formats = _EXPORT_FORMATS.get(source)
+    if formats is None:
+        raise GoogleValidationError(
+            "drive.export converts only native Google Docs, Sheets and Slides; "
+            "use drive.read to download other files"
+        )
+    if format not in formats:
+        raise GoogleValidationError(
+            f"A {_EXPORT_KINDS[source]} exports as {', '.join(formats)}, not {format}"
+        )
+    content = await drive_request(
+        "export_file",
+        {"id": file_id, "mime_type": formats[format]},
+        credential().access_token or "",
+    )
+    if not isinstance(content, bytes):
+        raise GoogleDownloadError("Google returned an invalid file")
+    name = envelope["file"].get("name") or file_id
+    path = write_download(f"{name}.{format}", file_id, content)
+    envelope.pop("content")
+    envelope.update(
+        {
+            "format": "file",
+            "path": path,
+            "mime_type": formats[format],
+            "size": len(content),
+            "content": None,
+        }
+    )
+    return envelope
 
 
 def _author(raw: Any) -> str | None:
@@ -412,4 +459,4 @@ async def comments(file_id: str, limit: int = 100) -> dict[str, Any]:
     }
 
 
-__all__ = ["search", "list", "metadata", "read", "comments"]
+__all__ = ["search", "list", "metadata", "read", "export", "comments"]

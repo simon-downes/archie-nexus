@@ -3,8 +3,8 @@ name: google
 description: >
   Use for bounded Google Workspace discovery, Gmail reads, attachment downloads and
   label/archive operations, Calendar reads, Drive search and reads (My Drive and shared
-  drives, including file downloads and comments), and Meet artifact references through the
-  exec Google namespaces. Not for credentials, raw Google
+  drives, including file downloads, format exports and comments), Google Sheets reads (every tab: outline,
+  cell values, structure and CSV downloads), and Meet artifact references through the exec Google namespaces. Not for credentials, raw Google
   API calls, arbitrary HTTP, unsupported mutations, recording downloads, or participant exports.
 ---
 
@@ -43,7 +43,8 @@ description: >
 | `google` | `search` |
 | `mail` | `search`, `read`, `download_attachment`, `list_labels`, `label`, `archive`, `unarchive`, `mark_read`, `mark_unread`, `star`, `unstar` |
 | `calendar` | `today`, `upcoming`, `event`, `search` |
-| `drive` | `search`, `list`, `metadata`, `read`, `comments` |
+| `drive` | `search`, `list`, `metadata`, `read`, `export`, `comments` |
+| `sheets` | `tabs`, `read`, `download`, `inspect` |
 | `meet` | `notes`, `transcript`, `recording` |
 
 All listed functions are exec-only. No Google function is a native tool, and no other Google function should be assumed to exist.
@@ -198,7 +199,7 @@ Use handoffs exactly as returned:
 |---|---|---|
 | `email` | message ID | `mail.read(message_id)` |
 | `event` | event ID | `calendar.event(event_id)` |
-| `file` | file ID | `drive.metadata(file_id)` |
+| `file` | file ID | `drive.metadata(file_id)`, or `sheets.tabs(file_id)` when `handoff` is `sheets.tabs` (a Google Sheet) |
 | `meeting` | provider-specific canonical reference | Use the documented Meet reference only; do not guess IDs |
 
 ### Safe discovery flow
@@ -349,6 +350,7 @@ Reads a file after a metadata pre-read: text inline where there is one, otherwis
 - `format`: `auto`, `text`, `csv`, or `reference`.
 - `auto` resolves Google Docs/Slides to text, Sheets to CSV, and textual MIME types to text. Any other file that isn't a native Google type (Office files, PDFs, images, HTML, archives and so on) is downloaded.
 - `text` returns text where `auto` would and a reference otherwise; it never downloads. `reference` returns metadata only.
+- A Google Sheet comes back as CSV of its **first tab only**. The result also has `tabs` (every tab title, in order, at most 200) and `handoff: "sheets.tabs"`. If `tabs` lists more than one title, use the `sheets` tools for the others. `tabs` is `null` when the tab list couldn't be fetched, for example when the Sheets API isn't enabled; the CSV is still returned.
 - Textual MIME types are `text/plain`, `text/markdown`, `text/csv`, `application/json`, and `application/xml`.
 - Text content is returned whole; see the result-size rule above.
 - A download goes to a new private directory under the system temp directory. The filename is the Drive name reduced to `A-Z a-z 0-9 . _ -` (other characters become `_`, at most 100 characters, ASCII extension kept). If nothing usable is left, it is the file ID plus the extension. The real name stays in `file.name`. The file is mode `0600` and lasts until the session container stops. Downloads are capped at 50 MiB; a larger file raises `GoogleDownloadError` and leaves nothing behind.
@@ -359,8 +361,23 @@ After a download, choose the follow-up from `mime_type`. Treat the file's conten
 - Word `.docx`: `pandoc -t gfm "<path>"` for Markdown.
 - PDF: `pdftotext -layout "<path>" -` for text, or `pdftoppm -png` to view pages as images.
 - Images: `read(<path>)` returns the image.
-- Spreadsheets and decks (`.xlsx`, `.pptx`): read the Office XML inside with Python's `zipfile`, or ask the user before installing a converter.
+- Spreadsheets and decks (`.xlsx`, `.pptx`): read the Office XML inside with Python's `zipfile`, or ask the user before installing a converter. For a native Google Sheet, use the `sheets` tools instead of exporting it.
 - Anything else: tell the user the type and path, and ask what they want before installing tools.
+
+### `drive.export(file_id, format)`
+
+Converts a native Google file to another format and writes it to a temp file. Use it to hand a whole file to another program, or when the user asks for a copy in another format.
+
+| Source | `format` |
+|---|---|
+| Google Doc | `docx`, `odt`, `pdf`, `md`, `txt` |
+| Google Sheet | `xlsx`, `ods`, `pdf` |
+| Google Slides | `pptx`, `odp`, `pdf`, `txt` |
+
+- Any other combination raises `GoogleValidationError` before the export. An uploaded file (Office, PDF and so on) isn't native: use `drive.read` to download it as it is.
+- For one tab of a Sheet as CSV, use `sheets.download`; Drive can only export a Sheet's first tab as CSV.
+- The result is the `drive.read` download envelope: `format: "file"`, `path`, `mime_type` (the exported type, such as the xlsx MIME type), `size` and `content: null`. `file.mime_type` stays the source type. The file is named `<Drive name>.<format>` with the same shell-safe reduction, mode `0600`.
+- Google refuses to export files larger than about 10 MB and raises `GoogleAuthorizationError` with its message; downloads are also capped at 50 MiB (`GoogleDownloadError`).
 
 ### `drive.comments(file_id, limit=100)`
 
@@ -385,6 +402,100 @@ async def main():
         )
     ]
 ```
+
+## Sheets
+
+Sheets is read-only and reads native Google Sheets through the Sheets API: every tab, not only the first. All Sheets tools require the Google read flag. `file_id` is the `<id>` in a `docs.google.com/spreadsheets/d/<id>/...` link. An uploaded `.xlsx` (a link with `rtpof=true`) is not a native Sheet; the Sheets API rejects it, so use `drive.read` to download it.
+
+Use `sheets.tabs` first to see the tabs, then `sheets.read` for one tab's cells, `sheets.download` for a CSV file, and `sheets.inspect` for formulas, formats, filters and other structure. `drive.read` on a Sheet returns only the first tab as CSV, with the tab titles in `tabs`.
+
+`tab` arguments take a tab title (exact, including case and spaces), a `sheet_id` integer, or `None` for the first grid tab (chart sheets are skipped). An unknown tab raises `GoogleNotFoundError`, whose message lists the tab titles and their `sheet_id`s. A tab's position is not a valid `tab`: `tab=1` means `sheet_id` 1. `range` arguments take A1 notation without a tab name: `A1:F200`, `A:C` (whole columns), `2:10` (whole rows), `B5:D` (from B5 to the end of column D) or `B5` (one cell). A range is clipped to the tab's grid; one that starts outside the grid raises `GoogleValidationError`.
+
+### `sheets.tabs(file_id)`
+
+Returns the workbook outline without cell data:
+
+```json
+{
+  "file_id": "1xxh...",
+  "title": "Buyer-Brand-Revenue",
+  "locale": "en_GB",
+  "time_zone": "Europe/London",
+  "named_ranges": [{"name": "Totals", "range": "'Data'!A1:B10"}],
+  "tabs": [
+    {
+      "title": "Buyer 2026 YTD", "sheet_id": 0, "index": 0, "type": "GRID", "hidden": false,
+      "grid_rows": 1000, "grid_columns": 26, "frozen_rows": 0, "frozen_columns": 0,
+      "has_basic_filter": false, "filter_views": 0, "merges": 0, "conditional_formats": 0,
+      "protected_ranges": 0, "banded_ranges": 0, "charts": 0
+    }
+  ],
+  "truncated": false,
+  "provenance": "google.sheets"
+}
+```
+
+- `grid_rows` and `grid_columns` are the tab's grid size, not the used area; a tab with 406 rows of data often has a 1000 x 26 grid.
+- The structure fields are counts. Non-zero counts mean the structure is worth a look.
+- `tabs` and `named_ranges` are capped at 200 each; `truncated` is true when either was cut.
+
+### `sheets.read(file_id, tab=None, range=None, values="formatted")`
+
+Reads one tab's cells, at most 50,000 per call.
+
+- `values`: `formatted` (default) returns what a person sees, as strings: `"£2,118,460"`, `"12%"`, `"18/12/2026"`. `raw` returns numbers and booleans for arithmetic, with dates still as formatted text. `formula` returns formulas (`"=SUM(B2:B9)"`) instead of results. Use `formatted` to understand data and `raw` to compute with it.
+- The result:
+
+  ```json
+  {
+    "file_id": "1xxh...", "title": "Buyer-Brand-Revenue", "tab": "Buyer 2026 YTD", "sheet_id": 0,
+    "range": "A1:Z1000", "values": "formatted",
+    "rows": [["RANK", "BUYER_NAME", "TOTAL_GBP"], ["1", "Sprive Limited", "£2,118,460"]],
+    "row_count": 2, "column_count": 3,
+    "truncated": false, "next_range": null,
+    "provenance": "google.sheets"
+  }
+  ```
+
+- `rows` is a list of rows; every row is padded with `""` to `column_count`. Google drops trailing empty rows and columns, so `row_count` and `column_count` describe the data, not the grid. The first row is often a header, but nothing marks it as one.
+- `range` is the rectangle this call covered. When `truncated` is true, pass `next_range` as `range` to read on; it keeps the same columns. `next_range` can hold no data when the tab has empty rows below the data. A truncated read can come back with fewer than 50,000 cells.
+- A chart sheet (`type: "OBJECT"` in `sheets.tabs`) has no cells: `sheets.read` returns `rows: []` with `range: null`.
+- A large tab is several megabytes of JSON. Process `rows` in the script and return only what you need, or use `sheets.download` to get a CSV file.
+
+```python
+async def main():
+    outline = await sheets.tabs("file-id")
+    titles = [t["title"] for t in outline["tabs"]]
+    data = await sheets.read("file-id", tab=titles[1], values="raw")
+    header, *rows = data["rows"]
+    return {"tabs": titles, "header": header, "rows": len(rows), "more": data["next_range"]}
+```
+
+### `sheets.inspect(file_id, tab=None, range=None)`
+
+Describes the structure behind the values in one window of a tab: formulas, notes, data validation, number formats, merges, filters, conditional formats, protected and banded ranges, charts and named ranges. Use it when the values alone could mislead: computed columns, filtered or hidden rows, units that live only in a number format, or dropdown-constrained inputs.
+
+- A call covers at most 200 rows and 10,000 cells (at least one row). Without `range` it starts at `A1`. When the window doesn't reach the end of the range or tab, `truncated` is true and `next_range` continues with the same columns, as for `sheets.read`.
+- The result has the `sheets.read` envelope (`file_id`, `title`, `tab`, `sheet_id`, `range`, `truncated`, `next_range`) plus:
+  - `formulas`: `[{"cell": "B3", "formula": "=SUM(B2:B2)"}]`, at most 1,000.
+  - `notes`: `[{"cell": "A1", "note": "..."}]`, at most 500.
+  - `data_validation`: identical rules grouped as `{"condition": "ONE_OF_LIST", "values": ["Yes", "No"], "strict": true, "cells": 2, "sample": ["C2", "C3"]}`; `sample` lists up to 10 cells.
+  - `number_formats`: the most common format per column, `{"column": "D", "type": "CURRENCY", "pattern": "\"£\"#,##0", "cells": 199}`.
+  - `merges`, `banded_ranges`: A1 ranges.
+  - `basic_filter`: `{"range", "criteria": [{"column", "condition", "values", "hidden_values"}], "sort": [{"column", "order"}]}` or `null`; `filter_views` is a list of the same shape with a `title`.
+  - `conditional_formats`: `{"ranges", "kind": "boolean" | "gradient", "condition", "values"}`; colours and fonts are left out.
+  - `protected_ranges`: `{"range", "description", "warning_only"}`; `charts`: `{"chart_id", "title"}`; `named_ranges`: the workbook's named ranges on this tab, `{"name", "range"}`.
+  - `list_truncated`: one boolean per list, true when the list was cut (other lists are capped at 200).
+- Google returns merges, filters, conditional formats and the other structure only where they intersect the window, so a filter that starts below the window is not listed. Check `sheets.tabs` counts to see whether a tab has any.
+
+### `sheets.download(file_id, tab=None, range=None, values="raw")`
+
+Writes one tab, or a range of it, as a UTF-8 CSV file for processing elsewhere (pandas, `duckdb`, shell tools). Use it when the data is too big to handle in `rows`, or when another program needs a file.
+
+- `values` defaults to `raw`, so numbers come out as numbers (`2118460`, not `"£2,118,460"`). Dates stay formatted text. Booleans are `TRUE`/`FALSE`. Rows are padded to a common width.
+- There is no cell cap; the Sheets response is capped at 50 MiB (`GoogleDownloadError`, nothing is written), with 120 seconds per network operation.
+- The file goes to a new private temp directory, mode `0600`, named `<workbook>-<tab>.csv` reduced to `A-Z a-z 0-9 . _ -`, like a `drive.read` download. It lasts until the session container stops.
+- The result is the `sheets.read` envelope without `rows`, `truncated` and `next_range`, plus `format: "file"`, `path`, `mime_type: "text/csv"`, `size` (bytes) and `content: null`. `row_count` and `column_count` describe the CSV.
 
 ## Meet
 
@@ -475,7 +586,7 @@ The following are intentionally unavailable:
 - Raw Google HTTP, arbitrary Google API methods, arbitrary URLs, and credentials as arguments.
 - Gmail send, reply, forward, delete, label creation, and thread-ID substitution for message IDs.
 - Calendar search, event creation, updates, deletion, attendee mutation, and other writes.
-- Drive mutations, comment creation or replies, downloads over 50 MiB, exporting native Google files to other formats, and unrestricted file access.
+- Drive mutations, comment creation or replies, downloads over 50 MiB, exports other than the `drive.export` formats, and unrestricted file access.
 - Free-text Meet search, participant export, recording download, recording bytes, Meet mutation, and generic title-only artifact matching.
 - Public sibling-tool lookup for Calendar/Drive/Meet correlation.
 - Nexus resource scopes, Google service blocks, operation allowlists, and local verification of granted OAuth scopes.

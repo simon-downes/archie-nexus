@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import json
 import stat
-import tempfile
 from pathlib import Path
 
 import httpx
 import pytest
-from archie_plugins.google import drive
+from archie_plugins.google import common, drive, sheets
 from archie_plugins.google.common import (
     GoogleAuthorizationError,
     GoogleDownloadError,
@@ -83,13 +82,6 @@ async def test_drive_metadata_projects_size(monkeypatch, raw, expected):
 
 
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-
-
-@pytest.fixture
-def temp_root(monkeypatch, tmp_path):
-    """Point ``tempfile`` at a per-test directory so downloads can be inspected."""
-    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    return tmp_path
 
 
 def _fake_drive(monkeypatch, *, mime=DOCX, name="Assessment.docx", size=None, body=b"PK\x03\x04"):
@@ -209,7 +201,7 @@ async def test_drive_download_refuses_streamed_oversize(monkeypatch, temp_root):
 async def test_drive_download_write_failure_leaves_nothing(monkeypatch, temp_root):
     _fake_drive(monkeypatch)
 
-    real_open = drive.os.open
+    real_open = common.os.open
 
     def broken_open(path, *args, **kwargs):
         # Fail only the download file, so rmtree's own os.open calls still work.
@@ -217,7 +209,7 @@ async def test_drive_download_write_failure_leaves_nothing(monkeypatch, temp_roo
             raise OSError("disk full")
         return real_open(path, *args, **kwargs)
 
-    monkeypatch.setattr(drive.os, "open", broken_open)
+    monkeypatch.setattr(common.os, "open", broken_open)
     with pytest.raises(GoogleDownloadError, match="^Drive file could not be written$"):
         await drive.read("f1")
     assert list(temp_root.iterdir()) == []
@@ -229,7 +221,7 @@ async def test_drive_download_temp_dir_failure(monkeypatch, temp_root):
     def broken_mkdtemp(*args, **kwargs):
         raise OSError("read-only file system")
 
-    monkeypatch.setattr(drive.tempfile, "mkdtemp", broken_mkdtemp)
+    monkeypatch.setattr(common.tempfile, "mkdtemp", broken_mkdtemp)
     with pytest.raises(GoogleDownloadError, match="^Drive file could not be written$"):
         await drive.read("f1")
 
@@ -522,3 +514,158 @@ def test_drive_comments_is_a_registered_tool():
     from archie_agent.exec.plugin import plugin_tools
 
     assert "drive.comments" in plugin_tools()
+
+
+# --- drive.export ----------------------------------------------------------------------------
+
+SHEET = "application/vnd.google-apps.spreadsheet"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _fake_export(monkeypatch, *, mime=SHEET, name="Buyer-Brand Revenue", body=b"PK\x03\x04xlsx"):
+    calls = []
+
+    async def fake_request(operation, payload, token):
+        calls.append((operation, payload))
+        if operation == "metadata":
+            return {"id": "f1", "name": name, "mimeType": mime, "parents": ["folder"]}
+        if operation == "export_file":
+            return body
+        raise AssertionError(operation)
+
+    monkeypatch.setattr(drive, "drive_request", fake_request)
+    return calls
+
+
+async def test_drive_export_sheet_as_xlsx(monkeypatch, temp_root):
+    calls = _fake_export(monkeypatch)
+    result = await drive.export("f1", "xlsx")
+    assert calls[1] == ("export_file", {"id": "f1", "mime_type": XLSX})
+    path = Path(result["path"])
+    assert path.parent.parent == temp_root
+    assert path.name == "Buyer-Brand_Revenue.xlsx"
+    assert path.read_bytes() == b"PK\x03\x04xlsx"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert result["format"] == "file"
+    assert result["mime_type"] == XLSX
+    assert result["file"]["mime_type"] == SHEET
+    assert result["folder_id"] == "folder"
+    assert result["size"] == len(b"PK\x03\x04xlsx")
+    assert result["content"] is None
+    assert result["provenance"] == "google.drive"
+
+
+@pytest.mark.parametrize(
+    ("mime", "format", "expected"),
+    [
+        ("application/vnd.google-apps.document", "docx", "wordprocessingml.document"),
+        ("application/vnd.google-apps.document", "md", "text/markdown"),
+        ("application/vnd.google-apps.presentation", "pptx", "presentationml.presentation"),
+        (SHEET, "pdf", "application/pdf"),
+    ],
+)
+async def test_drive_export_maps_formats(monkeypatch, temp_root, mime, format, expected):
+    calls = _fake_export(monkeypatch, mime=mime, name="Doc")
+    result = await drive.export("f1", format)
+    assert calls[1][1]["mime_type"].endswith(expected)
+    assert Path(result["path"]).name == f"Doc.{format}"
+
+
+@pytest.mark.parametrize(
+    ("mime", "format", "message"),
+    [
+        (SHEET, "docx", "Google Sheet exports as xlsx, ods, pdf"),
+        ("application/pdf", "pdf", "use drive.read"),
+        (DOCX, "docx", "use drive.read"),
+    ],
+)
+async def test_drive_export_rejects_unsupported_conversions(monkeypatch, mime, format, message):
+    calls = _fake_export(monkeypatch, mime=mime)
+    with pytest.raises(GoogleValidationError, match=message):
+        await drive.export("f1", format)
+    assert [op for op, _ in calls] == ["metadata"]
+
+
+@pytest.mark.parametrize("format", ["csv", "XLSX", "", None])
+async def test_drive_export_validates_format_before_provider(monkeypatch, format):
+    calls = _fake_export(monkeypatch)
+    with pytest.raises(GoogleValidationError):
+        await drive.export("f1", format)
+    assert calls == []
+
+
+async def test_drive_export_requires_read(monkeypatch, policy):
+    calls = _fake_export(monkeypatch)
+    policy({"google": {"read": {"enabled": False}}})
+    with pytest.raises(GoogleAuthorizationError):
+        await drive.export("f1", "xlsx")
+    assert calls == []
+
+
+async def test_drive_export_request_is_bounded(monkeypatch):
+    calls = []
+
+    async def fake_google_bytes(url, token, **kwargs):
+        calls.append((url, kwargs))
+        return b"x"
+
+    monkeypatch.setattr(drive, "google_bytes", fake_google_bytes)
+    await drive.drive_request("export_file", {"id": "a/b", "mime_type": XLSX}, "t")
+    [(url, kwargs)] = calls
+    assert url == "https://www.googleapis.com/drive/v3/files/a%2Fb/export"
+    assert kwargs["params"] == {"mimeType": XLSX}
+    assert kwargs["max_response_bytes"] == 50 * 1024 * 1024
+    assert kwargs["timeout"] == 120
+    assert isinstance(kwargs["oversize_error"], GoogleDownloadError)
+
+
+# --- drive.read on a Sheet points at the sheets namespace ------------------------------------
+
+
+def _fake_sheet_read(monkeypatch, *, mime=SHEET, titles=("Buyers", "Brands"), error=None):
+    calls = []
+
+    async def fake_request(operation, payload, token):
+        calls.append(operation)
+        if operation == "metadata":
+            return {"id": "f1", "name": "Book", "mimeType": mime}
+        if operation == "export":
+            return "RANK,NAME\n1,Sprive\n"
+        raise AssertionError(operation)
+
+    async def fake_tab_titles(file_id, token):
+        calls.append("tab_titles")
+        if error:
+            raise error
+        return list(titles)
+
+    monkeypatch.setattr(drive, "drive_request", fake_request)
+    monkeypatch.setattr(sheets, "tab_titles", fake_tab_titles)
+    return calls
+
+
+@pytest.mark.parametrize("format", ["auto", "text", "csv"])
+async def test_drive_read_sheet_lists_tabs_and_hands_off(monkeypatch, format):
+    calls = _fake_sheet_read(monkeypatch)
+    result = await drive.read("f1", format=format)
+    assert calls == ["metadata", "export", "tab_titles"]
+    assert result["format"] == "csv"
+    assert result["tabs"] == ["Buyers", "Brands"]
+    assert result["handoff"] == "sheets.tabs"
+    assert result["content"] == "RANK,NAME\n1,Sprive\n"
+    assert list(result)[-1] == "content"
+
+
+async def test_drive_read_sheet_fails_open_when_tabs_unavailable(monkeypatch):
+    _fake_sheet_read(monkeypatch, error=GoogleAuthorizationError("Sheets API has not been used"))
+    result = await drive.read("f1")
+    assert result["tabs"] is None
+    assert result["handoff"] == "sheets.tabs"
+    assert result["content"] == "RANK,NAME\n1,Sprive\n"
+
+
+async def test_drive_read_doc_has_no_tab_hint(monkeypatch):
+    calls = _fake_sheet_read(monkeypatch, mime="application/vnd.google-apps.document")
+    result = await drive.read("f1")
+    assert "tabs" not in result and "handoff" not in result
+    assert "tab_titles" not in calls

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import tempfile
+
 import pytest
 from archie_agent.exec.plugin import install_context
 from archie_agent.exec.plugin_testing import make_plugin_context
@@ -57,3 +59,10 @@ def google_settings(google_context_installed):
         install_context(google_context(google_context_installed, settings=values))
 
     return install
+
+
+@pytest.fixture
+def temp_root(monkeypatch, tmp_path):
+    """Point ``tempfile`` at a per-test directory so downloads can be inspected."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    return tmp_path
