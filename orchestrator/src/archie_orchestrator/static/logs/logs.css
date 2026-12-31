@@ -182,6 +182,24 @@
         opacity: 0.5;
     }
 
+    /* The model's reasoning: dim and closed until opened. */
+    .reasoning {
+        margin: 0;
+        color: var(--ui-muted);
+        font-size: var(--ui-text-sm);
+    }
+
+    .reasoning > summary {
+        cursor: pointer;
+        font-style: italic;
+    }
+
+    .reasoning > .prose {
+        margin-block-start: var(--ui-space-1);
+        padding-inline-start: var(--ui-space-3);
+        border-inline-start: 2px solid var(--ui-border);
+    }
+
     /* One provider response's calls sit tight; responses are spaced apart. */
     .iteration-tools {
         display: flex;

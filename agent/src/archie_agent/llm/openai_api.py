@@ -23,16 +23,21 @@ from openai.types.responses import (
     ResponseTextDeltaEvent,
 )
 
+from archie_agent.llm._reasoning import ReplayPolicy
 from archie_agent.llm._types import Done, StreamEvent, TextDelta, ToolUseEvent, ToolUseStart, Usage
 from archie_agent.llm.bedrock_openai import (
     _CACHE_OPTIONS,
+    _add_reasoning_fields,
     _apply_conversation_boundary,
     _developer_message,
     _is_cache_validation_error,
+    _is_reasoning_rejection,
+    _ReasoningStream,
     _remove_cache_metadata,
     _response_usage,
     _tool_config_to_responses,
     _turns_to_responses_input,
+    _without_reasoning_features,
     prompt_cache_key,
 )
 
@@ -57,13 +62,25 @@ def _api_key() -> str | None:
 class OpenAIClient:
     """LLM client for OpenAI models through the public Responses API."""
 
-    def __init__(self, model_id, max_output_tokens=32_768, can_cache=False, can_see=False):
+    def __init__(
+        self,
+        model_id,
+        max_output_tokens=32_768,
+        can_cache=False,
+        can_see=False,
+        reasoning_replay: ReplayPolicy = "none",
+        reasoning_summary: bool = False,
+    ):
         self.model_id = model_id
         self.max_output_tokens = max_output_tokens
         self.can_cache = can_cache
         self.can_see = can_see
         self._cache_enabled = can_cache
         self._previous_conversation_fingerprint = None
+        self.reasoning_replay: ReplayPolicy = reasoning_replay
+        self.reasoning_summary = reasoning_summary
+        # Set once the provider rejected the reasoning features (D9).
+        self._reasoning_disabled = False
         self.client: OpenAI | None = None
 
     def _sdk(self) -> OpenAI:
@@ -77,7 +94,11 @@ class OpenAIClient:
 
     def _request_kwargs(self, messages, system, tool_config, stream, history_boundary):
         cache_enabled = self._cache_enabled
-        items = _turns_to_responses_input(messages, self.can_see)
+        reasoning_on = not self._reasoning_disabled
+        replay = self.reasoning_replay if reasoning_on else "none"
+        items = _turns_to_responses_input(
+            messages, self.can_see, reasoning_replay=replay, model_id=self.model_id
+        )
         if cache_enabled:
             items, fingerprint = _apply_conversation_boundary(
                 items, self._previous_conversation_fingerprint, history_boundary
@@ -97,6 +118,7 @@ class OpenAIClient:
         if cache_enabled:
             kwargs["prompt_cache_key"] = prompt_cache_key(system, tool_config)
             kwargs["extra_body"] = {"prompt_cache_options": copy.deepcopy(_CACHE_OPTIONS)}
+        _add_reasoning_fields(kwargs, replay, reasoning_on and self.reasoning_summary)
         return kwargs
 
     def _create_with_cache_fallback(self, kwargs):
@@ -104,11 +126,20 @@ class OpenAIClient:
         try:
             return sdk.responses.create(**kwargs)
         except Exception as error:
-            if not self._cache_enabled or not _is_cache_validation_error(error):
+            if self._cache_enabled and _is_cache_validation_error(error):
+                log.warning("Responses cache validation failed; retrying without cache metadata")
+                self._cache_enabled = False
+                return sdk.responses.create(**_remove_cache_metadata(kwargs))
+            stripped = (
+                _without_reasoning_features(kwargs) if _is_reasoning_rejection(error) else None
+            )
+            if stripped is None:
                 raise
-            log.warning("Responses cache validation failed; retrying without cache metadata")
-            self._cache_enabled = False
-            return sdk.responses.create(**_remove_cache_metadata(kwargs))
+            # Retry once without reasoning; keep it off only if that works (D9).
+            response = sdk.responses.create(**stripped)
+            log.warning("Reasoning features rejected, disabling them for this client: %s", error)
+            self._reasoning_disabled = True
+            return response
 
     def stream(
         self, messages, system, tool_config=None, history_boundary=None
@@ -118,12 +149,15 @@ class OpenAIClient:
         calls_seen = False
         calls = {}
         item_calls = {}
+        reasoning = _ReasoningStream(self.model_id)
         usage_emitted = False
         done_emitted = False
         response_stream = self._create_with_cache_fallback(kwargs)
         try:
             for event in response_stream:
-                if isinstance(event, ResponseTextDeltaEvent):
+                if (reasoning_events := reasoning.events(event)) is not None:
+                    yield from reasoning_events
+                elif isinstance(event, ResponseTextDeltaEvent):
                     if event.delta:
                         yield TextDelta(event.delta)
                 elif isinstance(event, ResponseOutputItemAddedEvent) and isinstance(

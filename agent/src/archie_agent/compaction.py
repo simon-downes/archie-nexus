@@ -15,7 +15,14 @@ from typing import Literal
 from archie_shared.events import LLMRequest
 from archie_shared.models import ModelEntry
 from archie_shared.schemas import CompactionConfig
-from archie_shared.types import ContentBlock, ImageBlock, TextBlock, ToolResultBlock, ToolUseBlock
+from archie_shared.types import (
+    ContentBlock,
+    ImageBlock,
+    ReasoningBlock,
+    TextBlock,
+    ToolResultBlock,
+    ToolUseBlock,
+)
 from ulid import ULID
 
 from archie_agent.compaction_prompts import (
@@ -94,6 +101,12 @@ def estimate_tokens(
                 parts.append(_IMAGE_OMITTED.encode() if block.images else b"")
             elif isinstance(block, ImageBlock):
                 parts.append(_IMAGE_OMITTED.encode())
+            elif isinstance(block, ReasoningBlock):
+                # What a replay would send; the summary parts are already in ``text``.
+                parts.append(block.text.encode())
+                parts.append(block.signature.encode())
+                parts.append(block.encrypted.encode())
+                parts.append(block.redacted)
     return math.ceil(sum(len(part) for part in parts) / 4)
 
 

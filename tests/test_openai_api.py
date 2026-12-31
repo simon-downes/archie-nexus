@@ -5,12 +5,20 @@ from unittest.mock import MagicMock
 import pytest
 from archie_agent import host_config
 from archie_agent.llm import OpenAIClient, create_llm_client
-from archie_agent.llm._types import Done, TextDelta, ToolUseEvent, ToolUseStart, Usage
+from archie_agent.llm._types import (
+    Done,
+    ReasoningComplete,
+    ReasoningDelta,
+    TextDelta,
+    ToolUseEvent,
+    ToolUseStart,
+    Usage,
+)
 from archie_agent.llm.openai_api import OPENAI_BASE_URL
 from archie_agent.prompt import PromptSection, SystemPrompt
 from archie_agent.session import Turn
 from archie_shared.models import DEFAULT_MODELS
-from archie_shared.types import ImageBlock, TextBlock, ToolResultBlock
+from archie_shared.types import ImageBlock, ReasoningBlock, TextBlock, ToolResultBlock, ToolUseBlock
 from openai.types.responses import (
     Response,
     ResponseCompletedEvent,
@@ -21,12 +29,16 @@ from openai.types.responses import (
     ResponseFunctionToolCall,
     ResponseIncompleteEvent,
     ResponseOutputItemAddedEvent,
+    ResponseOutputItemDoneEvent,
     ResponseOutputMessage,
     ResponseOutputText,
+    ResponseReasoningItem,
+    ResponseReasoningSummaryTextDeltaEvent,
     ResponseTextDeltaEvent,
     ResponseUsage,
 )
 from openai.types.responses.response import IncompleteDetails
+from openai.types.responses.response_reasoning_item import Summary
 from openai.types.responses.response_usage import InputTokensDetails, OutputTokensDetails
 
 from tests.credential_fakes import seed_credential
@@ -336,3 +348,121 @@ def test_invoke_returns_output_text_without_stream_flag():
     fake.responses.create.return_value = response
     assert client.invoke(_user("q"), "system") == "answer"
     assert "stream" not in fake.responses.create.call_args.kwargs
+
+
+def test_factory_passes_reasoning_flags():
+    client = create_llm_client(DEFAULT_MODELS[MODEL_KEY], "eu-west-1")
+    assert client.reasoning_replay == "current_turn"
+    assert client.reasoning_summary is True
+
+
+def _reasoning_client(replay="current_turn", summary=True) -> tuple[OpenAIClient, MagicMock]:
+    client = OpenAIClient("gpt-6-luna", reasoning_replay=replay, reasoning_summary=summary)
+    fake = MagicMock()
+    client.client = fake
+    return client, fake
+
+
+def _tool_loop() -> list[Turn]:
+    block = ReasoningBlock(
+        source="responses",
+        text="t",
+        item_id="rs_1",
+        summary=("t",),
+        encrypted="enc",
+        model_id="gpt-6-luna",
+    )
+    return [
+        Turn(role="user", content=[TextBlock(text="q")]),
+        Turn(role="assistant", content=[block, ToolUseBlock("call_1", "exec", {})]),
+        Turn(role="user", content=[ToolResultBlock(tool_use_id="call_1", content="one")]),
+    ]
+
+
+def _has_reasoning(request) -> bool:
+    return (
+        "include" in request
+        or "reasoning" in request
+        or any(item.get("type") == "reasoning" for item in request["input"])
+    )
+
+
+@pytest.mark.parametrize(("replay", "summary"), [("current_turn", True), ("none", False)])
+def test_request_reasoning_fields_and_replayed_item(replay, summary):
+    client, fake = _reasoning_client(replay, summary)
+    fake.responses.create.return_value = _stream([_completed()])
+    list(client.stream(_tool_loop(), "system"))
+    request = fake.responses.create.call_args.kwargs
+    if replay == "none":
+        assert not _has_reasoning(request)
+        return
+    assert request["include"] == ["reasoning.encrypted_content"]
+    assert request["reasoning"] == {"summary": "auto"}
+    assert request["input"][2] == {
+        "type": "reasoning",
+        "id": "rs_1",
+        "summary": [{"type": "summary_text", "text": "t"}],
+        "encrypted_content": "enc",
+    }
+    assert request["input"][3]["type"] == "function_call"
+
+
+def test_reasoning_rejection_retries_without_reasoning_and_stays_off():
+    client, fake = _reasoning_client()
+    error = RuntimeError("400 organization must be verified to use reasoning summaries")
+    error.status_code = 400
+    fake.responses.create.side_effect = [error, _stream([_completed()]), _stream([_completed()])]
+    list(client.stream(_tool_loop(), "system"))
+    list(client.stream(_tool_loop(), "system"))
+    first, second, third = fake.responses.create.call_args_list
+    assert _has_reasoning(first.kwargs)
+    assert not _has_reasoning(second.kwargs)
+    assert not _has_reasoning(third.kwargs)
+    assert client._reasoning_disabled is True
+
+
+def test_reasoning_rejection_raises_retry_error():
+    client, fake = _reasoning_client()
+    error = RuntimeError("400 invalid encrypted_content")
+    error.status_code = 400
+    retry_error = RuntimeError("400 bad request")
+    retry_error.status_code = 400
+    fake.responses.create.side_effect = [error, retry_error]
+    with pytest.raises(RuntimeError) as raised:
+        list(client.stream(_tool_loop(), "system"))
+    assert raised.value is retry_error
+    assert client._reasoning_disabled is False
+
+
+def test_stream_maps_reasoning_item_to_reasoning_events():
+    item = ResponseReasoningItem(
+        id="rs_1",
+        summary=[
+            Summary(text="one", type="summary_text"),
+            Summary(text="two", type="summary_text"),
+        ],
+        encrypted_content="enc",
+        type="reasoning",
+    )
+    deltas = [
+        ResponseReasoningSummaryTextDeltaEvent(
+            delta=text,
+            item_id="rs_1",
+            output_index=0,
+            sequence_number=0,
+            summary_index=index,
+            type="response.reasoning_summary_text.delta",
+        )
+        for index, text in enumerate(["one", "two"])
+    ]
+    done = ResponseOutputItemDoneEvent(
+        item=item, output_index=0, sequence_number=0, type="response.output_item.done"
+    )
+    client, fake = _client()
+    fake.responses.create.return_value = _stream([*deltas, done, _completed()])
+    out = list(client.stream(_user(), "system"))
+    assert [e.text for e in out if isinstance(e, ReasoningDelta)] == ["one", "\n\n", "two"]
+    (complete,) = [e for e in out if isinstance(e, ReasoningComplete)]
+    assert complete.block.text == "one\n\ntwo"
+    assert complete.block.encrypted == "enc"
+    assert complete.block.model_id == "gpt-6-luna"

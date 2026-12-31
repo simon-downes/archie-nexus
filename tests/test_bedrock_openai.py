@@ -1,12 +1,27 @@
 """Request-shape and usage tests for the Bedrock OpenAI Responses adapter."""
 
+import logging
 from unittest.mock import MagicMock
 
-from archie_agent.llm._types import Done, TextDelta, ToolUseEvent, ToolUseStart, Usage
-from archie_agent.llm.bedrock_openai import BedrockOpenAIClient, prompt_cache_key, runtime_base_url
+import pytest
+from archie_agent.llm._types import (
+    Done,
+    ReasoningComplete,
+    ReasoningDelta,
+    TextDelta,
+    ToolUseEvent,
+    ToolUseStart,
+    Usage,
+)
+from archie_agent.llm.bedrock_openai import (
+    BedrockOpenAIClient,
+    _turns_to_responses_input,
+    prompt_cache_key,
+    runtime_base_url,
+)
 from archie_agent.prompt import PromptSection, SystemPrompt
 from archie_agent.session import Turn
-from archie_shared.types import TextBlock
+from archie_shared.types import ReasoningBlock, TextBlock, ToolResultBlock, ToolUseBlock
 from openai.types.responses import (
     Response,
     ResponseCompletedEvent,
@@ -14,12 +29,19 @@ from openai.types.responses import (
     ResponseFunctionCallArgumentsDoneEvent,
     ResponseFunctionToolCall,
     ResponseOutputItemAddedEvent,
+    ResponseOutputItemDoneEvent,
     ResponseOutputMessage,
     ResponseOutputText,
+    ResponseReasoningItem,
+    ResponseReasoningSummaryTextDeltaEvent,
+    ResponseReasoningTextDeltaEvent,
     ResponseTextDeltaEvent,
     ResponseUsage,
 )
+from openai.types.responses.response_reasoning_item import Content, Summary
 from openai.types.responses.response_usage import InputTokensDetails, OutputTokensDetails
+
+MODEL = "openai.gpt-5.6-luna"
 
 
 def _text_delta(delta: str) -> ResponseTextDeltaEvent:
@@ -79,16 +101,21 @@ def _response_stream(events: list):
     return stream
 
 
-def _make_client(can_cache: bool = False) -> tuple[BedrockOpenAIClient, MagicMock]:
+def _make_client(
+    can_cache: bool = False, reasoning_replay: str = "none", reasoning_summary: bool = False
+) -> tuple[BedrockOpenAIClient, MagicMock]:
     fake_client = MagicMock()
     client = BedrockOpenAIClient.__new__(BedrockOpenAIClient)
     client.client = fake_client
-    client.model_id = "openai.gpt-5.6-luna"
+    client.model_id = MODEL
     client._region = "us-east-1"
     client.max_output_tokens = 32_768
     client.can_cache = can_cache
     client._cache_enabled = can_cache
     client._previous_conversation_fingerprint = None
+    client.reasoning_replay = reasoning_replay
+    client.reasoning_summary = reasoning_summary
+    client._reasoning_disabled = False
     return client, fake_client
 
 
@@ -282,3 +309,338 @@ def test_client_targets_bedrock_runtime_for_inference_profiles():
         str(client.client.base_url).rstrip("/")
         == "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"
     )
+
+
+# --- Reasoning items (plan 139, M2) ---
+
+
+def _reasoning_item(
+    item_id: str = "rs_1",
+    summary: tuple[str, ...] = (),
+    encrypted: str | None = None,
+    content: tuple[str, ...] = (),
+) -> ResponseReasoningItem:
+    return ResponseReasoningItem(
+        id=item_id,
+        summary=[Summary(text=text, type="summary_text") for text in summary],
+        content=[Content(text=text, type="reasoning_text") for text in content] or None,
+        encrypted_content=encrypted,
+        type="reasoning",
+    )
+
+
+def _summary_delta(delta: str, summary_index: int, item_id: str = "rs_1"):
+    return ResponseReasoningSummaryTextDeltaEvent(
+        delta=delta,
+        item_id=item_id,
+        output_index=0,
+        sequence_number=0,
+        summary_index=summary_index,
+        type="response.reasoning_summary_text.delta",
+    )
+
+
+def _item_added(item) -> ResponseOutputItemAddedEvent:
+    return ResponseOutputItemAddedEvent(
+        item=item, output_index=0, sequence_number=0, type="response.output_item.added"
+    )
+
+
+def _item_done(item) -> ResponseOutputItemDoneEvent:
+    return ResponseOutputItemDoneEvent(
+        item=item, output_index=0, sequence_number=0, type="response.output_item.done"
+    )
+
+
+def _block(item_id: str = "rs_1", encrypted: str = "enc", model_id: str = MODEL) -> ReasoningBlock:
+    return ReasoningBlock(
+        source="responses",
+        text="thought",
+        item_id=item_id,
+        summary=("thought",),
+        encrypted=encrypted,
+        model_id=model_id,
+    )
+
+
+def _wire(item_id: str = "rs_1", encrypted: str = "enc") -> dict:
+    return {
+        "type": "reasoning",
+        "id": item_id,
+        "summary": [{"type": "summary_text", "text": "thought"}],
+        "encrypted_content": encrypted,
+    }
+
+
+def _call(call_id: str) -> dict:
+    return {"type": "function_call", "call_id": call_id, "name": "exec", "arguments": "{}"}
+
+
+def test_stream_captures_reasoning_item_and_summary_parts():
+    stream = _response_stream(
+        [
+            _item_added(_reasoning_item(encrypted="stale")),
+            _summary_delta("Plan", 0),
+            _summary_delta(" it", 0),
+            _summary_delta("Check", 1),
+            _summary_delta(" twice", 1),
+            _item_done(_reasoning_item(summary=("Plan it", "Check twice"), encrypted="enc-1")),
+            _text_delta("answer"),
+            _completed(_response(_usage(10, 2, 0, 0))),
+        ]
+    )
+    client, fake_client = _make_client()
+    fake_client.responses.create.return_value = stream
+
+    events = list(client.stream([Turn(role="user", content=[TextBlock(text="hi")])], "system"))
+
+    deltas = [event.text for event in events if isinstance(event, ReasoningDelta)]
+    assert deltas == ["Plan", " it", "\n\n", "Check", " twice"]
+    complete = [event for event in events if isinstance(event, ReasoningComplete)]
+    assert complete == [
+        ReasoningComplete(
+            block=ReasoningBlock(
+                source="responses",
+                text="Plan it\n\nCheck twice",
+                item_id="rs_1",
+                summary=("Plan it", "Check twice"),
+                encrypted="enc-1",
+                model_id=MODEL,
+            )
+        )
+    ]
+    assert "".join(deltas) == complete[0].block.text
+    assert [type(event) for event in events][-3:] == [TextDelta, Usage, Done]
+
+
+def test_stream_raw_reasoning_text_streams_and_completes():
+    delta = ResponseReasoningTextDeltaEvent(
+        content_index=0,
+        delta="raw thought",
+        item_id="rs_1",
+        output_index=0,
+        sequence_number=0,
+        type="response.reasoning_text.delta",
+    )
+    stream = _response_stream(
+        [
+            delta,
+            _item_done(_reasoning_item(content=("raw thought",))),
+            _completed(_response(_usage(10, 2, 0, 0))),
+        ]
+    )
+    client, fake_client = _make_client()
+    fake_client.responses.create.return_value = stream
+
+    events = list(client.stream([Turn(role="user", content=[TextBlock(text="hi")])], "system"))
+
+    assert events[0] == ReasoningDelta(text="raw thought")
+    assert isinstance(events[1], ReasoningComplete)
+    assert events[1].block.text == "raw thought"
+    assert events[1].block.encrypted == ""
+
+
+def test_translator_replays_current_turn_reasoning_in_stream_order():
+    turns = [
+        Turn(role="user", content=[TextBlock(text="q")]),
+        Turn(
+            role="assistant",
+            content=[
+                _block("rs_1"),
+                TextBlock(text="a"),
+                TextBlock(text="b"),
+                ToolUseBlock("call_1", "exec", {}),
+                _block("rs_2"),
+                ToolUseBlock("call_2", "exec", {}),
+            ],
+        ),
+        Turn(
+            role="user",
+            content=[ToolResultBlock("call_1", "one"), ToolResultBlock("call_2", "two")],
+        ),
+    ]
+
+    items = _turns_to_responses_input(turns, reasoning_replay="current_turn", model_id=MODEL)
+
+    assert items[1:6] == [
+        _wire("rs_1"),
+        {"role": "assistant", "content": "ab"},
+        _call("call_1"),
+        _wire("rs_2"),
+        _call("call_2"),
+    ]
+    assert [item["type"] for item in items[6:]] == ["function_call_output"] * 2
+
+
+def test_translator_replays_only_the_current_turn():
+    turns = [
+        Turn(role="user", content=[TextBlock(text="q1")]),
+        Turn(role="assistant", content=[_block("rs_old"), TextBlock(text="a1")]),
+        Turn(role="user", content=[TextBlock(text="q2")]),
+        Turn(role="assistant", content=[_block("rs_new"), ToolUseBlock("call_1", "exec", {})]),
+        Turn(role="user", content=[ToolResultBlock("call_1", "one")]),
+    ]
+
+    items = _turns_to_responses_input(turns, reasoning_replay="current_turn", model_id=MODEL)
+
+    assert [item["id"] for item in items if item.get("type") == "reasoning"] == ["rs_new"]
+    assert items[1] == {"role": "assistant", "content": "a1"}
+
+
+@pytest.mark.parametrize(
+    ("block", "policy"),
+    [
+        (_block(model_id="openai.other-model"), "current_turn"),
+        (_block(), "none"),
+        (_block(encrypted=""), "current_turn"),
+        (ReasoningBlock(source="converse", text="t", signature="s", model_id=MODEL), "all_turns"),
+    ],
+    ids=["other-model", "policy-none", "no-encrypted-content", "converse-block"],
+)
+def test_translator_skips_reasoning_it_may_not_replay(block, policy):
+    turns = [
+        Turn(role="user", content=[TextBlock(text="q")]),
+        Turn(
+            role="assistant",
+            content=[TextBlock(text="a"), block, TextBlock(text="b"), ToolUseBlock("c", "x", {})],
+        ),
+    ]
+
+    items = _turns_to_responses_input(turns, reasoning_replay=policy, model_id=MODEL)
+
+    assert items[1:] == [
+        {"role": "assistant", "content": "ab"},
+        {"type": "function_call", "call_id": "c", "name": "x", "arguments": "{}"},
+    ]
+
+
+def test_translator_keeps_message_before_calls_without_reasoning():
+    turns = [
+        Turn(
+            role="assistant",
+            content=[
+                TextBlock(text="a"),
+                ToolUseBlock("call_1", "exec", {}),
+                ToolUseBlock("call_2", "exec", {}),
+            ],
+        )
+    ]
+
+    assert _turns_to_responses_input(turns) == [
+        {"role": "assistant", "content": "a"},
+        _call("call_1"),
+        _call("call_2"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("replay", "summary", "include", "reasoning"),
+    [
+        ("current_turn", True, ["reasoning.encrypted_content"], {"summary": "auto"}),
+        ("all_turns", False, ["reasoning.encrypted_content"], None),
+        ("none", True, None, {"summary": "auto"}),
+        ("none", False, None, None),
+    ],
+)
+def test_request_reasoning_fields_follow_catalog_flags(replay, summary, include, reasoning):
+    client, fake_client = _make_client(reasoning_replay=replay, reasoning_summary=summary)
+    fake_client.responses.create.return_value = _response_stream([])
+
+    list(client.stream([Turn(role="user", content=[TextBlock(text="hi")])], "system"))
+
+    request = fake_client.responses.create.call_args.kwargs
+    assert request.get("include") == include
+    assert request.get("reasoning") == reasoning
+
+
+def _tool_loop_turns() -> list[Turn]:
+    return [
+        Turn(role="user", content=[TextBlock(text="q")]),
+        Turn(role="assistant", content=[_block(), ToolUseBlock("call_1", "exec", {})]),
+        Turn(role="user", content=[ToolResultBlock("call_1", "one")]),
+    ]
+
+
+def _has_reasoning(request: dict) -> bool:
+    return (
+        "include" in request
+        or "reasoning" in request
+        or any(item.get("type") == "reasoning" for item in request["input"])
+    )
+
+
+def _rejection(message: str, status: int = 400) -> RuntimeError:
+    error = RuntimeError(message)
+    error.status_code = status
+    return error
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "400 Your organization must be verified to generate reasoning summaries",
+        "400 Item with id 'rs_abc' not found. Items are not persisted when `store` is set to "
+        "false.",
+        "400 Unknown parameter: 'include'.",
+    ],
+)
+def test_reasoning_rejection_retries_once_without_reasoning_and_disables_it(caplog, message):
+    client, fake_client = _make_client(reasoning_replay="current_turn", reasoning_summary=True)
+    fake_client.responses.create.side_effect = [
+        _rejection(message),
+        _response_stream([]),
+        _response_stream([]),
+    ]
+
+    with caplog.at_level(logging.WARNING):
+        list(client.stream(_tool_loop_turns(), "system"))
+    list(client.stream(_tool_loop_turns(), "system"))
+
+    first, second, third = fake_client.responses.create.call_args_list
+    assert _has_reasoning(first.kwargs)
+    assert not _has_reasoning(second.kwargs)
+    assert not _has_reasoning(third.kwargs)
+    assert [item.get("type") for item in second.kwargs["input"][1:]] == [
+        None,
+        "function_call",
+        "function_call_output",
+    ]
+    assert client._reasoning_disabled is True
+    assert "Reasoning features rejected" in caplog.text
+
+
+def test_reasoning_rejection_raises_the_retry_error_when_retry_fails():
+    client, fake_client = _make_client(reasoning_replay="current_turn", reasoning_summary=True)
+    retry_error = _rejection("400 something else entirely")
+    fake_client.responses.create.side_effect = [
+        _rejection("400 invalid encrypted_content"),
+        retry_error,
+    ]
+
+    with pytest.raises(RuntimeError) as raised:
+        list(client.stream(_tool_loop_turns(), "system"))
+
+    assert raised.value is retry_error
+    assert fake_client.responses.create.call_count == 2
+    assert client._reasoning_disabled is False
+
+
+@pytest.mark.parametrize(
+    ("error", "replay"),
+    [
+        (_rejection("500 reasoning backend down", status=500), "current_turn"),
+        (_rejection("400 bad tool schema"), "current_turn"),
+        (_rejection("400 reasoning is not supported"), "none"),
+    ],
+    ids=["server-error", "unrelated-4xx", "no-reasoning-features-sent"],
+)
+def test_other_errors_are_raised_without_reasoning_retry(error, replay):
+    client, fake_client = _make_client(reasoning_replay=replay)
+    fake_client.responses.create.side_effect = [error]
+
+    with pytest.raises(RuntimeError) as raised:
+        list(client.stream([Turn(role="user", content=[TextBlock(text="hi")])], "system"))
+
+    assert raised.value is error
+    assert fake_client.responses.create.call_count == 1
+    assert client._reasoning_disabled is False

@@ -78,6 +78,27 @@ def test_load_models_returns_the_built_in_catalog():
     assert load_models() == DEFAULT_MODELS
 
 
+def test_reasoning_fields_per_catalog_entry():
+    """Claude and GPT replay reasoning within the turn; others keep the defaults."""
+    summarized = {
+        "bedrock-claude-opus-5-5",
+        "bedrock-claude-sonnet-5-5",
+        "bedrock-claude-fable-5-1",
+    }
+    for key, model in DEFAULT_MODELS.items():
+        is_claude = key.startswith("bedrock-claude-")
+        is_gpt = key.startswith(("bedrock-openai-", "openai-"))
+        expected_replay = "current_turn" if is_claude or is_gpt else "none"
+        expected_summary = key in summarized or is_gpt
+        assert model.reasoning_replay == expected_replay, key
+        assert model.reasoning_summary is expected_summary, key
+
+
+def test_reasoning_fields_default_to_off():
+    model = DEFAULT_MODELS["bedrock-kimi-k3"]
+    assert (model.reasoning_replay, model.reasoning_summary) == ("none", False)
+
+
 def test_replacement_catalog_membership_and_metadata():
     expected = {
         "bedrock-claude-opus-5-5",

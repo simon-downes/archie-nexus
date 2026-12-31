@@ -1,13 +1,16 @@
 """Canonical event scope and structured turn-field contract tests."""
 
+import pytest
 from archie_shared import events as event_module
 from archie_shared.events import (
     AssistantMessage,
+    AssistantReasoning,
     CompactionComplete,
     CompactionStart,
     ContextCompacted,
     IterationStart,
     LLMRequest,
+    ReasoningDelta,
     TextDelta,
     ToolCall,
     ToolResult,
@@ -297,3 +300,47 @@ def test_two_children_same_turn_and_iteration_kept_distinct_by_scope():
     )
     keys = {(a.scope, a.turn, a.iteration), (b.scope, b.turn, b.iteration)}
     assert len(keys) == 2
+
+
+def test_reasoning_events_roundtrip():
+    delta = ReasoningDelta(
+        id="rd1",
+        turn=1,
+        iteration=0,
+        scope="tk",
+        request_id="r1",
+        index=1,
+        text="hm",
+        subagent_index=0,
+    )
+    persisted = AssistantReasoning(
+        id="ar1",
+        turn=1,
+        iteration=0,
+        scope=None,
+        request_id="r1",
+        index=0,
+        content="why",
+        interrupted=True,
+    )
+    assert _roundtrip(delta) == delta
+    assert _roundtrip(persisted) == persisted
+    assert decode_event(encode_event(persisted), persisted=True) == persisted
+
+
+def test_assistant_reasoning_interrupted_defaults_to_false():
+    raw = (
+        '{"type":"assistant_reasoning","id":"a1","turn":1,"iteration":0,"scope":null,'
+        '"request_id":"r1","index":0,"content":"why"}'
+    )
+    event = decode_event(raw, persisted=True)
+    assert isinstance(event, AssistantReasoning) and event.interrupted is False
+
+
+def test_reasoning_delta_is_live_only():
+    delta = ReasoningDelta(
+        id="rd1", turn=1, iteration=0, scope=None, request_id="r1", index=0, text="hm"
+    )
+    assert not delta.persist and AssistantReasoning.persist
+    with pytest.raises(ValueError, match="live-only"):
+        decode_event(encode_event(delta), persisted=True)

@@ -25,6 +25,7 @@ from archie_shared.transcript import (
     CompactionNode,
     IterationNode,
     NoticeNode,
+    ReasoningNode,
     StreamNode,
     SubagentNode,
     TextNode,
@@ -52,6 +53,7 @@ from archie_cli.tui.conversation import (
     CompactionEntry,
     CompactionMarker,
     ErrorMessage,
+    ReasoningMessage,
     ShellOutput,
     StreamingMessage,
     TurnStatus,
@@ -376,6 +378,8 @@ def widget_for(node) -> Widget:
         return AssistantMessage(node.content.rstrip("\n"))
     if isinstance(node, StreamNode):
         return StreamingMessage(node.text)
+    if isinstance(node, ReasoningNode):
+        return ReasoningMessage(node.text, interrupted=node.interrupted)
     if isinstance(node, IterationNode):
         return IterationBlock(node)
     if isinstance(node, SubagentNode):
@@ -978,6 +982,10 @@ class TranscriptView(VerticalScroll):
         ):
             old.finish()  # same text: keep the rendered Markdown
             return
+        if isinstance(old, ReasoningMessage) and isinstance(node, ReasoningNode):
+            # A reasoning stream became final: keep the row (and whether it is expanded).
+            old.update_text(node.text, interrupted=node.interrupted)
+            return
         row.widget = row.build()
         self.mount(row.widget, after=old)
         old.remove()
@@ -1109,6 +1117,9 @@ class TranscriptView(VerticalScroll):
                 row = self._index.get(change.node.id)
                 if row is not None and isinstance(row.widget, StreamingMessage):
                     row.widget.append(change.text)
+                    self.scroll_if_at_bottom()
+                elif row is not None and isinstance(row.widget, ReasoningMessage):
+                    row.widget.append_text(change.text)
                     self.scroll_if_at_bottom()
             elif kind == "remove":
                 row = self._index.get(change.target_id)

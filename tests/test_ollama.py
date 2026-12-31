@@ -353,6 +353,8 @@ class TestProviderFactory:
                 max_output_tokens=32_768,
                 can_cache=False,
                 can_see=False,
+                reasoning_replay="none",
+                reasoning_summary=False,
             )
 
     def test_bedrock_falls_back_to_default_region(self):
@@ -377,4 +379,6 @@ class TestProviderFactory:
                 max_output_tokens=32_768,
                 can_cache=False,
                 can_see=False,
+                reasoning_replay="none",
+                reasoning_summary=False,
             )

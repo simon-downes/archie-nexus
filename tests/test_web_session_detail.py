@@ -213,6 +213,28 @@ async def test_detail_markdown_is_distinct_and_safe(session_logs):
 
 
 @pytest.mark.asyncio
+async def test_detail_reasoning_is_a_closed_details_block(session_logs):
+    w = session_logs
+    thought = w.reasoning("Check the **config** first.")
+    cut = w.reasoning("Half <a> thought", request_id="r2", interrupted=True)
+    w.write(SID, [w.user("go"), thought, w.assistant("Done."), cut])
+    html = (await _get(f"/sessions/{SID}")).text
+
+    block = re.search(
+        rf'<details class="reasoning" id="msg-{thought.id}">.*?</details>', html, re.S
+    )
+    assert block is not None
+    assert "<summary>Thinking</summary>" in block.group(0)
+    assert "<strong>config</strong>" in block.group(0)
+    assert html.index(block.group(0)) < html.index("Done.")
+    interrupted = re.search(
+        rf'<details class="reasoning" id="msg-{cut.id}">.*?</details>', html, re.S
+    )
+    assert '<span class="muted">interrupted</span>' in interrupted.group(0)
+    assert "<a>" not in interrupted.group(0)
+
+
+@pytest.mark.asyncio
 async def test_detail_tool_rows(session_logs):
     w = session_logs
     w.write(

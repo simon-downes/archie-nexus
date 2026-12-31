@@ -87,6 +87,7 @@ the agent kills Kiro and ends the active turn with `turn_error`.
 | Kiro | Canonical |
 | --- | --- |
 | `agent_message_chunk` | `text_delta`, then `assistant_message` per segment |
+| `agent_thought_chunk` | `reasoning_delta`, then `assistant_reasoning` per segment |
 | `tool_call` / `tool_call_update` for `@archie/<name>` | `tool_call` / `tool_result` named `<name>` |
 | skill load (`toolId` `disclose_context`) | `tool_call skill {"name"}` |
 | subagent dispatch (`kind` `agent-subtask`) | `tool_call subagent {"tasks": [{"agent", "prompt", "tier"}]}` (`tier` when the agent is a tier worker); child events scoped to its `toolCallId`, `subagent_index` 0 |

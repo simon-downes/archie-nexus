@@ -167,6 +167,8 @@ class _Scope:
     had_text: bool = False  # any text in this iteration
     boundary: bool = False  # the next text or tool call opens a new iteration
     ended: bool = False
+    reasoning: str = ""  # current thought text not yet in an assistant_reasoning
+    reasoning_index: int = 0  # ordinal of the next reasoning block in this iteration (139 D11)
 
 
 class TurnTranslator:
@@ -225,19 +227,63 @@ class TurnTranslator:
         state.text = ""
         state.flushed = True
 
+    def _flush_reasoning(
+        self, state: _Scope, out: list[Event], *, interrupted: bool = False
+    ) -> None:
+        """Write pending thought text as one reasoning block (139 D12).
+
+        Sets neither ``flushed`` nor ``had_text``: reasoning alone doesn't end a segment.
+        """
+        if not state.reasoning:
+            return
+        out.append(
+            state.factory.assistant_reasoning(
+                turn=self.turn,
+                iteration=state.iteration,
+                request_id=state.request_id,
+                index=state.reasoning_index,
+                content=state.reasoning,
+                interrupted=interrupted,
+            )
+        )
+        state.reasoning = ""
+        state.reasoning_index += 1
+
     def _open(self, state: _Scope, out: list[Event]) -> None:
         """Open iteration 0, or the next iteration once a boundary was reached."""
         if state.opened and not state.boundary:
             return
+        self._flush_reasoning(state, out)
         self._flush(state, out)
         state.opened = True
         state.iteration += 1
         state.request_id = str(ULID())
         state.flushed = state.result_written = state.had_text = state.boundary = False
+        state.reasoning_index = 0
         out.append(state.factory.iteration_start(turn=self.turn, iteration=state.iteration))
+
+    def _thought(self, scope: str | None, text: str, out: list[Event]) -> None:
+        state = self._scope(scope)
+        # Text before the thought ends its message, so text after it opens a new
+        # iteration through the ``flushed`` rule (139 D17).
+        self._flush(state, out)
+        if state.result_written:
+            state.boundary = True
+        self._open(state, out)
+        state.reasoning += text
+        out.append(
+            state.factory.reasoning_delta(
+                turn=self.turn,
+                iteration=state.iteration,
+                request_id=state.request_id,
+                index=state.reasoning_index,
+                text=text,
+            )
+        )
 
     def _text(self, scope: str | None, text: str, out: list[Event]) -> None:
         state = self._scope(scope)
+        self._flush_reasoning(state, out)
         if state.flushed or state.result_written:
             # Text after this iteration's assistant_message or a tool result needs a
             # fresh request key, or the TUI drops its deltas (D12).
@@ -262,6 +308,11 @@ class TurnTranslator:
             text = content.get("text") if isinstance(content, dict) else None
             if text:
                 self._text(self._scope_of(update), text, out)
+        elif kind == "agent_thought_chunk":
+            content = update.get("content") or {}
+            text = content.get("text") if isinstance(content, dict) else None
+            if text:
+                self._thought(self._scope_of(update), text, out)
         elif kind in ("tool_call", "tool_call_update"):
             self._tool_update(update, at, out)
         elif kind == "session_info_update":
@@ -315,6 +366,7 @@ class TurnTranslator:
             self._end_compaction(state, compaction, "failure", error, None, at, out)
 
     def _start_compaction(self, state: _Scope, at: float, out: list[Event]) -> _Compaction:
+        self._flush_reasoning(state, out)
         self._flush(state, out)
         compaction = _Compaction(str(ULID()), max(state.iteration, 0), at)
         self._compactions[state.factory.scope] = compaction
@@ -414,6 +466,7 @@ class TurnTranslator:
 
     def _start_tool(self, call_id: str, tool: _Tool, out: list[Event]) -> None:
         state = self._scope(tool.scope)
+        self._flush_reasoning(state, out)
         if state.result_written:
             state.boundary = True
         self._open(state, out)
@@ -482,9 +535,11 @@ class TurnTranslator:
         stop_reason: str | None,
         error: str | None = None,
     ) -> None:
-        """Flush a scope's text and write its terminal event (children only)."""
+        """Flush a scope's reasoning and text and write its terminal event (children only)."""
         state.ended = True
-        self._flush(state, out, interrupted=stop_reason == "cancelled")
+        interrupted = stop_reason == "cancelled"
+        self._flush_reasoning(state, out, interrupted=interrupted)
+        self._flush(state, out, interrupted=interrupted)
         if state.factory.scope is None:
             return
         if stop_reason == "cancelled":

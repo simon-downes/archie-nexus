@@ -4,6 +4,7 @@ from archie_shared.events import (
     CompactionComplete,
     CompactionStart,
     IterationStart,
+    ReasoningDelta,
     TextDelta,
     TurnComplete,
     TurnError,
@@ -15,6 +16,7 @@ from archie_shared.transcript import (
     CompactionNode,
     IterationNode,
     NoticeNode,
+    ReasoningNode,
     StreamNode,
     SubagentNode,
     TextNode,
@@ -38,6 +40,19 @@ def _delta(text, *, event_id, scope=None, index=None, request_id="r1", iteration
         iteration=iteration,
         scope=scope,
         request_id=request_id,
+        text=text,
+        subagent_index=index,
+    )
+
+
+def _thought(text, *, event_id, block=0, scope=None, index=None, request_id="r1", iteration=1):
+    return ReasoningDelta(
+        id=event_id,
+        turn=1,
+        iteration=iteration,
+        scope=scope,
+        request_id=request_id,
+        index=block,
         text=text,
         subagent_index=index,
     )
@@ -152,6 +167,111 @@ def test_unfinished_stream_becomes_message_when_turn_ends(session_logs):
     kinds = [type(i) for i in b.turns[0].items]
     assert kinds == [TextNode, NoticeNode]
     assert not any(isinstance(i, StreamNode) for i in b.turns[0].items)
+
+
+# -- reasoning ---------------------------------------------------------------
+
+
+def test_reasoning_stream_then_persisted_replaces_stream(session_logs):
+    w = session_logs
+    b = TranscriptBuilder()
+    b.apply(w.user("hi"))
+    first = b.apply(_thought("Let me ", event_id="rd1"))
+    assert [c.kind for c in first] == ["remove", "append"]
+    stream = first[1].node
+    assert isinstance(stream, ReasoningNode) and stream.streaming
+    assert stream.id == "reasoning-1-1-r1-0"
+    more = b.apply(_thought("think.", event_id="rd2"))
+    assert [(c.kind, c.target_id, c.text) for c in more] == [
+        ("append_text", "reasoning-1-1-r1-0-text", "think.")
+    ]
+    final = b.apply(w.reasoning("Let me think."))
+    assert [(c.kind, c.target_id) for c in final] == [("replace", "reasoning-1-1-r1-0")]
+    (item,) = b.turns[0].items
+    assert isinstance(item, ReasoningNode)
+    assert item.text == "Let me think." and not item.streaming and not item.interrupted
+    assert b.apply(_thought("late", event_id="rd3")) == []
+    # Reasoning and text streams of one request are separate nodes.
+    b.apply(_delta("Answer", event_id="d1"))
+    b.apply(w.assistant("Answer"))
+    assert [type(i) for i in b.turns[0].items] == [ReasoningNode, TextNode]
+
+
+def test_persisted_reasoning_without_stream_is_added(session_logs):
+    w = session_logs
+    b = TranscriptBuilder()
+    b.apply(w.user("hi"))
+    changes = b.apply(w.reasoning("Because."))
+    # A reconnect may have left a partial block in the page, so it is removed first.
+    assert [(c.kind, c.target_id) for c in changes] == [
+        ("remove", "reasoning-1-1-r1-0"),
+        ("append", None),
+    ]
+    (item,) = b.turns[0].items
+    assert isinstance(item, ReasoningNode) and item.text == "Because."
+
+
+def test_two_reasoning_blocks_in_one_request(session_logs):
+    w = session_logs
+    b = build(
+        [
+            w.user("hi"),
+            _thought("first", event_id="rd1", block=0),
+            w.reasoning("first", block=0),
+            _thought("second", event_id="rd2", block=1),
+            w.reasoning("second", block=1),
+            w.assistant("done"),
+        ]
+    )
+    items = b.turns[0].items
+    assert [type(i) for i in items] == [ReasoningNode, ReasoningNode, TextNode]
+    assert [(i.index, i.text) for i in items[:2]] == [(0, "first"), (1, "second")]
+
+
+def test_child_reasoning_nests_in_subagent_and_keeps_thinking_activity(session_logs):
+    w = session_logs
+    b = TranscriptBuilder()
+    b.apply(w.user("go"))
+    b.apply(
+        w.tool_call("subagent", {"tasks": [{"agent": "general", "prompt": "p"}]}, tool_use_id="tk")
+    )
+    b.apply(IterationStart(id="it", turn=1, iteration=1, scope="tk", subagent_index=0))
+    b.apply(_thought("hmm", event_id="rd1", scope="tk", index=0))
+    sub = b.subagents[("tk", 0)]
+    assert sub.activity == "Thinking..."
+    b.apply(w.reasoning("hmm", scope="tk", index=0))
+    (item,) = sub.items
+    assert isinstance(item, ReasoningNode) and item.text == "hmm" and not item.streaming
+    assert sub.activity == "Thinking..."
+    assert all(not isinstance(i, ReasoningNode) for i in b.turns[0].items)
+
+
+def test_unfinished_reasoning_stream_is_interrupted_when_turn_ends(session_logs):
+    w = session_logs
+    b = TranscriptBuilder()
+    b.apply(w.user("hi"))
+    b.apply(_thought("partial", event_id="rd1"))
+    b.apply(_thought("", event_id="rd2", block=1))
+    changes = b.apply(TurnInterrupted(id="ti", turn=1, scope=None))
+    assert [(c.kind, c.target_id) for c in changes[:2]] == [
+        ("replace", "reasoning-1-1-r1-0"),
+        ("remove", "reasoning-1-1-r1-1"),
+    ]
+    items = b.turns[0].items
+    assert [type(i) for i in items] == [ReasoningNode, NoticeNode]
+    assert items[0].interrupted and not items[0].streaming and items[0].text == "partial"
+
+
+def test_empty_persisted_reasoning_shows_nothing(session_logs):
+    w = session_logs
+    b = TranscriptBuilder()
+    b.apply(w.user("hi"))
+    b.apply(_thought("", event_id="rd1"))
+    changes = b.apply(w.reasoning(""))
+    assert [(c.kind, c.target_id) for c in changes] == [("remove", "reasoning-1-1-r1-0")]
+    assert b.turns[0].items == []
+    b.apply(w.reasoning("", request_id="r2"))
+    assert b.turns[0].items == []
 
 
 def test_duplicate_events_are_ignored(session_logs):

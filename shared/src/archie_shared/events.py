@@ -56,6 +56,22 @@ class TextDelta(Event, tag="text_delta", tag_field="type", forbid_unknown_fields
     subagent_index: int | None = None
 
 
+class ReasoningDelta(Event, tag="reasoning_delta", tag_field="type", forbid_unknown_fields=True):
+    """Live reasoning text for one block of a request.
+
+    ``index`` is the 0-based ordinal of the block among the reasoning blocks of the request.
+    """
+
+    id: str
+    turn: int
+    iteration: int
+    scope: str | None
+    request_id: str
+    index: int
+    text: str
+    subagent_index: int | None = None
+
+
 class LLMRequest(PersistedEvent, tag="llm_request", tag_field="type", forbid_unknown_fields=True):
     id: str
     scope: str | None
@@ -194,6 +210,26 @@ class AssistantMessage(
     subagent_index: int | None = None
 
 
+class AssistantReasoning(
+    PersistedEvent, tag="assistant_reasoning", tag_field="type", forbid_unknown_fields=True
+):
+    """Display text of one completed (or interrupted) reasoning block.
+
+    The durable copy of a request's ``reasoning_delta`` events. Opaque provider data
+    (signatures, encrypted content) is never recorded.
+    """
+
+    id: str
+    turn: int
+    iteration: int
+    scope: str | None
+    request_id: str
+    index: int
+    content: str
+    interrupted: bool = False
+    subagent_index: int | None = None
+
+
 class TurnComplete(
     PersistedEvent, tag="turn_complete", tag_field="type", forbid_unknown_fields=True
 ):
@@ -277,6 +313,7 @@ type SessionEvent = (
     | UserMessage
     | IterationStart
     | TextDelta
+    | ReasoningDelta
     | LLMRequest
     | CompactionStart
     | CompactionComplete
@@ -284,6 +321,7 @@ type SessionEvent = (
     | ToolCall
     | ToolResult
     | AssistantMessage
+    | AssistantReasoning
     | TurnComplete
     | TurnError
     | TurnInterrupted

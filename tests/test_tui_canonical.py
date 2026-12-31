@@ -26,6 +26,7 @@ from archie_shared.events import (
     Handshake,
     IterationStart,
     LLMRequest,
+    ReasoningDelta,
     SessionStatus,
     TextDelta,
     ToolCall,
@@ -366,6 +367,23 @@ async def test_live_assistant_message_finalizes_stream_without_duplicate():
     assert stream.text == "hello"
     (item,) = host.controller.builder.turns[0].items
     assert item.kind == "text" and item.content == "hello"
+
+
+def test_reasoning_delta_counts_output_but_stays_thinking():
+    controller, _ = make_controller()
+    controller.apply(_user())
+    controller.turn_active = True
+    controller.apply(IterationStart(id="i1", turn=1, iteration=0, scope=None))
+    controller.apply(
+        ReasoningDelta(
+            id="rd1", turn=1, iteration=0, scope=None, request_id="r1", index=0, text="x" * 40
+        )
+    )
+    assert controller.activity == "Thinking"
+    assert controller.estimated_output == 10
+    assert controller.session_output == 10
+    (item,) = controller.builder.turns[0].items
+    assert item.kind == "reasoning"
 
 
 def test_activity_tracks_provider_request_lifecycle():

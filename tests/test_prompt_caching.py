@@ -12,7 +12,7 @@ from archie_agent.llm.fake import FakeLLMClient
 from archie_agent.prompt import PromptSection, SystemPrompt
 from archie_agent.session import Session, Turn
 from archie_shared.models import BedrockProvider, ModelEntry
-from archie_shared.types import TextBlock, ToolResultBlock, ToolUseBlock
+from archie_shared.types import ReasoningBlock, TextBlock, ToolResultBlock, ToolUseBlock
 
 
 def _model() -> ModelEntry:
@@ -199,3 +199,63 @@ def test_marker_mismatch_falls_back_to_new_boundary(caplog):
     request = client.client.responses.create.call_args_list[1].kwargs
     assert _marked_texts(request) == ["static", "dynamic", "new"]
     assert "no longer matches history" in caplog.text
+
+
+def test_marker_survives_dropped_reasoning_and_merged_text(caplog):
+    """D18: assistant items change shape between requests; the marker is still found."""
+
+    class _Stream(list):
+        def close(self):
+            pass
+
+    client = BedrockOpenAIClient.__new__(BedrockOpenAIClient)
+    client.model_id = "model"
+    client._region = "region"
+    client.max_output_tokens = 100
+    client.can_cache = True
+    client._cache_enabled = True
+    client._previous_conversation_fingerprint = None
+    client.reasoning_replay = "current_turn"
+    client.reasoning_summary = False
+    client._reasoning_disabled = False
+    client.client = MagicMock()
+    client.client.responses.create.side_effect = [_Stream([]), _Stream([])]
+    system = SystemPrompt(PromptSection("static"), PromptSection("dynamic"))
+    reasoning = ReasoningBlock(
+        source="responses",
+        text="t",
+        item_id="rs_1",
+        summary=("t",),
+        encrypted="enc",
+        model_id="model",
+    )
+    first = [
+        Turn(role="user", content=[TextBlock("question")]),
+        Turn(
+            role="assistant",
+            content=[
+                TextBlock("a"),
+                reasoning,
+                TextBlock("b"),
+                ToolUseBlock("call-1", "exec", {}),
+            ],
+        ),
+        Turn(role="user", content=[ToolResultBlock("call-1", "first result")]),
+    ]
+    list(client.stream(first, system))
+    first_request = client.client.responses.create.call_args_list[0].kwargs
+    assert any(item.get("type") == "reasoning" for item in first_request["input"])
+
+    second = [
+        first[0],
+        Turn(role="assistant", content=[TextBlock("ab"), ToolUseBlock("call-1", "exec", {})]),
+        first[2],
+        Turn(role="assistant", content=[ToolUseBlock("call-2", "exec", {})]),
+        Turn(role="user", content=[ToolResultBlock("call-2", "second result")]),
+    ]
+    with caplog.at_level("WARNING"):
+        list(client.stream(second, system))
+
+    request = client.client.responses.create.call_args_list[1].kwargs
+    assert _marked_texts(request) == ["static", "dynamic", "first result", "second result"]
+    assert "no longer matches history" not in caplog.text

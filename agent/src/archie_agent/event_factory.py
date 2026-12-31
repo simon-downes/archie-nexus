@@ -8,8 +8,10 @@ from typing import Literal
 
 from archie_shared.events import (
     AssistantMessage,
+    AssistantReasoning,
     IterationStart,
     LLMRequest,
+    ReasoningDelta,
     TextDelta,
     ToolCall,
     ToolResult,
@@ -22,7 +24,8 @@ from archie_shared.models import ModelEntry, calculate_cost
 from archie_shared.types import ImageBlock
 from ulid import ULID
 
-from archie_agent.loop_events import Usage
+from archie_agent.loop_events import Reasoning, Usage
+from archie_agent.loop_events import ReasoningDelta as LoopReasoningDelta
 
 
 class EventFactory:
@@ -118,6 +121,42 @@ class EventFactory:
             subagent_index=self.subagent_index,
             request_id=request_id,
             text=text,
+        )
+
+    def reasoning_delta(
+        self, *, turn: int, iteration: int, request_id: str, index: int, text: str
+    ) -> ReasoningDelta:
+        return ReasoningDelta(
+            id=str(ULID()),
+            turn=turn,
+            iteration=iteration,
+            scope=self.scope,
+            subagent_index=self.subagent_index,
+            request_id=request_id,
+            index=index,
+            text=text,
+        )
+
+    def assistant_reasoning(
+        self,
+        *,
+        turn: int,
+        iteration: int,
+        request_id: str,
+        index: int,
+        content: str,
+        interrupted: bool = False,
+    ) -> AssistantReasoning:
+        return AssistantReasoning(
+            id=str(ULID()),
+            turn=turn,
+            iteration=iteration,
+            scope=self.scope,
+            subagent_index=self.subagent_index,
+            request_id=request_id,
+            index=index,
+            content=content,
+            interrupted=interrupted,
         )
 
     def tool_call(
@@ -230,3 +269,67 @@ class EventFactory:
 
 def now_utc() -> str:
     return datetime.now(UTC).isoformat()
+
+
+class ReasoningRecorder:
+    """Turn loop reasoning events into public events for one agent scope.
+
+    Streamed text is buffered per ``(request_id, index)`` until its block completes, so a
+    turn that ends mid-reasoning can persist the unfinished text with ``interrupted=True``.
+    Blocks without display text (Claude's default omitted display) produce no events.
+    """
+
+    def __init__(self, factory: EventFactory) -> None:
+        self._factory = factory
+        # (request_id, index) -> (iteration, streamed text)
+        self._pending: dict[tuple[str, int], tuple[int, str]] = {}
+
+    def delta(
+        self, event: LoopReasoningDelta, *, turn: int, iteration: int, request_id: str
+    ) -> ReasoningDelta | None:
+        """Return the public delta for streamed reasoning text, or None when it is empty."""
+        if not event.text:
+            return None
+        key = (request_id, event.index)
+        _, text = self._pending.get(key, (iteration, ""))
+        self._pending[key] = (iteration, text + event.text)
+        return self._factory.reasoning_delta(
+            turn=turn,
+            iteration=iteration,
+            request_id=request_id,
+            index=event.index,
+            text=event.text,
+        )
+
+    def complete(
+        self, event: Reasoning, *, turn: int, iteration: int, request_id: str
+    ) -> AssistantReasoning | None:
+        """Return the persisted event for a finished block, or None when it has no text."""
+        _, streamed = self._pending.pop((request_id, event.index), (iteration, ""))
+        content = event.block.text or streamed
+        if not content:
+            return None
+        return self._factory.assistant_reasoning(
+            turn=turn,
+            iteration=iteration,
+            request_id=request_id,
+            index=event.index,
+            content=content,
+        )
+
+    def unfinished(self, *, turn: int) -> list[AssistantReasoning]:
+        """Return interrupted events for every block that streamed text but never finished."""
+        events = [
+            self._factory.assistant_reasoning(
+                turn=turn,
+                iteration=iteration,
+                request_id=request_id,
+                index=index,
+                content=text,
+                interrupted=True,
+            )
+            for (request_id, index), (iteration, text) in self._pending.items()
+            if text
+        ]
+        self._pending.clear()
+        return events

@@ -163,8 +163,8 @@ The protocol has one public event union. The classification is declarative on ea
 
 | Class | Events | Meaning |
 | --- | --- | --- |
-| Persisted | `session_started`, `user_message`, `iteration_start`, `llm_request`, `context_compacted`, `assistant_message`, `tool_call`, `tool_result`, `turn_complete`, `turn_error`, `turn_interrupted` | Written to JSONL before live delivery; available to client replay and history reads |
-| Live-only | `handshake`, `session_status`, `text_delta`, `error_notice` | Sent over the WebSocket but never written to JSONL |
+| Persisted | `session_started`, `user_message`, `iteration_start`, `llm_request`, `context_compacted`, `assistant_reasoning`, `assistant_message`, `tool_call`, `tool_result`, `turn_complete`, `turn_error`, `turn_interrupted` | Written to JSONL before live delivery; available to client replay and history reads |
+| Live-only | `handshake`, `session_status`, `text_delta`, `reasoning_delta`, `error_notice` | Sent over the WebSocket but never written to JSONL |
 
 There is no parallel replay schema. A persisted event has the same shape whether the TUI receives
 it live over WebSocket or later from `GET /events`. When context compaction occurs, the agent persists
@@ -484,6 +484,13 @@ assistant_message(
 This is the authoritative durable copy of text previously shown through live-only `text_delta`
 events. It is not a snapshot of the whole child or turn history.
 
+When the model reasons with readable text, each reasoning block streams as live-only
+`reasoning_delta` events (same `request_id`, plus the block's `index` within the request) and is
+persisted as one `assistant_reasoning` when the block completes, before the request's
+`assistant_message`. `assistant_reasoning` is the durable copy of `reasoning_delta`, as
+`assistant_message` is of `text_delta`; reasoning that streamed but never completed is persisted
+with `interrupted=true` before the terminal event. Clients show it as a collapsed "Thinking" row.
+
 The agent then publishes each requested tool:
 
 ```text
@@ -728,8 +735,8 @@ serialized content is an idempotent duplicate. Reusing an ID with different cont
 
 ### Broadcasting a live-only event
 
-For `handshake`, `session_status`, `text_delta`, or `error_notice`, the coordinator skips the
-append and performs ordered queue admission only.
+For `handshake`, `session_status`, `text_delta`, `reasoning_delta`, or `error_notice`, the
+coordinator skips the append and performs ordered queue admission only.
 
 ### Slow clients do not block the session
 

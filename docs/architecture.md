@@ -303,9 +303,9 @@ Public events are flat tagged `msgspec` records defined in
 ```
 
 The persisted stream includes `session_started`, `user_message`, `iteration_start`, `llm_request`,
-`context_compacted`, `tool_call`, `tool_result`, `assistant_message`, `turn_complete`, `turn_error`,
-and `turn_interrupted`. The live-only set is exactly `handshake`, `session_status`, `text_delta`, and
-`error_notice`.
+`context_compacted`, `tool_call`, `tool_result`, `assistant_reasoning`, `assistant_message`,
+`turn_complete`, `turn_error`, and `turn_interrupted`. The live-only set is exactly `handshake`,
+`session_status`, `text_delta`, `reasoning_delta`, and `error_notice`.
 
 Root turns may compact at iteration boundaries before a provider request. Manual `/compact` performs
 one dedicated no-tools summary request and replaces the in-memory root transcript with one compacted
@@ -333,9 +333,11 @@ question. There is no
 `PROTOCOL_VERSION` is 5; clients and agents use this final contract together.
 
 The coordinator persists a persisted event before enqueueing it for broadcast. Live-only events are
-never appended. `text_delta` is intentionally excluded from history reads; assistant content is
-rebuilt from persisted `assistant_message` events, with partial text retained before an
-interruption or error. `llm_request` contains provider usage and immutable cost, so it is the sole
+never appended. `text_delta` and `reasoning_delta` are intentionally excluded from history reads;
+assistant content is rebuilt from persisted `assistant_message` events and the model's readable
+reasoning from `assistant_reasoning` events, with partial text retained before an interruption or
+error. Opaque reasoning data (signatures, encrypted content) stays on the agent's in-memory turns
+and is never persisted. `llm_request` contains provider usage and immutable cost, so it is the sole
 accounting source for clients and the orchestrator metrics index.
 
 ## Logs, accounting, and metrics
