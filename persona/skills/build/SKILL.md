@@ -3,10 +3,11 @@ name: build
 description: >
   Build a change from whatever input it is given (a one-line request, a tracker issue or a
   refined Brief) through its own plan, plan review, implementation, code review and PR, asking
-  only what the input leaves open. Use when asked to "/build", "use the build skill" or "build
-  this with the build skill", or when a prompt names the build skill. Not for producing only a
-  plan (use workflow-plan), reviewing existing changes (use workflow-review), trivial edits
-  that need no plan, or requests that don't name the build skill (use build-it).
+  only what the input leaves open. Use when the user says "/build", "build it", "build this
+  end to end" or "take this idea and run with it", hands over an idea, issue or Brief and
+  expects reviewed code back, or a prompt names the build skill. Not for producing only a plan
+  (use workflow-plan), reviewing existing changes (use workflow-review), trivial edits that
+  need no plan, or requests that name build-it (use build-it).
 ---
 
 # Purpose
@@ -19,16 +20,17 @@ the PR carries it as an artifact.
 
 # When to Use
 
-- The user or a prompt names the build skill for a change.
-- The input is an issue, a request or a Brief, and the expected result is reviewed code.
+- The user asks for something to be built ("build it", `/build`), or a prompt names the
+  build skill.
+- The input is an idea, an issue, a request or a Brief, and the expected result is reviewed
+  code.
 
 # When Not to Use
 
 - A plan to approve before any code: use workflow-plan.
 - Reviewing existing changes: use workflow-review.
 - A small, fully specified change: just make it.
-- "Build it" without naming this skill: use build-it, the default until build has handled
-  real work.
+- The user names build-it: use build-it.
 
 ---
 

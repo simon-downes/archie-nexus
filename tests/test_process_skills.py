@@ -13,7 +13,8 @@ from archie_agent.skills import _parse_skill_file
 
 SKILLS_DIR = Path(__file__).resolve().parents[1] / "persona" / "skills"
 PROCESS_SKILLS = ("build", "raise-pr", "refine")
-BUILD_IT_PHRASES = ("build it", "build-it", "build this end to end", "run with it")
+# The natural phrases for "build this"; build owns them, and build-it fires only when named.
+BUILD_PHRASES = ("build it", "build this end to end", "run with it")
 # Wording that only makes sense inside a task or pipeline the skills must not know about.
 FORBIDDEN_TERMS = (
     "tasks.",
@@ -68,13 +69,25 @@ def test_every_path_a_skill_names_exists_in_the_skill(skill: str):
     assert not missing, f"{skill}/SKILL.md names missing files: {missing}"
 
 
-@pytest.mark.parametrize("skill", PROCESS_SKILLS)
-def test_build_it_keeps_its_triggers(skill: str):
-    """build-it stays the default build workflow until build has handled real work."""
+def _use_when_phrases(skill: str) -> list[str]:
     description = _parse_skill_file(SKILLS_DIR / skill / "SKILL.md").description
-    use_when = description.partition("Not for")[0].lower()
-    quoted = re.findall(r'"([^"]*)"', use_when)
-    assert not [q for q in quoted for p in BUILD_IT_PHRASES if p in q]
+    return re.findall(r'"([^"]*)"', description.partition("Not for")[0].lower())
+
+
+def test_build_owns_the_build_phrases():
+    quoted = _use_when_phrases("build")
+    assert all(any(p in q for q in quoted) for p in BUILD_PHRASES)
+
+
+def test_build_it_fires_only_when_named():
+    """build-it stays available as a fallback, but only when the user names it."""
+    quoted = _use_when_phrases("build-it")
+    assert quoted and all("build-it" in q for q in quoted)
+
+
+@pytest.mark.parametrize("skill", ["raise-pr", "refine"])
+def test_other_skills_leave_the_build_phrases_alone(skill: str):
+    assert not [q for q in _use_when_phrases(skill) for p in BUILD_PHRASES if p in q]
 
 
 def test_pr_body_puts_risk_before_testing_and_plans_in_artifacts():

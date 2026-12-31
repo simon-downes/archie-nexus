@@ -160,6 +160,8 @@ input, a plan in /tmp, and delivery through raise-pr.
 
 - Branch naming (user, 2026-12-29): builds use `archie/<YYMMDD>-<slug>` instead of `build/<slug>`, so branch lists sort by date and the name matches the plan file (`plans/<repo>/<YYMMDD>-<slug>.md`, previously `<YYYY-MM-DD>-<slug>.md`); `build/` was generic enough to clash with projects that use it. The worktree directory and `name` field follow. The `buildplan` gate stays, so another tool's `archie/` branch is never taken for a build.
 
+- Triggers (user, 2026-12-29): build now takes the natural phrases ("build it", "build this end to end", "take this idea and run with it", an idea handed over) and build-it fires only when named ("build-it", "/build-it", "use build-it"). This replaces the MUST "leave build-it and its triggers unchanged": build-it's description and When to Use/Not sections changed; its process didn't. `tests/test_process_skills.py` now checks build owns the phrases, build-it quotes only its own name, and raise-pr and refine claim neither.
+
 ## Risks
 
 - Untested in real use: the first real `/build` run may show where the skill text needs work. build-it stays available.
