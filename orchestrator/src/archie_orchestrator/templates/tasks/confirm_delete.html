@@ -1,0 +1,21 @@
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "tasks/_macros.html" as t %}
+{% set active_nav = "tasks" %}
+{% block title %}Delete {{ task_ref(task.id) }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/tasks/tasks.css">{% endblock %}
+{% block content %}
+{%- set tid = task_ref(task.id) %}
+{{ ui.crumbs([("Tasks", "/tasks"), (tid, "/tasks/" ~ task.id), ("Delete", none)]) }}
+<div class="task-confirm stack">
+    {{ ui.page_header("Delete " ~ tid ~ "?", task.title) }}
+    <p>Session {{ t.session_link(task.session_id) }} keeps running. Deleting removes only the task, the record of how the session started. Stop the session in the usual way when you are done with it.</p>
+    <div class="cluster task-actions">
+        <form class="task-action" method="post" action="/tasks/{{ task.id }}/delete">
+            <input type="hidden" name="confirm" value="1">
+            {{ ui.button("Delete task", "danger", type="submit") }}
+        </form>
+        {{ ui.button("Cancel", "secondary outline", href="/tasks/" ~ task.id) }}
+    </div>
+</div>
+{% endblock %}

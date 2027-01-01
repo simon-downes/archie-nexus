@@ -117,6 +117,8 @@ class TaskView(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
         undelivered: The session is live, started over 120 s ago and its log holds no
             root user message: the prompt was most likely lost (an orchestrator restart
             before it was sent). Run the task again or send the prompt in the session.
+        last_reply: The session's last root assistant reply, read from its log; None
+            unless the caller asked for it (the web pages do, D10), or when there is none.
 
     The other attributes are :class:`TaskRecord`'s.
     """
@@ -143,3 +145,4 @@ class TaskView(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     session_status: str | None = None
     session_error: str | None = None
     undelivered: bool = False
+    last_reply: str | None = None

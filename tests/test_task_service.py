@@ -621,3 +621,52 @@ async def test_an_unreadable_log_is_not_undelivered(started, monkeypatch, caplog
 async def test_an_unstarted_task_is_never_undelivered(service):
     created = await _create(service, approve=True)
     assert created.undelivered is False
+
+
+# ---------------------------------------------------------------------------
+# Last reply (D10) and form field errors
+# ---------------------------------------------------------------------------
+
+
+async def test_with_last_reply_reads_the_last_root_reply_and_trims_it(started):
+    service, _, _, task_id, logs = started
+    view = await service.get(task_id)
+    assert (await service.with_last_reply(view)).last_reply is None  # no log yet
+    logs.write(
+        SID,
+        [
+            logs.user("p"),
+            logs.assistant("first"),
+            logs.assistant("second reply"),
+            logs.assistant("   "),
+            logs.assistant("a subagent's", scope="tu1", index=0),
+        ],
+    )
+    assert (await service.with_last_reply(view)).last_reply == "second reply"
+    assert (await service.with_last_reply(view, limit=6)).last_reply == "secon\u2026"
+    assert view.last_reply is None  # the API's views leave it out
+
+
+async def test_with_last_reply_of_an_unreadable_log_is_none(started, monkeypatch, caplog):
+    service, _, _, task_id, _ = started
+
+    def broken(path):
+        raise OSError("unreadable")
+
+    monkeypatch.setattr("archie_orchestrator.tasks.read_last_reply", broken)
+    with caplog.at_level(logging.WARNING):
+        view = await service.with_last_reply(await service.get(task_id))
+    assert view.last_reply is None and "last reply" in caplog.text
+
+
+async def test_with_last_reply_of_an_unstarted_task_reads_nothing(service):
+    created = await service.create({"title": "t", "prompt": "p", "workspace": "proj"}, user_id="u")
+    assert await service.with_last_reply(created) is created
+
+
+def test_field_errors_names_each_bad_field():
+    from archie_orchestrator.tasks import field_errors
+
+    errors = field_errors({"title": "", "prompt": "ok", "tier": "huge", "model": "x" * 201})
+    assert [error.field for error in errors] == ["title", "tier", "model"]
+    assert field_errors({"title": "t", "prompt": "p", "workspace": "w"}) == []

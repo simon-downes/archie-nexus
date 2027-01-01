@@ -1,0 +1,82 @@
+{#- Shared pieces of the task pages (tasks_web.py). Import with
+    {% import "tasks/_macros.html" as t %}. A task is a TaskView; names maps user ids to
+    usernames. Every value is task text or ids and goes through autoescape. -#}
+{%- import "ui/components.html" as ui -%}
+
+{#- A task's state as a badge. -#}
+{%- macro state_badge(task) -%}
+{%- set label, tone = task_badge(task) -%}
+{{ ui.badge(label, tone) }}
+{%- endmacro %}
+
+{#- A link to a session's page, or an em dash. -#}
+{%- macro session_link(session_id, label=none) -%}
+{%- if session_id -%}
+<a class="mono" href="/sessions/{{ session_id | urlencode }}">{{ label or session_id }}</a>
+{%- else -%}
+—
+{%- endif -%}
+{%- endmacro %}
+
+{#- Who created a task, and from which session. -#}
+{%- macro creator(task, names) -%}
+{{ names.get(task.created_by, task.created_by) | dash }}
+{%- if task.created_from %}
+<span class="muted">from</span> {{ session_link(task.created_from) }}
+{%- endif -%}
+{%- endmacro %}
+
+{#- A list row's note: why it didn't start, a lost prompt, or the last reply. -#}
+{%- macro row_note(task, undelivered_notice) -%}
+{%- if task.last_error -%}
+<span class="task-error">failed to start: {{ task.last_error }}</span>
+{%- elif task.undelivered -%}
+<span class="task-error">{{ undelivered_notice }}</span>
+{%- elif task.last_reply -%}
+<span class="task-reply">{{ task.last_reply }}</span>
+{%- else -%}
+<span class="muted">—</span>
+{%- endif -%}
+{%- endmacro %}
+
+{#- An action button in its own plain form, answered with a 303. -#}
+{%- macro action(task, name, label, variant="primary") -%}
+<form class="task-action" method="post" action="/tasks/{{ task.id }}/{{ name }}">
+    {{ ui.button(label, variant, type="submit") }}
+</form>
+{%- endmacro %}
+
+{#- A table of tasks for the list. -#}
+{%- macro task_table(tasks, names, undelivered_notice) -%}
+{%- set columns = [{"label": "Task"}, {"label": "Title"}, {"label": "Workspace"}, {"label": "State"}, {"label": "Created by"}, {"label": "Last reply"}] -%}
+{%- call(task) ui.table(columns, tasks) %}
+    <td class="task-id"><a class="mono" href="/tasks/{{ task.id }}">{{ task_ref(task.id) }}</a></td>
+    <td class="task-title"><a href="/tasks/{{ task.id }}">{{ task.title }}</a></td>
+    <td class="task-workspace mono">{{ task.workspace }}</td>
+    <td>{{ state_badge(task) }}</td>
+    <td class="task-creator">{{ creator(task, names) }}</td>
+    <td class="task-note">{{ row_note(task, undelivered_notice) }}</td>
+{%- endcall %}
+{%- endmacro %}
+
+{#- The task's fields: title, prompt and session settings. -#}
+{%- macro fields(values, errors, workspace_options, backend_options, tier_options, title_max, model_max) -%}
+{{ ui.field("title", "Title", value=values.title, required=true, errors=errors,
+            hint="Names the session.", attrs={"maxlength": title_max | string}) }}
+<div class="task-prompt">
+{{ ui.field("prompt", "Prompt", type="textarea", value=textarea_value(values.prompt or ""), required=true, errors=errors,
+            hint="Sent as it is, as the session's first message.") }}
+</div>
+<div class="task-settings">
+{%- if workspace_options %}
+{{ ui.field("workspace", "Workspace", type="select", value=values.workspace, options=workspace_options, required=true, errors=errors) }}
+{%- else %}
+{{ ui.field("workspace", "Workspace", value=values.workspace, required=true, errors=errors) }}
+{%- endif %}
+{{ ui.field("backend", "Backend", type="select", value=values.backend or "", options=backend_options, errors=errors) }}
+{{ ui.field("tier", "Tier", type="select", value=values.tier or "", options=tier_options, errors=errors) }}
+{{ ui.field("model", "Model", value=values.model, errors=errors,
+            hint="A model key. Overrides the tier; leave it empty to use the tier.",
+            attrs={"maxlength": model_max | string}) }}
+</div>
+{%- endmacro %}

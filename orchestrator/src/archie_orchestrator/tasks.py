@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 import msgspec
 from archie_shared.commands import ClientCommand, MessageCommand, SwitchModelCommand
 from archie_shared.config import ConfigError
-from archie_shared.events import ToolCall, UserMessage
+from archie_shared.events import AssistantMessage, ToolCall, UserMessage
 from archie_shared.kiro import kiro_model_id
 from archie_shared.models import load_models
 from archie_shared.plugins.manifest import LoadedPlugin, load_manifests
@@ -79,11 +79,17 @@ Kiro's translator already logs ``@archie/<name>`` calls as ``<name>``."""
 
 
 class TaskError(Exception):
-    """A task operation that can't be done; ``status`` is the HTTP status to answer with."""
+    """A task operation that can't be done; ``status`` is the HTTP status to answer with.
 
-    def __init__(self, message: str, status: int = 400) -> None:
+    ``field`` names the request field at fault (``title``, ``prompt``, ``workspace``,
+    ``backend``, ``tier`` or ``model``), so a form can show the message beside it; None
+    when the error isn't about one field.
+    """
+
+    def __init__(self, message: str, status: int = 400, *, field: str | None = None) -> None:
         super().__init__(message)
         self.status = status
+        self.field = field
 
 
 def derive_state(record: TaskRecord, session: SessionDescriptor | None) -> TaskState:
@@ -145,6 +151,25 @@ def _has_root_prompt(path: Path) -> bool:
     return any(
         isinstance(event, UserMessage) and event.scope is None for event in SessionLog(path).read()
     )
+
+
+def read_last_reply(path: Path) -> str | None:
+    """The last non-empty root ``assistant_message`` in a session log (D10); None when
+    there is none or no log."""
+    if not path.exists():
+        return None
+    reply = None
+    for event in SessionLog(path).read():
+        if isinstance(event, AssistantMessage) and event.scope is None and event.content.strip():
+            reply = event.content
+    return reply
+
+
+def trim_reply(text: str, limit: int) -> str:
+    """``text`` cut to at most ``limit`` characters, ending in an ellipsis when cut."""
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip() + "…"
 
 
 def bare_tool_name(name: str) -> str:
@@ -434,15 +459,7 @@ class TaskService:
         """
         _check_fields(data, EDIT_FIELDS)
         approve = _approve(data)
-        parsers: dict[str, Callable[[object], object]] = {
-            "title": _title,
-            "prompt": _prompt,
-            "workspace": _workspace,
-            "backend": lambda value: _choice(value, "backend", BACKENDS),
-            "tier": lambda value: _choice(value, "tier", TIERS),
-            "model": _model,
-        }
-        given = {name: parse(data[name]) for name, parse in parsers.items() if name in data}
+        given = {name: parse(data[name]) for name, parse in _PARSERS.items() if name in data}
         before = await asyncio.to_thread(self.store.get, task_id)
         if before is None:
             raise _not_found(task_id)
@@ -543,13 +560,15 @@ class TaskService:
         try:
             root = expand_workspace_root(self.config())
         except ConfigError as exc:
-            raise TaskError(f"cannot check the workspace: the config is invalid: {exc}") from None
+            raise TaskError(
+                f"cannot check the workspace: the config is invalid: {exc}", field="workspace"
+            ) from None
         try:
             if name.startswith("."):
                 raise ValueError(name)
             await asyncio.to_thread(workspaces.read_workspace, root, name)
         except (ValueError, OSError):  # OSError: a name too long for the filesystem
-            raise TaskError(f"no workspace named '{name}'") from None
+            raise TaskError(f"no workspace named '{name}'", field="workspace") from None
 
     def check_model(self, model: str, backend: str | None) -> None:
         """Check an operator's model against the backend the task will run on (D8).
@@ -565,10 +584,12 @@ class TaskService:
         try:
             config = self.config()
         except ConfigError as exc:
-            raise TaskError(f"cannot check the model: the config is invalid: {exc}") from None
+            raise TaskError(
+                f"cannot check the model: the config is invalid: {exc}", field="model"
+            ) from None
         error = model_error(model, backend or config.global_.backend, config, self.catalog())
         if error is not None:
-            raise TaskError(error)
+            raise TaskError(error, field="model")
 
     async def view(self, record: TaskRecord) -> TaskView:
         """A record's view, with the state read from its session's record."""
@@ -577,6 +598,31 @@ class TaskService:
             session = await self.tracker.get(record.session_id)
         undelivered = await self._undelivered(record, session)
         return make_view(record, session, undelivered=undelivered)
+
+    async def with_last_reply(self, view: TaskView, *, limit: int | None = None) -> TaskView:
+        """``view`` with ``last_reply`` read from its session's log (D10).
+
+        Args:
+            view: A task's view; one with no session is returned unchanged.
+            limit: Trim the reply to this many characters (lists show 500).
+
+        An unreadable log is logged and leaves ``last_reply`` None.
+        """
+        if view.session_id is None:
+            return view
+        try:
+            reply = await asyncio.to_thread(read_last_reply, self.log_path(view.session_id))
+        except Exception as exc:  # noqa: BLE001 — a missing reply mustn't break a page
+            log.warning(
+                "Task %s: cannot read session %s's log for its last reply: %s",
+                format_task_id(view.id),
+                view.session_id,
+                exc,
+            )
+            return view
+        if reply is not None and limit is not None:
+            reply = trim_reply(reply, limit)
+        return msgspec.structs.replace(view, last_reply=reply)
 
     def log_path(self, session_id: str) -> Path:
         """A session's event log, as the tracker keeps it: ``<home>/sessions/<id>.jsonl``."""
@@ -882,26 +928,26 @@ def _has_control(text: str) -> bool:
 
 def _title(value: object) -> str:
     if not isinstance(value, str):
-        raise TaskError("title must be a string")
+        raise TaskError("title must be a string", field="title")
     if _has_control(value):
-        raise TaskError("title must not contain control characters such as newlines")
+        raise TaskError("title must not contain control characters such as newlines", field="title")
     title = value.strip()
     if not 1 <= len(title) <= TITLE_MAX:
-        raise TaskError(f"title must be 1-{TITLE_MAX} characters")
+        raise TaskError(f"title must be 1-{TITLE_MAX} characters", field="title")
     return title
 
 
 def _prompt(value: object) -> str:
     if not isinstance(value, str) or not value.strip():
-        raise TaskError("prompt must be a non-blank string")
+        raise TaskError("prompt must be a non-blank string", field="prompt")
     if len(value.encode("utf-8", "surrogatepass")) > PROMPT_MAX:
-        raise TaskError(f"prompt must be at most {PROMPT_MAX // 1024} KiB", 413)
+        raise TaskError(f"prompt must be at most {PROMPT_MAX // 1024} KiB", 413, field="prompt")
     return value
 
 
 def _workspace(value: object) -> str:
     if not isinstance(value, str) or not value.strip() or _has_control(value):
-        raise TaskError("workspace must be a workspace name")
+        raise TaskError("workspace must be a workspace name", field="workspace")
     return value.strip()
 
 
@@ -909,7 +955,7 @@ def _choice(value: object, name: str, allowed: tuple[str, ...]) -> str | None:
     if value is None:
         return None
     if value not in allowed:
-        raise TaskError(f"{name} must be one of {', '.join(allowed)}")
+        raise TaskError(f"{name} must be one of {', '.join(allowed)}", field=name)
     return str(value)
 
 
@@ -917,8 +963,33 @@ def _model(value: object) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or _has_control(value):
-        raise TaskError("model must be a model key")
+        raise TaskError("model must be a model key", field="model")
     model = value.strip()
     if not 1 <= len(model) <= MODEL_MAX:
-        raise TaskError(f"model must be 1-{MODEL_MAX} characters")
+        raise TaskError(f"model must be 1-{MODEL_MAX} characters", field="model")
     return model
+
+
+_PARSERS: dict[str, Callable[[object], object]] = {
+    "title": _title,
+    "prompt": _prompt,
+    "workspace": _workspace,
+    "backend": lambda value: _choice(value, "backend", BACKENDS),
+    "tier": lambda value: _choice(value, "tier", TIERS),
+    "model": _model,
+}
+"""Each editable field's check (D20), which returns the value to store."""
+
+
+def field_errors(data: Mapping[str, Any]) -> list[TaskError]:
+    """The format error of each field given in ``data``, for a form that shows them all at
+    once; the service's own checks stop at the first. Workspace existence and the model's
+    fit with the backend are the service's checks, not these."""
+    errors = []
+    for name, parse in _PARSERS.items():
+        if name in data:
+            try:
+                parse(data[name])
+            except TaskError as exc:
+                errors.append(exc)
+    return errors
