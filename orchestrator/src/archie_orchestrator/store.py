@@ -13,7 +13,8 @@ adds the ``users`` and ``user_sessions`` tables (read and written by
 (for attribution only). Migration 6 adds the encrypted ``credentials`` and
 ``oauth_clients`` tables. Migration 7 adds the ``config`` documents and their
 ``config_history`` (read and written by :mod:`archie_orchestrator.config_store`), and
-``credentials.hints``. ``agent_token_hash`` and
+``credentials.hints``. Migration 10 adds the ``tasks`` table (read and written by
+:class:`TaskStore`). ``agent_token_hash`` and
 ``owner_id`` aren't part of ``SessionDescriptor``, so they aren't in :data:`COLUMNS` and
 record writes leave them alone.
 
@@ -41,6 +42,7 @@ from archie_shared.events import PendingQuestion
 from archie_shared.kiro import KIRO_MODEL_PREFIX
 from archie_shared.session import SessionDescriptor, split_id
 from archie_shared.session.index import session_start
+from archie_shared.tasks import TaskRecord
 from archie_shared.workspaces import SessionLocation
 
 log = logging.getLogger(__name__)
@@ -204,7 +206,7 @@ def _v1_row_values(record: SessionDescriptor) -> tuple:
     )
 
 
-NAME_SOURCES = ("id", "llm", "user")
+NAME_SOURCES = ("id", "llm", "agent", "user")
 """The prefixes of a stored ``name``, one per ``NameSource``."""
 
 
@@ -424,6 +426,29 @@ def _migration_9(conn: sqlite3.Connection, sessions_dir: Path) -> None:
     conn.execute("ALTER TABLE oauth_clients ADD COLUMN secret_hint TEXT")
 
 
+def _migration_10(conn: sqlite3.Connection, sessions_dir: Path) -> None:
+    """Add ``tasks``: first prompts waiting to become sessions (:class:`TaskStore`).
+
+    There is no status column: a task's state is derived from ``approved_at``,
+    ``session_id`` and the session's row. ``created_by`` and ``approved_by`` are
+    ``users.user_id`` values and ``session_id`` a ``sessions.session_id``; as everywhere
+    in this database, none is a foreign key.
+    """
+    del sessions_dir
+    conn.execute(
+        """CREATE TABLE tasks (
+ id INTEGER PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL,
+ workspace TEXT NOT NULL,
+ backend TEXT CHECK (backend IS NULL OR backend IN ('native', 'kiro')),
+ tier TEXT CHECK (tier IS NULL OR tier IN ('light', 'standard', 'deep')),
+ model TEXT, created_by TEXT, created_from TEXT,
+ untrusted INTEGER NOT NULL DEFAULT 0, approved_at TEXT, approved_by TEXT,
+ session_id TEXT, started_at TEXT, last_error TEXT,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"""
+    )
+    conn.execute("CREATE INDEX idx_tasks_session_id ON tasks(session_id)")
+
+
 MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_1,
     _migration_2,
@@ -434,6 +459,7 @@ MIGRATIONS: tuple[Callable[[sqlite3.Connection, Path], None], ...] = (
     _migration_7,
     _migration_8,
     _migration_9,
+    _migration_10,
 )
 """Canonical schema migrations; migration N brings ``user_version`` to N."""
 
@@ -715,3 +741,184 @@ class SessionStore:
         if row is None:
             raise KeyError(session_id)
         return _from_row(row)
+
+
+# ---------------------------------------------------------------------------
+# Task rows
+# ---------------------------------------------------------------------------
+
+TASK_COLUMNS = (
+    "id",
+    "title",
+    "prompt",
+    "workspace",
+    "backend",
+    "tier",
+    "model",
+    "created_by",
+    "created_from",
+    "untrusted",
+    "approved_at",
+    "approved_by",
+    "session_id",
+    "started_at",
+    "last_error",
+    "created_at",
+    "updated_at",
+)
+"""Every column of ``tasks``; a task's state is derived, never stored."""
+
+_TASK_INSERT_COLUMNS = TASK_COLUMNS[1:]
+
+
+def _task_from_row(row: sqlite3.Row) -> TaskRecord:
+    values = dict(row)
+    values["untrusted"] = bool(values["untrusted"])
+    return TaskRecord(**values)
+
+
+class TaskStore:
+    """Reads and writes ``tasks`` rows; the database must already be migrated.
+
+    It stores what it is given: :class:`~archie_orchestrator.tasks.TaskService` validates
+    the fields and decides what is allowed. The conditional writes (:meth:`approve`,
+    :meth:`clear_approval`, :meth:`claim`) check the row in the same statement, so two
+    callers can't both succeed. Each call opens and closes its own connection.
+    """
+
+    def __init__(self, db: Path) -> None:
+        self.db = Path(db)
+
+    @contextmanager
+    def _conn(self) -> Iterator[sqlite3.Connection]:
+        with closing(connect(self.db)) as conn, conn:
+            yield conn
+
+    def insert(
+        self,
+        *,
+        title: str,
+        prompt: str,
+        workspace: str,
+        created_at: str,
+        backend: str | None = None,
+        tier: str | None = None,
+        model: str | None = None,
+        created_by: str | None = None,
+        created_from: str | None = None,
+        untrusted: bool = False,
+        approved_at: str | None = None,
+        approved_by: str | None = None,
+    ) -> TaskRecord:
+        """Insert a task with no session; ``updated_at`` is ``created_at``.
+
+        Raises:
+            sqlite3.IntegrityError: If ``backend`` or ``tier`` breaks its CHECK.
+        """
+        values = {
+            "title": title,
+            "prompt": prompt,
+            "workspace": workspace,
+            "backend": backend,
+            "tier": tier,
+            "model": model,
+            "created_by": created_by,
+            "created_from": created_from,
+            "untrusted": int(bool(untrusted)),
+            "approved_at": approved_at,
+            "approved_by": approved_by,
+            "session_id": None,
+            "started_at": None,
+            "last_error": None,
+            "created_at": created_at,
+            "updated_at": created_at,
+        }
+        with self._conn() as conn:
+            cursor = conn.execute(
+                f"INSERT INTO tasks ({', '.join(_TASK_INSERT_COLUMNS)}) "
+                f"VALUES ({', '.join('?' * len(_TASK_INSERT_COLUMNS))})",
+                [values[column] for column in _TASK_INSERT_COLUMNS],
+            )
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (cursor.lastrowid,)).fetchone()
+        return _task_from_row(row)
+
+    def get(self, task_id: int) -> TaskRecord | None:
+        """One task, or None when there is no row."""
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        return _task_from_row(row) if row is not None else None
+
+    def list(self) -> list[TaskRecord]:
+        """Every task, newest first (``created_at``, then ``id``, descending)."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM tasks ORDER BY created_at DESC, id DESC").fetchall()
+        return [_task_from_row(row) for row in rows]
+
+    def queued(self) -> list[TaskRecord]:
+        """Approved tasks with no session, oldest first: the order the scheduler starts them."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM tasks WHERE approved_at IS NOT NULL AND session_id IS NULL "
+                "ORDER BY created_at, id"
+            ).fetchall()
+        return [_task_from_row(row) for row in rows]
+
+    def approve(self, task_id: int, *, approved_by: str | None, now: str) -> TaskRecord | None:
+        """Approve a pending task with no session and return the row as it now is.
+
+        An approved or started task is returned unchanged; the caller tells those apart.
+
+        Returns:
+            The row, or None when there is no task with that id.
+        """
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE tasks SET approved_at = ?, approved_by = ?, updated_at = ? "
+                "WHERE id = ? AND approved_at IS NULL AND session_id IS NULL",
+                (now, approved_by, now, task_id),
+            )
+            row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        return _task_from_row(row) if row is not None else None
+
+    def clear_approval(self, task_id: int, *, last_error: str, now: str) -> bool:
+        """Return a task that failed to start to pending, with the reason in ``last_error``.
+
+        A task that has a session is left alone.
+
+        Returns:
+            True when the row changed.
+        """
+        with self._conn() as conn:
+            cursor = conn.execute(
+                "UPDATE tasks SET approved_at = NULL, approved_by = NULL, last_error = ?, "
+                "updated_at = ? WHERE id = ? AND session_id IS NULL",
+                (last_error, now, task_id),
+            )
+        return cursor.rowcount == 1
+
+    def claim(
+        self,
+        task_id: int,
+        *,
+        session_id: str,
+        started_at: str,
+        expected_updated_at: str,
+        now: str,
+    ) -> bool:
+        """Record the session started for a task, clearing ``last_error``.
+
+        A compare-and-set: it succeeds only while the task is approved, has no session and
+        still has the ``updated_at`` the caller read, so a task deleted, started or changed
+        in between isn't claimed.
+
+        Returns:
+            True when the task was claimed.
+        """
+        with self._conn() as conn:
+            cursor = conn.execute(
+                "UPDATE tasks SET session_id = ?, started_at = ?, last_error = NULL, "
+                "updated_at = ? WHERE id = ? AND session_id IS NULL "
+                "AND approved_at IS NOT NULL AND updated_at = ?",
+                (session_id, started_at, now, task_id, expected_updated_at),
+            )
+        return cursor.rowcount == 1

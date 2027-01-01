@@ -14,6 +14,11 @@ is followed again while the container runs, or ends the session when it has gone
 :meth:`SessionTracker.stop` stops a container for ``DELETE`` (D19, D19a) and
 :meth:`SessionTracker.patch` renames a session or marks it seen for ``PATCH`` (D18).
 
+A session created with ``first_messages`` (a task's prompt) holds them until
+:meth:`SessionTracker.release_first_messages`, then sends them once on the agent's stream
+when the current connection has seen the Handshake and an ``idle`` ``session_status``.
+:meth:`SessionTracker.cancel_start` stops a session whose task couldn't be claimed.
+
 Sessions the user hasn't named get titles from a :class:`Titler` (plan 083): on the first
 root prompt, at the end of root turns 1, 3, 8, 15 and every 10 after, and at every root
 turn end while the session still has only its ID. Viewing a session that still has only
@@ -45,6 +50,7 @@ from typing import Protocol
 import msgspec
 import websockets
 from archie_shared.agent_sync import token_hash
+from archie_shared.commands import ClientCommand, encode_command
 from archie_shared.config import ConfigError
 from archie_shared.events import (
     ErrorNotice,
@@ -60,7 +66,13 @@ from archie_shared.events import (
 )
 from archie_shared.kiro import KIRO_MODEL_PREFIX
 from archie_shared.schemas import NexusConfig
-from archie_shared.session import SessionBackend, SessionDescriptor, container_name, split_id
+from archie_shared.session import (
+    NameSource,
+    SessionBackend,
+    SessionDescriptor,
+    container_name,
+    split_id,
+)
 from archie_shared.workspaces import SessionLocation
 from websockets.exceptions import WebSocketException
 
@@ -395,6 +407,16 @@ class SessionTracker:
         self._location_scan: set[str] = set()
         self._location_states: dict[str, LocationState] = {}
         self._location_buffers: dict[str, list[ToolCall | ToolResult]] = {}
+        # First messages (a task's prompt) by session: held until released, then sent
+        # once when the current connection is ready (Handshake, then an idle status).
+        # Popped before sending, so nothing is ever sent twice; dropped on session end.
+        self._first_messages: dict[str, list[ClientCommand]] = {}
+        self._released: set[str] = set()
+        self._ready: set[str] = set()
+        self._handshaken: set[str] = set()  # the current connection sent its Handshake
+        self._streams: dict[str, websockets.ClientConnection] = {}  # current connections
+        # Starting sessions to stop as soon as their container is up (a lost task claim).
+        self._cancelled_starts: set[str] = set()
 
     # -- lifecycle -----------------------------------------------------------
 
@@ -657,6 +679,8 @@ class SessionTracker:
         name: str | None,
         config: NexusConfig,
         owner_id: str | None = None,
+        name_source: NameSource | None = None,
+        first_messages: list[ClientCommand] | None = None,
     ) -> SessionDescriptor:
         """Record a new ``starting`` session and start its container in the background.
 
@@ -667,6 +691,10 @@ class SessionTracker:
             config: Config as of the request.
             owner_id: ID of the user who started the session, stored on its row for
                 attribution only; None leaves the row unowned.
+            name_source: Where ``name`` came from; None means ``user`` when a name is
+                given, else ``id``. The task scheduler passes ``agent``.
+            first_messages: Commands to send the agent once, in order, held until
+                :meth:`release_first_messages`; see :meth:`_deliver`.
 
         Returns:
             The ``starting`` record.
@@ -683,7 +711,7 @@ class SessionTracker:
             workspace=split_id(session_id)[0],
             backend="kiro" if backend == "kiro" else "native",
             name=name if name is not None else session_id,
-            name_source="user" if name is not None else "id",
+            name_source=name_source or ("user" if name is not None else "id"),
             status="starting",
             started_at=now_iso(),
         )
@@ -695,6 +723,8 @@ class SessionTracker:
             owner_id=owner_id,
         )
         self._records[session_id] = record
+        if first_messages:
+            self._first_messages[session_id] = list(first_messages)
         self._publish(record)
         self._spawn(session_id, self._start(prepared))
         return record
@@ -713,7 +743,91 @@ class SessionTracker:
             )
             return
         self._ports[session_id] = port
+        if session_id in self._cancelled_starts:
+            self._cancelled_starts.discard(session_id)
+            if await self._stop_cancelled(session_id):
+                return
         await self._follow(session_id)
+
+    # -- first messages ------------------------------------------------------
+
+    async def release_first_messages(self, session_id: str) -> None:
+        """Let the session's held first messages be sent; sends now if its stream is ready."""
+        if session_id not in self._first_messages:
+            return
+        self._released.add(session_id)
+        await self._deliver(session_id)
+
+    def drop_first_messages(self, session_id: str) -> None:
+        """Forget the session's first messages without sending them."""
+        self._first_messages.pop(session_id, None)
+        self._released.discard(session_id)
+
+    async def cancel_start(self, session_id: str) -> None:
+        """Stop a session created for a task that couldn't be claimed.
+
+        A session still ``starting`` is stopped as soon as its container is up; one already
+        past that is stopped now; an ended, stopping or unknown session is left alone.
+
+        Raises:
+            Exception: Whatever :meth:`stop` raised for a session stopped now.
+        """
+        record = self._records.get(session_id)
+        if record is None or record.ended or record.status == "stopping":
+            return
+        if record.status != "starting":
+            await self.stop(session_id)
+        elif session_id in self._ports:
+            await self._stop_now(session_id, record)  # up, but no status from the agent yet
+        else:
+            self._cancelled_starts.add(session_id)
+
+    async def _stop_cancelled(self, session_id: str) -> bool:
+        """Stop a session whose start was cancelled, now that its container is up.
+
+        Returns:
+            False when the stop failed and the container still runs, so it is followed.
+        """
+        record = self._records.get(session_id)
+        if record is None or record.ended or record.status == "stopping":
+            return True
+        log.info("Stopping session %s: its start was cancelled", session_id)
+        try:
+            await self._stop_now(session_id, record)
+        except Exception as exc:  # noqa: BLE001 — logged; the session is followed as usual
+            log.warning("Cannot stop cancelled session %s: %s", session_id, exc)
+            return False
+        return True
+
+    async def _deliver(self, session_id: str) -> None:
+        """Send the first messages once they are released and the stream is ready.
+
+        Ready means the current connection has delivered the agent's Handshake and then an
+        ``idle`` ``session_status``. The queue is popped before sending, so a send that
+        fails, or a later reconnect, never sends it again.
+        """
+        if session_id not in self._released or session_id not in self._ready:
+            return
+        stream = self._streams.get(session_id)
+        if stream is None:
+            return
+        queued = self._first_messages.pop(session_id, None)
+        self._released.discard(session_id)
+        if not queued:
+            return
+        try:
+            for command in queued:
+                await stream.send(encode_command(command))
+        except _STREAM_ERRORS as exc:
+            log.warning("Cannot send the first messages to session %s: %s", session_id, exc)
+            return
+        log.info("Sent %d first messages to session %s", len(queued), session_id)
+
+    def _forget_first_messages(self, session_id: str) -> None:
+        self.drop_first_messages(session_id)
+        self._ready.discard(session_id)
+        self._handshaken.discard(session_id)
+        self._cancelled_starts.discard(session_id)
 
     # -- stop and patch ------------------------------------------------------
 
@@ -745,6 +859,10 @@ class SessionTracker:
             raise SessionConflictError(f"Session '{session_id}' is still starting")
         if record.status == "stopping":
             raise SessionConflictError(f"Session '{session_id}' is already stopping")
+        return await self._stop_now(session_id, record)
+
+    async def _stop_now(self, session_id: str, record: SessionDescriptor) -> SessionDescriptor:
+        """:meth:`stop` once its checks have passed; a cancelled start skips them."""
         previous = record.status
         await self._update(session_id, status="stopping")
         try:
@@ -760,7 +878,8 @@ class SessionTracker:
             log.info("Session %s stop failed but its container has gone: %s", session_id, exc)
             log_removed = False
         runner = self._runners.get(session_id)
-        if runner is not None and not runner.done():
+        # A cancelled start stops from its own runner, which must finish the stop.
+        if runner is not None and not runner.done() and runner is not asyncio.current_task():
             runner.cancel()  # the stream is over; nothing it sends changes the record now
         if log_removed:
             self._discard.add(session_id)
@@ -821,7 +940,8 @@ class SessionTracker:
 
         When the stream closes or can't be opened, the session ends if its container has
         gone; otherwise it is followed again after :func:`resubscribe_delay` (D14).
-        Cancellation (:meth:`close`) skips that check.
+        Cancellation (:meth:`close`) skips that check. While connected, the connection is
+        where held first messages are sent (:meth:`_deliver`).
         """
         attempt = 0
         while True:
@@ -834,10 +954,18 @@ class SessionTracker:
                 ) as backend:
                     log.info("Tracking session %s", session_id)
                     self.request_location(session_id, scan=True)
-                    async for frame in backend:
-                        attempt = 0
-                        if isinstance(frame, str):
-                            await self._on_frame(session_id, frame)
+                    self._streams[session_id] = backend
+                    try:
+                        async for frame in backend:
+                            attempt = 0
+                            if isinstance(frame, str):
+                                await self._on_frame(session_id, frame)
+                    finally:
+                        # A reconnect must see its own Handshake and idle status first.
+                        if self._streams.get(session_id) is backend:
+                            del self._streams[session_id]
+                        self._ready.discard(session_id)
+                        self._handshaken.discard(session_id)
             except _STREAM_ERRORS as exc:
                 log.info("Session %s stream closed: %s", session_id, exc)
             if not await self._still_running(session_id):
@@ -855,6 +983,8 @@ class SessionTracker:
         sets status, model and question, and a ``kiro/`` model marks the backend. The
         turn-1 ``user_message`` and scheduled ``turn_complete`` events request a title;
         ``tool_call`` and ``tool_result`` events feed the session's location (084 D27).
+        The first ``idle`` status after a connection's Handshake makes the stream ready
+        for held first messages (:meth:`_deliver`).
         """
         try:
             event = decode_event(frame)
@@ -864,6 +994,17 @@ class SessionTracker:
         record = self._records.get(session_id)
         if record is None or record.ended:
             return
+        became_ready = False
+        if isinstance(event, Handshake):
+            self._handshaken.add(session_id)
+        elif (
+            isinstance(event, SessionStatus)
+            and event.state in ("idle", "done")
+            and session_id in self._handshaken
+            and session_id not in self._ready
+        ):
+            self._ready.add(session_id)
+            became_ready = True
         if isinstance(event, (ToolCall, ToolResult)) and self.workspace_root is not None:
             try:
                 self._location_event(session_id, event)
@@ -903,6 +1044,8 @@ class SessionTracker:
             current = self._records.get(session_id, record)
             if title_due(event.turn) or current.name_source == "id":
                 self.request_title(session_id)
+        if became_ready:
+            await self._deliver(session_id)
 
     async def _still_running(self, session_id: str) -> bool:
         """After the stream closed: True to follow again; False (``exited`` if gone) to stop."""
@@ -1232,6 +1375,7 @@ class SessionTracker:
             self._activity_written.pop(session_id, None)
             self._location_states.pop(session_id, None)  # an ended session keeps its location
             self._location_buffers.pop(session_id, None)
+            self._forget_first_messages(session_id)
         self._publish(record)
         try:
             written = await self._persist(session_id, strict=strict)

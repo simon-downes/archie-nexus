@@ -33,6 +33,10 @@ are relative to the mount:
   PUT    /config/core                     — save it (admin)
   GET    /config/plugins/{plugin_id}      — one plugin's config document
   PUT    /config/plugins/{plugin_id}      — save it (admin)
+  GET    /tasks                           — every task, newest first (:mod:`.tasks_api`)
+  POST   /tasks                           — create a task, optionally approved (201)
+  GET    /tasks/{task_id}                 — one task
+  POST   /tasks/{task_id}/approve         — approve a task that hasn't started
   POST   /device/code                     — start a device login (public; :mod:`.device`)
   POST   /device/token                    — poll a device login for its token (public)
   POST   /logout                          — log out: delete the caller's user session
@@ -59,7 +63,16 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route, WebSocketRoute
 
-from archie_orchestrator import access, agent_api, config_api, device, stopping, store, workspaces
+from archie_orchestrator import (
+    access,
+    agent_api,
+    config_api,
+    device,
+    stopping,
+    store,
+    tasks_api,
+    workspaces,
+)
 from archie_orchestrator.auth import AuthError
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import LOCKED_MESSAGE, CredentialsLocked
@@ -779,6 +792,7 @@ routes = [
     Route("/auth/clients/{provider}", auth_client_put, methods=["PUT"]),
     Route("/auth/clients/{provider}", auth_client_delete, methods=["DELETE"]),
     *config_api.routes,
+    *tasks_api.routes,
     *device.routes,
     Mount("/agent", routes=agent_api.routes),
 ]

@@ -21,6 +21,7 @@ from archie_orchestrator.tracker import (
     SessionTracker,
     resubscribe_delay,
 )
+from archie_shared.commands import MessageCommand, SwitchModelCommand, encode_command
 from archie_shared.config import ConfigError, home_dir
 from archie_shared.events import PendingQuestion, QuestionOption
 from archie_shared.schemas import NexusConfig
@@ -870,6 +871,168 @@ async def test_reconcile_retries_while_docker_fails(monkeypatch):
         finally:
             runtime.run_gate.set()
             await restarted.close()
+
+
+# ---------------------------------------------------------------------------
+# First messages: a task's held prompt, sent once (tasks D6, D7)
+# ---------------------------------------------------------------------------
+
+PROMPT = MessageCommand(content="Fix the build")
+SENT_PROMPT = encode_command(PROMPT)
+
+
+async def _create_task_session(tracker, *, first_messages=(PROMPT,)):
+    return await tracker.create(
+        "proj",
+        backend="native",
+        name="Fix it",
+        config=NexusConfig(),
+        name_source="agent",
+        first_messages=list(first_messages),
+    )
+
+
+async def test_create_with_the_agent_name_source():
+    tracker = _tracker(FakeRuntime(run_error=DockerError("docker run", "x", 1)))
+    created = await _create_task_session(tracker)
+    assert (created.name, created.name_source) == ("Fix it", "agent")
+    assert tracker.store.get(created.session_id).name_source == "agent"
+    await tracker.close()
+
+
+async def test_held_first_messages_are_not_sent_until_released():
+    tracker = _tracker()
+    agent = FakeAgent([handshake_frame(), status_frame("idle"), 5.0])
+    with _patch_agent(agent):
+        created = await _create_task_session(tracker)
+        sid = created.session_id
+        await until(lambda: tracker.live(sid).status == "idle")
+        assert agent.sent == []
+
+        await tracker.release_first_messages(sid)  # after the idle status: sent at once
+        assert agent.sent == [SENT_PROMPT]
+        await tracker.release_first_messages(sid)
+        assert agent.sent == [SENT_PROMPT]
+        await tracker.close()
+
+
+async def test_released_messages_wait_for_the_handshake_and_an_idle_status():
+    runtime = FakeRuntime()
+    runtime.run_gate = threading.Event()
+    tracker = _tracker(runtime)
+    agent = FakeAgent([handshake_frame(), status_frame("working"), 0.2, status_frame("idle"), 5.0])
+    switch = SwitchModelCommand(model_key="m2")
+    with _patch_agent(agent):
+        created = await _create_task_session(tracker, first_messages=(switch, PROMPT))
+        sid = created.session_id
+        await tracker.release_first_messages(sid)  # before the container is up
+        runtime.run_gate.set()
+        await until(lambda: tracker.live(sid).status == "working")
+        assert agent.sent == []  # a Handshake alone isn't enough
+
+        await until(lambda: len(agent.sent) == 2)
+        assert agent.sent == [encode_command(switch), SENT_PROMPT]  # the switch comes first
+        await tracker.close()
+
+
+async def test_a_reconnect_after_delivery_never_resends(fast_retry):
+    tracker = _tracker()
+    agent = FakeAgent(
+        [handshake_frame(), status_frame("idle")],
+        [handshake_frame(), status_frame("idle"), 5.0],
+    )
+    with _patch_agent(agent):
+        created = await _create_task_session(tracker)
+        sid = created.session_id
+        await tracker.release_first_messages(sid)
+        await until(lambda: len(agent.urls) == 2)
+        await until(lambda: tracker.live(sid).status == "idle")
+        await asyncio.sleep(0.05)
+        assert agent.sent == [SENT_PROMPT]
+        await tracker.close()
+
+
+async def test_a_reconnect_before_delivery_sends_after_its_own_idle_status(fast_retry):
+    tracker = _tracker()
+    agent = FakeAgent(
+        [handshake_frame(), status_frame("idle")],
+        [handshake_frame(), 0.3, status_frame("idle"), 5.0],
+    )
+    with _patch_agent(agent):
+        created = await _create_task_session(tracker)
+        sid = created.session_id
+        await until(lambda: len(agent.urls) == 2)
+        # The first connection was ready, but it has gone: this one hasn't been idle yet.
+        await tracker.release_first_messages(sid)
+        assert agent.sent == []
+        await until(lambda: agent.sent == [SENT_PROMPT])
+        await tracker.close()
+
+
+async def test_a_session_that_ends_before_its_handshake_drops_the_queue():
+    tracker = _tracker(FakeRuntime(run_error=RuntimeError("did not become ready")))
+    created = await _create_task_session(tracker)
+    sid = created.session_id
+    await until(lambda: sid not in tracker._records)
+    assert sid not in tracker._first_messages
+    await tracker.release_first_messages(sid)  # nothing left to send
+    await tracker.close()
+
+
+async def test_dropped_first_messages_are_never_sent():
+    tracker = _tracker()
+    agent = FakeAgent([handshake_frame(), status_frame("idle"), 5.0])
+    with _patch_agent(agent):
+        created = await _create_task_session(tracker)
+        sid = created.session_id
+        tracker.drop_first_messages(sid)
+        await tracker.release_first_messages(sid)
+        await until(lambda: tracker.live(sid).status == "idle")
+        await asyncio.sleep(0.05)
+        assert agent.sent == []
+        await tracker.close()
+
+
+async def test_cancel_start_stops_a_starting_session_once_it_is_up():
+    runtime = FakeRuntime(log_removed=True)
+    runtime.run_gate = threading.Event()
+    tracker = _tracker(runtime)
+    agent = FakeAgent([handshake_frame(), status_frame("idle"), 5.0])
+    with _patch_agent(agent):
+        created = await _create_task_session(tracker)
+        sid = created.session_id
+        tracker.drop_first_messages(sid)
+        await tracker.cancel_start(sid)
+        assert runtime.stops == []  # still starting
+        runtime.run_gate.set()
+        await until(lambda: sid not in tracker._records)
+    assert runtime.stops == [sid]
+    assert agent.urls == []  # never followed, never sent anything
+    assert tracker.store.get(sid) is None  # no prompt in its log: discarded
+    await tracker.close()
+
+
+async def test_cancel_start_stops_a_live_session_now_and_ignores_ended_ones():
+    runtime = FakeRuntime()
+    tracker = make_tracker({SID: PORT}, runtime=runtime)
+    await tracker.cancel_start(SID)
+    assert runtime.stops == [SID]
+    assert tracker.store.get(SID).status == "stopped"
+
+    await tracker.cancel_start(SID)  # ended
+    await tracker.cancel_start("other-01kabc")  # unknown
+    assert runtime.stops == [SID]
+    await tracker.close()
+
+
+async def test_cancel_start_of_an_up_session_without_a_status_stops_it_now():
+    runtime = FakeRuntime()
+    tracker = make_tracker(records=[record(status="starting")], runtime=runtime)
+    tracker._ports[SID] = PORT  # the container is up; the agent hasn't reported yet
+    await tracker.cancel_start(SID)
+    assert runtime.stops == [SID]
+    assert tracker.store.get(SID).status == "stopped"
+    await tracker.close()
 
 
 # ---------------------------------------------------------------------------
