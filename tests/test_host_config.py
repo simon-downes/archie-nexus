@@ -494,6 +494,125 @@ def test_the_agent_syncs_while_it_runs(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Syncing on request: the orchestrator's nudge (#123)
+# ---------------------------------------------------------------------------
+
+
+async def _wait_for(condition, seconds: float = 5.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "the condition never held"
+        await asyncio.sleep(0.005)
+
+
+async def _started_loop(host, **kwargs) -> asyncio.Task:
+    syncing = asyncio.create_task(host_config.sync_loop(host, **kwargs))
+    await _wait_for(lambda: host_config._wake is not None)
+    return syncing
+
+
+async def _stop(syncing: asyncio.Task) -> None:
+    syncing.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await syncing
+
+
+async def test_request_sync_without_a_loop_returns_false():
+    assert host_config.request_sync() is False
+    source = CountingSource()
+    syncing = await _started_loop(_started(source), interval=300)
+    assert host_config.request_sync() is True
+    await _stop(syncing)
+    assert host_config.request_sync() is False
+
+
+async def test_requests_coalesce_into_one_sync():
+    source = CountingSource()
+    host = _started(source)
+    syncing = await _started_loop(host, interval=300, spacing=0)
+    before = len(source.requests)
+    try:
+        for _ in range(5):
+            host_config.request_sync()
+        await _wait_for(lambda: len(source.requests) > before)
+        await asyncio.sleep(0.1)
+        assert len(source.requests) == before + 1
+    finally:
+        await _stop(syncing)
+
+
+async def test_requested_syncs_are_spaced():
+    source = CountingSource()
+    host = _started(source)
+    syncing = await _started_loop(host, interval=300, spacing=0.3)
+    before = len(source.requests)
+    try:
+        host_config.request_sync()  # no sync for 0.3 s before it: at once
+        await _wait_for(lambda: len(source.requests) == before + 1, seconds=0.25)
+        first = time.monotonic()
+        host_config.request_sync()
+        await _wait_for(lambda: len(source.requests) == before + 2)
+        assert time.monotonic() - first >= 0.25
+    finally:
+        await _stop(syncing)
+
+
+async def test_a_request_during_a_sync_causes_another_sync():
+    """The request is cleared before the sync starts, so one made mid-sync isn't lost."""
+    import threading
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    class Blocking(CountingSource):
+        blocking = False
+
+        def sync(self, request):
+            if self.blocking:
+                self.blocking = False
+                entered.set()
+                release.wait(5)
+            return super().sync(request)
+
+    source = Blocking()
+    host = _started(source)
+    syncing = await _started_loop(host, interval=300, spacing=0)
+    before = len(source.requests)
+    try:
+        source.blocking = True
+        host_config.request_sync()
+        await _wait_for(entered.is_set)
+        host_config.request_sync()  # while the first sync is still running
+        release.set()
+        await _wait_for(lambda: len(source.requests) >= before + 2)
+    finally:
+        release.set()
+        await _stop(syncing)
+
+
+def test_post_sync_makes_the_running_agent_sync_now(monkeypatch):
+    """The agent's ``POST /sync`` route brings a host edit in long before its 300 s poll."""
+    from archie_agent import app as app_module
+
+    (home_dir() / "config.yaml").write_text(f'global:\n  model: "{MODEL}"\n')
+    monkeypatch.setenv("ARCHIE_SESSION_ID", "test-session")
+    with (
+        patch.object(app_module, "create_llm_client", return_value=MagicMock()),
+        TestClient(app_module.app) as agent,
+    ):
+        (home_dir() / "config.yaml").write_text(
+            f'global:\n  model: "{MODEL}"\nplugins:\n  jira: {{enabled: false}}\n'
+        )
+        reply = agent.post("/sync")
+        assert reply.status_code == 202
+        assert reply.json() == {"status": "accepted"}
+        deadline = time.monotonic() + 5
+        while host_config.current().config().plugins.get("jira") is None:
+            assert time.monotonic() < deadline, "the agent never synced"
+            time.sleep(0.02)
+
+
+# ---------------------------------------------------------------------------
 # Agent startup
 # ---------------------------------------------------------------------------
 

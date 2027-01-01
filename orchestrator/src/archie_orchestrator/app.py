@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+import httpx
 from archie_shared.config import home_dir
 from archie_shared.protocol import API_PREFIX
 from archie_shared.schemas import expand_workspace_root
@@ -25,6 +26,12 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from archie_orchestrator import access, api, config_store, configure_logging, pages, stopping, store
+from archie_orchestrator.agent_notify import (
+    AgentNotifier,
+    agent_notify_loop,
+    change_fingerprint,
+    live_endpoints,
+)
 from archie_orchestrator.auth import AuthService
 from archie_orchestrator.config_source import StoredConfigError, config_source
 from archie_orchestrator.credential_refresh import credential_refresh_loop
@@ -190,6 +197,16 @@ async def lifespan(app: Starlette):
     purge_loop = asyncio.create_task(_user_session_purge_loop(state), name="user-session-purge")
     purge_loop.add_done_callback(_log_loop_exit)
 
+    # Nudge running agents to sync when the stored config or credentials change (#123).
+    notify_client = httpx.AsyncClient(trust_env=False)
+    notifier = AgentNotifier(
+        lambda: live_endpoints(tracker),
+        lambda: change_fingerprint(credentials),
+        notify_client,
+    )
+    notify_loop = asyncio.create_task(agent_notify_loop(notifier), name="agent-notify")
+    notify_loop.add_done_callback(_log_loop_exit)
+
     # The server sets this as its shutdown starts, which ends the SSE streams (plan 115).
     stopping.install(app)
     try:
@@ -197,7 +214,7 @@ async def lifespan(app: Starlette):
     finally:
         stopping.uninstall(app)
 
-    loops = (metrics_loop, refresh_loop, purge_loop)
+    loops = (metrics_loop, refresh_loop, purge_loop, notify_loop)
     for handle in loops:
         handle.cancel()
     for handle in loops:
@@ -205,6 +222,7 @@ async def lifespan(app: Starlette):
             await handle
         except asyncio.CancelledError:
             pass
+    await notify_client.aclose()
     await tracker.close()
 
     active = get_active_ws_connections()
