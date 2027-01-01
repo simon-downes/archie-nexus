@@ -5,7 +5,7 @@ its own styling:
 - UserMessage: the text beside a purple left bar, no header
 - AssistantMessage: rendered Markdown, no header, lined up with the tool rows
 - StreamingMessage: Markdown that updates live during generation
-- ReasoningMessage: dim "Thinking" block, collapsed to its latest paragraph
+- ReasoningMessage: dim reasoning block with no header, collapsed to its latest paragraph
 - ErrorMessage: red styling for agent/server errors (recorded in the session)
 - ClientErrorMessage: warning styling for client/transport errors (local only,
   NOT recorded in the session log)
@@ -275,24 +275,21 @@ class ReasoningMessage(Widget):
         self.expanded = False
 
     def _body(self) -> Text:
-        text = Text(style=theme.MUTED)
-        header = "∴ Thinking" + (" (interrupted)" if self.interrupted else "")
-        text.append(header, style=Style(color=theme.MUTED, italic=True))
         paragraphs = reasoning_paragraphs(self.text)
         if self.expanded:
             body = self.text.strip("\n")
         else:
             body = paragraphs[-1] if paragraphs else ""
-        if body:
-            text.append("\n" + body)
+        text = Text(body, style=theme.MUTED)
+        if self.interrupted:
+            suffix = " (interrupted)" if body else "(interrupted)"
+            text.append(suffix, style=Style(color=theme.MUTED, italic=True))
         return text
 
     def _toggle_label(self) -> str:
         if self.expanded:
             return "▲ collapse"
-        earlier = len(reasoning_paragraphs(self.text)) - 1
-        noun = "paragraph" if earlier == 1 else "paragraphs"
-        return f"… +{earlier} earlier {noun} (click to expand)"
+        return f"+{len(reasoning_paragraphs(self.text)) - 1} more…"
 
     def _has_more(self) -> bool:
         return len(reasoning_paragraphs(self.text)) > 1
