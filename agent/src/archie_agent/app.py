@@ -489,9 +489,21 @@ async def stream(websocket: WebSocket) -> None:
         _agent.event_bus.discard_client(websocket)
 
 
+async def sync_now(request: Request) -> JSONResponse:
+    """Sync with the orchestrator now: its nudge after a stored credential or config change.
+
+    The request carries nothing and the reply says nothing about what is held; the values
+    still come only through the authenticated ``POST /api/agent/sync``.
+    """
+    if host_config.request_sync():
+        return JSONResponse({"status": "accepted"}, status_code=202)
+    return JSONResponse({"error": "no sync loop"}, status_code=503)
+
+
 app = Starlette(
     routes=[
         Route("/status", status, methods=["GET"]),
+        Route("/sync", sync_now, methods=["POST"]),
         Route("/events", events, methods=["GET"]),
         WebSocketRoute("/stream", stream),
     ],

@@ -177,7 +177,7 @@
 {%- set url = p.url ~ "/disable" %}
 {%- set what = "disconnects the account and deletes its tokens" if p.kind == "oauth" else "deletes the stored credential" %}
 {%- call ui.dialog("disable-" ~ p.id, "Disable " ~ p.title ~ "?", "This " ~ what ~ ". Its settings are kept.", action=url, submit_label="Disable", submit_variant="danger", submit_attrs={"hx-post": url}) %}
-<p class="text-sm">Running sessions lose access within 5 minutes.</p>
+<p class="text-sm">Running sessions lose access within about 10 seconds.</p>
 {%- endcall %}
 {%- endif %}
 {%- endmacro %}

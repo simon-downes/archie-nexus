@@ -64,7 +64,7 @@ TEMPLATE: Final = "settings/plugin.html"
 BASE: Final = "/settings/plugins"
 
 READ_WHEN: Final = "Read when a session starts."
-POLICY_WHEN: Final = "Running sessions pick up changes within 5 minutes."
+POLICY_WHEN: Final = "Running sessions pick up changes within about 10 seconds."
 
 _MISSING = settings_web._MISSING
 _REMOVE = object()

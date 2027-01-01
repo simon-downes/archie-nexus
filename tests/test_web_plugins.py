@@ -155,7 +155,7 @@ async def test_page_shows_status_first_then_one_form(act_as):
     for absent in ("Remove", "Refresh", "Advanced"):
         assert absent not in html
     assert "Read when a session starts." not in html  # jira has no settings
-    assert "Running sessions pick up changes within 5 minutes." in html
+    assert "Running sessions pick up changes within about 10 seconds." in html
     assert 'name="policy.read.scope"' in html and 'name="policy.write.scope"' in html
     assert "Or run <code>archie auth login jira</code> on the host." in html
 
@@ -443,7 +443,7 @@ async def test_disable_is_confirmed_in_a_dialog(act_as):
     dialog = dialog[: dialog.index("</dialog>")]
     assert 'class="ui-dialog"' in dialog
     assert "This deletes the stored credential. Its settings are kept." in dialog
-    assert "Running sessions lose access within 5 minutes." in dialog
+    assert "Running sessions lose access within about 10 seconds." in dialog
     assert 'hx-post="/settings/plugins/jira/disable"' in dialog
 
 

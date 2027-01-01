@@ -388,6 +388,18 @@ class CredentialStore:
         with self._transaction() as conn:
             conn.execute("DELETE FROM credentials WHERE provider = ?", (provider,))
 
+    def fingerprint(self) -> tuple[tuple[str, str], ...]:
+        """Each stored provider with when its row was last written, read without decrypting.
+
+        Every write sets ``updated_at``, so this changes whenever a row is written, added
+        or deleted (``agent_notify`` compares it to tell running agents to sync).
+        """
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT provider, updated_at FROM credentials ORDER BY provider"
+            ).fetchall()
+        return tuple((str(provider), str(updated_at)) for provider, updated_at in rows)
+
     def hints(self) -> dict[str, dict[str, str]]:
         """Each stored provider's field hints, read without decrypting (plan 125).
 

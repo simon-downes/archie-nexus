@@ -226,16 +226,17 @@ or through `GET`/`PUT /api/config/plugins/<id>` (see
   manifest's `policy`.
 - `settings`: values validated against the manifest's `settings`.
 
-`policy` is taken from the agent's latest copy of the config at each exec call; the agent
-syncs that copy from the orchestrator every 5 minutes. `enabled` is read at session start for
-which plugins are imported and which skills are listed; a plugin disabled while a session runs
-has both policy blocks turned off from the first exec call after the next sync. `settings` is read at
-session start; the orchestrator assembles the config on use, so a saved document applies
+`policy` is taken from the agent's latest copy of the config at each exec call; the agent syncs
+that copy from the orchestrator within about 10 seconds of a change (see
+[Configuration](config.md#how-changes-apply)). `enabled` is read at session start for which
+plugins are imported and which skills are listed; a plugin disabled while a session runs has
+both policy blocks turned off from the first exec call after the next sync. `settings` is read
+at session start; the orchestrator assembles the config on use, so a saved document applies
 without an orchestrator restart (see [Configuration](config.md)). A save is refused, with a
 field error for each problem, for unknown fields, wrong types, a `write` block for a plugin
 without writes and a `scope` for a plugin without one. A plugin id with no manifest has no
-document: the API answers 404, and a stored document for a plugin that was removed is
-ignored with a warning. See [Configuration](config.md#plugins) for examples.
+document: the API answers 404, and a stored document for a plugin that was removed is ignored
+with a warning. See [Configuration](config.md#plugins) for examples.
 
 ## Plugin pages
 
@@ -255,7 +256,7 @@ three rows:
   session starts."
 - **Tool access** (when the manifest has a `policy`): a read toggle and, when the plugin has
   writes, a write toggle, each with its own scope fields under it, with the note "Running
-  sessions pick up changes within 5 minutes."
+  sessions pick up changes within about 10 seconds."
 
 The rows share one form with a save bar and a "Back to plugins" link. It saves by the
 [form conventions](web-ui.md#forms-and-saving): a POST to the page's own URL, then a 303 to
@@ -281,9 +282,10 @@ admin-managed OAuth client, and sets `enabled: false`. If the credentials store 
 answer is 503 and nothing changes.
 
 Enabling or disabling and `settings` take effect in new sessions. A running session loses a
-disabled plugin's access, because its policy is off and its credential is gone, within 5
-minutes (the agent's sync interval). Members see the same pages read-only, with no form or
-buttons, and every POST needs an admin.
+disabled plugin's access, because its policy is off and its credential is gone, within about 10
+seconds (when the orchestrator tells it to sync; at most 5 minutes, the agent's sync interval,
+if that fails). Members see the same pages read-only, with no form or buttons, and every POST
+needs an admin.
 
 ## The plugin SDK
 

@@ -124,6 +124,15 @@ class ConfigSource:
             raise ConfigError(f"Cannot read the config from {db.name}: {exc}") from None
         return (_file_signature(path), revisions)
 
+    def signature(self) -> _Signature:
+        """What the config is built from, as it is now: the file's stat and each document's
+        revision. It changes whenever the config may have (``agent_notify`` compares it).
+
+        Raises:
+            ConfigError: If the database can't be read.
+        """
+        return self._current_signature()
+
     def get(self) -> NexusConfig:
         """Return the current config; raise ``ConfigError`` if it is invalid."""
         path, db = self._resolve()

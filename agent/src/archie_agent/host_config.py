@@ -7,7 +7,9 @@ them with :meth:`HostConfig.sync`, which sends the held versions and gets back o
 changed (``archie_shared.agent_sync``). A credential that isn't held is fetched on
 first read, and an absent one is held as absent, so repeated reads make no request.
 A held OAuth credential within :data:`EARLY_SYNC_WINDOW` seconds of its ``expires_at``
-is synced when read, at most once per :data:`EARLY_SYNC_SPACING` seconds.
+is synced when read, at most once per :data:`EARLY_SYNC_SPACING` seconds. The
+orchestrator's ``POST /sync`` on the agent's port (after a stored credential or config
+change) calls :func:`request_sync`, which makes :func:`sync_loop` sync at once.
 
 :func:`current` returns the process's instance, building it on first use from
 :func:`source_from_env`; the agent lifespan calls it at startup, so a bad environment or
@@ -48,6 +50,8 @@ EARLY_SYNC_WINDOW = 180.0
 """Seconds before a held credential's ``expires_at`` at which a read syncs it (D12)."""
 EARLY_SYNC_SPACING = 30.0
 """Minimum seconds between early syncs triggered by reads of one credential."""
+WAKE_SPACING = 1.0
+"""Minimum seconds from one sync to a sync that :func:`request_sync` asks for."""
 
 
 class HostConfigError(ValueError):
@@ -358,17 +362,64 @@ def refresh(service: str) -> None:
         log.warning("Sync after a rejected %s credential failed: %s", service, exc)
 
 
-async def sync_loop(host: HostConfig, interval: float | None = None) -> None:
+_wake: asyncio.Event | None = None
+"""Set by :func:`request_sync` to wake the running :func:`sync_loop`; None when none runs."""
+
+
+def request_sync() -> bool:
+    """Ask the running :func:`sync_loop` to sync now, as the orchestrator does after a change.
+
+    Call it from the loop's event loop. Requests coalesce: any number made before the loop
+    syncs cause one sync.
+
+    Returns:
+        False when no sync loop is running, so nothing will sync.
+    """
+    wake = _wake
+    if wake is None:
+        return False
+    wake.set()
+    return True
+
+
+async def sync_loop(
+    host: HostConfig, interval: float | None = None, *, spacing: float | None = None
+) -> None:
     """Sync ``host`` every ``interval`` seconds (default :data:`SYNC_INTERVAL`) until cancelled.
 
-    A failed sync is logged and the held values stay in use until the next one (D24).
+    :func:`request_sync` wakes the loop to sync at once, at least ``spacing`` seconds
+    (default :data:`WAKE_SPACING`) after the last sync; every sync restarts the interval.
+    The request is cleared before the sync starts, so one made during a sync causes
+    another. A failed sync is logged and the held values stay in use until the next one
+    (D24).
     """
+    global _wake
     delay = SYNC_INTERVAL if interval is None else interval
-    while True:
-        await asyncio.sleep(delay)
-        try:
-            await asyncio.to_thread(host.sync)
-        except HostConfigError as exc:
-            log.warning("Periodic sync failed; keeping the held config and credentials. %s", exc)
-        except Exception:  # noqa: BLE001 — the loop must outlive one bad reply
-            log.exception("Periodic sync failed unexpectedly")
+    gap = WAKE_SPACING if spacing is None else spacing
+    loop = asyncio.get_running_loop()
+    wake = asyncio.Event()
+    _wake = wake
+    last = loop.time() - gap
+    try:
+        while True:
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=delay)
+            except TimeoutError:
+                pass
+            else:
+                wait = last + gap - loop.time()
+                if wait > 0:
+                    await asyncio.sleep(wait)
+            wake.clear()
+            try:
+                await asyncio.to_thread(host.sync)
+            except HostConfigError as exc:
+                log.warning(
+                    "Periodic sync failed; keeping the held config and credentials. %s", exc
+                )
+            except Exception:  # noqa: BLE001 — the loop must outlive one bad reply
+                log.exception("Periodic sync failed unexpectedly")
+            last = loop.time()
+    finally:
+        if _wake is wake:
+            _wake = None
