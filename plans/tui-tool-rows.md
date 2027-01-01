@@ -47,6 +47,12 @@ No grouping of consecutive calls for now.
   finished subagents, a question waiting).
 - **Metrics:** after the duration, at most two counts.
 - **Durations:** `6ms` under a second, `1.7s` under a minute, `2m35s` above.
+- **Slow and large calls** (#130) are in the warning colour so they stand out: a duration
+  or live time from 10 seconds (`SLOW_MS`), and a size from 500 lines (`LARGE_LINES`) or,
+  for a tool counted in characters, 50,000 characters (`LARGE_CHARS`). The sizes are the
+  line counts of read (the lines returned, so `141 of 880 lines` counts 141), write,
+  shell, exec, fetch and skill, and the other tools' characters. Match, file and symbol
+  counts are never tinted.
 - **Counts** come from the result event's fields where it has one (`result_lines`,
   `duration_ms`, the status) and from the input where it says (a write's content, an
   exec's source); the result text is read only for what no field carries (match and

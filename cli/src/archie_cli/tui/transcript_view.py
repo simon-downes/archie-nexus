@@ -95,6 +95,7 @@ _ROLE_STYLES = {
     "muted": theme.MUTED,
     "added": theme.SUCCESS,
     "removed": theme.ERROR,
+    "warning": theme.WARNING,  # a slow call's time, a large result's size
     "error": theme.ERROR,
     "target": theme.TARGET,
 }

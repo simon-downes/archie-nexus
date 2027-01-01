@@ -149,7 +149,7 @@ def test_a_running_row_carries_its_start_for_the_live_ticker():
     )
 
     assert _line_two(tool) == (
-        '<span class="row-elapsed" hidden data-started-at="1500" data-live-after="2000">'
+        '<span class="row-elapsed" hidden data-started-at="1500" data-live-after="2000" data-slow="10000">'
         '<span class="row-muted row-elapsed-time"></span></span>'
     )
 
@@ -169,7 +169,7 @@ def test_the_live_time_holds_its_separator_so_a_hidden_one_leaves_none():
 
     assert _line_two(task) == (
         '<span class="row-muted">0 of 1 done</span>'
-        '<span class="row-elapsed" hidden data-started-at="1000" data-live-after="2000">'
+        '<span class="row-elapsed" hidden data-started-at="1000" data-live-after="2000" data-slow="10000">'
         '<span class="row-sep"> · </span><span class="row-muted row-elapsed-time"></span></span>'
     )
 
@@ -190,6 +190,16 @@ def test_no_live_time_for_a_finished_call_a_waiting_question_or_an_old_log():
     )
     old = ToolNode(id="tool-o", tool_use_id="o", name="shell", input={"command": "make"})
 
+    slow = ToolNode(
+        id="tool-s",
+        tool_use_id="s",
+        name="shell",
+        input={"command": "make"},
+        result="[exit: 0]\nok",
+        status="ok",
+        duration_ms=12_000,
+    )
+    assert '<span class="row-warning">12.0s</span>' in _line_two(slow)
     for tool in (done, question, old):
         assert "row-elapsed" not in _render("tool_head", tool)
     assert _line_two(done) == (

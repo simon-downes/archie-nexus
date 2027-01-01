@@ -89,8 +89,9 @@
     return Math.floor(whole / 60) + "m" + (rest < 10 ? "0" : "") + rest + "s";
   }
 
-  // Shows each running row's elapsed time once it has run data-live-after ms. A row
-  // swapped in by a fragment is picked up on the next tick.
+  // Shows each running row's elapsed time once it has run data-live-after ms, in the
+  // warning colour from data-slow ms. A row swapped in by a fragment is picked up on the
+  // next tick.
   function tick() {
     var now = Date.now();
     document.querySelectorAll(".row-elapsed[data-started-at]").forEach(function (el) {
@@ -98,7 +99,11 @@
       if (elapsed < Number(el.dataset.liveAfter)) {
         return;
       }
-      el.querySelector(".row-elapsed-time").textContent = formatElapsed(elapsed / 1000);
+      var time = el.querySelector(".row-elapsed-time");
+      var slow = elapsed >= Number(el.dataset.slow);
+      time.textContent = formatElapsed(elapsed / 1000);
+      time.classList.toggle("row-warning", slow);
+      time.classList.toggle("row-muted", !slow);
       el.hidden = false;
     });
   }

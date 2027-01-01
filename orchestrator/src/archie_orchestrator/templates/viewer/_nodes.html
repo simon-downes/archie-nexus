@@ -108,7 +108,7 @@
     {%- if item.kind == "live" -%}
     {#- live.js fills in and shows a running call's elapsed time. The span holds its own
         separator, so none shows while it is hidden. -#}
-    <span class="row-elapsed" hidden data-started-at="{{ (r.started_at * 1000) | round | int }}" data-live-after="{{ live_after_ms }}">
+    <span class="row-elapsed" hidden data-started-at="{{ (r.started_at * 1000) | round | int }}" data-live-after="{{ live_after_ms }}" data-slow="{{ slow_ms }}">
         {%- if not loop.first %}<span class="row-sep"> · </span>{% endif %}<span class="row-muted row-elapsed-time"></span>
         {%- if loop.first and not loop.last %}<span class="row-sep"> · </span>{% endif -%}
     </span>

@@ -880,6 +880,26 @@ async def test_a_running_tool_row_shows_the_time_since_the_call_started(monkeypa
     assert snapshots[-1] == [["⠋ Shell · $ make\n╰ 12s"]]
 
 
+def test_a_slow_call_is_drawn_in_the_warning_colour():
+    from archie_cli.tui import theme
+    from archie_cli.tui.transcript_view import render_tool_row
+    from archie_shared.transcript import ToolNode
+
+    tool = ToolNode(
+        id="tool-t",
+        tool_use_id="t",
+        name="shell",
+        input={"command": "make"},
+        result="[exit: 0]\nok",
+        status="ok",
+        duration_ms=12_000,
+    )
+    text = render_tool_row(tool)
+    styles = {text.plain[span.start : span.end]: str(span.style) for span in text.spans}
+    assert styles["12.0s"] == theme.WARNING
+    assert styles["1 line"] == theme.MUTED
+
+
 async def test_parallel_tools_share_one_block_and_iterations_split():
     host = _ConversationHost()
     snapshots = await host.run(

@@ -355,6 +355,11 @@
         color: var(--ui-err);
     }
 
+    /* A slow call's time, a large result's size. */
+    .row-warning {
+        color: var(--ui-warn);
+    }
+
     /* --- subagents ------------------------------------------------------- */
 
     .subagents:empty {

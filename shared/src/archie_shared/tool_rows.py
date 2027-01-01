@@ -9,7 +9,8 @@ Line 1 is the status glyph, the tool's label and what the call acted on, taken f
 input, so it is there while the call runs. Line 2 is the outcome: the duration, the
 metrics and, for a failed call, the error (``outcome`` orders them). A running call's
 duration is its elapsed time, once it has run ``LIVE_AFTER_S`` seconds and the caller
-passes the time now.
+passes the time now. A slow call's duration and a large result's size are in the
+warning tone (``SLOW_MS``, ``LARGE_LINES``, ``LARGE_CHARS``).
 
 ``tool_row`` builds a ``ToolRowParts`` from a ``ToolNode``: from its structured fields
 (``status``, ``duration_ms``, ``result_lines``) and its input, and from the result text
@@ -53,10 +54,11 @@ GLYPHS = {"ok": "●", "error": "✕", "waiting": "?"}
 Glyph = Literal["running", "ok", "error", "waiting"]
 """Row state: running (spinner), ok (green ●), error (red ✕), waiting (yellow ?)."""
 
-Tone = Literal["muted", "added", "removed"]
-"""Colour of a metric span: muted text, or an edit's green ``+N`` / red ``−N``."""
+Tone = Literal["muted", "added", "removed", "warning"]
+"""Colour of a metric span: muted text, an edit's green ``+N`` / red ``−N``, or the
+warning colour of a slow duration or a large size."""
 
-Role = Literal["glyph", "label", "muted", "added", "removed", "error", "target"]
+Role = Literal["glyph", "label", "muted", "added", "removed", "warning", "error", "target"]
 """What a laid-out segment is, for the client to style."""
 
 LABELS = {
@@ -80,6 +82,15 @@ LABELS = {
 
 LIVE_AFTER_S = 2
 """Seconds a call runs before its row shows the elapsed time (most calls finish sooner)."""
+
+SLOW_MS = 10_000
+"""A call that runs this long (finished or still running) has its time in warning."""
+
+LARGE_LINES = 500
+"""A result this many lines long (the lines that went into context) has its size in warning."""
+
+LARGE_CHARS = 50_000
+"""The same for a tool whose size is counted in characters (plugins, MCP)."""
 
 CANCELLED_RESULT = "cancelled"
 """Result the agent loop records for a call interrupted before it finished."""
@@ -128,7 +139,9 @@ class ToolRowParts:
         glyph: The row's state, which picks the glyph and its colour.
         label: The tool's display name (``Read``, ``Web search``, or a plugin's own name).
         metrics: Outcome facts for line 2, in order (at most two counts).
-        duration: ``6ms``/``1.7s``/``2m35s`` once finished, else ``""``.
+        duration: ``6ms``/``1.7s``/``2m35s`` once finished, a running call's elapsed
+            time (``12s``) when it shows one, else ``""``.
+        duration_tone: ``warning`` from ``SLOW_MS``, else ``muted``.
         error: The failure's one-line message, last on line 2; ``""`` for none.
         target: What the call acted on, for line 1.
         suffix: Kept whole when line 1 is cut (a shell's `` · in <dir>``).
@@ -143,6 +156,7 @@ class ToolRowParts:
     label: str
     metrics: list[Metric] = field(default_factory=list)
     duration: str = ""
+    duration_tone: Tone = "muted"
     error: str = ""
     target: str = ""
     suffix: str = ""
@@ -164,8 +178,12 @@ class _Draft:
     timed: bool = True  # show the duration
     lead: bool = False  # the metrics are the status and go before the duration
 
-    def metric(self, text: str) -> None:
-        self.metrics.append((Span(text),))
+    def metric(self, text: str, large: bool = False) -> None:
+        self.metrics.append((Span(text, "warning" if large else "muted"),))
+
+    def lines(self, n: int, text: str | None = None) -> None:
+        """A size of ``n`` lines, as ``text`` (default ``N lines``), in warning when large."""
+        self.metric(text or _count(n, "line"), n >= LARGE_LINES)
 
 
 def tool_row(tool: ToolNode, now: float | None = None) -> ToolRowParts:
@@ -201,6 +219,7 @@ def tool_row(tool: ToolNode, now: float | None = None) -> ToolRowParts:
             elapsed = max(0.0, now - tool.started_at)
             if elapsed >= LIVE_AFTER_S:
                 parts.duration = format_elapsed(elapsed)
+                parts.duration_tone = _tone(elapsed * 1000)
         return parts
     if tool.status == "error" and result.strip() == CANCELLED_RESULT:
         parts.glyph, parts.metrics = "error", [(Span("cancelled"),)]
@@ -211,7 +230,12 @@ def tool_row(tool: ToolNode, now: float | None = None) -> ToolRowParts:
         parts.error = draft.error if draft.error is not None else _error_text(tool, draft.target)
     if draft.timed and tool.duration_ms:
         parts.duration = format_duration(tool.duration_ms)
+        parts.duration_tone = _tone(tool.duration_ms)
     return parts
+
+
+def _tone(ms: float) -> Tone:
+    return "warning" if ms >= SLOW_MS else "muted"
 
 
 # --- Formatting helpers -----------------------------------------------------------------
@@ -367,17 +391,17 @@ def _read(tool: ToolNode, row: _Draft) -> None:
         row.metric(f"image {width}×{height}")
     elif showing:
         start, end, of = (int(group) for group in showing.groups())
-        row.metric(f"{end - start + 1:,} of {of:,} lines")
+        row.lines(end - start + 1, f"{end - start + 1:,} of {of:,} lines")
         row.target += f":{start}-{end}"
     elif total:
         lines = int(total.group(1))
         if isinstance(offset, int) and 1 < offset <= lines:
-            row.metric(f"{lines - offset + 1:,} of {lines:,} lines")
+            row.lines(lines - offset + 1, f"{lines - offset + 1:,} of {lines:,} lines")
             row.target += f":{offset}-{lines}"
         else:
-            row.metric(_count(lines, "line"))
+            row.lines(lines)
     else:
-        row.metric(_count(_result_lines(tool), "line"))
+        row.lines(_result_lines(tool))
 
 
 def _write(tool: ToolNode, row: _Draft) -> None:
@@ -385,7 +409,7 @@ def _write(tool: ToolNode, row: _Draft) -> None:
     row.path_like = True
     content = tool.input.get("content")
     if tool.status == "ok" and isinstance(content, str):
-        row.metric(_count(len(content.splitlines()), "line"))
+        row.lines(len(content.splitlines()))
 
 
 def _edit(tool: ToolNode, row: _Draft) -> None:
@@ -485,7 +509,10 @@ def _shell(tool: ToolNode, row: _Draft) -> None:
         row.error = strip_workspace(_last_line(body))
         return
     output = _result_lines(tool) - 1 if tool.result_lines else len(body.splitlines())
-    row.metric(_count(output, "line") if output > 0 else "no output")
+    if output > 0:
+        row.lines(output)
+    else:
+        row.metric("no output")
 
 
 def _exec(tool: ToolNode, row: _Draft) -> None:
@@ -494,7 +521,10 @@ def _exec(tool: ToolNode, row: _Draft) -> None:
     row.target = call_description(tool.name, tool.input) or f"python · {_count(lines, 'line')}"
     if tool.status == "ok" and tool.result is not None:
         returned = _result_lines(tool)
-        row.metric(f"returned {_count(returned, 'line')}" if returned else "no output")
+        if returned:
+            row.lines(returned, f"returned {_count(returned, 'line')}")
+        else:
+            row.metric("no output")
 
 
 def _web_fetch(tool: ToolNode, row: _Draft) -> None:
@@ -503,7 +533,7 @@ def _web_fetch(tool: ToolNode, row: _Draft) -> None:
     terms = tool.input.get("search_terms")
     row.suffix = f' · "{terms}"' if isinstance(terms, str) and terms else ""
     if tool.status == "ok" and tool.result is not None:
-        row.metric(_count(_result_lines(tool), "line"))
+        row.lines(_result_lines(tool))
 
 
 def _web_search(tool: ToolNode, row: _Draft) -> None:
@@ -546,7 +576,7 @@ def _skill(tool: ToolNode, row: _Draft) -> None:
     elif refs:
         row.metric(_count(len(refs), "reference"))
     else:
-        row.metric(_count(_result_lines(tool), "line"))
+        row.lines(_result_lines(tool))
 
 
 def _question(tool: ToolNode, row: _Draft) -> None:
@@ -583,7 +613,7 @@ def _subagent(tool: ToolNode, row: _Draft) -> None:
 def _other(tool: ToolNode, row: _Draft) -> None:
     row.target = strip_workspace(", ".join(_scalars(tool.input.items())))
     if tool.status == "ok" and tool.result is not None:
-        row.metric(f"{len(tool.result):,} chars")
+        row.metric(f"{len(tool.result):,} chars", len(tool.result) >= LARGE_CHARS)
 
 
 def _scalars(items: Iterable[tuple[str, object]]) -> list[str]:
@@ -654,7 +684,9 @@ def outcome(parts: ToolRowParts, live: bool = False) -> list[Outcome]:
         Outcome("metric", tuple((span.text, span.tone) for span in metric))
         for metric in parts.metrics
     ]
-    duration = [Outcome("duration", ((parts.duration, "muted"),))] if parts.duration else []
+    duration = (
+        [Outcome("duration", ((parts.duration, parts.duration_tone),))] if parts.duration else []
+    )
     if live and not duration and parts.glyph == "running" and parts.started_at is not None:
         duration = [Outcome("live")]
     items = metrics + duration if parts.lead else duration + metrics

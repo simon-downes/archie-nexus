@@ -626,6 +626,67 @@ def test_an_orphan_result_is_a_generic_tool():
     _check(_tool("tool", {}, "ok", ms=2), "● Tool\n╰ 2ms · 2 chars")
 
 
+# --- slow and large calls (#130) -----------------------------------------------------------
+
+
+def _tones(parts) -> list[str]:
+    return [span.tone for metric in parts.metrics for span in metric]
+
+
+@pytest.mark.parametrize(
+    ("ms", "tone"), [(9_999, "muted"), (10_000, "warning"), (155_000, "warning")]
+)
+def test_a_slow_call_has_its_duration_in_warning(ms, tone):
+    parts = tool_row(_tool("shell", {"command": "make"}, "[exit: 0]\nok", ms=ms))
+    assert parts.duration_tone == tone
+    _, second = row_lines(parts, 80)
+    assert second[1] == (format_duration(ms), tone)
+
+
+def test_a_long_running_call_has_its_live_time_in_warning():
+    assert tool_row(_running(), START + 9.9).duration_tone == "muted"
+    assert tool_row(_running(), START + 10).duration_tone == "warning"
+
+
+@pytest.mark.parametrize(
+    ("tool", "tone"),
+    [
+        (_tool("read", {"path": "a.py"}, "File: a.py (499 lines)\n", ms=1), "muted"),
+        (_tool("read", {"path": "a.py"}, "File: a.py (900 lines)\n", ms=1), "warning"),
+        # A partial read counts the lines it returned, not the file's.
+        (
+            _tool(
+                "read", {"path": "a.py"}, "File: a.py (900 lines)\nShowing lines 1-141 of 900", ms=1
+            ),
+            "muted",
+        ),
+        (
+            _tool(
+                "read", {"path": "a.py"}, "File: a.py (900 lines)\nShowing lines 1-500 of 900", ms=1
+            ),
+            "warning",
+        ),
+        (_tool("write", {"path": "a", "content": _lines(600)}, "Written", ms=1), "warning"),
+        (_tool("shell", {"command": "x"}, "[exit: 0]\n" + _lines(500), ms=1), "warning"),
+        (_tool("exec", {"source": "x"}, _lines(700), ms=1), "warning"),
+        (_tool("web_fetch", {"url": URL}, _lines(800), ms=1), "warning"),
+        (_tool("skill", {"name": "notion"}, _lines(520), ms=1), "warning"),
+        (_tool("notion_search", {}, "x" * 49_999, ms=1), "muted"),
+        (_tool("notion_search", {}, "x" * 50_000, ms=1), "warning"),
+    ],
+)
+def test_a_large_result_has_its_size_in_warning(tool, tone):
+    assert _tones(tool_row(tool)) == [tone]
+
+
+def test_counts_that_are_not_sizes_are_never_tinted():
+    result = "a.py:\n" + "\n".join(f"  {i}| x" for i in range(900))
+    grep = _tool("grep", {"pattern": "x"}, result, ms=1)
+    glob = _tool("glob", {"pattern": "*"}, "100 files shown of 9000, most recent first.", ms=1)
+    assert _tones(tool_row(grep)) == ["muted"]
+    assert _tones(tool_row(glob)) == ["muted"]
+
+
 # --- layout and helpers ------------------------------------------------------------------
 
 
