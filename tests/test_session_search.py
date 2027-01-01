@@ -3,8 +3,8 @@
 from dataclasses import replace
 from datetime import UTC, date, datetime
 
-from archie_orchestrator.session_index import SessionSummary
-from archie_orchestrator.session_search import matches, parse_query
+from archie_shared.session.index import SessionSummary
+from archie_shared.session.search import matches, parse_query
 
 
 def _summary(**kwargs) -> SessionSummary:

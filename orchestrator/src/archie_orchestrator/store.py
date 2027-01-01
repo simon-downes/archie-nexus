@@ -40,9 +40,8 @@ import msgspec
 from archie_shared.events import PendingQuestion
 from archie_shared.kiro import KIRO_MODEL_PREFIX
 from archie_shared.session import SessionDescriptor, split_id
+from archie_shared.session.index import session_start
 from archie_shared.workspaces import SessionLocation
-
-from archie_orchestrator.session_index import session_start
 
 log = logging.getLogger(__name__)
 

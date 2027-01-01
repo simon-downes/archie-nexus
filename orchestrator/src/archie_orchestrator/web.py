@@ -23,6 +23,14 @@ import websockets
 from archie_shared import __version__
 from archie_shared.events import ErrorNotice, Handshake, SessionStatus, decode_event
 from archie_shared.session.accounting import UsageTotals
+from archie_shared.session.index import (
+    SessionIndex,
+    SessionSummary,
+    read_events,
+    sessions_dir,
+    summarize_events,
+)
+from archie_shared.session.search import matches, parse_query
 from archie_shared.tool_rows import GLYPHS, tool_row
 from archie_shared.transcript import (
     Change,
@@ -42,14 +50,6 @@ from starlette.templating import Jinja2Templates
 from archie_orchestrator import access, stopping
 from archie_orchestrator import transcript as transcript_html
 from archie_orchestrator.proxy import AgentEndpoint, resolve_session
-from archie_orchestrator.session_index import (
-    SessionIndex,
-    SessionSummary,
-    read_events,
-    sessions_dir,
-    summarize_events,
-)
-from archie_orchestrator.session_search import matches, parse_query
 
 if TYPE_CHECKING:
     from archie_orchestrator.tracker import SessionTracker

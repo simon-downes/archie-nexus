@@ -1,4 +1,5 @@
-"""Summaries of persisted session logs for the session log viewer.
+"""Summaries of persisted session logs, shared by the web session log viewer and the
+``sessions`` plugin.
 
 Reads ``<home_dir()>/sessions/*.jsonl`` with :class:`SessionLog` and reduces each
 log to a :class:`SessionSummary`: workspace, start time, models by turn count,
@@ -64,6 +65,8 @@ class SessionSummary:
     search_text: str
     mtime: float
     error: str | None = None
+    turns: int = 0  # root-scope user messages
+    first_prompt: str = ""  # the first root-scope user message, whole
 
 
 def summarize_events(session_id: str, events, *, mtime: float = 0.0) -> SessionSummary:
@@ -72,6 +75,8 @@ def summarize_events(session_id: str, events, *, mtime: float = 0.0) -> SessionS
     turns_by_model: dict[str, set[tuple]] = {}
     usage = UsageTotals()
     texts = [session_id, workspace]
+    turns = 0
+    first_prompt = ""
     for event in events:
         if isinstance(event, LLMRequest):
             usage.add(event)
@@ -81,6 +86,11 @@ def summarize_events(session_id: str, events, *, mtime: float = 0.0) -> SessionS
                 )
         elif isinstance(event, (UserMessage, AssistantMessage)) and event.content:
             texts.append(event.content)
+        # Root scope as TranscriptBuilder.apply defines it: not a (scope, index) child.
+        if isinstance(event, UserMessage) and (event.scope is None or event.subagent_index is None):
+            turns += 1
+            if turns == 1:
+                first_prompt = event.content
     models = tuple(
         sorted(
             ((key, len(turns)) for key, turns in turns_by_model.items()),
@@ -99,6 +109,8 @@ def summarize_events(session_id: str, events, *, mtime: float = 0.0) -> SessionS
         cost_usd=round(usage.cost_usd, 6),
         search_text="\n".join(texts).lower(),
         mtime=mtime,
+        turns=turns,
+        first_prompt=first_prompt,
     )
 
 
