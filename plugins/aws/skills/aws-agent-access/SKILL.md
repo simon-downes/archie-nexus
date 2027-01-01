@@ -2,10 +2,11 @@
 name: aws-agent-access
 description: >
   Read-only access to AWS accounts through the AWS CLI profiles Archie generates at session start: list and
-  choose profiles, run aws commands across accounts, use the profiles from scripts and SDKs, and handle
-  AccessDenied, DenyDataPlaneReads and expired credentials. Use when asked to inspect, query or debug AWS
-  infrastructure, or when an aws command fails. Not for changing AWS resources (the roles are read-only) or
-  for editing ~/.aws/config (it is generated).
+  choose profiles, run aws commands across accounts, use the profiles from scripts and SDKs, run kubectl against
+  the EKS clusters in the generated ~/.kube/config, and handle AccessDenied, DenyDataPlaneReads and expired
+  credentials. Use when asked to inspect, query or debug AWS infrastructure or Kubernetes workloads on EKS, or
+  when an aws or kubectl command fails. Not for changing AWS or cluster resources (access is read-only) or for
+  editing ~/.aws/config or ~/.kube/config (they are generated).
 ---
 
 # How access works
@@ -55,6 +56,34 @@ description: >
    ```
    Other SDKs and tools: set `AWS_PROFILE=<profile>` (and optionally `AWS_REGION`).
 
+# EKS and kubectl
+
+After writing `~/.aws/config`, Archie lists the EKS clusters of every profile in the configured region in the
+background and writes `~/.kube/config`, usually within a few seconds of session start. Each cluster is a context
+named `<profile>/<cluster>`; kubectl gets tokens with `aws eks get-token` under that profile, so host logins apply
+the same way as for `aws`. There is no default context, so a bare `kubectl get pods` fails with a confusing
+connection error.
+
+1. List the contexts, then pass one on every call:
+   ```bash
+   kubectl config get-contexts -o name
+   kubectl --context <profile>/<cluster> get pods -n <namespace>
+   ```
+   Across clusters, loop over the contexts and label each result, as with profiles.
+2. If no contexts are listed right after start, wait a few seconds and list again. If a cluster is still missing
+   (created after the session started, in another region, or skipped because discovery failed), add it:
+   ```bash
+   aws eks list-clusters --profile <profile> [--region <region>]
+   aws eks update-kubeconfig --name <cluster> --profile <profile> [--region <region>] \
+     --alias <profile>/<cluster> --user-alias <profile>/<cluster>
+   ```
+   This command also sets a default context; keep passing `--context` anyway.
+3. Prefer `get`, `describe`, `logs` and `-o name|wide`, and select fields with `-o jsonpath=...` to keep
+   output small. Kubernetes Secrets are not readable by design.
+
+Unlike `~/.aws/config`, a host-mounted `~/.kube` or a `~/.kube/config` that Archie didn't generate doesn't stop the
+session: Archie leaves it alone and doesn't add the EKS contexts.
+
 # Failures
 
 | Symptom | Meaning | Action |
@@ -64,6 +93,10 @@ description: >
 | `ExpiredToken`, or `archie aws credentials: ...` in the error | The host login ended or was never done | Ask the user to run `aws-vault exec <profile> -- archie auth login aws` on the host, then retry. No new session is needed |
 | `AccessDenied` on another action | The read-only policy doesn't include it | Report the action to the user |
 | `aws configure list-profiles` shows nothing, or only `archie-base` | No profiles configured | Ask the user to add `plugins.aws.settings.profiles` to their Archie config |
+| kubectl: `You must be logged in to the server` | The cluster has no access entry for the profile's role | Tell the user which context. Don't try other profiles |
+| kubectl: `Forbidden` | The cluster's read-only access policy doesn't include it (always for Secrets) | Report the resource to the user |
+| kubectl: `connection to the server localhost:8080 was refused`, or `the server could not find the requested resource` | No `--context` given | Pass `--context <profile>/<cluster>` |
+| `kubectl config get-contexts` empty after a minute | No clusters found, discovery failed, or `~/.kube` is the user's own | Use the `update-kubeconfig` fallback above |
 
 # Sensitive data
 
