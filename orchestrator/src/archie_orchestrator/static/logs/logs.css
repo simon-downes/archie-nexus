@@ -312,13 +312,20 @@
         white-space: pre;
     }
 
-    /* Line 2 is the outcome, starting under the glyph so it lines up with the label. */
+    /* A subagent's one line (label, status, cost) flows as text, cut at its end. */
+    .sub-row > .row-line1 {
+        display: block;
+    }
+
+    /* Line 2 is the outcome, starting under the glyph so it lines up with the label. It is
+       secondary to the inputs on line 1, so it is smaller. */
     .row-line2 {
         grid-column: 1 / -1;
         grid-row: 2;
         display: grid;
         grid-template-columns: 1.25rem minmax(0, 1fr);
         color: var(--ui-muted);
+        font-size: 0.9em;
     }
 
     .row-outcome {
@@ -327,13 +334,17 @@
         white-space: pre;
     }
 
-    /* The target is a path, command or query. */
+    /* The target is a path, command or query; its suffix (a shell's directory, fetch
+       search terms) reads as part of it. */
+    .row-target,
+    .row-suffix {
+        color: var(--ui-muted);
+        font-family: var(--ui-mono);
+    }
+
     .row-target {
         overflow: hidden;
         text-overflow: ellipsis;
-        color: var(--ui-muted);
-        font-family: var(--ui-mono);
-        font-size: 0.9em;
     }
 
     .row-label {

@@ -133,7 +133,7 @@ def test_a_rendered_row_carries_every_part_of_the_model():
         assert "".join(span.text for span in metric) in text
     assert f'<span class="row-target">{parts.target}</span>' in row
     assert parts.suffix == " · in app"
-    assert f'<span class="row-muted">{parts.suffix}</span>' in row
+    assert f'<span class="row-suffix">{parts.suffix}</span>' in row
 
 
 def _line_two(tool: ToolNode) -> str:
@@ -289,7 +289,10 @@ def test_logs_css_is_layered_without_capitals_and_mono_only_where_needed():
     assert css.strip().startswith("@layer archie.pages {")
     assert "text-transform" not in css
     assert css.count("var(--ui-mono)") == 1
-    assert re.search(r"\.row-target \{[^}]*font-family: var\(--ui-mono\)", css)
+    assert re.search(r"\.row-suffix \{[^}]*font-family: var\(--ui-mono\)", css)
+    assert re.search(r"\.row-line2 \{[^}]*font-size: 0\.9em", css)
+    # Subagent rows reuse line 1 but aren't the tool row's label/target grid.
+    assert re.search(r"\.sub-row > \.row-line1 \{[^}]*display: block", css)
 
 
 def _render(macro: str, node) -> str:

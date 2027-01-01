@@ -101,7 +101,7 @@
 <span class="visually-hidden">{{ state }}: </span>
 <span class="row-line1" title="{{ r.target ~ r.suffix }}"><span class="row-label">{{ r.label }}</span>
     {%- if r.target or r.suffix %}<span class="row-sep"> · </span><span class="row-target">{{ r.target }}</span>
-    {%- if r.suffix %}<span class="row-muted">{{ r.suffix }}</span>{% endif %}{% endif -%}
+    {%- if r.suffix %}<span class="row-suffix">{{ r.suffix }}</span>{% endif %}{% endif -%}
 </span>
 <span class="row-line2"><span class="row-connector" aria-hidden="true">╰</span><span class="row-outcome">
     {%- for item in tool_outcome(r, live=True) %}
