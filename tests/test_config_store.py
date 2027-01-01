@@ -666,7 +666,8 @@ def test_a_fresh_install_without_a_file_leaves_credential_plugins_disabled():
     assert config_source.get().plugins == {}
     from archie_shared.plugins.config import enabled_plugins
 
-    assert enabled_plugins(config_source.get().plugins, load_manifests()) == set()
+    # Only plugins that declare no credential are on without a stored ``enabled``.
+    assert enabled_plugins(config_source.get().plugins, load_manifests()) == {"sessions"}
 
 
 def _unpin(*pids: str) -> None:

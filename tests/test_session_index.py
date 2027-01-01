@@ -1,9 +1,9 @@
-"""Tests for the orchestrator session-log index (models, usage, search text)."""
+"""Tests for the shared session-log index (models, usage, search text)."""
 
 import os
 from datetime import UTC, datetime
 
-from archie_orchestrator.session_index import SessionIndex, session_start, summarize_log
+from archie_shared.session.index import SessionIndex, session_start, summarize_log
 from archie_shared.session.log import SessionLog, session_accounting
 
 
@@ -42,6 +42,26 @@ def test_models_count_child_turns_separately(session_logs):
     ]
     summary = summarize_log(w.write("proj-01kx77jkz8", events))
     assert summary.models == (("child", 2), ("root", 1))
+
+
+def test_turns_and_first_prompt_count_root_messages_only(session_logs):
+    w = session_logs
+    events = [
+        w.user("first ask", turn=1),
+        w.user("child prompt", turn=1, scope="tu-task", index=0),
+        w.user("second ask", turn=2),
+    ]
+    summary = summarize_log(w.write("proj-01kx77jkz8", events))
+    assert summary.turns == 2
+    assert summary.first_prompt == "first ask"
+
+
+def test_first_prompt_is_bounded(session_logs):
+    from archie_shared.session.index import FIRST_PROMPT_CHARS
+
+    w = session_logs
+    summary = summarize_log(w.write("proj-01kx77jkz8", [w.user("x" * 50_000)]))
+    assert summary.first_prompt == "x" * FIRST_PROMPT_CHARS
 
 
 def test_usage_matches_shared_accounting(session_logs):
@@ -121,7 +141,7 @@ def test_conflicting_duplicates_mark_summary_unreadable(session_logs):
 
 
 def test_index_rereads_only_changed_files(session_logs, monkeypatch):
-    import archie_orchestrator.session_index as module
+    import archie_shared.session.index as module
 
     w = session_logs
     w.write("a-01kx5yc7g0", [w.llm(input_tokens=1)])

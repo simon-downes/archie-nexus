@@ -22,6 +22,7 @@ and how to run its tests.
 | [notion](notion/README.md) | MCP tools, `notion` |
 | [openai](openai/README.md) | API key for the OpenAI model backend; no code |
 | [scalr](scalr/README.md) | Credential and settings exported as env vars; no code |
+| [sessions](sessions/README.md) | Read-only session log tools, `sessions`; no credential |
 | [slack](slack/README.md) | REST tools, `slack` |
 
 See [docs/plugins.md](../docs/plugins.md) for the manifest reference, the SDK, testing and

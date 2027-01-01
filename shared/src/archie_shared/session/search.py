@@ -1,4 +1,5 @@
-"""Parse and apply the session log viewer's search query.
+"""Parse and apply the session search query (the web session log viewer and the
+``sessions`` plugin share it).
 
 Syntax (all terms AND, case-insensitive):
 
@@ -18,7 +19,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 
-from archie_orchestrator.session_index import SessionSummary
+from archie_shared.session.index import SessionSummary
 
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _FILTER_KEYS = ("before", "after", "workspace")

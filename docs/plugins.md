@@ -317,6 +317,7 @@ from archie_agent.exec.plugin import ToolError, context, require_read, require_w
 | `cache` | `ToolCache` rooted at `<ARCHIE_HOME_DIR>/cache/<id>`, limited to `cache.max_bytes` |
 | `workspace` | Workspace root, or `None` (startup hooks) |
 | `clock` | Callable returning the current UTC `datetime` |
+| `session_id` | The running session's ID (from `ARCHIE_SESSION_ID`), or `None` outside a session |
 
 ### Rules
 

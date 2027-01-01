@@ -224,6 +224,7 @@ def test_replacement_shape(mode, tail):
     for field in ('"turn"', '"content"', '"input"', '"tool_use_id"'):
         assert field in pointer
     assert "grep this log" in pointer
+    assert "`sessions` skill" in pointer
     if mode == "manual":
         assert len(turn.content) == 3
     elif mode == "start_of_turn":

@@ -9,6 +9,7 @@ cache from the host-supplied ``context()`` (D12, D13, D14, D24).
 from __future__ import annotations
 
 import copy
+import os
 import types
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -155,6 +156,7 @@ class PluginContext:
     cache: ToolCache
     workspace: Path | None
     clock: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    session_id: str | None = None  # the running session's ID; None outside a session
 
     def __post_init__(self) -> None:
         settings = self.settings
@@ -267,6 +269,9 @@ def resolve_policy(manifest: LoadedPlugin, entry: Any) -> PluginPolicy:
     return PluginPolicy(read=read, write=write)
 
 
+_FROM_ENV = object()
+
+
 def build_context(
     plugin_id: str,
     *,
@@ -277,12 +282,19 @@ def build_context(
     workspace: Path | None,
     clock: Callable[[], datetime] | None = None,
     credentials: CredentialSource | None = None,
+    session_id: str | None | object = _FROM_ENV,
 ) -> PluginContext:
-    """Build ``plugin_id``'s context from the runner's policy snapshot and settings."""
+    """Build ``plugin_id``'s context from the runner's policy snapshot and settings.
+
+    ``session_id`` defaults to ``ARCHIE_SESSION_ID``, which the orchestrator sets in the
+    container and exec runs inherit; plugins may not read the environment themselves.
+    """
     from archie_shared.config import home_dir
 
     clock = clock or (lambda: datetime.now(UTC))
     snapshot = policy_snapshot if isinstance(policy_snapshot, dict) else {}
+    if session_id is _FROM_ENV:
+        session_id = os.environ.get("ARCHIE_SESSION_ID") or None
     cache = ToolCache(
         root=(home if home is not None else home_dir()) / "cache" / plugin_id,
         clock=clock,
@@ -296,4 +308,5 @@ def build_context(
         cache=cache,
         workspace=workspace,
         clock=clock,
+        session_id=session_id,
     )

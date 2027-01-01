@@ -196,6 +196,27 @@ def test_build_context_uses_manifest_defaults(tmp_path):
     assert ctx.clock().tzinfo is not None
 
 
+def test_build_context_session_id_comes_from_the_environment(tmp_path, monkeypatch):
+    loaded = _manifest(tmp_path, "demo", "entry: archie_plugins.demo\n")
+
+    def ctx(**kwargs):
+        return build_context(
+            "demo",
+            manifest=loaded,
+            policy_snapshot={},
+            settings={},
+            home=tmp_path,
+            workspace=None,
+            **kwargs,
+        )
+
+    assert ctx().session_id is None
+    monkeypatch.setenv("ARCHIE_SESSION_ID", "proj-01kx77jkz8")
+    assert ctx().session_id == "proj-01kx77jkz8"
+    assert ctx(session_id="other-01kx77jkz9").session_id == "other-01kx77jkz9"
+    assert ctx(session_id=None).session_id is None
+
+
 def test_build_context_reads_snapshot_and_no_write_block(tmp_path):
     loaded = _manifest(tmp_path, "ro", "entry: archie_plugins.ro\n")
     snapshot = {"ro": {"read": {"enabled": False, "scope": None}, "write": {"enabled": True}}}
