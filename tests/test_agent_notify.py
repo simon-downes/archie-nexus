@@ -17,13 +17,15 @@ from archie_orchestrator.agent_notify import (
     change_fingerprint,
     live_endpoints,
 )
+from archie_orchestrator.app import app as orchestrator_app
+from archie_orchestrator.app import lifespan
 from archie_orchestrator.proxy import AgentEndpoint
 from archie_orchestrator.store import db_path, migrate
 from archie_shared.config import ConfigError, home_dir
 from archie_shared.schemas import NexusConfig
 
 from tests.credential_fakes import credential_store
-from tests.session_fakes import make_tracker
+from tests.session_fakes import FakeRuntime, make_tracker, record, use_runtime
 
 AWS_OLD = {"aws_access_key_id": "AKIAOLD", "aws_secret_access_key": "old"}
 AWS_NEW = {"aws_access_key_id": "AKIANEW", "aws_secret_access_key": "new"}
@@ -339,3 +341,34 @@ async def test_the_agent_route_without_a_sync_loop_is_503():
         reply = await client.post("/sync")
     assert reply.status_code == 503
     assert reply.json() == {"error": "no sync loop"}
+
+
+async def test_the_orchestrator_nudges_a_tracked_session_after_a_login():
+    """The lifespan runs the loop at its real interval against the app's own store and tracker."""
+    nudges: list[bytes] = []
+
+    async def agent(reader, writer):
+        nudges.append(await reader.readuntil(b"\r\n\r\n"))
+        writer.write(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(agent, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        with use_runtime(orchestrator_app, FakeRuntime()):
+            async with lifespan(orchestrator_app):
+                tracker = orchestrator_app.state.tracker
+                tracker._records["ws-nudged"] = record("ws-nudged")
+                tracker._ports["ws-nudged"] = port
+                await asyncio.sleep(1.5)  # past the first check, the baseline
+                assert nudges == []
+                started = time.monotonic()
+                credential_store().put("aws", AWS_NEW)
+                while not nudges:
+                    assert time.monotonic() - started < 10, "the session was never nudged"
+                    await asyncio.sleep(0.05)
+        assert nudges[0].startswith(b"POST /sync HTTP/1.1")
+    finally:
+        server.close()
+        await server.wait_closed()

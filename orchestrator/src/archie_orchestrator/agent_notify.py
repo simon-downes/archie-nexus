@@ -55,6 +55,7 @@ def change_fingerprint(
     Raises:
         ConfigError: The config documents can't be read.
         sqlite3.Error: The credentials can't be read.
+        OSError: ``config.yaml`` can't be checked.
     """
     return (source.signature(), credentials.fingerprint())
 
