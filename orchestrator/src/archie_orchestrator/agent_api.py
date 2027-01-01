@@ -3,6 +3,9 @@
 Agents don't read ``config.yaml`` or the credential store; they sync them from here:
 
   POST   /sync    — the agent's held versions in, what changed out
+  POST   /tasks   — one task operation for the calling session: ``{"op": ..., ...}``
+                    with ``op`` ``create``, ``list`` or ``get`` (the agent's local socket
+                    forwards its ``POST /tasks`` here)
 
 Every request needs ``Authorization: Bearer <ARCHIE_AGENT_TOKEN>``. The token hashes to
 one session's ``agent_token_hash``, and that session must still be live. A token
@@ -14,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -29,6 +33,7 @@ from starlette.routing import Route
 from archie_orchestrator.config_source import config_source
 from archie_orchestrator.credential_store import CredentialsLocked, CredentialStore
 from archie_orchestrator.crypto import DecryptError
+from archie_orchestrator.tasks import TaskError
 
 if TYPE_CHECKING:
     from archie_shared.schemas import NexusConfig
@@ -167,6 +172,56 @@ async def sync(request: Request) -> Response:
     return _json(response)
 
 
+TASK_OPS = ("create", "list", "get")
+"""What a session may do with tasks; approving, editing, starting and deleting are the
+operator's."""
+
+
+async def tasks_post(request: Request) -> Response:
+    """Run one task operation for the calling session: ``{"op": ..., ...}``.
+
+    ``create`` takes ``title``, ``prompt`` and optionally ``workspace`` (default: the
+    caller's), ``backend`` and ``tier``, and always stores a pending task; a body with any
+    other field (``approve``, ``approved_at``, ``model``) is refused. ``get`` takes ``id``;
+    ``list`` takes ``limit`` (1-100, default 20) and leaves out each task's prompt.
+
+    Returns:
+        200 with ``{"task": ...}`` or ``{"tasks": [...]}``; otherwise ``{"error": message}``
+        with 400 for a bad body, op or field, 401 without a live session's token, 404 for
+        an unknown task, 413 for a prompt over 64 KiB and 500 when the store fails.
+    """
+    session_id = await _authenticated_session(request)
+    if session_id is None:
+        return _json({"error": "unauthorized"}, 401)
+    try:
+        data = msgspec.json.decode(await request.body(), type=dict[str, Any])
+    except (msgspec.DecodeError, msgspec.ValidationError):
+        return _json({"error": "the body must be a JSON object"}, 400)
+    operation = data.pop("op", None)
+    service = request.app.state.task_service
+    try:
+        if operation == "create":
+            result: dict[str, Any] = {
+                "task": await service.create_for_session(data, session_id=session_id)
+            }
+        elif operation == "get":
+            result = {"task": await service.agent_get(data)}
+        elif operation == "list":
+            found = msgspec.to_builtins(await service.agent_list(data))
+            result = {"tasks": [{k: v for k, v in item.items() if k != "prompt"} for item in found]}
+        else:
+            return _json(
+                {"error": f"unknown op {operation!r}: use one of {', '.join(TASK_OPS)}"}, 400
+            )
+    except TaskError as exc:
+        return _json({"error": str(exc)}, exc.status)
+    except sqlite3.Error as exc:
+        log.error("Task %s for session %s failed: %s", operation, session_id, exc)
+        return _json({"error": "the task store can't be used"}, 500)
+    return _json(result)
+
+
 routes = [
     Route("/sync", sync, methods=["POST"]),
+    Route("/tasks", tasks_post, methods=["POST"]),
 ]

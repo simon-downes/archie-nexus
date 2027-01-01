@@ -651,6 +651,18 @@ class SessionStore:
             ).fetchone()
         return row["session_id"] if row is not None else None
 
+    def owner_id(self, session_id: str) -> str | None:
+        """The ID of the user who started a session, or None (no owner or no row).
+
+        Attribution only, as :meth:`insert` says: a task an agent creates records it as
+        ``created_by``.
+        """
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT owner_id FROM sessions WHERE session_id = ?", (session_id,)
+            ).fetchone()
+        return row["owner_id"] if row is not None else None
+
     def save(self, record: SessionDescriptor) -> None:
         """Write a whole record, inserting it if it has no row yet."""
         with self._conn() as conn:

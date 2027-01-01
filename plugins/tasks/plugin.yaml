@@ -1,0 +1,12 @@
+name: tasks
+title: Tasks
+summary: Queue a first prompt for a new session; an operator approves it before it starts.
+namespaces: [tasks]
+entry: archie_plugins.tasks
+policy:
+  read:
+    enabled: true
+    hint: List tasks and read one.
+  write:
+    enabled: true
+    hint: Create tasks. Each waits for an operator to approve it; none starts on its own.

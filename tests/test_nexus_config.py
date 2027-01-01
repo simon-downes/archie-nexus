@@ -390,6 +390,7 @@ def test_policy_snapshot_defaults_and_overrides(tmp_path):
         "notion",
         "sessions",
         "slack",
+        "tasks",
     }
     assert snapshot["jira"] == {
         "read": {"enabled": True, "scope": ["PLAT"]},

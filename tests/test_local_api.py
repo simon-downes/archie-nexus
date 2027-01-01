@@ -81,6 +81,64 @@ class _Down:
     def sync(self, request):
         raise host_config.HostConfigError("orchestrator down")
 
+    def request(self, method, path, body):
+        raise host_config.HostConfigError("orchestrator down")
+
+
+class _Tasks:
+    """Answers forwarded requests from a script and records them."""
+
+    def __init__(self, status: int, body: bytes) -> None:
+        self.status = status
+        self.body = body
+        self.requests: list[tuple[str, str, bytes]] = []
+
+    def request(self, method, path, body):
+        self.requests.append((method, path, body))
+        return self.status, self.body
+
+
+async def test_post_tasks_is_forwarded_with_its_body_and_answer(monkeypatch):
+    import asyncio
+
+    host = host_config.current()
+    source = _Tasks(200, b'{"task": {"id": 1, "state": "pending"}}')
+    monkeypatch.setattr(host, "_source", source)
+    async with local_api.serve_local():
+        answer = await asyncio.to_thread(
+            local_api.request, "POST", "/tasks", {"op": "get", "id": 1}
+        )
+    assert answer == {"task": {"id": 1, "state": "pending"}}
+    assert source.requests == [("POST", "/api/agent/tasks", b'{"op":"get","id":1}')]
+
+
+async def test_an_error_answer_is_passed_through_with_its_status(monkeypatch):
+    import asyncio
+
+    host = host_config.current()
+    monkeypatch.setattr(host, "_source", _Tasks(400, b'{"error": "unknown op \'approve\'"}'))
+    async with local_api.serve_local():
+        with pytest.raises(LocalApiError, match="HTTP 400: unknown op 'approve'") as caught:
+            await asyncio.to_thread(local_api.request, "POST", "/tasks", {"op": "approve"})
+    assert caught.value.status == 400
+
+
+async def test_post_tasks_is_503_when_the_orchestrator_cant_be_reached(monkeypatch):
+    import asyncio
+
+    host = host_config.current()
+    monkeypatch.setattr(host, "_source", _Down())
+    async with local_api.serve_local():
+        with pytest.raises(LocalApiError, match="HTTP 503: orchestrator down") as caught:
+            await asyncio.to_thread(local_api.request, "POST", "/tasks", {"op": "list"})
+    assert caught.value.status == 503
+
+
+def test_request_without_the_socket_has_no_status():
+    with pytest.raises(LocalApiError, match="can't reach the agent") as caught:
+        local_api.request("POST", "/tasks", {"op": "list"})
+    assert caught.value.status is None
+
 
 def test_the_agents_tcp_app_has_no_local_routes(monkeypatch):
     from unittest.mock import MagicMock, patch
@@ -94,5 +152,6 @@ def test_the_agents_tcp_app_has_no_local_routes(monkeypatch):
     ):
         assert agent.get("/credentials/github").status_code == 404
         assert agent.get("/plugins/github/settings").status_code == 404
+        assert agent.post("/tasks", json={"op": "list"}).status_code in {404, 405}
         # The lifespan served the socket for subprocesses meanwhile.
         assert Path(os.environ["ARCHIE_AGENT_SOCKET"]).is_socket()

@@ -178,6 +178,7 @@ CONVERTED = [
     "dash0",
     "circleci",
     "sessions",
+    "tasks",
 ]
 
 # Built by concatenation so this file does not match its own patterns.

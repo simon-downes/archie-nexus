@@ -1,8 +1,8 @@
 """Task rules over :class:`~archie_orchestrator.store.TaskStore`, and the task scheduler.
 
-:class:`TaskService` validates operator requests, stores tasks and derives each task's
-state from approval, ``session_id`` and the session record; :mod:`.tasks_api` calls it for a
-logged-in operator. :class:`TaskScheduler` starts a session for each approved task that has
+:class:`TaskService` validates requests, stores tasks and derives each task's state from
+approval, ``session_id`` and the session record; :mod:`.tasks_api` calls it for a logged-in
+operator and :mod:`.agent_api` for a session (create, list and get only, never approved). :class:`TaskScheduler` starts a session for each approved task that has
 none, oldest first, one a pass, within ``tasks.max_running`` and Docker's free memory, and
 sends the task's prompt as its first user message.
 Store calls run in worker threads; tracker calls stay on the event loop, where the tracker's
@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import typing
 import unicodedata
 from collections.abc import Callable, Mapping
@@ -24,9 +25,10 @@ from typing import TYPE_CHECKING, Any
 import msgspec
 from archie_shared.commands import ClientCommand, MessageCommand, SwitchModelCommand
 from archie_shared.config import ConfigError
-from archie_shared.events import UserMessage
+from archie_shared.events import ToolCall, UserMessage
 from archie_shared.kiro import kiro_model_id
 from archie_shared.models import load_models
+from archie_shared.plugins.manifest import LoadedPlugin, load_manifests
 from archie_shared.schemas import NexusConfig, expand_workspace_root, session_model_for_tier
 from archie_shared.session import SessionDescriptor
 from archie_shared.session.log import SessionLog
@@ -61,6 +63,19 @@ TIERS = ("light", "standard", "deep")
 CREATE_FIELDS = frozenset({"title", "prompt", "workspace", "backend", "tier", "model", "approve"})
 EDIT_FIELDS = CREATE_FIELDS
 """What a PATCH may carry: every field is optional there."""
+AGENT_CREATE_FIELDS = frozenset({"title", "prompt", "workspace", "backend", "tier"})
+"""What a session may set: no approval and no model (the operator's override)."""
+AGENT_LIST_DEFAULT = 20
+AGENT_LIST_MAX = 100
+
+UNTRUSTED_TOOLS = frozenset({"web_fetch", "web_search"})
+"""Core tools whose results are outside content (D9)."""
+UNTRUSTED_PLUGINS = ("google", "slack", "jira", "notion", "incident_io")
+"""Plugins that read mail, chat, trackers or documents; their namespaces come from their
+manifests (D9)."""
+TOOL_NAME_PREFIXES = ("@archie/", "archie___", "archie/")
+"""Prefixes a Kiro session's log may put on Archie's tool names; stripped before matching.
+Kiro's translator already logs ``@archie/<name>`` calls as ``<name>``."""
 
 
 class TaskError(Exception):
@@ -132,6 +147,60 @@ def _has_root_prompt(path: Path) -> bool:
     )
 
 
+def bare_tool_name(name: str) -> str:
+    """A logged tool name without a Kiro MCP prefix (:data:`TOOL_NAME_PREFIXES`)."""
+    for prefix in TOOL_NAME_PREFIXES:
+        if name.startswith(prefix):
+            return name.removeprefix(prefix)
+    return name
+
+
+def untrusted_namespaces(manifests: Mapping[str, LoadedPlugin]) -> frozenset[str]:
+    """The exec namespaces of the :data:`UNTRUSTED_PLUGINS` that have a manifest."""
+    return frozenset(
+        namespace
+        for name in UNTRUSTED_PLUGINS
+        if name in manifests
+        for namespace in manifests[name].manifest.namespaces
+    )
+
+
+def _namespace_pattern(namespaces: frozenset[str]) -> re.Pattern[str] | None:
+    """Matches a call or attribute on one of ``namespaces`` in exec source (``slack.x``)."""
+    if not namespaces:
+        return None
+    names = "|".join(re.escape(name) for name in sorted(namespaces))
+    return re.compile(rf"(?<![\w.])(?:{names})\s*\.\s*[A-Za-z_]")
+
+
+def is_untrusted_call(event: ToolCall, namespaces: re.Pattern[str] | None) -> bool:
+    """Whether a tool call read outside content (D9): ``web_fetch`` or ``web_search``, a
+    ``shell`` command that runs ``agent-browser``, or an ``exec`` whose source uses a
+    namespace that ``namespaces`` matches."""
+    name = bare_tool_name(event.name)
+    if name in UNTRUSTED_TOOLS:
+        return True
+    if name == "shell":
+        command = event.input.get("command")
+        return isinstance(command, str) and "agent-browser" in command
+    if name == "exec" and namespaces is not None:
+        source = event.input.get("source")
+        return isinstance(source, str) and namespaces.search(source) is not None
+    return False
+
+
+def read_untrusted(path: Path, namespaces: frozenset[str]) -> bool:
+    """Whether any tool call in a session log, in any scope, read outside content; False
+    when there is no log."""
+    if not path.exists():
+        return False
+    pattern = _namespace_pattern(namespaces)
+    return any(
+        isinstance(event, ToolCall) and is_untrusted_call(event, pattern)
+        for event in SessionLog(path).read()
+    )
+
+
 class TaskService:
     """Validated task operations for operators: create, edit, approve, delete and Run again.
 
@@ -142,6 +211,8 @@ class TaskService:
         config: Returns the current config, read to check a task's model; the app passes
             the config source's ``get`` (the default, the built-in defaults, suits tests).
         catalog: Returns the native model catalogue.
+        manifests: Returns the plugin manifests, read for the namespaces of the plugins
+            that make a session's tasks ``untrusted``.
         now: Returns the current time as ISO 8601 (tests may pass their own clock).
     """
 
@@ -152,12 +223,14 @@ class TaskService:
         *,
         config: Callable[[], NexusConfig] = NexusConfig,
         catalog: Callable[[], Mapping[str, object]] = load_models,
+        manifests: Callable[[], Mapping[str, LoadedPlugin]] = load_manifests,
         now: Callable[[], str] = now_iso,
     ) -> None:
         self.store = TaskStore(db)
         self.tracker = tracker
         self.config = config
         self.catalog = catalog
+        self.manifests = manifests
         self.now = now
         self.on_approved: Callable[[], None] | None = None
         """Called when a task becomes approved (the app sets the scheduler's ``wake``)."""
@@ -206,6 +279,75 @@ class TaskService:
             self._approved()
         return await self.view(record)
 
+    async def create_for_session(self, data: Mapping[str, Any], *, session_id: str) -> TaskView:
+        """Store a session's task, always pending (D9, D17).
+
+        ``workspace`` defaults to the session's and ``backend`` to None (``global.backend``).
+        ``created_from`` is the session, ``created_by`` its owner, and ``untrusted`` is set
+        when the session's log shows it read web, mail, chat or tracker content.
+
+        Args:
+            data: ``title``, ``prompt`` and optionally ``workspace``, ``backend`` and
+                ``tier``. Anything else, approval and ``model`` included, is refused.
+            session_id: The calling session, already authenticated.
+
+        Raises:
+            TaskError: 400 for a missing, unknown or bad field, a workspace that doesn't
+                exist or a caller with no record; 413 for a prompt over
+                :data:`~archie_shared.tasks.PROMPT_MAX` bytes.
+        """
+        _check_fields(data, AGENT_CREATE_FIELDS)
+        title = _title(data.get("title"))
+        prompt = _prompt(data.get("prompt"))
+        backend = _choice(data.get("backend"), "backend", BACKENDS)
+        tier = _choice(data.get("tier"), "tier", TIERS)
+        if data.get("workspace") is not None:
+            workspace = _workspace(data["workspace"])
+        else:
+            caller = await self.tracker.get(session_id)
+            if caller is None:
+                raise TaskError(f"session {session_id} has no record")
+            workspace = caller.workspace
+        await self.check_workspace(workspace)
+        owner = await asyncio.to_thread(self.tracker.store.owner_id, session_id)
+        untrusted = await self.untrusted(session_id)
+        record = await asyncio.to_thread(
+            self.store.insert,
+            title=title,
+            prompt=prompt,
+            workspace=workspace,
+            backend=backend,
+            tier=tier,
+            created_by=owner,
+            created_from=session_id,
+            untrusted=untrusted,
+            created_at=self.now(),
+        )
+        log.info(
+            "Task %s created by session %s%s; pending approval",
+            format_task_id(record.id),
+            session_id,
+            " (untrusted)" if untrusted else "",
+        )
+        return await self.view(record)
+
+    async def untrusted(self, session_id: str) -> bool:
+        """Whether a session's log shows it read outside content (D9).
+
+        An unreadable log or manifest set is logged and counts as False: the flag is a
+        warning to the operator, not a block.
+        """
+        try:
+            namespaces = untrusted_namespaces(await asyncio.to_thread(self.manifests))
+        except Exception as exc:  # noqa: BLE001 — fall back to the core tools alone
+            log.warning("Cannot read the plugin manifests for the untrusted check: %s", exc)
+            namespaces = frozenset()
+        try:
+            return await asyncio.to_thread(read_untrusted, self.log_path(session_id), namespaces)
+        except Exception as exc:  # noqa: BLE001 — the flag is a heuristic warning
+            log.warning("Cannot read session %s's log for the untrusted check: %s", session_id, exc)
+            return False
+
     async def get(self, task_id: int) -> TaskView:
         """One task's view.
 
@@ -217,10 +359,35 @@ class TaskService:
             raise _not_found(task_id)
         return await self.view(record)
 
-    async def list(self) -> list[TaskView]:
-        """Every task's view, newest first."""
+    async def list(self, limit: int | None = None) -> list[TaskView]:
+        """Every task's view, newest first; at most ``limit`` when given."""
         records = await asyncio.to_thread(self.store.list)
+        if limit is not None:
+            records = records[:limit]
         return [await self.view(record) for record in records]
+
+    async def agent_get(self, data: Mapping[str, Any]) -> TaskView:
+        """A session's ``get``: ``{"id": 42}`` or ``{"id": "T-42"}``.
+
+        Raises:
+            TaskError: 400 for a bad body or id; 404 when there is no such task.
+        """
+        _check_fields(data, frozenset({"id"}))
+        return await self.get(parse_id(data.get("id")))
+
+    async def agent_list(self, data: Mapping[str, Any]) -> list[TaskView]:
+        """A session's ``list``: the newest tasks, ``{"limit": n}`` (1-100, default 20).
+
+        Raises:
+            TaskError: 400 for a bad body or limit.
+        """
+        _check_fields(data, frozenset({"limit"}))
+        limit = data.get("limit", AGENT_LIST_DEFAULT)
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise TaskError(f"limit must be an integer from 1 to {AGENT_LIST_MAX}")
+        if not 1 <= limit <= AGENT_LIST_MAX:
+            raise TaskError(f"limit must be an integer from 1 to {AGENT_LIST_MAX}")
+        return await self.list(limit)
 
     async def approve(self, task_id: int, *, user_id: str | None) -> TaskView:
         """Approve a task that hasn't started; an approved one is returned unchanged.

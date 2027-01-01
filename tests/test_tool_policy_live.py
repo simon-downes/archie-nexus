@@ -43,9 +43,12 @@ POLICY_PLUGINS = {
     "notion",
     "sessions",
     "slack",
+    "tasks",
 }
 # Plugins that declare no credential, so they are enabled without config.
-CREDENTIAL_FREE = {"sessions"}
+CREDENTIAL_FREE = {"sessions", "tasks"}
+# Plugins whose manifest turns writes on by default.
+WRITES_ON = {"tasks"}
 
 
 def test_missing_config_yields_manifest_defaults(home):
@@ -55,7 +58,8 @@ def test_missing_config_yields_manifest_defaults(home):
     off = {"enabled": False, "scope": None}
     for pid, entry in snapshot.items():
         if pid in CREDENTIAL_FREE:
-            assert entry == {"read": {"enabled": True, "scope": None}, "write": off}
+            write = {"enabled": True, "scope": None} if pid in WRITES_ON else off
+            assert entry == {"read": {"enabled": True, "scope": None}, "write": write}
         else:
             assert entry == {"read": off, "write": off}
 
@@ -64,10 +68,10 @@ def test_enabled_plugins_yield_manifest_defaults(home):
     _write(home, "plugins:\n" + "".join(f"  {pid}: {{enabled: true}}\n" for pid in POLICY_PLUGINS))
     snapshot = load_policy_snapshot()
     assert set(snapshot) == POLICY_PLUGINS
-    for entry in snapshot.values():
+    for pid, entry in snapshot.items():
         assert entry == {
             "read": {"enabled": True, "scope": None},
-            "write": {"enabled": False, "scope": None},
+            "write": {"enabled": pid in WRITES_ON, "scope": None},
         }
 
 
