@@ -46,6 +46,16 @@ def test_migration_10_upgrades_a_version_9_database_and_keeps_sessions(tmp_path,
     assert "idx_tasks_session_id" in indexes
 
 
+def test_a_deleted_task_id_is_never_reused(tasks):
+    first = _insert(tasks)
+    newest = _insert(tasks)
+    assert tasks.delete(newest.id)
+
+    after = _insert(tasks)
+
+    assert after.id > newest.id > first.id
+
+
 def test_insert_and_get_round_trip_every_field(tasks):
     created = _insert(
         tasks,

@@ -437,7 +437,7 @@ def _migration_10(conn: sqlite3.Connection, sessions_dir: Path) -> None:
     del sessions_dir
     conn.execute(
         """CREATE TABLE tasks (
- id INTEGER PRIMARY KEY, title TEXT NOT NULL, prompt TEXT NOT NULL,
+ id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, prompt TEXT NOT NULL,
  workspace TEXT NOT NULL,
  backend TEXT CHECK (backend IS NULL OR backend IN ('native', 'kiro')),
  tier TEXT CHECK (tier IS NULL OR tier IN ('light', 'standard', 'deep')),
