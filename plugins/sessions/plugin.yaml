@@ -1,0 +1,9 @@
+name: sessions
+title: Sessions
+summary: Find, search and read the session logs in this Nexus home.
+namespaces: [sessions]
+entry: archie_plugins.sessions
+policy:
+  read:
+    enabled: true
+    hint: Every session log in this home, read-only.

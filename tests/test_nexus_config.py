@@ -385,6 +385,7 @@ def test_policy_snapshot_defaults_and_overrides(tmp_path):
         "incident_io",
         "jira",
         "notion",
+        "sessions",
         "slack",
     }
     assert snapshot["jira"] == {
@@ -402,6 +403,11 @@ def test_policy_snapshot_defaults_and_overrides(tmp_path):
         "write": {"enabled": False, "scope": None},
     }
     assert snapshot["datadog"] == {
+        "read": {"enabled": True, "scope": None},
+        "write": {"enabled": False, "scope": None},
+    }
+    # A plugin without a credential is on by default, and sessions is read-only.
+    assert snapshot["sessions"] == {
         "read": {"enabled": True, "scope": None},
         "write": {"enabled": False, "scope": None},
     }

@@ -41,8 +41,11 @@ POLICY_PLUGINS = {
     "incident_io",
     "jira",
     "notion",
+    "sessions",
     "slack",
 }
+# Plugins that declare no credential, so they are enabled without config.
+CREDENTIAL_FREE = {"sessions"}
 
 
 def test_missing_config_yields_manifest_defaults(home):
@@ -50,8 +53,11 @@ def test_missing_config_yields_manifest_defaults(home):
     snapshot = load_policy_snapshot()
     assert set(snapshot) == POLICY_PLUGINS
     off = {"enabled": False, "scope": None}
-    for entry in snapshot.values():
-        assert entry == {"read": off, "write": off}
+    for pid, entry in snapshot.items():
+        if pid in CREDENTIAL_FREE:
+            assert entry == {"read": {"enabled": True, "scope": None}, "write": off}
+        else:
+            assert entry == {"read": off, "write": off}
 
 
 def test_enabled_plugins_yield_manifest_defaults(home):

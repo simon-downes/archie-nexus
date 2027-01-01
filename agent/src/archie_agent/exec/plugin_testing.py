@@ -28,12 +28,14 @@ def make_plugin_context(
     workspace: Path | None | object = _UNSET,
     clock=None,
     plugins_root: Path | None = None,
+    session_id: str | None = None,
 ) -> PluginContext:
     """Return ``plugin_id``'s context for tests.
 
     ``policy`` is a runner policy snapshot (``{id: {read, write}}``) — missing entries
     use manifest defaults. ``settings`` are merged over the manifest defaults. The
     cache lives under ``tmp_path/cache/<id>`` and ``workspace`` defaults to ``tmp_path``.
+    ``session_id`` is the current session's ID (never read from the environment here).
     """
     manifests = load_manifests(plugins_root)
     if plugin_id not in manifests:
@@ -48,4 +50,5 @@ def make_plugin_context(
         workspace=tmp_path if workspace is _UNSET else workspace,
         clock=clock,
         credentials=CredentialSource(plugin_id, loader=lambda: credential),
+        session_id=session_id,
     )

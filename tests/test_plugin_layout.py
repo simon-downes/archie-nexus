@@ -177,6 +177,7 @@ CONVERTED = [
     "google",
     "dash0",
     "circleci",
+    "sessions",
 ]
 
 # Built by concatenation so this file does not match its own patterns.
