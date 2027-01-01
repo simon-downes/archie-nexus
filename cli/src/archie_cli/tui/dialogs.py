@@ -446,6 +446,7 @@ KEYS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "App",
         (
             ("ctrl+p", "command palette: rename, compact, stop, web interface, …"),
+            ("ctrl+t", "tasks: open a task's session, or read and approve its prompt"),
             ("f1", "this list"),
             ("ctrl+q", "quit (sessions keep running)"),
         ),

@@ -20,6 +20,7 @@ import msgspec
 from archie_shared.protocol import API_PREFIX
 from archie_shared.schemas import CoreConfig
 from archie_shared.session import SessionBackend, SessionDefaults, SessionDescriptor
+from archie_shared.tasks import TaskView
 from archie_shared.workspaces import Workspace
 
 from archie_cli import login
@@ -44,6 +45,9 @@ PATCH_TIMEOUT = 5.0
 
 SESSION_TIMEOUT = 5.0
 """Seconds allowed for reading one session record."""
+
+TASKS_TIMEOUT = 5.0
+"""Seconds allowed for reading tasks, their counts, or approving one."""
 
 FEED_CONNECT_TIMEOUT = 5.0
 """Seconds allowed for connecting to the sessions feed."""
@@ -82,6 +86,30 @@ type FeedEvent = (
 
 class _Snapshot(msgspec.Struct):
     sessions: list[SessionDescriptor]
+
+
+class TaskCounts(msgspec.Struct, frozen=True):
+    """A ``GET /api/tasks/counts`` reply: tasks waiting for approval and for capacity.
+
+    Attributes:
+        pending: Tasks not approved yet.
+        queued: Approved tasks whose session hasn't started.
+    """
+
+    pending: int = 0
+    queued: int = 0
+
+
+class _TaskList(msgspec.Struct):
+    """A ``GET /api/tasks`` reply."""
+
+    tasks: list[TaskView]
+
+
+class _TaskDocument(msgspec.Struct):
+    """A reply carrying one task: ``GET /api/tasks/{id}`` and ``POST .../approve``."""
+
+    task: TaskView
 
 
 class _ConfigDocument(msgspec.Struct):
@@ -203,6 +231,41 @@ class OrchestratorClient(Protocol):
 
         Raises:
             OrchestratorError: The request failed; ``status_code`` 404 for an unknown ID.
+        """
+        ...
+
+    async def tasks(self) -> list[TaskView]:
+        """Return every task, newest first (``GET /api/tasks``).
+
+        Raises:
+            OrchestratorError: The request failed; ``status_code`` 404 from an
+                orchestrator that has no tasks.
+        """
+        ...
+
+    async def task(self, task_id: int) -> TaskView:
+        """Return one task (``GET /api/tasks/{id}``).
+
+        Raises:
+            OrchestratorError: The request failed; ``status_code`` 404 for an unknown ID.
+        """
+        ...
+
+    async def task_counts(self) -> TaskCounts:
+        """Return how many tasks are pending and queued (``GET /api/tasks/counts``).
+
+        Raises:
+            OrchestratorError: The request failed.
+        """
+        ...
+
+    async def approve_task(self, task_id: int) -> TaskView:
+        """Approve a task that hasn't started; the orchestrator then starts its session.
+
+        Raises:
+            RequestRefused: The orchestrator refused (409 once the task has started, 404
+                for an unknown ID), with its message.
+            OrchestratorError: The request failed.
         """
         ...
 
@@ -374,6 +437,46 @@ class HttpOrchestrator:
             raise OrchestratorError(str(exc)) from exc
         _check(response, "session request", self.base_url)
         return _decode_record(response)
+
+    async def tasks(self) -> list[TaskView]:
+        """Send ``GET /api/tasks`` and return the tasks."""
+        response = await self._task_request("GET", "/tasks")
+        _check(response, "listing tasks", self.base_url)
+        return _decode_task(response, _TaskList).tasks
+
+    async def task(self, task_id: int) -> TaskView:
+        """Send ``GET /api/tasks/{id}`` and return the task."""
+        response = await self._task_request("GET", f"/tasks/{task_id}")
+        _check(response, "reading the task", self.base_url)
+        return _decode_task(response, _TaskDocument).task
+
+    async def task_counts(self) -> TaskCounts:
+        """Send ``GET /api/tasks/counts`` and return the counts."""
+        response = await self._task_request("GET", "/tasks/counts")
+        _check(response, "counting tasks", self.base_url)
+        return _decode_task(response, TaskCounts)
+
+    async def approve_task(self, task_id: int) -> TaskView:
+        """Send ``POST /api/tasks/{id}/approve`` and return the approved task."""
+        response = await self._task_request("POST", f"/tasks/{task_id}/approve")
+        _check(response, "approving the task", self.base_url)
+        return _decode_task(response, _TaskDocument).task
+
+    async def _task_request(self, method: str, path: str) -> httpx.Response:
+        try:
+            async with self._client() as client:
+                return await client.request(
+                    method, f"{self.base_url}{API_PREFIX}{path}", timeout=TASKS_TIMEOUT
+                )
+        except httpx.HTTPError as exc:
+            raise OrchestratorError(str(exc) or type(exc).__name__) from exc
+
+
+def _decode_task[T](response: httpx.Response, kind: type[T]) -> T:
+    try:
+        return msgspec.json.decode(response.content, type=kind)
+    except (msgspec.DecodeError, msgspec.ValidationError) as exc:
+        raise OrchestratorError(f"unexpected task reply: {exc}") from exc
 
 
 def _unauthorized(response: httpx.Response, base_url: str) -> None:
