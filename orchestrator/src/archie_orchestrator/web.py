@@ -31,7 +31,7 @@ from archie_shared.session.index import (
     summarize_events,
 )
 from archie_shared.session.search import matches, parse_query
-from archie_shared.tool_rows import GLYPHS, tool_row
+from archie_shared.tool_rows import GLYPHS, outcome, tool_row
 from archie_shared.transcript import (
     Change,
     SubagentNode,
@@ -81,6 +81,7 @@ templates.env.globals.update(
     # Looked up at call time so tests can patch the module's render_markdown.
     markdown=lambda text: transcript_html.render_markdown(text),
     tool_row=tool_row,
+    tool_outcome=outcome,
     glyphs=GLYPHS,
     tool_sections=transcript_html.tool_sections_html,
     tool_crumb=tool_crumb,

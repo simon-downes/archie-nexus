@@ -864,8 +864,8 @@ async def test_tool_rows_render_pending_then_complete_summaries():
         inspect=_tool_rows,
     )
     assert snapshots[1] == []
-    assert snapshots[2] == [["⠋ Read\n╰ /etc/hosts"]]
-    assert snapshots[3] == [["● Read · 3 lines · 5ms\n╰ /etc/hosts"]]
+    assert snapshots[2] == [["⠋ Read · /etc/hosts\n╰"]]
+    assert snapshots[3] == [["● Read · /etc/hosts\n╰ 5ms · 3 lines"]]
 
 
 async def test_parallel_tools_share_one_block_and_iterations_split():
@@ -935,8 +935,8 @@ async def test_exec_and_shell_rows_are_two_lines():
     )
     # The source and the whole command are in the detail view, not the row.
     exec_row, shell_row = snapshots[-1][0]
-    assert exec_row == "⠋ Exec\n╰ python · 25 lines"
-    assert shell_row == "⠋ Shell\n╰ $ echo 0"
+    assert exec_row == "⠋ Exec · python · 25 lines\n╰"
+    assert shell_row == "⠋ Shell · $ echo 0\n╰"
 
 
 # --- Replay -------------------------------------------------------------------------

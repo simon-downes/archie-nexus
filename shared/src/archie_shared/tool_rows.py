@@ -2,12 +2,12 @@
 
 Every tool call is drawn as exactly two lines::
 
-    ● Read · 141 of 880 lines · 4ms
-    ╰ archie-nexus/shared/src/archie_shared/transcript.py:120-260
+    ● Read · archie-nexus/shared/src/archie_shared/transcript.py:120-260
+    ╰ 4ms · 141 of 880 lines
 
-Line 1 is the status glyph, the tool's label, its metrics, the duration and, for a
-failed call, the error. Line 2 is what the call acted on, taken from the input, so it is
-there while the call runs and the row keeps its height when it finishes.
+Line 1 is the status glyph, the tool's label and what the call acted on, taken from the
+input, so it is there while the call runs. Line 2 is the outcome: the duration, the
+metrics and, for a failed call, the error (``outcome`` orders them).
 
 ``tool_row`` builds a ``ToolRowParts`` from a ``ToolNode``: from its structured fields
 (``status``, ``duration_ms``, ``result_lines``) and its input, and from the result text
@@ -40,7 +40,7 @@ CONTAINER_HOME = "/home/archie"
 """The session container's home directory, shown as ``~``."""
 
 CONNECTOR = "╰ "
-"""Starts line 2, under the glyph, so the target lines up with the label."""
+"""Starts line 2, under the glyph, so the outcome lines up with the label."""
 
 SEPARATOR = " · "
 ELLIPSIS = "…"
@@ -80,7 +80,7 @@ CANCELLED_RESULT = "cancelled"
 """Result the agent loop records for a call interrupted before it finished."""
 
 OTHER_INPUTS = 3
-"""Scalar inputs shown on line 2 of a tool without its own rule (plugins, MCP)."""
+"""Scalar inputs shown on line 1 of a tool without its own rule (plugins, MCP)."""
 
 _ERROR_CLASS = re.compile(r"^(?:[A-Za-z_][\w.]*\.)?[A-Z]\w*(?:Error|Exception): ")
 _TIMEOUT = re.compile(r"^\[error: command timed out after (\S+?)s\b", re.MULTILINE)
@@ -122,12 +122,14 @@ class ToolRowParts:
     Attributes:
         glyph: The row's state, which picks the glyph and its colour.
         label: The tool's display name (``Read``, ``Web search``, or a plugin's own name).
-        metrics: Outcome facts for line 1, in order (at most two counts).
+        metrics: Outcome facts for line 2, in order (at most two counts).
         duration: ``6ms``/``1.7s``/``2m35s`` once finished, else ``""``.
-        error: The failure's one-line message, last on line 1; ``""`` for none.
-        target: What the call acted on, for line 2.
-        suffix: Kept whole when line 2 is cut (a shell's `` · in <dir>``).
+        error: The failure's one-line message, last on line 2; ``""`` for none.
+        target: What the call acted on, for line 1.
+        suffix: Kept whole when line 1 is cut (a shell's `` · in <dir>``).
         path_like: Cut a long target in the middle, keeping its end (a path).
+        lead: The metrics are the row's status and go before the duration (a task's
+            progress, a question's answer).
     """
 
     glyph: Glyph
@@ -138,6 +140,7 @@ class ToolRowParts:
     target: str = ""
     suffix: str = ""
     path_like: bool = False
+    lead: bool = False
 
 
 @dataclass
@@ -151,6 +154,7 @@ class _Draft:
     failed: bool = False  # failed though the result isn't an error (a shell's exit code)
     error: str | None = None  # set by the rule; None takes the result's first line
     timed: bool = True  # show the duration
+    lead: bool = False  # the metrics are the status and go before the duration
 
     def metric(self, text: str) -> None:
         self.metrics.append((Span(text),))
@@ -169,31 +173,28 @@ def tool_row(tool: ToolNode) -> ToolRowParts:
     _RULES.get(tool.name, _other)(tool, draft)
     label = LABELS.get(tool.name, tool.name)
     result = tool.result
-    if result is None:
-        glyph: Glyph = "waiting" if tool.name == "question" else "running"
-        return ToolRowParts(
-            glyph, label, draft.metrics, "", "", draft.target, draft.suffix, draft.path_like
-        )
-    if tool.status == "error" and result.strip() == CANCELLED_RESULT:
-        cancelled: list[Metric] = [(Span("cancelled"),)]
-        return ToolRowParts(
-            "error", label, cancelled, "", "", draft.target, draft.suffix, draft.path_like
-        )
-    failed = tool.status == "error" or draft.failed
-    error = ""
-    if failed:
-        error = draft.error if draft.error is not None else _error_text(tool, draft.target)
-    duration = format_duration(tool.duration_ms) if draft.timed and tool.duration_ms else ""
-    return ToolRowParts(
-        "error" if failed else "ok",
+    parts = ToolRowParts(
+        "running",
         label,
         draft.metrics,
-        duration,
-        error,
-        draft.target,
-        draft.suffix,
-        draft.path_like,
+        target=draft.target,
+        suffix=draft.suffix,
+        path_like=draft.path_like,
+        lead=draft.lead,
     )
+    if result is None:
+        parts.glyph = "waiting" if tool.name == "question" else "running"
+        return parts
+    if tool.status == "error" and result.strip() == CANCELLED_RESULT:
+        parts.glyph, parts.metrics = "error", [(Span("cancelled"),)]
+        return parts
+    failed = tool.status == "error" or draft.failed
+    parts.glyph = "error" if failed else "ok"
+    if failed:
+        parts.error = draft.error if draft.error is not None else _error_text(tool, draft.target)
+    if draft.timed and tool.duration_ms:
+        parts.duration = format_duration(tool.duration_ms)
+    return parts
 
 
 # --- Formatting helpers -----------------------------------------------------------------
@@ -520,6 +521,7 @@ def _skill(tool: ToolNode, row: _Draft) -> None:
 
 def _question(tool: ToolNode, row: _Draft) -> None:
     row.target = _first_line(tool.input.get("question"))
+    row.lead = True
     result = tool.result
     if result is None:
         row.metric("waiting for you")
@@ -539,6 +541,7 @@ def _subagent(tool: ToolNode, row: _Draft) -> None:
         if isinstance(task, dict)
     )
     row.target = ", ".join(f"{n} × {agent}" for agent, n in agents.most_common())
+    row.lead = True
     total = sum(agents.values()) or len(tool.children)
     if tool.result is None:
         done = sum(1 for sub in tool.children if sub.status != "running")
@@ -591,13 +594,41 @@ Segment = tuple[str, Role]
 """Laid-out text and what it is."""
 
 
+OutcomeKind = Literal["duration", "metric", "error"]
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """One item of line 2, in the order ``outcome`` gives."""
+
+    kind: OutcomeKind
+    spans: tuple[tuple[str, Role], ...]
+
+
+def outcome(parts: ToolRowParts) -> list[Outcome]:
+    """Line 2's items in order: the duration, the metrics, then the error.
+
+    A row whose metrics are its status (``lead``: a task's progress, a question's
+    answer) puts them before the duration.
+    """
+    metrics = [
+        Outcome("metric", tuple((span.text, span.tone) for span in metric))
+        for metric in parts.metrics
+    ]
+    duration = [Outcome("duration", ((parts.duration, "muted"),))] if parts.duration else []
+    items = metrics + duration if parts.lead else duration + metrics
+    if parts.error:
+        items.append(Outcome("error", ((parts.error, "error"),)))
+    return items
+
+
 def row_lines(
     parts: ToolRowParts, width: int, spinner: str = "⠋"
 ) -> tuple[list[Segment], list[Segment]]:
     """Lay a row out as two lines of at most ``width`` characters.
 
-    Line 1 is cut at its end (the error goes first). On line 2 the target gives way so
-    the suffix stays whole: a path loses its middle, other text its end.
+    On line 1 the target gives way so the label and the suffix stay whole: a path loses
+    its middle, other text its end. Line 2 is cut at its end (the error goes last).
 
     Args:
         parts: The row.
@@ -609,21 +640,22 @@ def row_lines(
     """
     glyph = spinner if parts.glyph == "running" else GLYPHS[parts.glyph]
     first: list[Segment] = [(glyph, "glyph"), (" ", "muted"), (parts.label, "label")]
-    for metric in parts.metrics:
-        first.append((SEPARATOR, "muted"))
-        first.extend((span.text, span.tone) for span in metric)
-    if parts.duration:
-        first += [(SEPARATOR, "muted"), (parts.duration, "muted")]
-    if parts.error:
-        first += [(SEPARATOR, "muted"), (parts.error, "error")]
+    if parts.target or parts.suffix:
+        used = sum(len(text) for text, _ in first) + len(SEPARATOR)
+        room = width - used - len(parts.suffix)
+        target = parts.target
+        if len(target) > room:
+            target = elide_path(target, room) if parts.path_like else elide_end(target, room)
+        first += [(SEPARATOR, "muted"), (target, "target")]
+        if parts.suffix:
+            first.append((parts.suffix, "muted"))
 
-    room = width - len(CONNECTOR) - len(parts.suffix)
-    target = parts.target
-    if len(target) > room:
-        target = elide_path(target, room) if parts.path_like else elide_end(target, room)
-    second: list[Segment] = [(CONNECTOR, "muted"), (target, "target")]
-    if parts.suffix:
-        second.append((parts.suffix, "muted"))
+    items = outcome(parts)
+    second: list[Segment] = [(CONNECTOR if items else CONNECTOR.rstrip(), "muted")]
+    for index, item in enumerate(items):
+        if index:
+            second.append((SEPARATOR, "muted"))
+        second.extend(item.spans)
     return _cut(first, width), _cut(second, width)
 
 

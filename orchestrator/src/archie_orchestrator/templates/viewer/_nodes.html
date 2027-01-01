@@ -99,14 +99,13 @@
 {%- set state = {"ok": "Succeeded", "error": "Failed", "running": "Running", "waiting": "Waiting for an answer"}[r.glyph] -%}
 <span class="row-glyph" aria-hidden="true">{{ glyphs.get(r.glyph, "") }}</span>
 <span class="visually-hidden">{{ state }}: </span>
-<span class="row-line1"><span class="row-label">{{ r.label }}</span>
-    {%- for metric in r.metrics %}<span class="row-sep"> · </span>{% for span in metric %}<span class="row-{{ span.tone }}">{{ span.text }}</span>{% endfor %}{% endfor %}
-    {%- if r.duration %}<span class="row-sep"> · </span><span class="row-muted">{{ r.duration }}</span>{% endif %}
-    {%- if r.error %}<span class="row-sep"> · </span><span class="row-error">{{ r.error }}</span>{% endif -%}
+<span class="row-line1" title="{{ r.target ~ r.suffix }}"><span class="row-label">{{ r.label }}</span>
+    {%- if r.target or r.suffix %}<span class="row-sep"> · </span><span class="row-target">{{ r.target }}</span>
+    {%- if r.suffix %}<span class="row-muted">{{ r.suffix }}</span>{% endif %}{% endif -%}
 </span>
-<span class="row-line2" title="{{ r.target ~ r.suffix }}"><span class="row-connector" aria-hidden="true">╰</span><span class="row-target">{{ r.target }}</span>
-    {%- if r.suffix %}<span class="row-muted">{{ r.suffix }}</span>{% endif -%}
-</span>
+<span class="row-line2"><span class="row-connector" aria-hidden="true">╰</span><span class="row-outcome">
+    {%- for item in tool_outcome(r) %}{% if not loop.first %}<span class="row-sep"> · </span>{% endif %}{% for text, role in item.spans %}<span class="row-{{ role }}">{{ text }}</span>{% endfor %}{% endfor -%}
+</span></span>
 {%- endmacro %}
 
 {#- The row and its overlay; a tool's live update replaces only this part, so its
