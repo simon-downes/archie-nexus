@@ -1,0 +1,112 @@
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "tasks/_macros.html" as t %}
+{% set active_nav = "tasks" %}
+{% block title %}{{ task_ref(task.id) }}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/viewer/pygments.css">
+    <link rel="stylesheet" href="/static/tasks/tasks.css">{% endblock %}
+{% block content %}
+{%- set tid = task_ref(task.id) %}
+{%- set unstarted = task.session_id is none %}
+{%- set live = task_live(task) %}
+{{ ui.crumbs([("Tasks", "/tasks"), (tid, none)]) }}
+{% call ui.swap_region("task-main") %}
+<header class="task-head">
+    <h1><span class="mono">{{ tid }}</span> <span class="task-title">{{ task.title }}</span> {{ t.state_badge(task) }}</h1>
+    <div class="cluster task-actions">
+        {%- if task.state == "pending" and not changed %}
+        {{ t.action(task, "approve", "Approve", "secondary") }}
+        {%- endif %}
+        {{ t.action(task, "run-again", "Run again", "secondary outline") }}
+        {%- if live %}
+        {{ ui.button("Delete…", "danger outline", attrs={"data-dialog-open": "delete-task"}) }}
+        {%- else %}
+        {{ t.action(task, "delete", "Delete", "danger outline") }}
+        {%- endif %}
+    </div>
+</header>
+
+{%- if notice %}
+{{ ui.notice(notice, "err", "alert") }}
+{%- endif %}
+
+{%- if unstarted %}
+{%- if task.last_error %}
+{{ ui.notice("Failed to start: " ~ task.last_error ~ " Fix it and approve again.", "err") }}
+{%- endif %}
+{%- if task.untrusted %}
+{% call ui.notice(tone="warn") %}
+<p class="task-provenance"><strong>Check this prompt before you approve it.</strong> The session that wrote it had read web pages, mail, chat or tracker content, so the prompt may carry instructions injected from that content. This is a heuristic: honest sessions are flagged too.</p>
+{% endcall %}
+{%- endif %}
+{%- if task.state == "pending" %}
+{{ ui.notice("Waiting for your approval. Review the prompt and settings; once approved, a session starts when capacity allows.") }}
+{%- else %}
+{{ ui.notice("Approved. A session starts when capacity allows. Saving a change clears the approval unless you use Save & approve.") }}
+{%- endif %}
+
+<dl class="facts">
+    <dt>Created by</dt><dd>{{ t.creator(task, names) }}</dd>
+    <dt>Created</dt><dd>{{ task.created_at | when }}</dd>
+    {%- if task.approved_at %}
+    <dt>Approved by</dt><dd>{{ names.get(task.approved_by, task.approved_by) | dash }}</dd>
+    <dt>Approved</dt><dd>{{ task.approved_at | when }}</dd>
+    {%- endif %}
+</dl>
+
+<form class="edit-form task-form" method="post" action="/tasks/{{ task.id }}" hx-post="/tasks/{{ task.id }}" hx-disabled-elt="find .save-bar button" autocomplete="off" data-save-form{% if errors %} data-dirty="true"{% endif %}>
+    {{ ui.error_summary(errors, labels) }}
+    {{ t.fields(values, errors, workspace_options, backend_options, tier_options, title_max, model_max) }}
+    <div class="save-bar">
+        <button type="submit" class="secondary">Save</button>
+        <button type="submit" name="approve" value="1">Save &amp; approve</button>
+        <a href="/tasks">Back to tasks</a>
+        <span class="save-status" role="status" data-save-status{% if errors %} data-state="dirty"{% elif saved %} data-state="saved"{% endif %}>
+            {%- if errors %}Unsaved changes{% elif saved %}<span aria-hidden="true">✓</span> Saved{% endif -%}
+        </span>
+    </div>
+</form>
+{%- else %}
+{%- if task.undelivered %}
+{{ ui.notice(undelivered_notice[:1] | upper ~ undelivered_notice[1:] ~ ".", "err") }}
+{%- endif %}
+{%- if task.session_error %}
+{{ ui.notice("The session failed: " ~ task.session_error, "err") }}
+{%- endif %}
+
+<dl class="facts">
+    <dt>State</dt><dd>{{ t.state_badge(task) }}</dd>
+    <dt>Session</dt><dd>{{ t.session_link(task.session_id) }}</dd>
+    <dt>Workspace</dt><dd class="mono">{{ task.workspace }}</dd>
+    <dt>Backend</dt><dd>{{ task.backend or "Default" }}</dd>
+    <dt>Tier</dt><dd>{{ task.tier or "Backend default" }}</dd>
+    <dt>Model</dt><dd>{{ task.model | dash }}</dd>
+    <dt>Created by</dt><dd>{{ t.creator(task, names) }}</dd>
+    <dt>Created</dt><dd>{{ task.created_at | when }}</dd>
+    <dt>Approved by</dt><dd>{{ names.get(task.approved_by, task.approved_by) | dash }}</dd>
+    <dt>Started</dt><dd>{{ task.started_at | when }}</dd>
+</dl>
+
+<section class="task-section" aria-labelledby="task-reply">
+    <h2 id="task-reply">Last reply</h2>
+    {%- if task.last_reply %}
+    <div class="prose task-last-reply">{{ markdown(task.last_reply) }}</div>
+    {%- else %}
+    {{ ui.empty("No reply yet") }}
+    {%- endif %}
+</section>
+
+<section class="task-section" aria-labelledby="task-prompt">
+    <h2 id="task-prompt">Prompt</h2>
+    <pre class="task-prompt-text">{{ task.prompt }}</pre>
+</section>
+{%- endif %}
+
+{%- if live %}
+{% call ui.dialog("delete-task", "Delete " ~ tid ~ "?", action="/tasks/" ~ task.id ~ "/delete", submit_label="Delete task", submit_variant="danger") %}
+<input type="hidden" name="confirm" value="1">
+<p>Session {{ t.session_link(task.session_id) }} keeps running. Deleting removes only the task, the record of how the session started. Stop the session in the usual way when you are done with it.</p>
+{% endcall %}
+{%- endif %}
+{% endcall %}
+{% endblock %}

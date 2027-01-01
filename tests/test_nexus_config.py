@@ -5,10 +5,13 @@ from pathlib import Path
 import pytest
 from archie_shared.config import ConfigError
 from archie_shared.schemas import (
+    CoreConfig,
     GlobalConfig,
     NexusConfig,
     expand_workspace_root,
     load_nexus_config,
+    session_model_for_tier,
+    stray_keys,
 )
 
 # --- Tests: load_nexus_config with defaults ---
@@ -387,6 +390,7 @@ def test_policy_snapshot_defaults_and_overrides(tmp_path):
         "notion",
         "sessions",
         "slack",
+        "tasks",
     }
     assert snapshot["jira"] == {
         "read": {"enabled": True, "scope": ["PLAT"]},
@@ -435,3 +439,62 @@ def test_resolved_settings_merges_defaults(tmp_path):
     assert resolved_settings("datadog", config.plugins, manifests) == {"site": "us5.datadoghq.com"}
     assert resolved_settings("github", {}, manifests) == {"work_orgs": None}
     assert resolved_settings("aws", {}, manifests) == {"region": "eu-west-1", "profiles": None}
+
+
+# --- Tests: tasks ---
+
+
+def test_tasks_max_running_defaults_to_five_in_both_configs():
+    assert NexusConfig().tasks.max_running == 5
+    assert CoreConfig().tasks.max_running == 5
+
+
+@pytest.mark.parametrize("value", [0, 25])
+def test_tasks_max_running_accepts_zero_to_25(tmp_path, value):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"tasks:\n  max_running: {value}\n")
+    assert load_nexus_config(path=cfg).tasks.max_running == value
+
+
+@pytest.mark.parametrize("value", [-1, 26, "many"])
+def test_tasks_max_running_rejects_values_outside_zero_to_25(tmp_path, value):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"tasks:\n  max_running: {value}\n")
+    with pytest.raises(ConfigError, match=r"tasks\.max_running"):
+        load_nexus_config(path=cfg)
+
+
+def test_tasks_in_config_yaml_is_a_stray_set_on_the_agents_page():
+    assert stray_keys({"tasks": {"max_running": 3}}) == [("tasks", "Settings › Agents")]
+
+
+@pytest.mark.parametrize(
+    ("backend", "tier", "expected"),
+    [
+        ("native", "light", "bedrock-openai-gpt-6-luna"),
+        ("native", "standard", "bedrock-claude-sonnet-5-5"),
+        ("native", "deep", "bedrock-claude-opus-5-5"),
+        ("kiro", "light", "kiro/gpt-5.6-luna"),
+        ("kiro", "standard", "kiro/claude-sonnet-5.5"),
+        ("kiro", "deep", "kiro/claude-opus-5.5"),
+    ],
+)
+def test_session_model_for_tier_uses_the_subagent_tier_map(backend, tier, expected):
+    assert session_model_for_tier(NexusConfig(), backend, tier) == expected
+
+
+def test_session_model_for_tier_reads_the_configured_tiers(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        "agent:\n  subagents:\n    native:\n      deep: bedrock-claude-haiku-4-5\n"
+        "    kiro:\n      deep: gpt-5.6-sol\n"
+    )
+    config = load_nexus_config(path=cfg)
+    assert session_model_for_tier(config, "native", "deep") == "bedrock-claude-haiku-4-5"
+    assert session_model_for_tier(config, "kiro", "deep") == "kiro/gpt-5.6-sol"
+
+
+@pytest.mark.parametrize(("backend", "tier"), [("docker", "light"), ("native", "huge")])
+def test_session_model_for_tier_rejects_unknown_backends_and_tiers(backend, tier):
+    with pytest.raises(ValueError, match="unknown"):
+        session_model_for_tier(NexusConfig(), backend, tier)

@@ -14,8 +14,10 @@ orchestrator does). PATCH bodies and ``session`` fetches are recorded; ``session
 answers 404 for an ID ``records`` lacks. ``create`` records its body, stores a
 ``starting`` record and publishes it, as the orchestrator does; ``delete`` stores and
 publishes the ``stopped`` record, or raises ``delete_error``. ``workspaces`` lists
-``workspace_list``, or the records' workspaces when that is None. ``RecordingListener`` records every
-``SessionListener`` call.
+``workspace_list``, or the records' workspaces when that is None. Tasks: ``tasks`` and
+``task`` read ``task_list``, ``task_counts`` returns ``counts``, and ``approve_task``
+records the id and makes a pending task queued (409 once it has a session).
+``RecordingListener`` records every ``SessionListener`` call.
 """
 
 from __future__ import annotations
@@ -24,9 +26,16 @@ import asyncio
 from unittest.mock import AsyncMock
 
 import msgspec
-from archie_cli.tui.client import CursorNotFound, OrchestratorError, ProfileInfo
+from archie_cli.tui.client import (
+    CursorNotFound,
+    OrchestratorError,
+    ProfileInfo,
+    RequestRefused,
+    TaskCounts,
+)
 from archie_shared.events import encode_event
 from archie_shared.session import SessionDefaults, SessionDescriptor, split_id
+from archie_shared.tasks import TaskView
 from archie_shared.workspaces import Workspace
 from websockets.exceptions import ConnectionClosedError
 from websockets.frames import Close
@@ -57,6 +66,20 @@ def make_record(
         name=name or session_id,
         status=status,
         started_at=started_at,
+        **fields,
+    )
+
+
+def make_task(task_id: int = 1, *, state: str = "pending", **fields) -> TaskView:
+    """A task view in workspace ``ws``; a started state needs ``session_id`` in ``fields``."""
+    return TaskView(
+        id=task_id,
+        title=fields.pop("title", f"Task {task_id}"),
+        prompt=fields.pop("prompt", f"Do the work of task {task_id}."),
+        workspace=fields.pop("workspace", "ws"),
+        created_at="2026-11-12T09:00:00+00:00",
+        updated_at="2026-11-12T09:00:00+00:00",
+        state=state,
         **fields,
     )
 
@@ -154,6 +177,14 @@ class FakeOrchestrator:
         self.stream_gate: asyncio.Event | None = None  # set: stream() waits before opening
         self.stream_calls = 0  # stream() calls, including those waiting at the gate
         self.fetched: list[str] = []
+        self.task_list: list = []  # TaskViews ``tasks`` lists and ``task`` finds, newest first
+        self.counts = TaskCounts()  # what ``task_counts`` returns
+        self.counts_reads = 0  # ``task_counts`` calls
+        self.counts_error: Exception | None = None
+        self.tasks_error: Exception | None = None  # raised by ``tasks``
+        self.task_error: Exception | None = None  # raised by ``task``
+        self.approved: list[int] = []  # ids passed to ``approve_task``
+        self.approve_error: Exception | None = None
         self.feed_connects = 0
         self._feed: asyncio.Queue | None = None
         self._feed_errors: list[Exception] = []
@@ -337,6 +368,49 @@ class FakeOrchestrator:
         if self.kiro_models_error is not None:
             raise self.kiro_models_error
         return self.kiro_model_ids
+
+    # --- Tasks ----------------------------------------------------------------------
+
+    async def tasks(self) -> list:
+        await asyncio.sleep(0)
+        if self.tasks_error is not None:
+            raise self.tasks_error
+        return list(self.task_list)
+
+    async def task(self, task_id: int):
+        await asyncio.sleep(0)
+        if self.task_error is not None:
+            raise self.task_error
+        for found in self.task_list:
+            if found.id == task_id:
+                return found
+        raise RequestRefused(f"No task T-{task_id}", 404)
+
+    async def task_counts(self) -> TaskCounts:
+        self.counts_reads += 1
+        await asyncio.sleep(0)
+        if self.counts_error is not None:
+            raise self.counts_error
+        return self.counts
+
+    async def approve_task(self, task_id: int):
+        """Approve as the orchestrator does: a pending task becomes queued."""
+        self.approved.append(task_id)
+        await asyncio.sleep(0)
+        if self.approve_error is not None:
+            raise self.approve_error
+        found = await self.task(task_id)
+        if found.session_id is not None:
+            raise RequestRefused("the task has started", 409)
+        approved = msgspec.structs.replace(
+            found, state="queued", approved_at="2026-11-12T11:00:00+00:00", approved_by="u1"
+        )
+        self.task_list = [approved if t.id == task_id else t for t in self.task_list]
+        if found.state == "pending":
+            self.counts = TaskCounts(
+                pending=max(0, self.counts.pending - 1), queued=self.counts.queued + 1
+            )
+        return approved
 
 
 class RecordingListener:

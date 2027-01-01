@@ -180,6 +180,35 @@ async def test_a_user_named_session_is_never_titled(log):
     await tracker.close()
 
 
+async def test_a_task_named_session_is_never_titled(log):
+    titler = FakeTitler("Model title")
+    tracker = _tracker(titler, record(SID, name="Fix it", name_source="agent"))
+
+    await tracker._on_frame(SID, user_frame(turn=1))
+    await tracker._on_frame(SID, turn_frame("complete", turn=1))
+    tracker.request_title(SID)  # a direct request finds the task's name too
+    await idle(tracker)
+
+    assert titler.calls == []
+    assert (tracker.live(SID).name, tracker.live(SID).name_source) == ("Fix it", "agent")
+    await tracker.close()
+
+
+async def test_a_model_title_never_replaces_a_task_name():
+    tracker = _tracker(None, record(SID, name="Fix it", name_source="agent"))
+    await tracker._apply_title(SID, "Model title")
+    assert tracker.live(SID).name == "Fix it"
+    await tracker.close()
+
+
+async def test_a_user_rename_replaces_a_task_name():
+    tracker = _tracker(None, record(SID, name="Fix it", name_source="agent"))
+    renamed = await tracker.patch(SID, name="Mine")
+    assert (renamed.name, renamed.name_source) == ("Mine", "user")
+    assert tracker.store.get(SID).name == "Mine"
+    await tracker.close()
+
+
 async def test_no_titler_makes_no_titles(log):
     tracker = _tracker(None)
 
@@ -273,6 +302,14 @@ def test_set_model_name_never_overwrites_a_user_name():
     assert tracker.store.set_model_name(SID, "Model title") is None
     assert tracker.store.get(SID).name == "Mine"
     assert tracker.store.set_model_name("proj-01kx77jkz9", "Nobody") is None
+
+
+def test_set_model_name_never_overwrites_a_task_name():
+    ended = {"status": "stopped", "ended_at": "2026-07-01T10:00:00+00:00"}
+    tracker = make_tracker(records=[record(SID, name="Fix it", name_source="agent", **ended)])
+    assert tracker.store.set_model_name(SID, "Model title") is None
+    stored = tracker.store.get(SID)
+    assert (stored.name, stored.name_source) == ("Fix it", "agent")
 
 
 # ---------------------------------------------------------------------------

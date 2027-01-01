@@ -1,0 +1,23 @@
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "tasks/_macros.html" as t %}
+{% set active_nav = "tasks" %}
+{% block title %}New task{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/tasks/tasks.css">{% endblock %}
+{% block content %}
+{{ ui.crumbs([("Tasks", "/tasks"), ("New task", none)]) }}
+{{ ui.page_header("New task", "A first prompt for a new session. It starts once approved, when capacity allows.") }}
+{#- A plain form: a created task opens its own page (tasks_web.py). -#}
+<form class="edit-form task-form" method="post" action="/tasks/new" autocomplete="off" data-save-form{% if errors %} data-dirty="true"{% endif %}>
+    {{ ui.error_summary(errors, labels) }}
+    {{ t.fields(values, errors, workspace_options, backend_options, tier_options, title_max, model_max) }}
+    <div class="save-bar">
+        <button type="submit" class="secondary">Create</button>
+        <button type="submit" name="approve" value="1">Create &amp; approve</button>
+        <a href="/tasks">Back to tasks</a>
+        <span class="save-status" role="status" data-save-status{% if errors %} data-state="dirty"{% endif %}>
+            {%- if errors %}Unsaved changes{% endif -%}
+        </span>
+    </div>
+</form>
+{% endblock %}

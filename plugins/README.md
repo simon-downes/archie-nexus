@@ -24,6 +24,7 @@ and how to run its tests.
 | [scalr](scalr/README.md) | Credential and settings exported as env vars; no code |
 | [sessions](sessions/README.md) | Read-only session log tools, `sessions`; no credential |
 | [slack](slack/README.md) | REST tools, `slack` |
+| [tasks](tasks/README.md) | Queue a first prompt for a new session, pending operator approval, `tasks`; no credential |
 
 See [docs/plugins.md](../docs/plugins.md) for the manifest reference, the SDK, testing and
 the checklist for adding a plugin.

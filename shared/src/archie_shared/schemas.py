@@ -138,6 +138,17 @@ class AgentConfig(msgspec.Struct, forbid_unknown_fields=True):
     compaction: CompactionConfig = msgspec.field(default_factory=CompactionConfig)
 
 
+class TasksConfig(msgspec.Struct, forbid_unknown_fields=True):
+    """Tasks: first prompts the orchestrator starts as sessions once approved.
+
+    Attributes:
+        max_running: Most tasks whose session is live (any status, idle included) or
+            starting, at once; sessions with no task don't count. 0 starts none.
+    """
+
+    max_running: Annotated[int, msgspec.Meta(ge=0, le=25)] = 5
+
+
 class OrchestratorProfile(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     """A single orchestrator target (host + port)."""
 
@@ -267,7 +278,7 @@ MountConfig = str | tuple[str, str]
 class NexusConfig(msgspec.Struct, forbid_unknown_fields=True):
     """Top-level application configuration, as the rest of the code and the agent see it.
 
-    Sections: global, agent, orchestrator, plugins, mounts, kiro. Assembled from
+    Sections: global, agent, orchestrator, plugins, mounts, kiro, tasks. Assembled from
     ``config.yaml`` (:class:`HostConfig`) and the ``archie.db`` documents
     (:class:`CoreConfig`, ``plugin:<id>``) by :func:`assemble`. The `global` key is renamed
     to `global_` in Python (reserved keyword).
@@ -279,6 +290,27 @@ class NexusConfig(msgspec.Struct, forbid_unknown_fields=True):
     plugins: dict[str, PluginConfig] = msgspec.field(default_factory=dict)
     mounts: tuple[MountConfig, ...] = ()
     kiro: KiroConfig = msgspec.field(default_factory=KiroConfig)
+    tasks: TasksConfig = msgspec.field(default_factory=TasksConfig)
+
+
+def session_model_for_tier(config: NexusConfig, backend: str, tier: str) -> str:
+    """The model key a top-level session on ``backend`` uses for ``tier``.
+
+    Reuses the subagent tier map: ``agent.subagents.native.<tier>`` (a catalogue key) for
+    ``native``, and ``kiro/`` plus ``agent.subagents.kiro.<tier>`` for ``kiro``.
+
+    Raises:
+        ValueError: An unknown backend or tier.
+    """
+    from archie_shared.kiro import kiro_model_key  # kiro imports this module
+
+    if tier not in SUBAGENT_TIERS:
+        raise ValueError(f"unknown tier {tier!r}")
+    if backend == "native":
+        return getattr(config.agent.subagents.native, tier)
+    if backend == "kiro":
+        return kiro_model_key(getattr(config.agent.subagents.kiro, tier))
+    raise ValueError(f"unknown backend {backend!r}")
 
 
 class CoreConfig(msgspec.Struct, forbid_unknown_fields=True):
@@ -288,6 +320,7 @@ class CoreConfig(msgspec.Struct, forbid_unknown_fields=True):
     agent: AgentConfig = msgspec.field(default_factory=AgentConfig)
     orchestrator: CoreOrchestratorConfig = msgspec.field(default_factory=CoreOrchestratorConfig)
     kiro: KiroConfig = msgspec.field(default_factory=KiroConfig)
+    tasks: TasksConfig = msgspec.field(default_factory=TasksConfig)
 
 
 class HostConfig(msgspec.Struct, forbid_unknown_fields=True):
@@ -323,6 +356,7 @@ _SETTINGS_PAGES: dict[tuple[str, ...], str] = {
     ("orchestrator", "user_session_days"): _GENERAL,
     ("agent",): _AGENTS,
     ("kiro",): _AGENTS,
+    ("tasks",): _AGENTS,
 }
 """The web UI page that sets each database-owned key (plan 125 D16; ``kiro`` moved to
 Agents in plan 126)."""

@@ -43,8 +43,12 @@ class SessionDefaults(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     backend: SessionBackend
 
 
-type NameSource = Literal["id", "llm", "user"]
-"""Where a session's ``name`` came from: its ID, the title model, or the user."""
+type NameSource = Literal["id", "llm", "agent", "user"]
+"""Where a session's ``name`` came from: its ID, the title model, its task, or the user.
+
+Ranked in that order: ``agent`` (the title of the task the session was started for) ranks
+above the title model and below a user's rename.
+"""
 
 TERMINAL_STATUSES: frozenset[str] = frozenset({"stopped", "exited", "failed"})
 """Statuses of an ended session; its record no longer changes except name and unseen."""
@@ -62,9 +66,10 @@ class SessionDescriptor(msgspec.Struct):
         status: Lifecycle and turn state (see ``SessionRecordStatus``).
         started_at: ISO 8601 UTC start time.
         name_source: Where ``name`` came from: ``id`` (the session ID), ``llm`` (a title
-            from the orchestrator's title model) or ``user`` (never overwritten by the
-            model). ``archie.db`` stores both as one prefixed ``name``; the record and
-            the API keep them apart.
+            from the orchestrator's title model), ``agent`` (the title of the task the
+            session was started for) or ``user`` (never overwritten by the model).
+            ``archie.db`` stores both as one prefixed ``name``; the record and the API
+            keep them apart.
         error: Start failure message, for ``failed`` sessions.
         question: The pending question while ``blocked``.
         unseen: True when a root turn ended since a client last cleared it.

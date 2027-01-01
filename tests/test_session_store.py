@@ -70,8 +70,8 @@ def test_db_path_is_archie_db_in_home(tmp_path):
 def test_migrate_creates_schema_wal_and_lock(tmp_path):
     db = db_path(tmp_path)
     assert schema_version(db) is None
-    assert migrate(db) == 9
-    assert schema_version(db) == 9
+    assert migrate(db) == 10
+    assert schema_version(db) == 10
     assert (tmp_path / "archie.db.lock").exists()
     conn = sqlite3.connect(db)
     try:
@@ -98,7 +98,7 @@ def test_migrate_is_idempotent(tmp_path):
     db = db_path(tmp_path)
     migrate(db)
     SessionStore(db).insert(record(SID))
-    assert migrate(db) == 9
+    assert migrate(db) == 10
     assert [r.session_id for r in SessionStore(db).list()] == [SID]
 
 
@@ -128,7 +128,7 @@ def test_migration_2_prefixes_names_and_drops_name_fixed(tmp_path, monkeypatch):
     conn.close()
     monkeypatch.undo()
 
-    assert migrate(db) == 9
+    assert migrate(db) == 10
 
     rows = {r.session_id: r for r in SessionStore(db).list(include_ended=True)}
     assert (rows["proj-01kx77jkz8"].name, rows["proj-01kx77jkz8"].name_source) == (
@@ -163,7 +163,7 @@ def test_migration_3_adds_a_null_location_to_existing_rows(tmp_path, monkeypatch
     conn.close()
     monkeypatch.undo()
 
-    assert migrate(db) == 9
+    assert migrate(db) == 10
 
     [row] = SessionStore(db).list(include_ended=True)
     assert (row.session_id, row.status, row.location) == (SID, "stopped", None)
@@ -184,7 +184,7 @@ def test_migration_4_adds_a_null_agent_token_hash_to_existing_rows(tmp_path, mon
     SessionStore(db).save(record(SID))
     monkeypatch.undo()
 
-    assert migrate(db) == 9
+    assert migrate(db) == 10
 
     conn = sqlite3.connect(db)
     try:
@@ -213,6 +213,7 @@ def test_migration_1_alone_imports_logs_into_the_version_1_table(session_logs, t
         (SID, "id", f"id:{SID}"),
         ("Review PR 26", "user", "user:Review PR 26"),
         ("Workspaces API", "llm", "llm:Workspaces API"),
+        ("Fix the build", "agent", "agent:Fix the build"),
         ("llm: my notes", "user", "user:llm: my notes"),  # only the first prefix counts
     ],
 )
@@ -245,6 +246,21 @@ def test_insert_stores_the_owner_apart_from_the_record(store):
         owners = conn.execute("SELECT session_id, owner_id FROM sessions ORDER BY 1").fetchall()
     assert owners == [("b-01kx77jkz2", None), (SID, "u1")]
     assert store.get(SID) == record(SID)  # not part of SessionDescriptor
+
+
+@pytest.mark.parametrize(
+    ("source", "kept"), [("id", False), ("llm", False), ("agent", True), ("user", True)]
+)
+def test_set_model_name_leaves_user_and_agent_names(store, source, kept):
+    store.save(record(SID, name="Before", name_source=source))
+    updated = store.set_model_name(SID, "Model title")
+    current = store.get(SID)
+    if kept:
+        assert updated is None
+        assert (current.name, current.name_source) == ("Before", source)
+    else:
+        assert (current.name, current.name_source) == ("Model title", "llm")
+        assert updated == current
 
 
 def test_update_keeps_the_stored_half_of_a_name(store):
@@ -301,7 +317,7 @@ def test_migration_imports_each_log_once(session_logs, tmp_path):
     for path in paths:
         _touch(path)
 
-    assert migrate(db_path(tmp_path)) == 9  # migration 1 imports, then 2-9 run on the rows
+    assert migrate(db_path(tmp_path)) == 10  # migration 1 imports, then 2-10 run on the rows
     store = SessionStore(db_path(tmp_path))
     mtime = MTIME.isoformat()
 

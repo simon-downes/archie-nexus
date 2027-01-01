@@ -281,6 +281,7 @@ AGENT_FIELDS = {
     "kiro.credits.overage_rate_usd": "0.04",
     "agent.turn_cost_limit": "12.5",
     "agent.subagents.max_concurrent": "5",
+    "tasks.max_running": "5",
     "agent.compaction.percent": "80",
     "agent.compaction.tokens": "",
     "agent.compaction.cold_cost_threshold": "0.5",
@@ -323,6 +324,9 @@ async def test_agents_has_the_tier_grid_and_kiro_selects():
     assert '<option value="claude-opus-5.5" selected>claude-opus-5.5</option>' in kiro
     assert "<optgroup" not in kiro
     assert _value(html, "agent.turn_cost_limit") == "12.5"
+    assert _value(html, "tasks.max_running") == "5"
+    running = _input(html, "tasks.max_running")
+    assert 'min="0"' in running and 'max="25"' in running
     assert 'step="any"' in _input(html, "agent.turn_cost_limit")
     percent = _input(html, "agent.compaction.percent")
     assert 'min="50"' in percent and 'max="95"' in percent
@@ -359,6 +363,7 @@ async def test_agents_saves_every_key():
         "kiro.credits.overage_rate_usd": "0.05",
         "agent.turn_cost_limit": "20",
         "agent.subagents.max_concurrent": "3",
+        "tasks.max_running": "2",
         "agent.compaction.percent": "70",
         "agent.compaction.tokens": "100000",
         "agent.compaction.cold_cost_threshold": "1.25",
@@ -380,6 +385,7 @@ async def test_agents_saves_every_key():
     )
     assert (tiers.kiro.light, tiers.kiro.standard, tiers.kiro.deep) == ("gpt-5.6-sol",) * 3
     assert tiers.max_concurrent == 3 and config.agent.turn_cost_limit == 20
+    assert config.tasks.max_running == 2
     compaction = config.agent.compaction
     assert (compaction.percent, compaction.tokens, compaction.cold_cost_threshold) == (
         70,
@@ -403,6 +409,8 @@ async def test_changing_one_agents_field_stores_only_it():
     [
         ("agent.compaction.percent", "120", "Enter a whole number of at most 95."),
         ("agent.subagents.max_concurrent", "x", "Enter a whole number."),
+        ("tasks.max_running", "26", "Enter a whole number of at most 25."),
+        ("tasks.max_running", "-1", "Enter a whole number of at least 0."),
         ("global.model", "nope", "&#39;nope&#39; isn&#39;t a model in the catalogue."),
         ("agent.compaction.tokens", "2000000", "Enter at most 1,000,000"),
         ("kiro.default_model", "claude-haiku-9", "isn&#39;t one of the Kiro models."),

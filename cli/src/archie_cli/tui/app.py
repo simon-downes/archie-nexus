@@ -18,6 +18,11 @@ whether its record is live, so its reconnects stop once the feed says it ended.
 Login (plan 100 D33): a 401 from the feed or an app action (``NotLoggedInError``) stops
 the feed and exits the app; ``run()`` returns the error and the CLI prints its message.
 
+Tasks (plan 270101 D19): the pending and queued counts are read every
+``TASK_COUNTS_INTERVAL`` seconds and shown in the pane's status bar. ctrl+t lists the
+tasks (``tasks``); a task with a live session opens that session as the sidebar does,
+any other shows its prompt and facts, with Approve while it is pending.
+
 Actions (D3, D14, D22-D24): the palette (``commands.SessionCommands``) and keys open
 dialogs (``dialogs``) and act through the orchestrator client: a new session is created
 and shown at once (its pane says "Starting…" until the record leaves ``starting``);
@@ -69,6 +74,7 @@ from archie_cli.tui.client import (
     OrchestratorClient,
     OrchestratorError,
     ProfileInfo,
+    TaskCounts,
 )
 from archie_cli.tui.commands import MODEL_PLACEHOLDER, ModelCommands, SessionCommands
 from archie_cli.tui.dialogs import (
@@ -83,11 +89,15 @@ from archie_cli.tui.notices import NOTICE_TIMEOUT, Notice, Severity
 from archie_cli.tui.pane import SessionPane
 from archie_cli.tui.session import SessionController
 from archie_cli.tui.sidebar import SessionList, Sidebar
+from archie_cli.tui.tasks import UNSTARTED_STATES, TaskDialog, TaskListDialog
 
 log = logging.getLogger(__name__)
 
 MAX_CONTROLLERS = 5
 """Controllers of visited sessions kept connected (084 D7)."""
+
+TASK_COUNTS_INTERVAL = 10.0
+"""Seconds between reads of the pending and queued task counts (plan 270101 D19)."""
 
 FEED_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0)
 """Seconds between sessions-feed reconnects; the last repeats."""
@@ -116,6 +126,7 @@ _MAIN_SCREEN_ACTIONS = frozenset(
         "change_model",
         "focus_filter",
         "keys",
+        "tasks",
         "quit",
         "command_palette",
         "stop_session",
@@ -209,6 +220,7 @@ class ArchieApp(App):
         Binding("alt+m", "change_model", "Change model", show=False, priority=True),
         Binding("ctrl+f", "focus_filter", "Filter sessions", show=False, priority=True),
         Binding("f1", "keys", "Keys", show=False, priority=True),
+        Binding("ctrl+t", "tasks", "Tasks", show=False, priority=True),
         Binding("escape", "cancel", "Cancel", show=False),
         Binding("ctrl+c", "copy_block", "Copy Block", show=False),
         Binding("ctrl+g", "editor", "Editor", show=False),
@@ -260,6 +272,8 @@ class ArchieApp(App):
         self._seen_inflight: set[str] = set()  # sessions with an ``unseen`` PATCH running
         self._seen_sent: dict[str, SessionDescriptor] = {}  # the record each was sent for
         self.animation = AnimationClock()
+        self.task_counts = TaskCounts()  # the status bar's; zeros until first read
+        self._counts_reading = False
 
     # --- Layout -----------------------------------------------------------------------
 
@@ -275,6 +289,8 @@ class ArchieApp(App):
         """Start the animation and age timers and follow the sessions feed."""
         self.animation.start(self)
         self.set_interval(AGE_INTERVAL, self.sidebar.sessions.refresh_rows)
+        self.set_interval(TASK_COUNTS_INTERVAL, self.refresh_task_counts)
+        self.refresh_task_counts()
         self._feed_worker = self.run_worker(self._follow_feed(), group="feed", exit_on_error=False)
 
     async def on_unmount(self) -> None:
@@ -607,6 +623,7 @@ class ArchieApp(App):
             await self._main.mount(pane)
             pane.attach(controller)
             self._pane = pane
+            self._show_task_counts()
             self._maybe_start(session_id, controller)
             self._evict()
             self._records_changed()
@@ -902,6 +919,129 @@ class ArchieApp(App):
             self.notice("Not compacted", "Wait for the turn to finish.", "warning")
             return
         controller.submit(COMPACT_MESSAGE)
+
+    # Tasks (plan 270101 D19)
+
+    def refresh_task_counts(self) -> None:
+        """Read the pending and queued task counts and show them in the status bar.
+
+        Runs every ``TASK_COUNTS_INTERVAL`` seconds and after an approval; a read while
+        one runs is skipped (the next tick reads again).
+        """
+        if self._shutting_down or self._counts_reading:
+            return
+        self._counts_reading = True
+        self._spawn(self._read_task_counts())
+
+    async def _read_task_counts(self) -> None:
+        """One counts read. Only a refused login is acted on: an orchestrator without
+        tasks (404) or a failed read just hides the counts."""
+        try:
+            counts = await self._client.task_counts()
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return
+        except Exception as exc:  # noqa: BLE001 — the counts are optional
+            log.debug("No task counts: %s", exc)
+            counts = TaskCounts()
+        finally:
+            self._counts_reading = False
+        if not self._shutting_down:
+            self.task_counts = counts
+            self._show_task_counts()
+
+    def _show_task_counts(self) -> None:
+        if self._pane is not None:
+            self._pane.status.task_pending = self.task_counts.pending
+            self._pane.status.task_queued = self.task_counts.queued
+
+    def action_tasks(self) -> None:
+        """ctrl+t: list the tasks; choosing one opens its session, or shows its prompt."""
+        self._dialog(self._tasks())
+
+    async def _tasks(self) -> None:
+        """The list, then the chosen task; closing a task's dialog returns to the list."""
+        while not self._shutting_down:
+            try:
+                found = await self._client.tasks()
+            except NotLoggedInError as exc:
+                self._logged_out(exc)
+                return
+            except OrchestratorError as exc:
+                if exc.status_code == 404:
+                    self.notice("No tasks", "This orchestrator has no tasks.", "warning")
+                else:
+                    self.notice("Could not list tasks", str(exc), "error")
+                return
+            chosen = await self.push_screen_wait(TaskListDialog(found))
+            if chosen is None or await self.open_task(chosen.id):
+                return
+
+    async def open_task(self, task_id: int) -> bool:
+        """Show a task's live session, else its dialog (Approve when it is pending).
+
+        The task is read again first, since it may have started since it was listed.
+
+        Args:
+            task_id: The task to open.
+
+        Returns:
+            True when its session is now on screen (or the app is logging out), False when
+            the task's dialog was shown or it couldn't be read.
+        """
+        try:
+            found = await self._client.task(task_id)
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return True
+        except OrchestratorError as exc:
+            self.notice(f"Could not open T-{task_id}", str(exc), "error")
+            return False
+        session_id = found.session_id
+        if (
+            session_id is not None
+            and found.state not in UNSTARTED_STATES
+            and found.state != "ended"
+            and await self._show_session(session_id)
+        ):
+            return True
+        if await self.push_screen_wait(TaskDialog(found)) == "approve":
+            await self._approve_task(task_id)
+        return self.not_logged_in is not None
+
+    async def _show_session(self, session_id: str) -> bool:
+        """Show a live session as the sidebar does, fetching its record when the feed
+        doesn't list it yet. False when it has ended or can't be read."""
+        if session_id not in self.records:
+            try:
+                record = await self._client.session(session_id)
+            except NotLoggedInError as exc:
+                self._logged_out(exc)
+                return True
+            except OrchestratorError as exc:
+                log.info("Could not read task session %s: %s", session_id, exc)
+                return False
+            if record.ended:
+                return False
+            if session_id not in self.records:  # the feed may have sent it meanwhile
+                self.records[session_id] = record
+                self._records_changed()
+        if not self._record_live(session_id):
+            return False
+        await self.switch_to(session_id)
+        return True
+
+    async def _approve_task(self, task_id: int) -> None:
+        try:
+            await self._client.approve_task(task_id)
+        except NotLoggedInError as exc:
+            self._logged_out(exc)
+            return
+        except OrchestratorError as exc:
+            self.notice(f"T-{task_id} not approved", str(exc), "error")
+            return
+        self.notice(f"T-{task_id} approved", "Its session starts when capacity allows.")
+        self.refresh_task_counts()
 
     # Keys and quit
 

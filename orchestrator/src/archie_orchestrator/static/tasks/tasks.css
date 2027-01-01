@@ -1,0 +1,96 @@
+/* Task pages: the Tasks list, New task, one task and the delete confirmation. Components
+   (tables, badges, notices, facts, fields, the save bar, .prose) come from ui.css; these
+   are the pages' own rules (docs/web-ui.md). */
+
+@layer archie.pages {
+    .task-section {
+        margin-block: var(--ui-space-5);
+    }
+
+    .task-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--ui-space-3);
+    }
+
+    .task-head h1 {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--ui-space-2) var(--ui-space-3);
+        margin: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .task-id {
+        white-space: nowrap;
+    }
+
+    .task-title,
+    .task-workspace,
+    .task-creator {
+        overflow-wrap: anywhere;
+    }
+
+    /* A list row's last reply: at most 500 characters, kept to a few lines. */
+    .task-note {
+        max-inline-size: 32rem;
+    }
+
+    .task-reply {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        line-clamp: 3;
+        overflow: hidden;
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+    }
+
+    .task-error {
+        font-weight: var(--ui-weight-medium);
+        overflow-wrap: anywhere;
+    }
+
+    /* Each action is its own small form; keep the forms in one row. */
+    .task-actions {
+        align-items: center;
+    }
+
+    .task-action,
+    .task-action button {
+        margin: 0;
+    }
+
+    .task-form {
+        max-inline-size: var(--ui-reading-width);
+    }
+
+    /* The prompt is the card's main content: give it room to read in full. */
+    .task-prompt textarea {
+        min-block-size: 20rem;
+        font-family: var(--ui-mono);
+        font-size: var(--ui-text-sm);
+    }
+
+    .task-settings {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+        gap: 0 var(--ui-space-4);
+    }
+
+    /* A started task's prompt, exactly as sent: wrapped, never rendered. */
+    .task-prompt-text {
+        max-inline-size: var(--ui-reading-width);
+        max-block-size: 32rem;
+        overflow: auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    .task-confirm {
+        max-inline-size: var(--ui-reading-width);
+    }
+}

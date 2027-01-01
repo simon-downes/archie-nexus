@@ -45,6 +45,7 @@ from archie_orchestrator.login_state import LoginState, login_state
 from archie_orchestrator.metrics import MetricsIndex, default_index
 from archie_orchestrator.proxy import get_active_ws_connections
 from archie_orchestrator.store import SessionStore, db_path
+from archie_orchestrator.tasks import TaskScheduler, TaskService
 from archie_orchestrator.titles import Titler
 from archie_orchestrator.tracker import DockerRuntime, SessionTracker
 
@@ -207,6 +208,18 @@ async def lifespan(app: Starlette):
     notify_loop = asyncio.create_task(agent_notify_loop(notifier), name="agent-notify")
     notify_loop.add_done_callback(_log_loop_exit)
 
+    # Start a session for each approved task within tasks.max_running and Docker's free
+    # memory; an approval or an ended session wakes it. Fake runtimes have no memory check.
+    task_service = TaskService(db, tracker, config=config_source.get)
+    scheduler = TaskScheduler(
+        task_service, config=config_source.get, memory=getattr(runtime, "memory", None)
+    )
+    task_service.on_approved = scheduler.wake
+    tracker.add_listener(scheduler.on_session)
+    app.state.task_service = task_service
+    scheduler_loop = asyncio.create_task(scheduler.run(), name="task-scheduler")
+    scheduler_loop.add_done_callback(_log_loop_exit)
+
     # The server sets this as its shutdown starts, which ends the SSE streams (plan 115).
     stopping.install(app)
     try:
@@ -214,7 +227,7 @@ async def lifespan(app: Starlette):
     finally:
         stopping.uninstall(app)
 
-    loops = (metrics_loop, refresh_loop, purge_loop, notify_loop)
+    loops = (metrics_loop, refresh_loop, purge_loop, notify_loop, scheduler_loop)
     for handle in loops:
         handle.cancel()
     for handle in loops:

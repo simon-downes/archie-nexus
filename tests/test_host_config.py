@@ -146,6 +146,54 @@ def test_http_source_unreadable_reply_raises():
         HttpSource("http://o", TOKEN, client=client).sync(host_config.SyncRequest())
 
 
+def test_http_source_forwards_a_task_call_with_the_sessions_token(monkeypatch, per_test_dirs):
+    import tempfile
+    from pathlib import Path
+
+    from archie_orchestrator.store import db_path
+    from archie_orchestrator.tasks import TaskService
+
+    user_home = Path(tempfile.mkdtemp(prefix="user-", dir=per_test_dirs))
+    (user_home / "dev" / "proj").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(user_home))
+    with serve(orchestrator_app) as tracker:
+        _live_token(tracker)
+        orchestrator_app.state.task_service = TaskService(db_path(home_dir()), tracker)
+        try:
+            body = b'{"op": "create", "title": "t", "prompt": "p"}'
+            host = HostConfig(_http_source())
+            status, reply = host.request("POST", "/api/agent/tasks", body)
+            refused, _ = HostConfig(_http_source("wrong")).request("POST", "/api/agent/tasks", body)
+        finally:
+            del orchestrator_app.state.task_service
+    assert status == 200
+    task = msgspec.json.decode(reply)["task"]
+    assert (task["state"], task["created_from"], task["workspace"]) == ("pending", LIVE, "proj")
+    assert refused == 401
+
+
+def test_http_source_request_unreachable_raises():
+    def refuse(request):
+        raise httpx.ConnectError("connection refused")
+
+    client = httpx.Client(transport=httpx.MockTransport(refuse))
+    with pytest.raises(HostConfigError, match="can't reach the orchestrator"):
+        HttpSource("http://o", TOKEN, client=client).request("POST", "/api/agent/tasks", b"{}")
+
+
+def test_http_source_request_sends_the_token_and_returns_any_status():
+    seen = []
+
+    def answer(request):
+        seen.append((request.method, str(request.url), request.headers["authorization"]))
+        return httpx.Response(409, content=b'{"error": "x"}')
+
+    client = httpx.Client(transport=httpx.MockTransport(answer))
+    status, body = HttpSource("http://o/", TOKEN, client=client).request("POST", "/p", b"{}")
+    assert (status, body) == (409, b'{"error": "x"}')
+    assert seen == [("POST", "http://o/p", f"Bearer {TOKEN}")]
+
+
 # ---------------------------------------------------------------------------
 # HostConfig
 # ---------------------------------------------------------------------------

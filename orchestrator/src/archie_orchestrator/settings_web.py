@@ -277,8 +277,11 @@ AGENTS: Final = (
         (
             Field("agent.turn_cost_limit", "Cost limit per turn (USD)", input="number"),
             Field("agent.subagents.max_concurrent", "Concurrent subagents", input="number"),
+            Field("tasks.max_running", "Task sessions at once", input="number"),
         ),
         layout="row",
+        hint="Task sessions count while they run, idle ones included, until stopped. "
+        "Approved tasks wait while this many run; 0 starts none.",
     ),
     Section(
         "compaction",

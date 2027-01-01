@@ -9,6 +9,9 @@ of its own is a sub-path of its page (``/sessions/{id}/live``).
   GET /sessions                         — session log viewer (list and search)
   GET /sessions/{session_id}            — session transcript
   GET /sessions/{session_id}/live       — live transcript fragments (SSE)
+  GET /tasks, GET|POST /tasks/new       — the Tasks list and New task (tasks_web)
+  GET|POST /tasks/{task_id}             — one task: its page, and saving its approval card
+  POST /tasks/{task_id}/{approve|run-again|delete} — task actions (tasks_web)
   GET /insights[/sessions[/{id}]|/models|/tools|/subagents|/errors] — usage insights
   GET /brain[?q=<terms>]                — brain browser: tree, landing or search results
   GET /brain/{path}                     — brain browser: one file or directory
@@ -52,6 +55,7 @@ from archie_orchestrator import (
     login_web,
     plugins_web,
     settings_web,
+    tasks_web,
 )
 from archie_orchestrator.auth import AuthError, AuthFlow
 from archie_orchestrator.credential_store import CredentialsLocked
@@ -172,6 +176,7 @@ routes = [
     Route("/sessions", session_list_page, methods=["GET"]),
     Route("/sessions/{session_id}", session_detail_page, methods=["GET"]),
     Route("/sessions/{session_id}/live", session_live, methods=["GET"]),
+    *tasks_web.routes,
     Route("/insights", insights_web.overview_page, methods=["GET"]),
     Route("/insights/sessions", insights_web.sessions_page, methods=["GET"]),
     Route("/insights/sessions/{session_id}", insights_web.session_page, methods=["GET"]),

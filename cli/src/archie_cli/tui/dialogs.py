@@ -272,7 +272,7 @@ class RenameDialog(Dialog[Rename]):
     hint = "enter save · esc cancel"
 
     def __init__(self, record: SessionDescriptor, *, over: Region | None = None) -> None:
-        """Create the dialog, prefilled with the session's own or model-written name.
+        """Create the dialog, prefilled with the session's own, task or model-written name.
 
         Args:
             record: The session to rename.
@@ -280,7 +280,7 @@ class RenameDialog(Dialog[Rename]):
         """
         super().__init__(over=over)
         self.record = record
-        named = record.name_source in ("user", "llm")
+        named = record.name_source in ("user", "agent", "llm")
         self.input = Input(
             value=record.name if named else "", placeholder=record.session_id, id="name"
         )
@@ -446,6 +446,7 @@ KEYS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "App",
         (
             ("ctrl+p", "command palette: rename, compact, stop, web interface, …"),
+            ("ctrl+t", "tasks: open a task's session, or read and approve its prompt"),
             ("f1", "this list"),
             ("ctrl+q", "quit (sessions keep running)"),
         ),

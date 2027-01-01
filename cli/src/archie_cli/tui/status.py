@@ -1,14 +1,18 @@
 """Status bar widget with session metrics (084 D31).
 
 Shows: ⎇ branch │ model │ In: fresh / cache read / cache write  Out: output │ Ctx: N (P%)
-(``Ctx: P%`` for Kiro, which reports no token count) │ $cost, and on the right the session
-ID when the session has a name (the header shows the ID otherwise). No version: the sidebar
-shows it.
+(``Ctx: P%`` for Kiro, which reports no token count) │ Tasks: 2 pending · 1 queued │ $cost,
+and on the right the session ID when the session has a name (the header shows the ID
+otherwise). No version: the sidebar shows it.
+
+The task counts are the orchestrator's, not the session's (plan 270101 D19): the app sets
+``task_pending`` and ``task_queued``. A zero count is left out, and with both zero the
+field is hidden.
 
 The bar lays itself out from its own width: when everything does not fit, fields are
 dropped in order of ``DROP_ORDER`` (the session ID first, then the cache numbers, the
-token counts, the branch and the context), and then the model name is shortened. The
-cost always stays.
+token counts, the branch, the task counts and the context), and then the model name is
+shortened. The cost always stays.
 
 Token counts are session totals (lifetime, only climb). Updated from
 Usage wire events which carry per-request values (accumulated client-side).
@@ -20,10 +24,25 @@ from textual.widget import Widget
 
 from archie_cli.tui import theme
 
-DROP_ORDER = ("session_id", "cache", "tokens", "branch", "context")
+DROP_ORDER = ("session_id", "cache", "tokens", "branch", "tasks", "context")
 """Fields dropped, first to last, until the bar fits."""
 
 _SEPARATOR = " │ "
+
+
+def task_counts_text(pending: int, queued: int) -> Text:
+    """``Tasks: 2 pending · 1 queued``, zero counts left out; empty when both are zero.
+
+    Pending is in the warning colour: those tasks wait for the operator.
+    """
+    parts: list[Text] = []
+    if pending > 0:
+        parts.append(Text(f"{pending} pending", style=theme.WARNING))
+    if queued > 0:
+        parts.append(Text(f"{queued} queued"))
+    if not parts:
+        return Text()
+    return Text.assemble(Text("Tasks: ", style=theme.MUTED), Text(" · ").join(parts))
 
 
 class StatusBar(Widget):
@@ -54,6 +73,10 @@ class StatusBar(Widget):
     supports_cache: reactive[bool] = reactive(True)
     context_pct_only: reactive[bool] = reactive(False)  # Kiro: no token count (089 D9)
     pricing_label: reactive[str] = reactive("$0.0000")
+
+    # The orchestrator's task counts (D19); both zero hides the field.
+    task_pending: reactive[int] = reactive(0)
+    task_queued: reactive[int] = reactive(0)
 
     def render(self) -> Text:
         """The bar for the current width (see the module docstring)."""
@@ -87,6 +110,9 @@ class StatusBar(Widget):
             parts.append(self._tokens_text(with_cache="cache" not in dropped))
         if "context" not in dropped:
             parts.append(self._context_text())
+        tasks = task_counts_text(self.task_pending, self.task_queued)
+        if tasks and "tasks" not in dropped:
+            parts.append(tasks)
         parts.append(Text(self.pricing_label, style=theme.COST))
 
         line = Text(" ", no_wrap=True)

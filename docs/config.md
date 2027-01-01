@@ -70,6 +70,8 @@ agent:
 orchestrator:
   user_session_days: 30
 kiro: {}                          # see Kiro backend
+tasks:
+  max_running: 5                  # 0-25: task sessions live at once; 0 starts none
 ```
 
 `global.workspace_root`, `orchestrator.profiles` and `mounts` are file-only. A `core`
@@ -83,7 +85,7 @@ The settings pages group the keys like this, and the stray-key errors name the s
 
 | Page | Keys |
 | --- | --- |
-| Settings › Agents | `global.backend`, `global.model`, `agent.*`, `kiro.*` |
+| Settings › Agents | `global.backend`, `global.model`, `agent.*`, `kiro.*`, `tasks.*` |
 | Settings › Providers | `global.region` |
 | Settings › General | `global.scratch_workspace`, `orchestrator.user_session_days` |
 | Settings › Plugins › `<id>` | the `plugin:<id>` document |
@@ -220,7 +222,7 @@ for a broken `core` and a broken plugin disabled.
 | Tab | What it holds |
 | --- | --- |
 | General | `global.scratch_workspace`, `orchestrator.user_session_days` |
-| Agents | `global.backend`, `global.model`, `kiro.default_model`, the six tier models `agent.subagents.{native,kiro}.{light,standard,deep}`, `kiro.models`, `kiro.effort`, `kiro.credits.*`, `agent.turn_cost_limit`, `agent.subagents.max_concurrent`, `agent.compaction.*` |
+| Agents | `global.backend`, `global.model`, `kiro.default_model`, the six tier models `agent.subagents.{native,kiro}.{light,standard,deep}`, `kiro.models`, `kiro.effort`, `kiro.credits.*`, `agent.turn_cost_limit`, `agent.subagents.max_concurrent`, `agent.compaction.*`, `tasks.max_running` |
 | Providers | `global.region`, and the credentials of Bedrock, Kiro and OpenAI |
 | Plugins | one card per plugin, and a page for each with its credential, `settings` and tool policy (`plugin:<id>`) |
 | Host | the host keys of `config.yaml`, read-only for everyone |
@@ -407,6 +409,20 @@ description (see [kiro.md](kiro.md#prompt-tools-skills-and-subagents)). A tier m
 doesn't offer stops a Kiro session at startup. The ids need not be in `kiro.models`,
 which only limits model switching.
 
+## Tasks
+
+`tasks.max_running` (Settings › Agents, "Task sessions at once") is an integer from 0 to 25,
+default 5. It caps how many sessions started for tasks run at once: the scheduler counts
+every task session that hasn't ended, idle ones included, plus those it is starting, and
+starts the next approved task only while that count is below the cap. Sessions started any
+other way don't count. `0` starts none, so approved tasks wait. Because idle task sessions
+count until someone stops them, the default is low. The scheduler also waits while Docker's
+free memory is less than the most one running session uses. A change applies on the
+scheduler's next pass (within 5 s), with no restart. See [Tasks](architecture.md#tasks).
+
+A task's `tier` picks its session's model with the tier maps above (`agent.subagents.native.<tier>`
+for native, `agent.subagents.kiro.<tier>` for Kiro); a task's `model` overrides the tier.
+
 ## Plugins
 
 Each plugin under `plugins/<id>/` has a `plugin:<id>` document, set on its page in Settings
@@ -496,6 +512,11 @@ Per-plugin notes (each plugin's full settings, policy and scope rules are in its
   `calendar.today()` and `calendar.upcoming()`; an unknown zone falls back to the default.
 - `cloudflare` has no tool policy. `settings.account_id` (default none) is exported into new
   containers as `CLOUDFLARE_ACCOUNT_ID` for the `cf` CLI.
+- `tasks` takes `policy.read.enabled` (tasks.list and tasks.get) and `policy.write.enabled`
+  (tasks.create), both default `true`; turning write off stops agents queueing tasks. A
+  `scope` and `settings` are not supported, and no credential is declared, so it is enabled
+  without a stored `enabled`. The policy never lets an agent approve a task. The task
+  limit, `tasks.max_running`, is core config (see [Tasks](#tasks)), not this plugin's.
 
 ## Kiro backend
 

@@ -1,0 +1,32 @@
+{% extends "ui/base.html" %}
+{% import "ui/components.html" as ui %}
+{% import "tasks/_macros.html" as t %}
+{% set active_nav = "tasks" %}
+{% block title %}Tasks{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/tasks/tasks.css">{% endblock %}
+{% block content %}
+{% call ui.page_header("Tasks", "First prompts waiting to become sessions, and the sessions they started.") %}
+    {{ ui.button("New task", href="/tasks/new") }}
+{% endcall %}
+{%- set sections = [
+    ("pending", "Pending approval", "Open a task to review its prompt and approve it."),
+    ("queued", "Queued", "Approved. Each starts a session, oldest first, when capacity allows."),
+    ("attention", "Needs attention", "The session is waiting for an answer, has an error, finished a turn you haven't seen, or never got its prompt."),
+    ("running", "Running", none),
+    ("ended", "Recently ended", "The " ~ ended_shown ~ " most recently started."),
+] -%}
+{%- set ns = namespace(any=false) -%}
+{%- for key, heading, hint in sections if buckets[key] %}
+{%- set ns.any = true %}
+<section class="task-section" id="tasks-{{ key }}" aria-labelledby="tasks-{{ key }}-title">
+    <h2 id="tasks-{{ key }}-title">{{ heading }} <span class="muted text-sm">{{ buckets[key] | length }}</span></h2>
+    {%- if hint %}
+    <p class="muted text-sm">{{ hint }}</p>
+    {%- endif %}
+    {{ t.task_table(buckets[key], names, undelivered_notice) }}
+</section>
+{%- endfor %}
+{%- if not ns.any %}
+{{ ui.empty("No tasks yet", "Create one with New task, or ask a session to queue one with the task skill.") }}
+{%- endif %}
+{% endblock %}

@@ -7,9 +7,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 from archie_orchestrator.docker import (
     DockerError,
+    MemoryView,
     RunningContainer,
     container_running,
     list_sessions,
+    memory_view,
+    parse_size,
     run_container,
     wait_for_ready,
 )
@@ -257,3 +260,89 @@ def test_run_failure_error_never_includes_the_token():
             ["docker", "run", "-e", "ARCHIE_AGENT_TOKEN"], env={"ARCHIE_AGENT_TOKEN": "s3cret"}
         )
     assert "s3cret" not in str(exc.value)
+
+
+# ---------------------------------------------------------------------------
+# memory_view (the task scheduler's start check)
+# ---------------------------------------------------------------------------
+
+
+def _memory_run(info="8589934592\n", stats="", *, fail=None):
+    """A ``subprocess.run`` stand-in answering ``docker info`` and ``docker stats``."""
+
+    def run(cmd, **kwargs):
+        if fail == cmd[1]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="daemon down")
+        stdout = info if cmd[1] == "info" else stats
+        return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("0B", 0),
+        ("312kB", 312_000),
+        ("1.5GiB", 1536 * 1024**2),
+        (" 200MiB ", 200 * 1024**2),
+        ("2GB", 2 * 1000**3),
+    ],
+)
+def test_parse_size(text, expected):
+    assert parse_size(text) == expected
+
+
+@pytest.mark.parametrize("text", ["", "12", "1.5 parsecs", "GiB"])
+def test_parse_size_rejects_other_text(text):
+    with pytest.raises(ValueError, match="not a size"):
+        parse_size(text)
+
+
+def test_memory_view_sums_containers_and_finds_the_largest_session():
+    stats = (
+        "archie-proj-01abc12345\t1GiB / 8GiB\n"
+        "archie-other-01abc12346\t512MiB / 8GiB\n"
+        "postgres\t2GiB / 8GiB\n"
+        "archie-new-01abc12347\t-- / --\n"
+    )
+    with patch("archie_orchestrator.docker.subprocess.run", side_effect=_memory_run(stats=stats)):
+        view = memory_view()
+    assert view == MemoryView(
+        total=8 * 1024**3, used=3 * 1024**3 + 512 * 1024**2, largest_session=1024**3
+    )
+    assert view.free == 8 * 1024**3 - view.used
+
+
+def test_memory_view_with_nothing_running_has_no_largest_session():
+    with patch("archie_orchestrator.docker.subprocess.run", side_effect=_memory_run()):
+        view = memory_view()
+    assert (view.used, view.largest_session, view.free) == (0, 0, 8589934592)
+
+
+def test_memory_view_free_is_never_negative():
+    assert MemoryView(total=1, used=5, largest_session=5).free == 0
+
+
+@pytest.mark.parametrize(
+    ("run", "message"),
+    [
+        (_memory_run(fail="info"), "daemon down"),
+        (_memory_run(fail="stats"), "daemon down"),
+        (_memory_run(info="lots\n"), "MemTotal isn't a number"),
+        (_memory_run(stats="archie-proj-01abc12345\tplenty / 8GiB\n"), "unreadable usage"),
+    ],
+)
+def test_memory_view_errors_are_docker_errors(run, message):
+    with patch("archie_orchestrator.docker.subprocess.run", side_effect=run):
+        with pytest.raises(DockerError, match=message):
+            memory_view()
+
+
+def test_memory_view_timeout_is_a_docker_error():
+    with patch(
+        "archie_orchestrator.docker.subprocess.run",
+        side_effect=subprocess.TimeoutExpired(["docker", "info"], 20),
+    ):
+        with pytest.raises(DockerError, match="timed out"):
+            memory_view()
