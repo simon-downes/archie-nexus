@@ -24,6 +24,8 @@ from archie_shared.session.log import EventIdConflict, LogAppendError, SessionLo
 log = logging.getLogger(__name__)
 
 _CROCKFORD = "0123456789abcdefghjkmnpqrstvwxyz"
+# Enough for a list line; the orchestrator keeps every summary in memory.
+FIRST_PROMPT_CHARS = 1000
 _TIMESTAMP_CHARS = 10
 
 
@@ -66,7 +68,7 @@ class SessionSummary:
     mtime: float
     error: str | None = None
     turns: int = 0  # root-scope user messages
-    first_prompt: str = ""  # the first root-scope user message, whole
+    first_prompt: str = ""  # the first root-scope user message, up to FIRST_PROMPT_CHARS
 
 
 def summarize_events(session_id: str, events, *, mtime: float = 0.0) -> SessionSummary:
@@ -90,7 +92,7 @@ def summarize_events(session_id: str, events, *, mtime: float = 0.0) -> SessionS
         if isinstance(event, UserMessage) and (event.scope is None or event.subagent_index is None):
             turns += 1
             if turns == 1:
-                first_prompt = event.content
+                first_prompt = event.content[:FIRST_PROMPT_CHARS]
     models = tuple(
         sorted(
             ((key, len(turns)) for key, turns in turns_by_model.items()),

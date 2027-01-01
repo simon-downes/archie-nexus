@@ -14,6 +14,7 @@ from .data import (
     current_session_id,
     integer,
     load,
+    loaded_size,
     require,
     resolve,
     sessions_root,
@@ -24,6 +25,10 @@ from .errors import SessionsInputError
 MAX_LIMIT = 200
 SNIPPETS = 3
 SNIPPET_CHARS = 160
+
+# Module-level like data._LOADED: it lives for one exec call, and it re-reads only logs
+# whose mtime or size changed, so repeated searches in one call parse each log once.
+_INDEX = SessionIndex()
 
 
 @tool(namespace="sessions")
@@ -40,7 +45,7 @@ def _find(session_id: str) -> dict:
     return {
         **summary_dict(summary),
         "current": path.stem == current_session_id(),
-        "log_bytes": path.stat().st_size,
+        "log_bytes": loaded_size(path),
     }
 
 
@@ -56,7 +61,7 @@ async def search(query: str = "", limit: int = 20) -> dict:
 
 def _search(query: str, limit: int) -> dict:
     parsed = parse_query(query)
-    summaries = SessionIndex().summaries(sessions_root())
+    summaries = _INDEX.summaries(sessions_root())
     found = [summary for summary in summaries if matches(summary, parsed)]
     terms = list(dict.fromkeys((*parsed.phrases, *parsed.words)))
     return {

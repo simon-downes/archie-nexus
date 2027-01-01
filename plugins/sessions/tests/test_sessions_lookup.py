@@ -63,6 +63,43 @@ async def test_find_ambiguous_prefix_lists_candidates_newest_first(logs):
     assert message.index(NEW) < message.index(CURRENT_ID)
 
 
+async def test_find_lists_at_most_ten_candidates(logs):
+    for n in range(12):
+        logs.write(f"proj-01kx9x{n:04d}", logs.turn(1, "a", "b"))
+    # A hyphenless stem has an empty ULID suffix; sorting it with the others must not fail.
+    logs.write("projx", logs.turn(1, "no ulid suffix", "b"))
+
+    with pytest.raises(SessionsInputError) as raised:
+        await find("proj")
+
+    message = str(raised.value)
+    assert "matches 13 sessions" in message
+    assert "and 3 more" in message
+    assert message.count("proj-01kx9x") == 10
+    assert message.index("proj-01kx9x0011") < message.index("proj-01kx9x0010")
+
+
+async def test_one_parse_per_log_per_exec_call(logs, monkeypatch):
+    import archie_plugins.sessions.data as data
+    import archie_shared.session.index as index
+    from archie_plugins.sessions import events, read
+
+    logs.write(CURRENT_ID, logs.turn(1, "a", "b"))
+    parsed = []
+    real_read, real_summarize = data.read_events, index.summarize_log
+    monkeypatch.setattr(data, "read_events", lambda p: parsed.append(p) or real_read(p))
+    monkeypatch.setattr(index, "summarize_log", lambda p: parsed.append(p) or real_summarize(p))
+
+    await find()
+    await read()
+    await events()
+    await search("a")
+    await search("b")
+
+    # One parse for find/read/events, one for the first search; the second search reuses it.
+    assert len(parsed) == 2
+
+
 async def test_find_unknown_session(logs):
     logs.write(CURRENT_ID, logs.turn(1, "a", "b"))
     with pytest.raises(SessionsNotFoundError, match="no session log matches"):

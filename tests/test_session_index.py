@@ -56,6 +56,14 @@ def test_turns_and_first_prompt_count_root_messages_only(session_logs):
     assert summary.first_prompt == "first ask"
 
 
+def test_first_prompt_is_bounded(session_logs):
+    from archie_shared.session.index import FIRST_PROMPT_CHARS
+
+    w = session_logs
+    summary = summarize_log(w.write("proj-01kx77jkz8", [w.user("x" * 50_000)]))
+    assert summary.first_prompt == "x" * FIRST_PROMPT_CHARS
+
+
 def test_usage_matches_shared_accounting(session_logs):
     w = session_logs
     events = [

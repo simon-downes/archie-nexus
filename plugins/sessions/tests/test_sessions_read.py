@@ -99,7 +99,7 @@ async def test_read_caps_tool_heavy_turns(logs):
     assert "f29.py" in text and "f50.py" in text
     assert "f30.py" not in text and "f49.py" not in text
     assert (
-        '- … 20 more tool calls; sessions.events("proj-01kx77jkz8", turn=1, type="tool_call")'
+        '- … 20 more tool calls; sessions.events("proj-01kx77jkz8", turn=1, type="tool_call", scope=None)'
         in text
     )
 
@@ -144,6 +144,31 @@ async def test_read_in_progress_turn_and_failures(logs):
 
     assert "[Turn failed: Bedrock timed out]" in turns[0]["text"]
     assert "(no result)" in turns[1]["text"]
+
+
+async def test_read_wraps_transcript_failures(logs, monkeypatch):
+    import archie_plugins.sessions.turns as turns
+    from archie_plugins.sessions.errors import SessionsError
+
+    logs.write(CURRENT_ID, logs.turn(1, "a", "b"))
+
+    def broken(events):
+        raise KeyError("odd sequence")
+
+    monkeypatch.setattr(turns, "build", broken)
+    with pytest.raises(SessionsError, match="can't build the transcript of proj-01kx77jkz8") as e:
+        await read()
+    assert "sessions.events" in str(e.value)
+
+
+async def test_read_log_deleted_after_resolving(logs, monkeypatch):
+    import archie_plugins.sessions.turns as turns
+    from archie_plugins.sessions.errors import SessionsNotFoundError
+
+    gone = logs.dir / "gone-01kx77jkz8.jsonl"
+    monkeypatch.setattr(turns, "resolve", lambda session_id: gone)
+    with pytest.raises(SessionsNotFoundError, match="gone-01kx77jkz8 can't be read"):
+        await read("gone")
 
 
 async def test_read_session_without_turns(logs):

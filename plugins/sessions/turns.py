@@ -194,7 +194,7 @@ def render_turn(node: TurnNode, session_id: str) -> str:
             if not marker_added:
                 lines.append(
                     f"- … {len(dropped)} more tool calls; sessions.events("
-                    f'"{session_id}", turn={node.number}, type="tool_call") lists them'
+                    f'"{session_id}", turn={node.number}, type="tool_call", scope=None) lists them'
                 )
                 marker_added = True
             continue

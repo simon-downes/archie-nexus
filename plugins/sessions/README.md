@@ -50,8 +50,10 @@ fail with `SessionsPolicyError`). `enabled: false` removes the namespace and ski
 - `lookup.py`: `find` summarises one log with `archie_shared.session.index.summarize_events`.
   `search` runs `SessionIndex().summaries()` over the directory and filters with
   `archie_shared.session.search`. The web session log viewer uses the same two modules, so
-  the query syntax is the same. There is no persistent index: each search reads every log
-  (about 4 s for 550 logs, 500 MB).
+  the query syntax is the same. There is no persistent index: the first search in an exec
+  call reads every log (about 4 s for 550 logs, 500 MB). A module-level `SessionIndex`
+  keeps the summaries for the rest of that call, so a second search re-reads only changed
+  logs.
 - `turns.py`: `read` builds the transcript with `archie_shared.transcript.build` and renders
   each `TurnNode` as plain text: messages, one line per tool call from `tool_headline` (with
   markup stripped), one line per subagent with its last assistant message, plus compaction

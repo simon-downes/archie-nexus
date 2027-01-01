@@ -84,19 +84,18 @@ def resolve(session_id: Any) -> Path:
     if not hits:
         raise SessionsNotFoundError(f"no session log matches {wanted!r}")
     if len(hits) > 1:
-        names = sorted((path.stem for path in hits), key=_newest_first)
+        # ULID suffixes sort by time, so reverse order is newest first.
+        names = sorted(
+            (path.stem for path in hits),
+            key=lambda stem: (split_id(stem)[1], stem),
+            reverse=True,
+        )
         shown = ", ".join(names[:MAX_CANDIDATES])
         more = f" and {len(names) - MAX_CANDIDATES} more" if len(names) > MAX_CANDIDATES else ""
         raise SessionsInputError(
             f"{wanted!r} matches {len(names)} sessions: {shown}{more}; pass more of the ID"
         )
     return hits[0]
-
-
-def _newest_first(session_id: str) -> tuple:
-    # ULID suffixes sort by time, so reverse order is newest first.
-    suffix = split_id(session_id)[1].lower()
-    return tuple(-ord(char) for char in suffix) + (session_id,)
 
 
 def load(path: Path) -> list:
@@ -114,6 +113,11 @@ def load(path: Path) -> list:
         raise SessionsNotFoundError(f"session log {path.stem} can't be read: {error}")
     _LOADED[path] = (stamp, events)
     return events
+
+
+def loaded_size(path: Path) -> int:
+    """The size of the log as :func:`load` last read it."""
+    return _LOADED[path][0][1]
 
 
 def clip(text: str, limit: int) -> str:
