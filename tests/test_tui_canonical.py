@@ -871,13 +871,25 @@ async def test_tool_rows_render_pending_then_complete_summaries():
 async def test_a_running_tool_row_shows_the_time_since_the_call_started(monkeypatch):
     import msgspec
     from archie_cli.tui import transcript_view
+    from archie_cli.tui.transcript_view import ToolRow
+
+    clock = [1_800_000_000.0 + 12.5]
+    monkeypatch.setattr(transcript_view, "_now", lambda: clock[0])
+
+    def two_ticks(conv):
+        # Each redraw reads the clock, so the next tick shows the next second.
+        renders = []
+        for row in conv.query(ToolRow):
+            renders.append(str(row.render()))
+            clock[0] += 1
+            renders.append(str(row.render()))
+        return renders
 
     start = "2027-01-15T08:00:00+00:00"
-    monkeypatch.setattr(transcript_view, "_now", lambda: 1_800_000_000.0 + 12.5)
     call = msgspec.structs.replace(_tool_call("t1", "shell", {"command": "make"}), started_at=start)
     host = _ConversationHost()
-    snapshots = await host.run([_user(), call], inspect=_tool_rows)
-    assert snapshots[-1] == [["⠋ Shell · $ make\n╰ 12s"]]
+    snapshots = await host.run([_user(), call], inspect=two_ticks)
+    assert snapshots[-1] == ["⠋ Shell · $ make\n╰ 12s", "⠋ Shell · $ make\n╰ 13s"]
 
 
 def test_a_slow_call_is_drawn_in_the_warning_colour():

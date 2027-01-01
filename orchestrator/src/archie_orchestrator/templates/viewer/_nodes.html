@@ -113,6 +113,7 @@
         {%- if loop.first and not loop.last %}<span class="row-sep"> · </span>{% endif -%}
     </span>
     {%- else %}
+    {#- No separator after a leading live span: it holds that separator itself (above). -#}
     {%- if not loop.first and not (loop.index0 == 1 and loop.previtem.kind == "live") %}<span class="row-sep"> · </span>{% endif %}
     {%- for text, role in item.spans %}<span class="row-{{ role }}">{{ text }}</span>{% endfor %}
     {%- endif %}
