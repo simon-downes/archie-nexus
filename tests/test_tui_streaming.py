@@ -128,20 +128,20 @@ async def test_reasoning_row_shows_latest_paragraph_and_toggles():
         row = app.query_one(Conversation).query_one(ReasoningMessage)
         toggle = row.query_one(ReasoningToggle)
         assert not row.expanded
-        assert _body(row) == "∴ Thinking\nFirst idea\ncontinued."
+        assert _body(row) == "First idea\ncontinued."
         assert not toggle.display  # one paragraph: nothing to expand
 
         await _feed(app, pilot, _thought(1, "Second idea."))
         await _settle(pilot)
         assert row.text == "First idea\ncontinued.\n\nSecond idea."
-        assert _body(row) == "∴ Thinking\nSecond idea."  # follows the stream
+        assert _body(row) == "Second idea."  # follows the stream
         assert toggle.display
-        assert str(toggle.content) == "… +1 earlier paragraph (click to expand)"
+        assert str(toggle.content) == "+1 more…"
 
         await pilot.click(ReasoningToggle)
         await _settle(pilot)
         assert row.expanded
-        assert _body(row) == "∴ Thinking\nFirst idea\ncontinued.\n\nSecond idea."
+        assert _body(row) == "First idea\ncontinued.\n\nSecond idea."
         await pilot.click(ReasoningToggle)
         await _settle(pilot)
         assert not row.expanded
@@ -170,7 +170,7 @@ async def test_persisted_reasoning_finalizes_the_streamed_row_in_place():
         await _settle(pilot)
         assert conv.query_one(ReasoningMessage) is row  # kept, still expanded
         assert row.expanded and row.text == "Let me look closer."
-        assert _body(row) == "∴ Thinking\nLet me look closer."
+        assert _body(row) == "Let me look closer."
 
 
 @pytest.mark.asyncio
@@ -191,5 +191,5 @@ async def test_reloaded_reasoning_row_mounts_collapsed():
         await _settle(pilot)
         row = app.query_one(Conversation).query_one(ReasoningMessage)
         assert not row.expanded
-        assert _body(row) == "∴ Thinking (interrupted)\npara two"
+        assert _body(row) == "para two (interrupted)"
         assert row.query_one(ReasoningToggle).display
