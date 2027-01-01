@@ -177,6 +177,21 @@ def test_current_archie_tool_format_uses_direct_raw_input():
     assert (call.name, call.input) == ("read", {"path": "foo.py"})
 
 
+def test_tool_call_starts_at_the_update_time_its_duration_is_measured_from():
+    tr = TurnTranslator(Path("/tmp/x.jsonl"), MODEL_KEY, 1)
+    update = {
+        "sessionUpdate": "tool_call",
+        "toolCallId": "r1",
+        "title": "@archie/read",
+        "status": "pending",
+        "rawInput": {"path": "foo.py"},
+    }
+    events = tr.feed(update, 1_800_000_000.25)
+
+    call = next(e for e in events if isinstance(e, ToolCall))
+    assert call.started_at == "2027-01-15T08:00:00.250000+00:00"
+
+
 def test_skill_load_maps_to_skill_tool():
     events = _run("run2_skill")
     calls = [e for e in events if isinstance(e, ToolCall)]

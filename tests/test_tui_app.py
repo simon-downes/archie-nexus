@@ -1127,7 +1127,7 @@ async def test_tool_rows_are_two_lines_in_the_pane():
         await pilot.pause()
         row = pane.conversation.query_one(ToolRow)
         assert row.size.height == 2
-        assert row.render().plain == "● Read · 3 lines · 6ms\n╰ app/a.py"
+        assert row.render().plain == "● Read · app/a.py\n╰ 6ms · 3 lines"
 
 
 async def test_activity_line_keeps_its_height_and_follows_the_turn():

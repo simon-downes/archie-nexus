@@ -168,7 +168,9 @@ class EventFactory:
         tool_use_id: str,
         name: str,
         input: dict[str, object],
+        started_at: str | None = None,
     ) -> ToolCall:
+        """A ``tool_call``; ``started_at`` defaults to now, as the call starts."""
         return ToolCall(
             id=str(ULID()),
             turn=turn,
@@ -179,6 +181,7 @@ class EventFactory:
             tool_use_id=tool_use_id,
             name=name,
             input=input,
+            started_at=started_at or datetime.now(UTC).isoformat(),
         )
 
     def tool_result(

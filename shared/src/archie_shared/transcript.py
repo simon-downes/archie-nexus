@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Literal
 
 from archie_shared.events import (
@@ -205,6 +206,7 @@ class ToolNode:
     result_bytes: int = 0
     children: list[SubagentNode] = field(default_factory=list)
     kind: str = "tool"
+    started_at: float | None = None  # epoch seconds, from the call's ``started_at``
 
     @property
     def children_id(self) -> str:
@@ -275,6 +277,19 @@ class Change:
 
 def _first_line(text: str) -> str:
     return text.split("\n", 1)[0] if text else ""
+
+
+def _epoch(stamp: str | None) -> float | None:
+    """An ISO-8601 time as epoch seconds; ``None`` when absent or unreadable."""
+    if not stamp:
+        return None
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.timestamp()
 
 
 def _exec_metrics(tool: ToolNode) -> str:
@@ -849,6 +864,7 @@ class TranscriptBuilder:
                 tool_use_id=event.tool_use_id,
                 name=event.name,
                 input=dict(event.input),
+                started_at=_epoch(event.started_at),
             )
             self._add_tool(event, tool, changes)
             if child:

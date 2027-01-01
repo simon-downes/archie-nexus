@@ -169,6 +169,8 @@ class ToolCall(PersistedEvent, tag="tool_call", tag_field="type", forbid_unknown
     name: str
     input: dict[str, object]
     subagent_index: int | None = None
+    started_at: str | None = None
+    """When the call started (ISO-8601 UTC); absent in logs written before issue #130."""
 
 
 class ToolResultImage(msgspec.Struct, forbid_unknown_fields=True):

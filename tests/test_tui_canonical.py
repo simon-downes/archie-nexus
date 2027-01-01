@@ -864,8 +864,52 @@ async def test_tool_rows_render_pending_then_complete_summaries():
         inspect=_tool_rows,
     )
     assert snapshots[1] == []
-    assert snapshots[2] == [["⠋ Read\n╰ /etc/hosts"]]
-    assert snapshots[3] == [["● Read · 3 lines · 5ms\n╰ /etc/hosts"]]
+    assert snapshots[2] == [["⠋ Read · /etc/hosts\n╰"]]
+    assert snapshots[3] == [["● Read · /etc/hosts\n╰ 5ms · 3 lines"]]
+
+
+async def test_a_running_tool_row_shows_the_time_since_the_call_started(monkeypatch):
+    import msgspec
+    from archie_cli.tui import transcript_view
+    from archie_cli.tui.transcript_view import ToolRow
+
+    clock = [1_800_000_000.0 + 12.5]
+    monkeypatch.setattr(transcript_view, "_now", lambda: clock[0])
+
+    def two_ticks(conv):
+        # Each redraw reads the clock, so the next tick shows the next second.
+        renders = []
+        for row in conv.query(ToolRow):
+            renders.append(str(row.render()))
+            clock[0] += 1
+            renders.append(str(row.render()))
+        return renders
+
+    start = "2027-01-15T08:00:00+00:00"
+    call = msgspec.structs.replace(_tool_call("t1", "shell", {"command": "make"}), started_at=start)
+    host = _ConversationHost()
+    snapshots = await host.run([_user(), call], inspect=two_ticks)
+    assert snapshots[-1] == ["⠋ Shell · $ make\n╰ 12s", "⠋ Shell · $ make\n╰ 13s"]
+
+
+def test_a_slow_call_is_drawn_in_the_warning_colour():
+    from archie_cli.tui import theme
+    from archie_cli.tui.transcript_view import render_tool_row
+    from archie_shared.transcript import ToolNode
+
+    tool = ToolNode(
+        id="tool-t",
+        tool_use_id="t",
+        name="shell",
+        input={"command": "make"},
+        result="[exit: 0]\nok",
+        status="ok",
+        duration_ms=12_000,
+    )
+    text = render_tool_row(tool)
+    styles = {text.plain[span.start : span.end]: str(span.style) for span in text.spans}
+    assert styles["12.0s"] == theme.WARNING
+    assert styles["1 line"] == theme.MUTED
 
 
 async def test_parallel_tools_share_one_block_and_iterations_split():
@@ -935,8 +979,8 @@ async def test_exec_and_shell_rows_are_two_lines():
     )
     # The source and the whole command are in the detail view, not the row.
     exec_row, shell_row = snapshots[-1][0]
-    assert exec_row == "⠋ Exec\n╰ python · 25 lines"
-    assert shell_row == "⠋ Shell\n╰ $ echo 0"
+    assert exec_row == "⠋ Exec · python · 25 lines\n╰"
+    assert shell_row == "⠋ Shell · $ echo 0\n╰"
 
 
 # --- Replay -------------------------------------------------------------------------
