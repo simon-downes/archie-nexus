@@ -40,6 +40,7 @@ Every function that takes `session_id` accepts:
 |---|---|
 | Check that a session exists, and get its workspace, start, turns, models and cost | `sessions.find` |
 | Find the sessions that discussed something | `sessions.search` |
+| Read what was asked, said and done, turn by turn | `sessions.read` |
 
 ## `sessions.find(session_id="current")`
 
@@ -82,6 +83,32 @@ session log viewer. Terms combine with AND and match case-insensitively:
 
 Each search reads every log, which takes a few seconds. Search once with enough terms, and
 reuse the result in the same script instead of searching in a loop.
+
+## `sessions.read(session_id="current", turn=1, budget_tokens=8000)`
+
+Returns whole turns, starting at `turn`, as many as fit in `budget_tokens`:
+
+```json
+{"session_id": "archie-01m8v0xqr9", "total_turns": 12,
+ "turns": [{"turn": 1, "text": "## Turn 1\n\nUser:\n...", "cut": false}],
+ "next_turn": 4}
+```
+
+- `turn` is a turn number (they start at 1), or a negative number counting back from the
+  end: `turn=-1` is the last turn, and `turn=-3` is the last three. Pass `next_turn` back as
+  `turn` to read the next page. `next_turn` is `null` after the last turn.
+- `budget_tokens` is estimated as 4 characters per token. A page always holds at least one
+  turn. If that turn alone is bigger than the budget, it is cut at the budget, `cut` is
+  `true`, and a marker says how to get the rest.
+- Each turn's text holds the user's message, the assistant's messages, one line per tool
+  call (what it did, and the error if it failed), and one line per subagent with its
+  status, cost, prompt and final reply. It also shows compaction and failure notices.
+  Reasoning and tool results are left out.
+- Caps: a message over 4,000 characters is cut with a marker. A turn with more than 40 tool
+  calls shows the first 30 and last 10, with a line counting the rest.
+
+Start with `sessions.read(id, turn=-3)` for how a session ended, or page from turn 1 for the
+whole story. Use `sessions.search` first when you don't know which session to read.
 
 ## Errors
 

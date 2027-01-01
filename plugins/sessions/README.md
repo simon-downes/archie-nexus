@@ -13,7 +13,7 @@ shows the same sessions to every logged-in user.
 
 One namespace, `sessions`. The model learns the functions from `skills/sessions/SKILL.md`.
 
-- Read (`policy.read`): `sessions.find`, `sessions.search`.
+- Read (`policy.read`): `sessions.find`, `sessions.search`, `sessions.read`.
 - Write: none. The plugin has no write tools and no write policy block.
 
 ## Credential
@@ -52,6 +52,11 @@ fail with `SessionsPolicyError`). `enabled: false` removes the namespace and ski
   `archie_shared.session.search`. The web session log viewer uses the same two modules, so
   the query syntax is the same. There is no persistent index: each search reads every log
   (about 4 s for 550 logs, 500 MB).
+- `turns.py`: `read` builds the transcript with `archie_shared.transcript.build` and renders
+  each `TurnNode` as plain text: messages, one line per tool call from `tool_headline` (with
+  markup stripped), one line per subagent with its last assistant message, plus compaction
+  and error notices. Pages hold whole turns within `budget_tokens`, at 4 characters per
+  token. Messages are capped at 4,000 characters, and a turn shows at most 40 tool lines.
 - `errors.py`: `SessionsError` (a `ToolError`) and its `SessionsInputError`,
   `SessionsNotFoundError` and `SessionsPolicyError` subclasses.
 
