@@ -37,8 +37,13 @@ No grouping of consecutive calls for now.
 
 - **Glyphs:** the animated spinner while running, green `●` on success, red `✕` on
   failure, yellow `?` while a question waits.
-- **Running rows** show no elapsed time: the transcript model has no start time for a
-  call. Line 1 is the glyph and the name, plus any progress the tool reports (a task's
+- **Running rows** show their elapsed time in place of the duration once they have run
+  2 seconds (`LIVE_AFTER_S`), in whole seconds (`12s`, `2m35s`), updated once a second. It
+  comes from the `started_at` the `tool_call` event records (#130), so it is right after
+  reattaching. Logs written before #130 have no start, and their running rows show no
+  time. A waiting question shows none. The TUI redraws a running row on every animation
+  tick with the time now; the web viewer's `live.js` ticks a hidden `row-elapsed` span on
+  active-session pages. Line 2 also shows any progress the tool reports (a task's
   finished subagents, a question waiting).
 - **Metrics:** after the duration, at most two counts.
 - **Durations:** `6ms` under a second, `1.7s` under a minute, `2m35s` above.

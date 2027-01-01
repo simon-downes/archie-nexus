@@ -136,6 +136,68 @@ def test_a_rendered_row_carries_every_part_of_the_model():
     assert f'<span class="row-muted">{parts.suffix}</span>' in row
 
 
+def _line_two(tool: ToolNode) -> str:
+    html = _render("tool_head", tool)
+    return re.search(
+        r'<span class="row-outcome">(.*?)</span></span>\s*</button>', html, re.S
+    ).group(1)
+
+
+def test_a_running_row_carries_its_start_for_the_live_ticker():
+    tool = ToolNode(
+        id="tool-x", tool_use_id="x", name="shell", input={"command": "make"}, started_at=1.5
+    )
+
+    assert _line_two(tool) == (
+        '<span class="row-elapsed" hidden data-started-at="1500" data-live-after="2000">'
+        '<span class="row-muted row-elapsed-time"></span></span>'
+    )
+
+
+def test_the_live_time_holds_its_separator_so_a_hidden_one_leaves_none():
+    from archie_shared.transcript import SubagentNode
+
+    child = SubagentNode(id="s0", scope="x", index=0, agent="w")
+    task = ToolNode(
+        id="tool-x",
+        tool_use_id="x",
+        name="subagent",
+        input={"tasks": [{"agent": "w", "prompt": "p"}]},
+        children=[child],
+        started_at=1.0,
+    )
+
+    assert _line_two(task) == (
+        '<span class="row-muted">0 of 1 done</span>'
+        '<span class="row-elapsed" hidden data-started-at="1000" data-live-after="2000">'
+        '<span class="row-sep"> · </span><span class="row-muted row-elapsed-time"></span></span>'
+    )
+
+
+def test_no_live_time_for_a_finished_call_a_waiting_question_or_an_old_log():
+    done = ToolNode(
+        id="tool-x",
+        tool_use_id="x",
+        name="shell",
+        input={"command": "true"},
+        result="[exit: 0]",
+        status="ok",
+        duration_ms=3,
+        started_at=1.0,
+    )
+    question = ToolNode(
+        id="tool-q", tool_use_id="q", name="question", input={"question": "?"}, started_at=1.0
+    )
+    old = ToolNode(id="tool-o", tool_use_id="o", name="shell", input={"command": "make"})
+
+    for tool in (done, question, old):
+        assert "row-elapsed" not in _render("tool_head", tool)
+    assert _line_two(done) == (
+        '<span class="row-muted">3ms</span><span class="row-sep"> · </span>'
+        '<span class="row-muted">no output</span>'
+    )
+
+
 @pytest.mark.asyncio
 async def test_messages_turns_and_header(session_logs):
     w = session_logs

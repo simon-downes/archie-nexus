@@ -868,6 +868,18 @@ async def test_tool_rows_render_pending_then_complete_summaries():
     assert snapshots[3] == [["● Read · /etc/hosts\n╰ 5ms · 3 lines"]]
 
 
+async def test_a_running_tool_row_shows_the_time_since_the_call_started(monkeypatch):
+    import msgspec
+    from archie_cli.tui import transcript_view
+
+    start = "2027-01-15T08:00:00+00:00"
+    monkeypatch.setattr(transcript_view, "_now", lambda: 1_800_000_000.0 + 12.5)
+    call = msgspec.structs.replace(_tool_call("t1", "shell", {"command": "make"}), started_at=start)
+    host = _ConversationHost()
+    snapshots = await host.run([_user(), call], inspect=_tool_rows)
+    assert snapshots[-1] == [["⠋ Shell · $ make\n╰ 12s"]]
+
+
 async def test_parallel_tools_share_one_block_and_iterations_split():
     host = _ConversationHost()
     snapshots = await host.run(

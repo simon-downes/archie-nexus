@@ -104,7 +104,19 @@
     {%- if r.suffix %}<span class="row-muted">{{ r.suffix }}</span>{% endif %}{% endif -%}
 </span>
 <span class="row-line2"><span class="row-connector" aria-hidden="true">╰</span><span class="row-outcome">
-    {%- for item in tool_outcome(r) %}{% if not loop.first %}<span class="row-sep"> · </span>{% endif %}{% for text, role in item.spans %}<span class="row-{{ role }}">{{ text }}</span>{% endfor %}{% endfor -%}
+    {%- for item in tool_outcome(r, live=True) %}
+    {%- if item.kind == "live" -%}
+    {#- live.js fills in and shows a running call's elapsed time. The span holds its own
+        separator, so none shows while it is hidden. -#}
+    <span class="row-elapsed" hidden data-started-at="{{ (r.started_at * 1000) | round | int }}" data-live-after="{{ live_after_ms }}">
+        {%- if not loop.first %}<span class="row-sep"> · </span>{% endif %}<span class="row-muted row-elapsed-time"></span>
+        {%- if loop.first and not loop.last %}<span class="row-sep"> · </span>{% endif -%}
+    </span>
+    {%- else %}
+    {%- if not loop.first and not (loop.index0 == 1 and loop.previtem.kind == "live") %}<span class="row-sep"> · </span>{% endif %}
+    {%- for text, role in item.spans %}<span class="row-{{ role }}">{{ text }}</span>{% endfor %}
+    {%- endif %}
+    {%- endfor -%}
 </span></span>
 {%- endmacro %}
 

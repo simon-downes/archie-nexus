@@ -75,7 +75,35 @@
     if (source) {
       source.close();
     }
+    window.clearInterval(ticker);
   }
+
+  // A running call's elapsed time, as shared/.../tool_rows.py format_elapsed writes it:
+  // whole seconds, "12s" under a minute, "2m35s" from a minute. Keep the two in step.
+  function formatElapsed(seconds) {
+    var whole = Math.floor(seconds);
+    if (whole < 60) {
+      return whole + "s";
+    }
+    var rest = whole % 60;
+    return Math.floor(whole / 60) + "m" + (rest < 10 ? "0" : "") + rest + "s";
+  }
+
+  // Shows each running row's elapsed time once it has run data-live-after ms. A row
+  // swapped in by a fragment is picked up on the next tick.
+  function tick() {
+    var now = Date.now();
+    document.querySelectorAll(".row-elapsed[data-started-at]").forEach(function (el) {
+      var elapsed = Math.max(0, now - Number(el.dataset.startedAt));
+      if (elapsed < Number(el.dataset.liveAfter)) {
+        return;
+      }
+      el.querySelector(".row-elapsed-time").textContent = formatElapsed(elapsed / 1000);
+      el.hidden = false;
+    });
+  }
+
+  var ticker = window.setInterval(tick, 1000);
 
   function connect() {
     var url = baseUrl + (lastId ? "?after=" + encodeURIComponent(lastId) : "");

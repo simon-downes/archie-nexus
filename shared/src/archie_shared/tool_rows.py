@@ -7,7 +7,9 @@ Every tool call is drawn as exactly two lines::
 
 Line 1 is the status glyph, the tool's label and what the call acted on, taken from the
 input, so it is there while the call runs. Line 2 is the outcome: the duration, the
-metrics and, for a failed call, the error (``outcome`` orders them).
+metrics and, for a failed call, the error (``outcome`` orders them). A running call's
+duration is its elapsed time, once it has run ``LIVE_AFTER_S`` seconds and the caller
+passes the time now.
 
 ``tool_row`` builds a ``ToolRowParts`` from a ``ToolNode``: from its structured fields
 (``status``, ``duration_ms``, ``result_lines``) and its input, and from the result text
@@ -76,6 +78,9 @@ LABELS = {
     "tool": "Tool",  # a result whose call was never seen
 }
 
+LIVE_AFTER_S = 2
+"""Seconds a call runs before its row shows the elapsed time (most calls finish sooner)."""
+
 CANCELLED_RESULT = "cancelled"
 """Result the agent loop records for a call interrupted before it finished."""
 
@@ -130,6 +135,8 @@ class ToolRowParts:
         path_like: Cut a long target in the middle, keeping its end (a path).
         lead: The metrics are the row's status and go before the duration (a task's
             progress, a question's answer).
+        started_at: When a running call started (epoch seconds), for a client that
+            keeps the elapsed time ticking itself; ``None`` otherwise.
     """
 
     glyph: Glyph
@@ -141,6 +148,7 @@ class ToolRowParts:
     suffix: str = ""
     path_like: bool = False
     lead: bool = False
+    started_at: float | None = None
 
 
 @dataclass
@@ -160,11 +168,13 @@ class _Draft:
         self.metrics.append((Span(text),))
 
 
-def tool_row(tool: ToolNode) -> ToolRowParts:
+def tool_row(tool: ToolNode, now: float | None = None) -> ToolRowParts:
     """The two-line row of one tool call (plans/tui-tool-rows.md).
 
     Args:
         tool: The call, running or finished.
+        now: The time now (epoch seconds). With it, a running call that has a start
+            time and has run ``LIVE_AFTER_S`` seconds shows its elapsed time.
 
     Returns:
         The row's parts; ``row_lines`` lays them out at a width.
@@ -183,7 +193,14 @@ def tool_row(tool: ToolNode) -> ToolRowParts:
         lead=draft.lead,
     )
     if result is None:
-        parts.glyph = "waiting" if tool.name == "question" else "running"
+        if tool.name == "question":
+            parts.glyph = "waiting"
+            return parts
+        parts.started_at = tool.started_at
+        if now is not None and tool.started_at is not None:
+            elapsed = max(0.0, now - tool.started_at)
+            if elapsed >= LIVE_AFTER_S:
+                parts.duration = format_elapsed(elapsed)
         return parts
     if tool.status == "error" and result.strip() == CANCELLED_RESULT:
         parts.glyph, parts.metrics = "error", [(Span("cancelled"),)]
@@ -208,6 +225,19 @@ def format_duration(ms: int) -> str:
         return f"{ms / 1000:.1f}s"
     minutes, seconds = divmod(ms // 1000, 60)
     return f"{minutes}m{seconds:02d}s"
+
+
+def format_elapsed(seconds: float) -> str:
+    """A running call's time: ``12s`` under a minute, ``2m35s`` from a minute.
+
+    Whole seconds, so a ticking display changes once a second. The web viewer's
+    ``live.js`` repeats this rule; keep the two in step.
+    """
+    whole = int(seconds)
+    if whole < 60:
+        return f"{whole}s"
+    minutes, rest = divmod(whole, 60)
+    return f"{minutes}m{rest:02d}s"
 
 
 def strip_workspace(text: str) -> str:
@@ -594,28 +624,39 @@ Segment = tuple[str, Role]
 """Laid-out text and what it is."""
 
 
-OutcomeKind = Literal["duration", "metric", "error"]
+OutcomeKind = Literal["duration", "metric", "error", "live"]
 
 
 @dataclass(frozen=True)
 class Outcome:
-    """One item of line 2, in the order ``outcome`` gives."""
+    """One item of line 2, in the order ``outcome`` gives.
+
+    A ``live`` item has no text: it marks where a client that ticks the elapsed time
+    itself puts it (the web viewer).
+    """
 
     kind: OutcomeKind
-    spans: tuple[tuple[str, Role], ...]
+    spans: tuple[tuple[str, Role], ...] = ()
 
 
-def outcome(parts: ToolRowParts) -> list[Outcome]:
+def outcome(parts: ToolRowParts, live: bool = False) -> list[Outcome]:
     """Line 2's items in order: the duration, the metrics, then the error.
 
     A row whose metrics are its status (``lead``: a task's progress, a question's
     answer) puts them before the duration.
+
+    Args:
+        parts: The row.
+        live: Put a ``live`` item where the duration goes when the call is running,
+            has a start time and shows no duration yet.
     """
     metrics = [
         Outcome("metric", tuple((span.text, span.tone) for span in metric))
         for metric in parts.metrics
     ]
     duration = [Outcome("duration", ((parts.duration, "muted"),))] if parts.duration else []
+    if live and not duration and parts.glyph == "running" and parts.started_at is not None:
+        duration = [Outcome("live")]
     items = metrics + duration if parts.lead else duration + metrics
     if parts.error:
         items.append(Outcome("error", ((parts.error, "error"),)))
@@ -674,7 +715,7 @@ def _cut(segments: list[Segment], width: int) -> list[Segment]:
     return [segment for segment in kept if segment[0]] if width > 0 else []
 
 
-def row_text(tool: ToolNode, width: int = 120, spinner: str = "⠋") -> str:
+def row_text(tool: ToolNode, width: int = 120, spinner: str = "⠋", now: float | None = None) -> str:
     """The row of ``tool`` as two plain-text lines (tests, logs, plain clients)."""
-    first, second = row_lines(tool_row(tool), width, spinner)
+    first, second = row_lines(tool_row(tool, now), width, spinner)
     return "\n".join("".join(text for text, _ in line) for line in (first, second))

@@ -15,6 +15,7 @@ row it followed (084 D6).
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -113,15 +114,23 @@ def status_glyph(status: str, frame: int = 0) -> Text:
     return Text("●", style=f"bold {colour}")
 
 
-def render_tool_row(tool: ToolNode, width: int = 120, frame: int = 0) -> Text:
+def _now() -> float:
+    """The wall clock, for a running call's elapsed time (tests replace it)."""
+    return time.time()
+
+
+def render_tool_row(
+    tool: ToolNode, width: int = 120, frame: int = 0, now: float | None = None
+) -> Text:
     """The tool's two-line row at ``width`` columns (plans/tui-tool-rows.md).
 
     Args:
         tool: The call.
         width: Columns available; both lines are cut to fit.
         frame: Animation frame, which picks a running row's spinner glyph.
+        now: The time now (epoch seconds), for a running call's elapsed time.
     """
-    parts = tool_row(tool)
+    parts = tool_row(tool, now)
     lines = []
     for segments in row_lines(parts, width, spinner(frame)):
         line = Text(no_wrap=True)
@@ -184,7 +193,8 @@ class SubagentClicked(Message):
 class ToolRow(Animated):
     """One tool call as two lines, cut to the row's width. A click opens its details.
 
-    A running call's spinner follows the app's animation clock (084 D16).
+    A running call's spinner follows the app's animation clock (084 D16). Each tick
+    redraws it with the time now, so its elapsed time changes once a second.
     """
 
     DEFAULT_CSS = """
@@ -206,7 +216,7 @@ class ToolRow(Animated):
         return self.tool.result is None and self.tool.name != "question"
 
     def render(self) -> Text:
-        return render_tool_row(self.tool, self.content_size.width or 120, self.frame)
+        return render_tool_row(self.tool, self.content_size.width or 120, self.frame, _now())
 
     def refresh_node(self) -> None:
         self.refresh()

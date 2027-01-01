@@ -481,6 +481,8 @@ class TurnTranslator:
                 tool_use_id=call_id,
                 name=tool.name,
                 input=tool.input,
+                # The clock ``duration_ms`` is measured on (``_write_result``).
+                started_at=_iso(tool.started),
             )
         )
 

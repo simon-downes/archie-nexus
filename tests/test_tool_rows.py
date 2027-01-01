@@ -10,6 +10,8 @@ from archie_shared.tool_rows import (
     display_path,
     elide_path,
     format_duration,
+    format_elapsed,
+    outcome,
     row_lines,
     row_text,
     strip_workspace,
@@ -541,7 +543,73 @@ def test_any_interrupted_call_shows_cancelled():
     )
 
 
-# --- other tools --------------------------------------------------------------------------
+# --- live elapsed time (#130) --------------------------------------------------------------
+
+START = 1_800_000_000.0
+
+
+def _running(name: str = "shell", tool_input: dict | None = None, **kwargs) -> ToolNode:
+    tool = _tool(name, tool_input or {"command": "make"}, **kwargs)
+    tool.started_at = START
+    return tool
+
+
+@pytest.mark.parametrize(
+    ("seconds", "line_two"),
+    [(0, "╰"), (1.9, "╰"), (2, "╰ 2s"), (12.4, "╰ 12s"), (155, "╰ 2m35s")],
+)
+def test_a_running_call_shows_its_elapsed_time_after_two_seconds(seconds, line_two):
+    assert row_text(_running(), now=START + seconds) == f"⠋ Shell · $ make\n{line_two}"
+
+
+def test_no_live_time_without_a_clock_a_start_or_while_a_question_waits():
+    assert row_text(_running()) == "⠋ Shell · $ make\n╰"
+    assert row_text(_tool("shell", {"command": "make"}), now=START + 30) == "⠋ Shell · $ make\n╰"
+    waiting = _running("question", QUESTION)
+    assert row_text(waiting, now=START + 30).endswith("\n╰ waiting for you")
+    assert tool_row(waiting).started_at is None
+
+
+def test_a_start_in_the_future_shows_no_time():
+    assert row_text(_running(), now=START - 50) == "⠋ Shell · $ make\n╰"
+
+
+def test_a_finished_call_shows_its_duration_not_the_clock():
+    tool = _running("shell", {"command": "true"}, result="[exit: 0]", ms=3)
+    assert row_text(tool, now=START + 100) == "● Shell · $ true\n╰ 3ms · no output"
+    assert tool_row(tool).started_at is None
+
+
+def test_a_running_task_puts_its_progress_before_the_time():
+    children = (
+        SubagentNode(id="s0", scope="t", index=0, agent="archie-worker", status="complete"),
+        SubagentNode(id="s1", scope="t", index=1, agent="archie-worker"),
+    )
+    tool = _running("subagent", _tasks(2, "archie-worker"), children=children)
+    assert row_text(tool, now=START + 12) == "⠋ Subagent · 2 × archie-worker\n╰ 1 of 2 done · 12s"
+
+
+def test_outcome_marks_where_a_live_time_goes():
+    kinds = [item.kind for item in outcome(tool_row(_running()), live=True)]
+    assert kinds == ["live"]
+    children = (SubagentNode(id="s0", scope="t", index=0, agent="w"),)
+    task = _running("subagent", _tasks(1, "w"), children=children)
+    assert [item.kind for item in outcome(tool_row(task), live=True)] == ["metric", "live"]
+    # Without live, or once the duration shows, there is no marker.
+    assert outcome(tool_row(_running())) == []
+    assert [item.kind for item in outcome(tool_row(_running(), START + 5), live=True)] == [
+        "duration"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"), [(0, "0s"), (12.9, "12s"), (59.99, "59s"), (60, "1m00s"), (155, "2m35s")]
+)
+def test_format_elapsed(seconds: float, text: str):
+    assert format_elapsed(seconds) == text
+
+
+# --- other tools (plugins, MCP) -----------------------------------------------------------
 
 
 def test_other_tools_show_scalar_inputs_and_result_size():
