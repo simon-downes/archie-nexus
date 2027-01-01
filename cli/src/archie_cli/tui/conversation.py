@@ -5,7 +5,7 @@ its own styling:
 - UserMessage: the text beside a purple left bar, no header
 - AssistantMessage: rendered Markdown, no header, lined up with the tool rows
 - StreamingMessage: Markdown that updates live during generation
-- ReasoningMessage: dim "Thinking" block, collapsed to a one-line preview
+- ReasoningMessage: dim "Thinking" block, collapsed to its latest paragraph
 - ErrorMessage: red styling for agent/server errors (recorded in the session)
 - ClientErrorMessage: warning styling for client/transport errors (local only,
   NOT recorded in the session log)
@@ -20,6 +20,7 @@ streaming, so messages carry no header or spinner.
 """
 
 import asyncio
+import re
 
 from rich.style import Style
 from rich.text import Text
@@ -214,15 +215,12 @@ class PromptMessage(Widget):
         return self._prompt
 
 
-REASONING_PREVIEW_CHARS = 200
+_PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n")
 
 
-def reasoning_preview(text: str) -> str:
-    """Return the one-line preview of a reasoning block: its first non-empty line, cut."""
-    line = next((part.strip() for part in text.split("\n") if part.strip()), "")
-    if len(line) > REASONING_PREVIEW_CHARS:
-        return line[:REASONING_PREVIEW_CHARS] + "…"
-    return line
+def reasoning_paragraphs(text: str) -> list[str]:
+    """Split reasoning text into its non-empty paragraphs (separated by blank lines)."""
+    return [p.strip("\n") for p in _PARAGRAPH_BREAK.split(text) if p.strip()]
 
 
 class ReasoningToggle(Static):
@@ -247,11 +245,13 @@ class ReasoningToggle(Static):
 
 
 class ReasoningMessage(Widget):
-    """The model's reasoning for one block, dim and collapsed to a one-line preview.
+    """The model's reasoning for one block, dim and collapsed to its latest paragraph.
 
-    Only the toggle line expands or collapses it, so dragging over the text selects it
-    without toggling. Copy takes the full text either way. While the block streams,
-    ``append_text`` adds to it.
+    Collapsed, it shows the last non-empty paragraph in full, so the preview follows
+    the stream as new paragraphs arrive. The toggle line appears only when there is
+    more than one paragraph, and only it expands or collapses the block, so dragging
+    over the text selects it without toggling. Copy takes the full text either way.
+    While the block streams, ``append_text`` adds to it.
     """
 
     can_focus = True
@@ -278,30 +278,42 @@ class ReasoningMessage(Widget):
         text = Text(style=theme.MUTED)
         header = "∴ Thinking" + (" (interrupted)" if self.interrupted else "")
         text.append(header, style=Style(color=theme.MUTED, italic=True))
-        body = self.text.rstrip("\n") if self.expanded else reasoning_preview(self.text)
+        paragraphs = reasoning_paragraphs(self.text)
+        if self.expanded:
+            body = self.text.strip("\n")
+        else:
+            body = paragraphs[-1] if paragraphs else ""
         if body:
             text.append("\n" + body)
-        if not self.expanded:
-            text.no_wrap = True
-            text.overflow = "ellipsis"
         return text
 
     def _toggle_label(self) -> str:
-        return "▲ collapse" if self.expanded else "… click to expand"
+        if self.expanded:
+            return "▲ collapse"
+        earlier = len(reasoning_paragraphs(self.text)) - 1
+        noun = "paragraph" if earlier == 1 else "paragraphs"
+        return f"… +{earlier} earlier {noun} (click to expand)"
+
+    def _has_more(self) -> bool:
+        return len(reasoning_paragraphs(self.text)) > 1
 
     def compose(self) -> ComposeResult:
         yield Static(self._body(), classes="reasoning-body")
-        yield ReasoningToggle(self._toggle_label(), classes="reasoning-toggle")
+        toggle = ReasoningToggle(self._toggle_label(), classes="reasoning-toggle")
+        toggle.display = self._has_more()
+        yield toggle
 
     def _redraw(self) -> None:
         try:
             self.query_one(".reasoning-body", Static).update(self._body())
-            self.query_one(ReasoningToggle).update(self._toggle_label())
+            toggle = self.query_one(ReasoningToggle)
+            toggle.update(self._toggle_label())
+            toggle.display = self._has_more()
         except NoMatches:
             pass  # not composed yet; compose renders the current state
 
     def toggle(self) -> None:
-        """Switch between the one-line preview and the full text."""
+        """Switch between the latest paragraph and the full text."""
         self.expanded = not self.expanded
         self._redraw()
 

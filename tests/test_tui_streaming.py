@@ -120,28 +120,32 @@ def _body(row: ReasoningMessage) -> str:
 
 
 @pytest.mark.asyncio
-async def test_reasoning_row_streams_collapsed_and_toggles():
+async def test_reasoning_row_shows_latest_paragraph_and_toggles():
     app = _app()
     async with app.run_test(size=(100, 30)) as pilot:
-        await _feed(app, pilot, USER, _thought(0, "First idea.\n"))
+        await _feed(app, pilot, USER, _thought(0, "First idea\ncontinued.\n\n"))
         await _settle(pilot)
         row = app.query_one(Conversation).query_one(ReasoningMessage)
+        toggle = row.query_one(ReasoningToggle)
         assert not row.expanded
-        assert _body(row) == "∴ Thinking\nFirst idea."
+        assert _body(row) == "∴ Thinking\nFirst idea\ncontinued."
+        assert not toggle.display  # one paragraph: nothing to expand
 
         await _feed(app, pilot, _thought(1, "Second idea."))
         await _settle(pilot)
-        assert row.text == "First idea.\nSecond idea."
-        assert _body(row) == "∴ Thinking\nFirst idea."  # still the one-line preview
+        assert row.text == "First idea\ncontinued.\n\nSecond idea."
+        assert _body(row) == "∴ Thinking\nSecond idea."  # follows the stream
+        assert toggle.display
+        assert str(toggle.content) == "… +1 earlier paragraph (click to expand)"
 
         await pilot.click(ReasoningToggle)
         await _settle(pilot)
         assert row.expanded
-        assert _body(row) == "∴ Thinking\nFirst idea.\nSecond idea."
+        assert _body(row) == "∴ Thinking\nFirst idea\ncontinued.\n\nSecond idea."
         await pilot.click(ReasoningToggle)
         await _settle(pilot)
         assert not row.expanded
-        assert row.get_copy_text() == "First idea.\nSecond idea."
+        assert row.get_copy_text() == "First idea\ncontinued.\n\nSecond idea."
 
 
 @pytest.mark.asyncio
@@ -180,11 +184,12 @@ async def test_reloaded_reasoning_row_mounts_collapsed():
             scope=None,
             request_id="r1",
             index=0,
-            content="Line one\nline two",
+            content="Para one\n\npara two",
             interrupted=True,
         )
         await _feed(app, pilot, USER, final)
         await _settle(pilot)
         row = app.query_one(Conversation).query_one(ReasoningMessage)
         assert not row.expanded
-        assert _body(row) == "∴ Thinking (interrupted)\nLine one"
+        assert _body(row) == "∴ Thinking (interrupted)\npara two"
+        assert row.query_one(ReasoningToggle).display
