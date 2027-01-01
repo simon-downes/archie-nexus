@@ -9,6 +9,7 @@ import httpx
 import pytest
 from archie_agent import host_config
 from archie_agent.app import app as agent_app
+from archie_orchestrator import config_store
 from archie_orchestrator.agent_api import answer_sync
 from archie_orchestrator.agent_notify import (
     AgentNotifier,
@@ -17,7 +18,8 @@ from archie_orchestrator.agent_notify import (
     live_endpoints,
 )
 from archie_orchestrator.proxy import AgentEndpoint
-from archie_shared.config import ConfigError
+from archie_orchestrator.store import db_path, migrate
+from archie_shared.config import ConfigError, home_dir
 from archie_shared.schemas import NexusConfig
 
 from tests.credential_fakes import credential_store
@@ -252,6 +254,39 @@ def test_every_credential_write_changes_the_fingerprint():
     # Each write differs from the one before (the last equals the first: both are empty).
     assert all(before != after for before, after in zip(seen, seen[1:], strict=False))
     assert change_fingerprint(store) == seen[-1]
+
+
+def _saved(document: str, value: dict) -> None:
+    db = db_path(home_dir())
+    stored = config_store.read_document(db, document)
+    config_store.save_document(
+        db, document, value, revision=stored.revision, user_id=None, username=None
+    )
+
+
+async def test_config_saves_and_plugin_toggles_nudge_running_agents():
+    migrate(db_path(home_dir()))
+    store = credential_store()
+    recorder = Recorder()
+    notifier = _notifier(_endpoints(9001), lambda: change_fingerprint(store), recorder)
+    await notifier.check()  # the baseline
+    _saved(config_store.CORE, {"global": {"scratch_workspace": "scratch"}})
+    assert await notifier.check() == 1
+    config_store.set_plugin_enabled(db_path(home_dir()), "jira", False, user_id=None, username=None)
+    assert await notifier.check() == 1
+    config_store.set_plugin_enabled(db_path(home_dir()), "jira", True, user_id=None, username=None)
+    assert await notifier.check() == 1
+    assert await notifier.check() == 0  # nothing changed since
+    assert recorder.ports == [9001, 9001, 9001]
+
+
+async def test_an_edit_to_the_config_file_nudges_running_agents():
+    store = credential_store()
+    recorder = Recorder()
+    notifier = _notifier(_endpoints(9001), lambda: change_fingerprint(store), recorder)
+    await notifier.check()
+    (home_dir() / "config.yaml").write_text("global:\n  model: other\n")
+    assert await notifier.check() == 1
 
 
 # ---------------------------------------------------------------------------

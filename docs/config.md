@@ -153,8 +153,14 @@ the error. A running orchestrator's other uses keep the last valid config.
 
 The agent gets the config from the orchestrator (it never reads the file or the database
 itself) and uses each section as it was when the session started, except
-`plugins.<id>.policy`, which it takes from its latest copy at each exec call (see below). It
-syncs that copy every 5 minutes.
+`plugins.<id>.policy`, which it takes from its latest copy at each exec call (see below).
+
+Running sessions pick up a change within a few seconds. The orchestrator checks the config
+and the stored credentials for changes every second; when either changes (a saved document,
+a plugin enabled or disabled, an edit to the file's host keys, a login or a refreshed token),
+it sends `POST /sync` to every running session's agent, which then syncs its copy. The nudge
+carries no values. An agent that can't be reached, or was started before this existed,
+catches up at its own sync, every 5 minutes.
 
 The orchestrator assembles the config from the file's host keys and the stored documents when
 it uses it, so most changes apply without restarting it. A saved document applies on the
@@ -421,8 +427,8 @@ error:
 The manifest keys behind each of these are described in [Plugins](plugins.md).
 
 At each exec call the agent takes `policy` from the config it last synced from the
-orchestrator (every 5 minutes), so policy changes apply to running sessions within that
-time; if the config was invalid at the last sync, the last valid policy stays in force and
+orchestrator (within a few seconds of a change, see [How changes apply](#how-changes-apply)),
+so policy changes apply to running sessions from the next exec call after that; if the config was invalid at the last sync, the last valid policy stays in force and
 the TUI shows a warning. `enabled` and `settings` are read when a session starts, by both the
 orchestrator (container environment) and the agent (tools and skills), so a new session
 picks up changes without an orchestrator restart. Setting
