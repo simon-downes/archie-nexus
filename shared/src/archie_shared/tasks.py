@@ -114,6 +114,9 @@ class TaskView(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
         unseen: The session's ``unseen`` flag (a finished turn waiting for review).
         session_status: The session record's status; None without a session record.
         session_error: The session's own error (a failed start), if any.
+        undelivered: The session is live, started over 120 s ago and its log holds no
+            root user message: the prompt was most likely lost (an orchestrator restart
+            before it was sent). Run the task again or send the prompt in the session.
 
     The other attributes are :class:`TaskRecord`'s.
     """
@@ -139,3 +142,4 @@ class TaskView(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
     unseen: bool = False
     session_status: str | None = None
     session_error: str | None = None
+    undelivered: bool = False

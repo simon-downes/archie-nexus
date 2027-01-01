@@ -422,6 +422,18 @@ def test_compaction_tokens_within_the_light_context_are_fine():
     assert config_store.validate_document("core", {"agent": {"compaction": {"tokens": 100_000}}})
 
 
+def test_core_takes_tasks_max_running_from_zero_to_25():
+    assert config_store.validate_document("core", {"tasks": {"max_running": 0}}) == {
+        "tasks": {"max_running": 0}
+    }
+    assert _errors("core", {"tasks": {"max_running": 26}}) == [
+        FieldError("tasks.max_running", "Enter a whole number of at most 25.")
+    ]
+    assert _errors("core", {"tasks": {"max_running": -1}}) == [
+        FieldError("tasks.max_running", "Enter a whole number of at least 0.")
+    ]
+
+
 @pytest.mark.parametrize(
     ("pid", "value", "expected"),
     [

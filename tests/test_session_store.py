@@ -248,6 +248,21 @@ def test_insert_stores_the_owner_apart_from_the_record(store):
     assert store.get(SID) == record(SID)  # not part of SessionDescriptor
 
 
+@pytest.mark.parametrize(
+    ("source", "kept"), [("id", False), ("llm", False), ("agent", True), ("user", True)]
+)
+def test_set_model_name_leaves_user_and_agent_names(store, source, kept):
+    store.save(record(SID, name="Before", name_source=source))
+    updated = store.set_model_name(SID, "Model title")
+    current = store.get(SID)
+    if kept:
+        assert updated is None
+        assert (current.name, current.name_source) == ("Before", source)
+    else:
+        assert (current.name, current.name_source) == ("Model title", "llm")
+        assert updated == current
+
+
 def test_update_keeps_the_stored_half_of_a_name(store):
     store.insert(record(SID, name="Mine", name_source="user"))
     renamed = store.update(SID, name="Renamed")

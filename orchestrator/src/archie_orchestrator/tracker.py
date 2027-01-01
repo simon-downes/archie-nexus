@@ -80,7 +80,13 @@ from archie_orchestrator import docker, lifecycle
 from archie_orchestrator.docker import DockerError, RunningContainer
 from archie_orchestrator.lifecycle import PreparedStart
 from archie_orchestrator.location import GAVE_UP, GaveUp, LocationState, scan_log
-from archie_orchestrator.store import SessionStore, id_start_time, import_log, now_iso
+from archie_orchestrator.store import (
+    SessionStore,
+    TaskStore,
+    id_start_time,
+    import_log,
+    now_iso,
+)
 from archie_orchestrator.titles import TitleInput, TitleResult, read_title_input
 from archie_orchestrator.workspaces import (
     locate,
@@ -284,8 +290,11 @@ class Runtime(Protocol):
         """Whether the session's container is running."""
         ...
 
-    def stop(self, session_id: str) -> bool:
-        """Stop the session's container; return whether its prompt-less log was removed."""
+    def stop(self, session_id: str, *, keep_empty_log: bool = False) -> bool:
+        """Stop the session's container; return whether its prompt-less log was removed.
+
+        With ``keep_empty_log`` a prompt-less log is kept (a task's session, D11).
+        """
         ...
 
 
@@ -312,20 +321,25 @@ class DockerRuntime:
     def is_running(self, session_id: str) -> bool:
         return docker.container_running(container_name(session_id))
 
-    def stop(self, session_id: str) -> bool:
-        """``docker stop`` by name (no ``docker ps``), then drop a log with no prompt (D19).
+    def memory(self) -> docker.MemoryView:
+        """Docker's memory, for the task scheduler's start check."""
+        return docker.memory_view()
+
+    def stop(self, session_id: str, *, keep_empty_log: bool = False) -> bool:
+        """``docker stop`` by name (no ``docker ps``), then drop a log with no prompt (D19)
+        unless ``keep_empty_log``.
 
         The config is read first; if it can't be, the session still stops, keeping any
         scratch directory.
         """
         if self._config is None:
-            return lifecycle.stop_session(session_id)
+            return lifecycle.stop_session(session_id, keep_empty_log=keep_empty_log)
         try:
             config = self._config()
         except ConfigError as exc:
             log.warning("Stopping %s without scratch cleanup: %s", session_id, exc)
             config = None
-        return lifecycle.stop_session(session_id, config=config)
+        return lifecycle.stop_session(session_id, config=config, keep_empty_log=keep_empty_log)
 
 
 # ---------------------------------------------------------------------------
@@ -365,6 +379,7 @@ class SessionTracker:
         scratch_workspace: Callable[[], str | None] | None = None,
     ) -> None:
         self.store = store
+        self._tasks = TaskStore(store.db)
         self.titler = titler
         self.workspace_root = workspace_root
         self.scratch_workspace = scratch_workspace
@@ -865,8 +880,11 @@ class SessionTracker:
         """:meth:`stop` once its checks have passed; a cancelled start skips them."""
         previous = record.status
         await self._update(session_id, status="stopping")
+        keep_empty_log = await self._is_task_session(session_id)
         try:
-            log_removed = await asyncio.to_thread(self.runtime.stop, session_id)
+            log_removed = await asyncio.to_thread(
+                self.runtime.stop, session_id, keep_empty_log=keep_empty_log
+            )
         except Exception as exc:
             if await self._container_alive(session_id):
                 log.warning("Cannot stop session %s: %s", session_id, exc)
@@ -887,6 +905,17 @@ class SessionTracker:
         if stopped is None:  # pragma: no cover - only the stop ends a stopping record
             stopped = msgspec.structs.replace(record, status="stopped", ended_at=now_iso())
         return stopped
+
+    async def _is_task_session(self, session_id: str) -> bool:
+        """Whether a task was started in the session, so its empty log and row stay (D11).
+
+        True when the store can't tell: keeping a log is the safe side.
+        """
+        try:
+            return await asyncio.to_thread(self._tasks.has_session, session_id)
+        except sqlite3.Error as exc:
+            log.warning("Cannot tell whether session %s has a task: %s", session_id, exc)
+            return True
 
     async def _container_alive(self, session_id: str) -> bool:
         """After a failed stop: whether the container still runs (True when Docker can't tell)."""
@@ -981,7 +1010,8 @@ class SessionTracker:
         ``turn_error`` the next ``idle`` is stored as ``error`` until the next
         ``user_message``; ``turn_interrupted`` drops that pending error. ``session_status``
         sets status, model and question, and a ``kiro/`` model marks the backend. The
-        turn-1 ``user_message`` and scheduled ``turn_complete`` events request a title;
+        turn-1 ``user_message`` and scheduled ``turn_complete`` events request a title,
+        unless a task named the session (``agent``);
         ``tool_call`` and ``tool_result`` events feed the session's location (084 D27).
         The first ``idle`` status after a connection's Handshake makes the stream ready
         for held first messages (:meth:`_deliver`).
@@ -1038,10 +1068,11 @@ class SessionTracker:
             await self._update(session_id, **changes)
         elif session_id in self._pending_activity:
             await self._note_activity(session_id)
-        if root and isinstance(event, UserMessage) and event.turn == 1:
+        current = self._records.get(session_id, record)
+        titled = root and current.name_source != "agent"  # a task's title stands
+        if titled and isinstance(event, UserMessage) and event.turn == 1:
             self.request_title(session_id)
-        elif root and isinstance(event, TurnComplete):
-            current = self._records.get(session_id, record)
+        elif titled and isinstance(event, TurnComplete):
             if title_due(event.turn) or current.name_source == "id":
                 self.request_title(session_id)
         if became_ready:
@@ -1140,7 +1171,7 @@ class SessionTracker:
         if titler is None:
             return
         record = await self.get(session_id)
-        if record is None or record.name_source == "user":
+        if record is None or record.name_source in ("user", "agent"):
             return
         current = record.name if record.name_source == "llm" else None
         try:
@@ -1170,11 +1201,12 @@ class SessionTracker:
         self._title_failed_at.pop(session_id, None)
 
     async def _apply_title(self, session_id: str, title: str) -> None:
-        """Write a model title unless the user has named the session meanwhile (083 D17)."""
+        """Write a model title unless the user or a task has named the session meanwhile
+        (083 D17)."""
         record = self._records.get(session_id)
         if record is not None:
             # No await between this check and the in-memory change in ``_update``.
-            if record.name_source == "user" or (
+            if record.name_source in ("user", "agent") or (
                 record.name_source == "llm" and record.name == title
             ):
                 return

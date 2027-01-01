@@ -90,7 +90,8 @@ class FakeRuntime:
         alive: What ``is_running`` returns; a successful ``stop`` sets it False.
         alive_error: Raised by ``is_running`` instead (Docker can't tell).
         stop_error: Raised by ``stop`` instead.
-        log_removed: What a successful ``stop`` returns (the log had no prompt).
+        log_removed: What a successful ``stop`` returns (the log had no prompt), unless
+            it was asked to keep an empty log.
     """
 
     def __init__(
@@ -116,6 +117,7 @@ class FakeRuntime:
         self.stop_error = stop_error
         self.log_removed = log_removed
         self.stops: list[str] = []
+        self.kept_logs: list[str] = []  # stops asked to keep an empty log
         self.prepared: list[tuple[str, str]] = []
         self.runs: list[PreparedStart] = []
         self.checked: list[str] = []
@@ -159,14 +161,16 @@ class FakeRuntime:
             raise self.alive_error
         return self.alive
 
-    def stop(self, session_id: str) -> bool:
+    def stop(self, session_id: str, *, keep_empty_log: bool = False) -> bool:
         self.stops.append(session_id)
+        if keep_empty_log:
+            self.kept_logs.append(session_id)
         if self.stop_gate is not None:
             self.stop_gate.wait(5)
         if self.stop_error is not None:
             raise self.stop_error
         self.alive = False
-        return self.log_removed
+        return self.log_removed and not keep_empty_log
 
 
 def status_frame(state: str = "idle", model_key: str = "m1", question: dict | None = None) -> str:

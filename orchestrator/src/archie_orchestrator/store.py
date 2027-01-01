@@ -32,7 +32,7 @@ import fcntl
 import json
 import logging
 import sqlite3
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -687,15 +687,16 @@ class SessionStore:
         return {row[0]: row[1] for row in rows}
 
     def set_model_name(self, session_id: str, name: str) -> SessionDescriptor | None:
-        """Set a model-written name unless the user named the session (plan 083 D17).
+        """Set a model-written name unless the user or a task named the session (083 D17).
 
         Returns:
-            The updated record, or None when there is no row or the user's name stands.
+            The updated record, or None when there is no row or a ``user`` or ``agent``
+            name stands.
         """
         with self._conn() as conn:
             cursor = conn.execute(
-                "UPDATE sessions SET name = ? "
-                "WHERE session_id = ? AND substr(name, 1, 5) != 'user:'",
+                "UPDATE sessions SET name = ? WHERE session_id = ? "
+                "AND substr(name, 1, 5) != 'user:' AND substr(name, 1, 6) != 'agent:'",
                 (encode_name("llm", name), session_id),
             )
             if cursor.rowcount == 0:
@@ -862,6 +863,29 @@ class TaskStore:
                 "ORDER BY created_at, id"
             ).fetchall()
         return [_task_from_row(row) for row in rows]
+
+    def has_session(self, session_id: str) -> bool:
+        """Whether a task was started in this session."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM tasks WHERE session_id = ? LIMIT 1", (session_id,)
+            ).fetchone()
+        return row is not None
+
+    def with_sessions(self, session_ids: Iterable[str]) -> set[str]:
+        """Those of ``session_ids`` that a task was started in."""
+        wanted = list(dict.fromkeys(session_ids))
+        found: set[str] = set()
+        with self._conn() as conn:
+            for start in range(0, len(wanted), 500):
+                chunk = wanted[start : start + 500]
+                rows = conn.execute(
+                    f"SELECT DISTINCT session_id FROM tasks "
+                    f"WHERE session_id IN ({', '.join('?' * len(chunk))})",
+                    chunk,
+                ).fetchall()
+                found.update(row[0] for row in rows)
+        return found
 
     def approve(self, task_id: int, *, approved_by: str | None, now: str) -> TaskRecord | None:
         """Approve a pending task with no session and return the row as it now is.

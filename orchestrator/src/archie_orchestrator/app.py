@@ -208,9 +208,12 @@ async def lifespan(app: Starlette):
     notify_loop = asyncio.create_task(agent_notify_loop(notifier), name="agent-notify")
     notify_loop.add_done_callback(_log_loop_exit)
 
-    # Start a session for each approved task; an approval or an ended session wakes it.
-    task_service = TaskService(db, tracker)
-    scheduler = TaskScheduler(task_service, config=config_source.get)
+    # Start a session for each approved task within tasks.max_running and Docker's free
+    # memory; an approval or an ended session wakes it. Fake runtimes have no memory check.
+    task_service = TaskService(db, tracker, config=config_source.get)
+    scheduler = TaskScheduler(
+        task_service, config=config_source.get, memory=getattr(runtime, "memory", None)
+    )
     task_service.on_approved = scheduler.wake
     tracker.add_listener(scheduler.on_session)
     app.state.task_service = task_service

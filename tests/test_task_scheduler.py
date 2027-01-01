@@ -1,17 +1,20 @@
-"""TaskScheduler: order, one start a pass, the claim, start failures and wake sources."""
+"""TaskScheduler: order, one start a pass, capacity and memory, models, the claim, start
+failures and wake sources."""
 
 import asyncio
+import inspect
 import logging
 import sqlite3
 from contextlib import closing
 
 import pytest
 from archie_orchestrator import tasks as tasks_module
+from archie_orchestrator.docker import DockerError, MemoryView
 from archie_orchestrator.store import db_path, migrate
 from archie_orchestrator.tasks import TaskScheduler, TaskService
 from archie_shared.commands import MessageCommand, SwitchModelCommand
 from archie_shared.config import ConfigError
-from archie_shared.schemas import NexusConfig
+from archie_shared.schemas import GlobalConfig, KiroConfig, NexusConfig, TasksConfig
 
 from tests.session_fakes import record
 
@@ -22,7 +25,7 @@ class FakeTracker:
     Args:
         create_error: Raised by ``create`` instead of starting a session.
         on_create: Called with the create kwargs before ``create`` returns (to change the
-            task between the pass's read and its claim).
+            task between the pass's read and its claim); awaited if it returns an awaitable.
         cancel_error: Raised by ``cancel_start``.
     """
 
@@ -41,11 +44,19 @@ class FakeTracker:
         session = record(f"{workspace}-01k{len(self.created):07d}", status="starting")
         self.records[session.session_id] = session
         if self.on_create is not None:
-            self.on_create(kwargs)
+            result = self.on_create(kwargs)
+            if inspect.isawaitable(result):
+                await result
         return session
 
     async def get(self, session_id):
         return self.records.get(session_id)
+
+    def live_ids(self):
+        return {sid for sid, session in self.records.items() if not session.ended}
+
+    def end(self, session_id, status="stopped"):
+        self.records[session_id] = record(session_id, status=status)
 
     async def release_first_messages(self, session_id):
         self.calls.append(("release", session_id))
@@ -66,9 +77,9 @@ def db(tmp_path):
     return path
 
 
-def _scheduler(db, tracker, config=NexusConfig):
+def _scheduler(db, tracker, config=NexusConfig, memory=None):
     service = TaskService(db, tracker)
-    scheduler = TaskScheduler(service, config=config)
+    scheduler = TaskScheduler(service, config=config, memory=memory)
     service.on_approved = scheduler.wake
     return service, scheduler
 
@@ -123,14 +134,14 @@ async def test_the_session_is_named_after_the_task_and_gets_the_prompt(db):
 async def test_a_task_backend_and_model_are_used(db):
     tracker = FakeTracker()
     service, scheduler = _scheduler(db, tracker)
-    await _add(service, backend="kiro", model="kiro/auto")
+    await _add(service, backend="kiro", model="kiro/claude-opus-5.5")
 
     await scheduler.start_next()
 
     [created] = tracker.created
     assert created["backend"] == "kiro"
     assert created["first_messages"] == [
-        SwitchModelCommand(model_key="kiro/auto"),
+        SwitchModelCommand(model_key="kiro/claude-opus-5.5"),
         MessageCommand(content="Do Fix it"),
     ]
 
@@ -241,6 +252,183 @@ async def test_an_invalid_config_skips_the_pass(db, caplog):
     assert tracker.created == []
     assert service.store.get(task.id).approved_at is not None  # still queued
     assert "bad config" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Capacity (tasks.max_running, D12) and memory
+# ---------------------------------------------------------------------------
+
+
+def _limit(max_running, **sections):
+    config = NexusConfig(tasks=TasksConfig(max_running=max_running), **sections)
+    return lambda: config
+
+
+async def test_a_limit_of_zero_starts_nothing(db, caplog):
+    tracker = FakeTracker()
+    service, scheduler = _scheduler(db, tracker, config=_limit(0))
+    task = await _add(service)
+
+    assert await scheduler.start_next() is None
+
+    assert tracker.created == []
+    assert service.store.get(task.id).approved_at is not None  # still queued
+
+
+async def test_live_task_sessions_fill_the_limit_idle_ones_included(db):
+    tracker = FakeTracker()
+    service, scheduler = _scheduler(db, tracker, config=_limit(2))
+    for title in ("one", "two", "three"):
+        await _add(service, title)
+
+    first = await scheduler.start_next()
+    second = await scheduler.start_next()
+    tracker.records[first.session_id] = record(first.session_id, status="idle")
+    assert await scheduler.running() == 2
+    assert await scheduler.start_next() is None  # idle still counts
+    assert [c["name"] for c in tracker.created] == ["one", "two"]
+
+    tracker.end(second.session_id)
+    third = await scheduler.start_next()
+    assert third.title == "three"
+
+
+async def test_sessions_without_a_task_do_not_count(db):
+    tracker = FakeTracker()
+    tracker.records["chat-01kaaaaaaa"] = record("chat-01kaaaaaaa", status="working")
+    service, scheduler = _scheduler(db, tracker, config=_limit(1))
+    await _add(service)
+
+    assert await scheduler.running() == 0
+    assert await scheduler.start_next() is not None
+
+
+async def test_a_start_under_way_counts(db):
+    tracker = FakeTracker()
+    service, scheduler = _scheduler(db, tracker, config=_limit(1))
+    await _add(service)
+    during = []
+
+    async def measure(_):
+        during.append(await scheduler.running())
+
+    tracker.on_create = measure
+    started = await scheduler.start_next()
+
+    assert during == [1]  # the session exists but the task isn't claimed yet
+    assert await scheduler.running() == 1  # now counted through its claimed session
+    assert started is not None
+
+
+async def test_too_little_memory_starts_nothing_and_is_logged_once(db, caplog):
+    view = MemoryView(total=8, used=4, largest_session=5)
+    tracker = FakeTracker()
+    service, scheduler = _scheduler(db, tracker, memory=lambda: view)
+    task = await _add(service)
+
+    with caplog.at_level(logging.INFO):
+        assert await scheduler.start_next() is None
+        assert await scheduler.start_next() is None
+    assert tracker.created == []
+    short = [r for r in caplog.records if "bytes free" in r.getMessage()]
+    assert len(short) == 1 and f"T-{task.id}" in short[0].getMessage()
+
+    view = MemoryView(total=8, used=3, largest_session=5)  # free == largest: enough
+    assert (await scheduler.start_next()).id == task.id
+
+
+async def test_no_running_session_is_always_enough_memory(db):
+    tracker = FakeTracker()
+    memory = MemoryView(total=0, used=0, largest_session=0)
+    service, scheduler = _scheduler(db, tracker, memory=lambda: memory)
+    await _add(service)
+    assert await scheduler.start_next() is not None
+
+
+async def test_a_memory_error_starts_nothing_this_pass(db, caplog):
+    def broken():
+        raise DockerError(["docker", "stats"], "daemon down", 1)
+
+    tracker = FakeTracker()
+    service, scheduler = _scheduler(db, tracker, memory=broken)
+    task = await _add(service)
+
+    with caplog.at_level(logging.WARNING):
+        assert await scheduler.start_next() is None
+
+    assert tracker.created == []
+    assert service.store.get(task.id).approved_at is not None  # tried again next pass
+    assert "daemon down" in caplog.text
+
+
+async def test_memory_is_not_read_at_capacity(db):
+    reads = []
+    tracker = FakeTracker()
+    service, scheduler = _scheduler(
+        db, tracker, config=_limit(0), memory=lambda: reads.append(1) or MemoryView(1, 0, 0)
+    )
+    await _add(service)
+    await scheduler.start_next()
+    assert reads == []
+
+
+# ---------------------------------------------------------------------------
+# Models (D8)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sections", "fields", "switch"),
+    [
+        ({}, {"tier": "deep"}, "bedrock-claude-opus-5-5"),
+        ({}, {"backend": "kiro", "tier": "light"}, "kiro/gpt-5.6-luna"),
+        ({"global_": GlobalConfig(backend="kiro")}, {"tier": "standard"}, "kiro/claude-sonnet-5.5"),
+        ({}, {"tier": "deep", "model": "bedrock-claude-haiku-4-5"}, "bedrock-claude-haiku-4-5"),
+    ],
+)
+async def test_a_tier_or_model_switches_the_model_before_the_prompt(db, sections, fields, switch):
+    tracker = FakeTracker()
+    service, scheduler = _scheduler(db, tracker, config=_limit(5, **sections))
+    await _add(service, **fields)
+
+    await scheduler.start_next()
+
+    [created] = tracker.created
+    assert created["first_messages"] == [
+        SwitchModelCommand(model_key=switch),
+        MessageCommand(content="Do Fix it"),
+    ]
+
+
+async def test_a_model_unusable_at_start_returns_the_task_to_pending(db, caplog):
+    tracker = FakeTracker()
+    service, scheduler = _scheduler(db, tracker)
+    # Stored directly: the model was valid when created, or the catalogue changed since.
+    now = service.now()
+    task = service.store.insert(
+        title="t", prompt="p", workspace="proj", model="gone-model", created_at=now, approved_at=now
+    )
+
+    with caplog.at_level(logging.WARNING):
+        assert await scheduler.start_next() is None
+
+    assert tracker.created == []
+    row = service.store.get(task.id)
+    assert row.approved_at is None
+    assert row.last_error == "model 'gone-model' isn't a model in the catalogue"
+    assert f"T-{task.id}" in caplog.text
+
+
+async def test_a_kiro_tier_outside_kiro_models_returns_the_task_to_pending(db):
+    kiro = KiroConfig(default_model="gpt-5.6-luna", models=("gpt-5.6-luna",))
+    tracker = FakeTracker()
+    service, scheduler = _scheduler(db, tracker, config=_limit(5, kiro=kiro))
+    task = await _add(service, backend="kiro", tier="deep")  # claude-opus-5.5
+
+    assert await scheduler.start_next() is None
+
+    assert tracker.created == []
+    assert "kiro/claude-opus-5.5" in service.store.get(task.id).last_error
 
 
 # ---------------------------------------------------------------------------

@@ -286,6 +286,16 @@ def test_stop_session_removes_a_prompt_less_log(session_logs):
     assert (w.dir / "used-01abc12345.jsonl").exists()
 
 
+def test_stop_session_can_keep_a_prompt_less_log(session_logs):
+    """A task's session keeps its log though it has no prompt yet (tasks D11)."""
+    w = session_logs
+    w.write("empty-01abc12345", [w.session_started()])
+    with patch("archie_orchestrator.lifecycle.stop_container") as stop:
+        assert stop_session("empty-01abc12345", keep_empty_log=True) is False
+    stop.assert_called_once_with("archie-empty-01abc12345")
+    assert (w.dir / "empty-01abc12345.jsonl").exists()
+
+
 def test_stop_session_docker_failure_propagates_and_keeps_the_log():
     """A failed docker stop propagates and the log is not touched."""
     error = DockerError(command=["docker", "stop"], stderr="daemon busy", returncode=1)

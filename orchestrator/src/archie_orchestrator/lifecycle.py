@@ -466,17 +466,22 @@ def _kiro_startup_error(nexus_home: Path, session_id: str) -> str | None:
     return text or None
 
 
-def stop_session(session_id: str, *, config: NexusConfig | None = None) -> bool:
+def stop_session(
+    session_id: str, *, config: NexusConfig | None = None, keep_empty_log: bool = False
+) -> bool:
     """Stop a session's container by name, then remove its log if it holds no prompt.
 
     Runs ``docker stop archie-<session_id>`` directly, without a ``docker ps`` lookup
-    (082 D19); a log with no submitted prompt is removed (D19a). With ``config``, a
-    scratch session's directory is then removed if it is unused (093).
+    (082 D19); a log with no submitted prompt is removed (D19a) unless
+    ``keep_empty_log``. With ``config``, a scratch session's directory is then removed if
+    it is unused (093).
 
     Args:
         session_id: Exact session ID to stop (no prefix matching).
         config: The current config, for ``global.scratch_workspace`` and
             ``workspace_root``; None skips the scratch directory.
+        keep_empty_log: Keep a log with no prompt too (a task's session, whose prompt may
+            not have been sent yet); it is then never reported removed.
 
     Returns:
         Whether the session's log was removed.
@@ -485,7 +490,7 @@ def stop_session(session_id: str, *, config: NexusConfig | None = None) -> bool:
         DockerError: If docker stop fails (the log is left alone).
     """
     stop_container(container_name(session_id))
-    removed = _remove_empty_session_log(session_id)
+    removed = False if keep_empty_log else _remove_empty_session_log(session_id)
     if config is not None:
         _remove_stopped_scratch_dir(session_id, config)
     log.info("Session stopped: %s", session_id)

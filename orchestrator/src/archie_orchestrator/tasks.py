@@ -3,7 +3,8 @@
 :class:`TaskService` validates operator requests, stores tasks and derives each task's
 state from approval, ``session_id`` and the session record; :mod:`.tasks_api` calls it for a
 logged-in operator. :class:`TaskScheduler` starts a session for each approved task that has
-none, oldest first, one a pass, and sends the task's prompt as its first user message.
+none, oldest first, one a pass, within ``tasks.max_running`` and Docker's free memory, and
+sends the task's prompt as its first user message.
 Store calls run in worker threads; tracker calls stay on the event loop, where the tracker's
 records change.
 """
@@ -16,13 +17,19 @@ import logging
 import typing
 import unicodedata
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import msgspec
 from archie_shared.commands import ClientCommand, MessageCommand, SwitchModelCommand
 from archie_shared.config import ConfigError
+from archie_shared.events import UserMessage
+from archie_shared.kiro import kiro_model_id
+from archie_shared.models import load_models
+from archie_shared.schemas import NexusConfig, session_model_for_tier
 from archie_shared.session import SessionDescriptor
+from archie_shared.session.log import SessionLog
 from archie_shared.tasks import (
     MODEL_MAX,
     PROMPT_MAX,
@@ -37,14 +44,16 @@ from archie_shared.tasks import (
 from archie_orchestrator.store import TaskStore, now_iso
 
 if TYPE_CHECKING:
-    from archie_shared.schemas import NexusConfig
-
+    from archie_orchestrator.docker import MemoryView
     from archie_orchestrator.tracker import SessionTracker
 
 log = logging.getLogger(__name__)
 
 TICK_INTERVAL = 5.0
 """Seconds between scheduler passes when nothing wakes it."""
+UNDELIVERED_AFTER = 120.0
+"""Seconds after its session started that a task with no prompt in the log is
+``undelivered`` (D7a)."""
 
 BACKENDS = ("native", "kiro")
 TIERS = ("light", "standard", "deep")
@@ -69,7 +78,9 @@ def derive_state(record: TaskRecord, session: SessionDescriptor | None) -> TaskS
     return typing.cast(TaskState, session.status)  # every live status is a state
 
 
-def make_view(record: TaskRecord, session: SessionDescriptor | None) -> TaskView:
+def make_view(
+    record: TaskRecord, session: SessionDescriptor | None, *, undelivered: bool = False
+) -> TaskView:
     """The API's view of a task: the row, its derived state and its session's status."""
     return TaskView(
         **msgspec.structs.asdict(record),
@@ -77,6 +88,44 @@ def make_view(record: TaskRecord, session: SessionDescriptor | None) -> TaskView
         unseen=session.unseen if session is not None else False,
         session_status=session.status if session is not None else None,
         session_error=session.error if session is not None else None,
+        undelivered=undelivered,
+    )
+
+
+def model_error(
+    model: str, backend: str, config: NexusConfig, catalog: Mapping[str, object]
+) -> str | None:
+    """Why a session on ``backend`` can't switch to ``model``, or None when it can (D8).
+
+    ``native`` takes a key from the model catalogue; ``kiro`` takes ``kiro/<id>`` with an
+    id from ``kiro.models``.
+    """
+    if backend == "kiro":
+        model_id = kiro_model_id(model)
+        if model_id is None or model_id not in config.kiro.models:
+            return f"model '{model}' isn't a Kiro model: use kiro/<id> with an id from kiro.models"
+        return None
+    if model not in catalog:
+        return f"model '{model}' isn't a model in the catalogue"
+    return None
+
+
+def resolve_model(record: TaskRecord, config: NexusConfig) -> str | None:
+    """The model a task's session switches to first: its ``model``, else its tier's model on
+    its backend (``global.backend`` when it has none), else None (no switch)."""
+    if record.model is not None:
+        return record.model
+    if record.tier is None:
+        return None
+    return session_model_for_tier(config, record.backend or config.global_.backend, record.tier)
+
+
+def _has_root_prompt(path: Path) -> bool:
+    """Whether a session log holds a root ``user_message``; False when there is no log."""
+    if not path.exists():
+        return False
+    return any(
+        isinstance(event, UserMessage) and event.scope is None for event in SessionLog(path).read()
     )
 
 
@@ -84,19 +133,33 @@ class TaskService:
     """Validated task operations for operators.
 
     Args:
-        db: The canonical database (``archie.db``), already migrated.
+        db: The canonical database (``archie.db``), already migrated; session logs are
+            read from ``sessions/`` beside it.
         tracker: The session tracker, read for each task's session record.
+        config: Returns the current config, read to check a task's model; the app passes
+            the config source's ``get`` (the default, the built-in defaults, suits tests).
+        catalog: Returns the native model catalogue.
         now: Returns the current time as ISO 8601 (tests may pass their own clock).
     """
 
     def __init__(
-        self, db: Path, tracker: SessionTracker, *, now: Callable[[], str] = now_iso
+        self,
+        db: Path,
+        tracker: SessionTracker,
+        *,
+        config: Callable[[], NexusConfig] = NexusConfig,
+        catalog: Callable[[], Mapping[str, object]] = load_models,
+        now: Callable[[], str] = now_iso,
     ) -> None:
         self.store = TaskStore(db)
         self.tracker = tracker
+        self.config = config
+        self.catalog = catalog
         self.now = now
         self.on_approved: Callable[[], None] | None = None
         """Called when a task becomes approved (the app sets the scheduler's ``wake``)."""
+        self._delivered: set[str] = set()  # task sessions whose log holds the prompt
+        self._undelivered_logged: set[int] = set()  # tasks already logged as undelivered
 
     async def create(self, data: Mapping[str, Any], *, user_id: str | None) -> TaskView:
         """Store an operator's task, approved at once when ``approve`` is true.
@@ -111,15 +174,23 @@ class TaskService:
         approve = data.get("approve", False)
         if not isinstance(approve, bool):
             raise TaskError("approve must be true or false")
+        title = _title(data.get("title"))
+        prompt = _prompt(data.get("prompt"))
+        workspace = _workspace(data.get("workspace"))
+        backend = _choice(data.get("backend"), "backend", BACKENDS)
+        tier = _choice(data.get("tier"), "tier", TIERS)
+        model = _model(data.get("model"))
+        if model is not None:
+            self.check_model(model, backend)
         now = self.now()
         record = await asyncio.to_thread(
             self.store.insert,
-            title=_title(data.get("title")),
-            prompt=_prompt(data.get("prompt")),
-            workspace=_workspace(data.get("workspace")),
-            backend=_choice(data.get("backend"), "backend", BACKENDS),
-            tier=_choice(data.get("tier"), "tier", TIERS),
-            model=_model(data.get("model")),
+            title=title,
+            prompt=prompt,
+            workspace=workspace,
+            backend=backend,
+            tier=tier,
+            model=model,
             created_by=user_id,
             created_at=now,
             approved_at=now if approve else None,
@@ -176,30 +247,103 @@ class TaskService:
         self._approved()
         return await self.view(record)
 
+    def check_model(self, model: str, backend: str | None) -> None:
+        """Check an operator's model against the backend the task will run on (D8).
+
+        Args:
+            model: The trimmed model key.
+            backend: The task's backend; None means ``global.backend``.
+
+        Raises:
+            TaskError: 400 when the backend can't use the model, or the config that
+                tells can't be read.
+        """
+        try:
+            config = self.config()
+        except ConfigError as exc:
+            raise TaskError(f"cannot check the model: the config is invalid: {exc}") from None
+        error = model_error(model, backend or config.global_.backend, config, self.catalog())
+        if error is not None:
+            raise TaskError(error)
+
     async def view(self, record: TaskRecord) -> TaskView:
         """A record's view, with the state read from its session's record."""
         session = None
         if record.session_id is not None:
             session = await self.tracker.get(record.session_id)
-        return make_view(record, session)
+        undelivered = await self._undelivered(record, session)
+        return make_view(record, session, undelivered=undelivered)
+
+    def log_path(self, session_id: str) -> Path:
+        """A session's event log, as the tracker keeps it: ``<home>/sessions/<id>.jsonl``."""
+        return self.store.db.parent / "sessions" / f"{session_id}.jsonl"
+
+    async def _undelivered(self, record: TaskRecord, session: SessionDescriptor | None) -> bool:
+        """Whether a started task's prompt looks lost (D7a): its session is live, started
+        over :data:`UNDELIVERED_AFTER` seconds ago and its log has no root user message.
+
+        Logged with the task id the first time it is found. A log that holds the prompt is
+        remembered, so it is read at most until then; an unreadable log counts as
+        delivered.
+        """
+        session_id = record.session_id
+        if session_id is None or session is None or session.ended or record.started_at is None:
+            return False
+        if session_id in self._delivered:
+            return False
+        try:
+            started = datetime.fromisoformat(record.started_at)
+            age = (datetime.fromisoformat(self.now()) - started).total_seconds()
+        except ValueError:
+            return False
+        if age <= UNDELIVERED_AFTER:
+            return False
+        try:
+            prompted = await asyncio.to_thread(_has_root_prompt, self.log_path(session_id))
+        except Exception as exc:  # noqa: BLE001 — an unreadable log isn't a lost prompt
+            log.warning(
+                "Task %s: cannot read session %s's log: %s",
+                format_task_id(record.id),
+                session_id,
+                exc,
+            )
+            return False
+        if prompted:
+            self._delivered.add(session_id)
+            return False
+        if record.id not in self._undelivered_logged:
+            self._undelivered_logged.add(record.id)
+            log.warning(
+                "Task %s: prompt not delivered to session %s (started %s); run it again or "
+                "send the prompt in the session",
+                format_task_id(record.id),
+                session_id,
+                record.started_at,
+            )
+        return True
 
     def _approved(self) -> None:
         if self.on_approved is not None:
             self.on_approved()
 
 
-def first_messages(record: TaskRecord) -> list[ClientCommand]:
-    """What a task's session is sent first: a model switch when it names a model, then the
-    prompt, verbatim."""
+def first_messages(record: TaskRecord, model: str | None) -> list[ClientCommand]:
+    """What a task's session is sent first: a switch to ``model`` (its resolved model) when
+    there is one, then the prompt, verbatim."""
     commands: list[ClientCommand] = []
-    if record.model is not None:
-        commands.append(SwitchModelCommand(model_key=record.model))
+    if model is not None:
+        commands.append(SwitchModelCommand(model_key=model))
     commands.append(MessageCommand(content=record.prompt))
     return commands
 
 
 class TaskScheduler:
     """Start a session for each approved task that has none, oldest first, one a pass.
+
+    A pass starts nothing while ``tasks.max_running`` tasks have a live session (any
+    status short of ended, idle included) or are being started (D12), or while Docker's
+    free memory is less than the most a running session uses now (always enough when none
+    runs); one start a pass lets the next pass measure the new session first.
 
     A pass creates the session with the task's first messages held, then claims the task
     (stores ``session_id`` and ``started_at`` if the task is unchanged since the pass read
@@ -208,14 +352,30 @@ class TaskScheduler:
     be created, the task returns to pending with the reason in ``last_error``. It runs every
     :data:`TICK_INTERVAL` seconds and whenever :meth:`wake` is called.
 
+    The task's model, or its tier's model on its backend, is checked before the session is
+    created and sent as a ``SwitchModelCommand`` before the prompt; a model that doesn't
+    resolve or isn't usable takes the start-failure path.
+
     Args:
         service: The task service; its tracker starts the sessions.
         config: Returns the current config; a :class:`ConfigError` skips the pass.
+        memory: Returns Docker's :class:`~archie_orchestrator.docker.MemoryView` (the
+            runtime's ``memory``); if it raises, the pass starts nothing and logs it.
+            None skips the check (runtimes without Docker, such as test fakes).
     """
 
-    def __init__(self, service: TaskService, *, config: Callable[[], NexusConfig]) -> None:
+    def __init__(
+        self,
+        service: TaskService,
+        *,
+        config: Callable[[], NexusConfig],
+        memory: Callable[[], MemoryView] | None = None,
+    ) -> None:
         self.service = service
         self._config = config
+        self._memory = memory
+        self._starting: set[int] = set()  # tasks whose start is under way
+        self._memory_short = False  # the last check found too little memory
         self._wakeup = asyncio.Event()
         self._loop: asyncio.AbstractEventLoop | None = None
 
@@ -251,7 +411,8 @@ class TaskScheduler:
                 await asyncio.wait_for(self._wakeup.wait(), TICK_INTERVAL)
 
     async def start_next(self) -> TaskRecord | None:
-        """One pass: start the oldest approved task with no session.
+        """One pass: start the oldest approved task with no session, if capacity and
+        memory allow.
 
         Returns:
             The claimed task, or None when none was started.
@@ -265,21 +426,70 @@ class TaskScheduler:
         except ConfigError as exc:
             log.warning("Not starting tasks: the config is invalid: %s", exc)
             return None
-        return await self._start(queued[0], config)
+        record = queued[0]
+        running = await self.running()
+        if running >= config.tasks.max_running:
+            log.debug(
+                "Not starting %s: %d of %d task sessions run",
+                format_task_id(record.id),
+                running,
+                config.tasks.max_running,
+            )
+            return None
+        if not await self._memory_allows(record):
+            return None
+        self._starting.add(record.id)
+        try:
+            return await self._start(record, config)
+        finally:
+            self._starting.discard(record.id)
+
+    async def running(self) -> int:
+        """Tasks whose session is live (any status short of ended), plus those being
+        started."""
+        live = self.service.tracker.live_ids()
+        started = await asyncio.to_thread(self.service.store.with_sessions, live) if live else ()
+        return len(started) + len(self._starting)
+
+    async def _memory_allows(self, record: TaskRecord) -> bool:
+        """Whether Docker has as much free memory as the largest running session uses."""
+        if self._memory is None:
+            return True
+        try:
+            view = await asyncio.to_thread(self._memory)
+        except Exception as exc:  # noqa: BLE001 — unknown memory: start nothing, try later
+            log.warning("Not starting tasks: cannot read Docker's memory: %s", exc)
+            return False
+        short = view.free < view.largest_session
+        if short and not self._memory_short:
+            log.info(
+                "Not starting %s: Docker has %d bytes free and a running session uses %d",
+                format_task_id(record.id),
+                view.free,
+                view.largest_session,
+            )
+        self._memory_short = short
+        return not short
 
     async def _start(self, record: TaskRecord, config: NexusConfig) -> TaskRecord | None:
         service = self.service
         tracker = service.tracker
         label = format_task_id(record.id)
+        backend = record.backend or config.global_.backend
         try:
+            model = resolve_model(record, config)
+            if model is not None:
+                error = model_error(model, backend, config, service.catalog())
+                if error is not None:
+                    raise TaskError(error)
             session = await tracker.create(
                 record.workspace,
-                backend=record.backend or config.global_.backend,
+                backend=backend,
                 name=record.title,
                 config=config,
                 owner_id=record.approved_by,
                 name_source="agent",
-                first_messages=first_messages(record),
+                first_messages=first_messages(record, model),
             )
         except Exception as exc:  # noqa: BLE001 — any failure before a session exists
             reason = str(exc) or type(exc).__name__

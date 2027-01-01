@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 from archie_orchestrator import tracker as tracker_module
 from archie_orchestrator.docker import DockerError
-from archie_orchestrator.store import SessionStore, db_path, id_start_time
+from archie_orchestrator.store import SessionStore, TaskStore, db_path, id_start_time
 from archie_orchestrator.tracker import (
     RESTARTED_DURING_STARTUP,
     DockerRuntime,
@@ -1078,6 +1078,48 @@ async def test_stop_that_removed_the_log_deletes_the_row():
     await tracker.close()
 
 
+def _start_task_in(tracker, session_id):
+    """A task row claimed by ``session_id``, as the task scheduler leaves it."""
+    tasks = TaskStore(tracker.store.db)
+    t0 = "2026-12-01T10:00:00+00:00"
+    task = tasks.insert(title="Fix it", prompt="p", workspace="proj", created_at=t0, approved_at=t0)
+    assert tasks.claim(
+        task.id, session_id=session_id, started_at=t0, expected_updated_at=t0, now=t0
+    )
+
+
+async def test_stopping_a_task_session_keeps_its_empty_log_and_row():
+    other = "proj-01abc12399"
+    runtime = FakeRuntime(log_removed=True)
+    tracker = make_tracker({SID: PORT, other: PORT}, runtime=runtime)
+    _start_task_in(tracker, SID)
+
+    stopped = await tracker.stop(SID)
+    await tracker.stop(other)
+
+    assert runtime.kept_logs == [SID]  # asked to keep the log; the other may drop it
+    await until(lambda: SID not in tracker._records and other not in tracker._records)
+    assert tracker.store.get(SID) == stopped  # the task session's row stays
+    assert tracker.store.get(other) is None  # a session with no task is still discarded
+    await tracker.close()
+
+
+async def test_a_stop_keeps_the_log_when_the_task_lookup_fails(monkeypatch, caplog):
+    runtime = FakeRuntime(log_removed=True)
+    tracker = make_tracker({SID: PORT}, runtime=runtime)
+
+    def broken(session_id):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(tracker._tasks, "has_session", broken)
+    stopped = await tracker.stop(SID)
+
+    assert runtime.kept_logs == [SID]
+    assert tracker.store.get(SID) == stopped
+    assert "Cannot tell whether session" in caplog.text
+    await tracker.close()
+
+
 async def test_stop_row_delete_failure_is_retried(monkeypatch, fast_retry):
     tracker = make_tracker({SID: PORT}, runtime=FakeRuntime(log_removed=True))
     real_delete = tracker.store.delete
@@ -1283,14 +1325,29 @@ def test_docker_runtime_delegates_to_docker_and_lifecycle():
     alive.assert_called_once_with(f"archie-{SID}")
     prep.assert_called_once_with("proj", config, backend="kiro")
     run.assert_called_once_with(prepared)
-    stop.assert_called_once_with(SID)
+    stop.assert_called_once_with(SID, keep_empty_log=False)
 
 
 def test_docker_runtime_passes_the_current_config_to_stop():
     config = NexusConfig()
     with patch("archie_orchestrator.lifecycle.stop_session", return_value=True) as stop:
         assert DockerRuntime(lambda: config).stop(SID) is True
-    stop.assert_called_once_with(SID, config=config)
+    stop.assert_called_once_with(SID, config=config, keep_empty_log=False)
+
+
+def test_docker_runtime_passes_keep_empty_log_to_both_stops():
+    config = NexusConfig()
+    with patch("archie_orchestrator.lifecycle.stop_session", return_value=False) as stop:
+        DockerRuntime().stop(SID, keep_empty_log=True)
+        DockerRuntime(lambda: config).stop(SID, keep_empty_log=True)
+    assert stop.call_args_list[0].kwargs == {"keep_empty_log": True}
+    assert stop.call_args_list[1].kwargs == {"config": config, "keep_empty_log": True}
+
+
+def test_docker_runtime_memory_is_the_docker_memory_view():
+    with patch("archie_orchestrator.docker.memory_view", return_value="view") as view:
+        assert DockerRuntime().memory() == "view"
+    view.assert_called_once_with()
 
 
 def test_docker_runtime_stops_without_config_when_it_cannot_be_read(caplog):
@@ -1299,7 +1356,7 @@ def test_docker_runtime_stops_without_config_when_it_cannot_be_read(caplog):
 
     with patch("archie_orchestrator.lifecycle.stop_session", return_value=False) as stop:
         assert DockerRuntime(broken).stop(SID) is False
-    stop.assert_called_once_with(SID, config=None)
+    stop.assert_called_once_with(SID, config=None, keep_empty_log=False)
     assert "without scratch cleanup: bad yaml" in caplog.text
 
 

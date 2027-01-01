@@ -1,8 +1,13 @@
-"""TaskService: operator create and approve, derived state, and task ids."""
+"""TaskService: operator create and approve, model checks, derived state, ``undelivered``
+and task ids."""
+
+import logging
 
 import pytest
 from archie_orchestrator.store import db_path, migrate
 from archie_orchestrator.tasks import TaskError, TaskService, derive_state, parse_id
+from archie_shared.config import ConfigError
+from archie_shared.schemas import GlobalConfig, NexusConfig
 from archie_shared.tasks import TaskRecord, format_task_id, parse_task_id
 
 from tests.session_fakes import SID, record
@@ -106,13 +111,13 @@ async def test_create_stores_a_pending_task_by_the_operator(service):
             "workspace": "proj",
             "backend": "kiro",
             "tier": "light",
-            "model": "kiro/auto",
+            "model": "kiro/gpt-5.6-sol",
         },
         user_id="user-1",
     )
     assert view.state == "pending"
     assert (view.title, view.prompt, view.workspace) == ("Fix it", "  Fix the build\n", "proj")
-    assert (view.backend, view.tier, view.model) == ("kiro", "light", "kiro/auto")
+    assert (view.backend, view.tier, view.model) == ("kiro", "light", "kiro/gpt-5.6-sol")
     assert (view.created_by, view.created_from, view.untrusted) == ("user-1", None, False)
     assert view.approved_at is None and view.approved_by is None
     assert woken == []
@@ -222,3 +227,156 @@ def test_parse_task_id_refuses_anything_else(value):
 
 def test_format_task_id():
     assert format_task_id(42) == "T-42"
+
+
+# ---------------------------------------------------------------------------
+# Model checks (D8)
+# ---------------------------------------------------------------------------
+
+
+def _service_with(tmp_path, config: NexusConfig) -> TaskService:
+    db = db_path(tmp_path)
+    migrate(db)
+    return TaskService(db, FakeTracker(), config=lambda: config)
+
+
+async def _create(service, **fields):
+    return await service.create(
+        {"title": "t", "prompt": "p", "workspace": "proj", **fields}, user_id="u"
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "stored"),
+    [
+        ({"model": "bedrock-claude-opus-5-5"}, "bedrock-claude-opus-5-5"),  # global native
+        ({"backend": "native", "model": " bedrock-claude-opus-5-5 "}, "bedrock-claude-opus-5-5"),
+        ({"backend": "kiro", "model": "kiro/claude-opus-5.5"}, "kiro/claude-opus-5.5"),
+        ({"tier": "deep"}, None),  # a tier is resolved at start
+    ],
+)
+async def test_create_accepts_a_model_the_backend_can_use(service, fields, stored):
+    assert (await _create(service, **fields)).model == stored
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({"model": "no-such-model"}, "isn't a model in the catalogue"),
+        ({"model": "kiro/claude-opus-5.5"}, "isn't a model in the catalogue"),  # native
+        ({"backend": "kiro", "model": "bedrock-claude-opus-5-5"}, "isn't a Kiro model"),
+        ({"backend": "kiro", "model": "kiro/claude-haiku-9"}, "isn't a Kiro model"),
+        ({"backend": "kiro", "model": "kiro/"}, "isn't a Kiro model"),
+    ],
+)
+async def test_create_rejects_a_model_the_backend_cannot_use(service, fields, message):
+    with pytest.raises(TaskError, match=message) as caught:
+        await _create(service, **fields)
+    assert caught.value.status == 400
+    assert service.store.list() == []
+
+
+async def test_a_task_without_a_backend_is_checked_against_global_backend(tmp_path):
+    service = _service_with(tmp_path, NexusConfig(global_=GlobalConfig(backend="kiro")))
+    assert (await _create(service, model="kiro/gpt-5.6-sol")).model == "kiro/gpt-5.6-sol"
+    with pytest.raises(TaskError, match="isn't a Kiro model"):
+        await _create(service, model="bedrock-claude-opus-5-5")
+    # An explicit backend wins over global.backend.
+    assert (await _create(service, backend="native", model="bedrock-claude-opus-5-5")).model
+
+
+async def test_a_model_cannot_be_checked_without_a_valid_config(tmp_path):
+    db = db_path(tmp_path)
+    migrate(db)
+
+    def broken():
+        raise ConfigError("bad config")
+
+    service = TaskService(db, FakeTracker(), config=broken)
+    with pytest.raises(TaskError, match="bad config") as caught:
+        await _create(service, model="bedrock-claude-opus-5-5")
+    assert caught.value.status == 400
+    assert (await _create(service)).model is None  # no model: no config needed
+
+
+def test_check_model_is_usable_on_its_own(service):
+    service.check_model("kiro/gpt-5.6-luna", "kiro")
+    with pytest.raises(TaskError, match="catalogue"):
+        service.check_model("kiro/gpt-5.6-luna", None)  # global.backend is native
+
+
+# ---------------------------------------------------------------------------
+# undelivered (D7a)
+# ---------------------------------------------------------------------------
+
+
+def _at(seconds: int) -> str:
+    return f"2026-12-01T10:{seconds // 60:02d}:{seconds % 60:02d}+00:00"
+
+
+@pytest.fixture
+def started(tmp_path, session_logs):
+    """A service whose clock the test sets, and a task started in SID at ``_at(0)``."""
+    db = db_path(tmp_path)
+    migrate(db)
+    clock = [_at(0)]
+    tracker = FakeTracker(record(SID, status="idle"))
+    service = TaskService(db, tracker, now=lambda: clock[0])
+    created = service.store.insert(
+        title="t", prompt="p", workspace="proj", created_at=_at(0), approved_at=_at(0)
+    )
+    assert service.store.claim(
+        created.id, session_id=SID, started_at=_at(0), expected_updated_at=_at(0), now=_at(0)
+    )
+    return service, tracker, clock, created.id, session_logs
+
+
+async def test_a_live_session_with_no_prompt_after_120_s_is_undelivered(started, caplog):
+    service, _, clock, task_id, _ = started
+    clock[0] = _at(120)
+    assert (await service.get(task_id)).undelivered is False  # not over 120 s yet
+
+    clock[0] = _at(121)
+    with caplog.at_level(logging.WARNING):
+        assert (await service.get(task_id)).undelivered is True  # no log at all
+        assert (await service.list())[0].undelivered is True
+    logged = [r for r in caplog.records if "prompt not delivered" in r.getMessage()]
+    assert len(logged) == 1  # logged the first time only
+    assert f"T-{task_id}" in logged[0].getMessage()
+
+
+async def test_a_prompt_in_the_log_is_delivered(started):
+    service, _, clock, task_id, logs = started
+    logs.write(SID, [logs.user("Do it", scope="tu1", index=0)])  # a subagent's only
+    clock[0] = _at(300)
+    assert (await service.get(task_id)).undelivered is True
+
+    logs.write(SID, [logs.user("p")])
+    assert (await service.get(task_id)).undelivered is False
+    assert SID in service._delivered  # not read again
+
+
+@pytest.mark.parametrize("status", ["stopped", "exited", "failed"])
+async def test_an_ended_session_is_never_undelivered(started, status):
+    service, tracker, clock, task_id, _ = started
+    tracker.records[SID] = record(SID, status=status)
+    clock[0] = _at(600)
+    view = await service.get(task_id)
+    assert (view.state, view.undelivered) == ("ended", False)
+
+
+async def test_an_unreadable_log_is_not_undelivered(started, monkeypatch, caplog):
+    service, _, clock, task_id, _ = started
+    clock[0] = _at(600)
+
+    def broken(path):
+        raise OSError("permission denied")
+
+    monkeypatch.setattr("archie_orchestrator.tasks._has_root_prompt", broken)
+    assert (await service.get(task_id)).undelivered is False
+    assert "permission denied" in caplog.text
+
+
+async def test_an_unstarted_task_is_never_undelivered(service):
+    created = await _create(service, approve=True)
+    assert created.undelivered is False
