@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-NOTIFY_INTERVAL = 1.0
+NOTIFY_INTERVAL = 10.0
 """Seconds between checks for a changed config or credential."""
 NUDGE_TIMEOUT = 2.0
 """Seconds one agent may take to accept a nudge."""
@@ -155,15 +155,17 @@ class AgentNotifier:
         return True
 
 
-async def agent_notify_loop(notifier: AgentNotifier, interval: float = NOTIFY_INTERVAL) -> None:
-    """Run :meth:`AgentNotifier.check` every ``interval`` seconds until cancelled.
+async def agent_notify_loop(notifier: AgentNotifier, interval: float | None = None) -> None:
+    """Run :meth:`AgentNotifier.check` every ``interval`` seconds (default
+    :data:`NOTIFY_INTERVAL`) until cancelled.
 
     The first check runs at once, so the baseline is the fingerprint at startup. An
     unexpected error is logged and the loop carries on.
     """
+    delay = NOTIFY_INTERVAL if interval is None else interval
     while True:
         try:
             await notifier.check()
         except Exception:  # noqa: BLE001 — the loop must outlive one bad check
             log.exception("Checking for config and credential changes failed")
-        await asyncio.sleep(interval)
+        await asyncio.sleep(delay)

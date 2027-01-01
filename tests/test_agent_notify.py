@@ -343,8 +343,11 @@ async def test_the_agent_route_without_a_sync_loop_is_503():
     assert reply.json() == {"error": "no sync loop"}
 
 
-async def test_the_orchestrator_nudges_a_tracked_session_after_a_login():
-    """The lifespan runs the loop at its real interval against the app's own store and tracker."""
+async def test_the_orchestrator_nudges_a_tracked_session_after_a_login(monkeypatch):
+    """The lifespan runs the loop against the app's own store and tracker."""
+    from archie_orchestrator import agent_notify
+
+    monkeypatch.setattr(agent_notify, "NOTIFY_INTERVAL", 0.2)
     nudges: list[bytes] = []
 
     async def agent(reader, writer):
@@ -361,7 +364,7 @@ async def test_the_orchestrator_nudges_a_tracked_session_after_a_login():
                 tracker = orchestrator_app.state.tracker
                 tracker._records["ws-nudged"] = record("ws-nudged")
                 tracker._ports["ws-nudged"] = port
-                await asyncio.sleep(1.5)  # past the first check, the baseline
+                await asyncio.sleep(0.5)  # past the first check, the baseline
                 assert nudges == []
                 started = time.monotonic()
                 credential_store().put("aws", AWS_NEW)

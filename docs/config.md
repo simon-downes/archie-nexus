@@ -155,8 +155,8 @@ The agent gets the config from the orchestrator (it never reads the file or the 
 itself) and uses each section as it was when the session started, except
 `plugins.<id>.policy`, which it takes from its latest copy at each exec call (see below).
 
-Running sessions pick up a change within a few seconds. The orchestrator checks the config
-and the stored credentials for changes every second; when either changes (a saved document,
+Running sessions pick up a change within about 10 seconds. The orchestrator checks the config
+and the stored credentials for changes every 10 seconds; when either changes (a saved document,
 a plugin enabled or disabled, an edit to the file's host keys, a login or a refreshed token),
 it sends `POST /sync` to every running session's agent, which then syncs its copy. The nudge
 carries no values. An agent that can't be reached, or that has no `/sync` route yet,
@@ -427,7 +427,7 @@ error:
 The manifest keys behind each of these are described in [Plugins](plugins.md).
 
 At each exec call the agent takes `policy` from the config it last synced from the
-orchestrator (within a few seconds of a change, see [How changes
+orchestrator (within about 10 seconds of a change, see [How changes
 apply](#how-changes-apply)), so policy changes apply to running sessions from the next exec
 call after that; if the config was invalid at the last sync, the last valid policy stays in
 force and the TUI shows a warning. `enabled` and `settings` are read when a session starts,
