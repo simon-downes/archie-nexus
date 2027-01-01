@@ -9,7 +9,10 @@ from archie_orchestrator.app import app
 from archie_orchestrator.store import db_path
 from archie_orchestrator.tasks import TaskService, bare_tool_name
 from archie_shared.agent_sync import token_hash
-from archie_shared.config import home_dir
+from archie_shared.config import ConfigError, home_dir
+from archie_shared.plugins.config import PluginConfig, PluginPolicyConfig, PolicyBlockConfig
+from archie_shared.plugins.manifest import load_manifests
+from archie_shared.schemas import NexusConfig
 from starlette.testclient import TestClient
 
 from tests.session_fakes import record, serve
@@ -165,8 +168,9 @@ def test_untrusted_namespaces_come_from_the_plugin_manifests(wired, session_logs
         CALLER, [session_logs.tool_call("exec", {"source": "await drive.list()"}, tool_use_id="t")]
     )
     assert _post(CREATE).json()["task"]["untrusted"] is True  # google's drive namespace
-    service.manifests = dict
-    assert _post(CREATE).json()["task"]["untrusted"] is False  # no manifests, no namespaces
+    tasks_only = {"tasks": load_manifests()["tasks"]}
+    service.manifests = lambda: tasks_only
+    assert _post(CREATE).json()["task"]["untrusted"] is False  # no google manifest, no drive
 
 
 @pytest.mark.parametrize(
@@ -267,3 +271,91 @@ def test_a_stopped_sessions_token_is_401(wired):
     )
     assert _post(CREATE, token="old-token").status_code == 401
     assert service.store.list() == []
+
+
+def test_list_applies_its_limit_in_the_query(wired):
+    service = wired[0]
+    for n in range(3):
+        _post({**CREATE, "title": f"t{n}"})
+    seen = []
+    real = service.store.list
+
+    def recorded(limit=None, offset=0):
+        seen.append((limit, offset))
+        return real(limit, offset)
+
+    service.store.list = recorded
+    assert len(_post({"op": "list", "limit": 2}).json()["tasks"]) == 2
+    assert len(_post({"op": "list"}).json()["tasks"]) == 3
+    assert seen == [(2, 0), (20, 0)]
+
+
+# ---------------------------------------------------------------------------
+# The tasks plugin's state and tool policy, enforced here too
+# ---------------------------------------------------------------------------
+
+
+def _tasks_config(**tasks) -> NexusConfig:
+    return NexusConfig(plugins={"tasks": PluginConfig(**tasks)})
+
+
+def _gate_off(block: str) -> NexusConfig:
+    return _tasks_config(policy=PluginPolicyConfig(**{block: PolicyBlockConfig(enabled=False)}))
+
+
+OPS = [CREATE, {"op": "list"}, {"op": "get", "id": 1}]
+
+
+@pytest.mark.parametrize("body", OPS)
+def test_a_disabled_tasks_plugin_refuses_every_op(wired, body):
+    service = wired[0]
+    service.store.insert(title="t", prompt="p", workspace="proj", created_at="2026-12-01")
+    service.config = lambda: _tasks_config(enabled=False)
+    response = _post(body)
+    assert response.status_code == 403
+    assert response.json() == {"error": "the tasks plugin is disabled"}
+    assert len(service.store.list()) == 1
+
+
+@pytest.mark.parametrize(
+    ("block", "body", "allowed"),
+    [
+        ("write", CREATE, False),
+        ("write", {"op": "list"}, True),
+        ("write", {"op": "get", "id": 1}, True),
+        ("read", CREATE, True),
+        ("read", {"op": "list"}, False),
+        ("read", {"op": "get", "id": 1}, False),
+    ],
+)
+def test_each_policy_gate_refuses_only_its_ops(wired, block, body, allowed):
+    service = wired[0]
+    service.store.insert(title="t", prompt="p", workspace="proj", created_at="2026-12-01")
+    service.config = lambda: _gate_off(block)
+    response = _post(body)
+    if allowed:
+        assert response.status_code == 200
+    else:
+        assert response.status_code == 403
+        verb = "creating" if block == "write" else "reading"
+        assert response.json() == {"error": f"{verb} tasks is disabled by policy"}
+        assert len(service.store.list()) == 1  # nothing created
+
+
+def test_policy_fails_closed_without_a_manifest_or_a_readable_config(wired):
+    service = wired[0]
+    service.manifests = dict
+    assert _post({"op": "list"}).status_code == 403
+
+    def broken():
+        raise ConfigError("bad config")
+
+    service.manifests = load_manifests
+    service.config = broken
+    response = _post({"op": "list"})
+    assert response.status_code == 403 and "policy" in response.json()["error"]
+
+
+def test_an_unknown_op_is_still_400_when_the_plugin_is_disabled(wired):
+    wired[0].config = lambda: _tasks_config(enabled=False)
+    assert _post({"op": "approve", "id": 1}).status_code == 400

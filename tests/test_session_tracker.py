@@ -908,9 +908,11 @@ async def test_held_first_messages_are_not_sent_until_released():
         sid = created.session_id
         await until(lambda: tracker.live(sid).status == "idle")
         assert agent.sent == []
+        assert tracker.has_pending_first_messages(sid)
 
         await tracker.release_first_messages(sid)  # after the idle status: sent at once
         assert agent.sent == [SENT_PROMPT]
+        assert not tracker.has_pending_first_messages(sid)
         await tracker.release_first_messages(sid)
         assert agent.sent == [SENT_PROMPT]
         await tracker.close()
@@ -974,7 +976,7 @@ async def test_a_session_that_ends_before_its_handshake_drops_the_queue():
     created = await _create_task_session(tracker)
     sid = created.session_id
     await until(lambda: sid not in tracker._records)
-    assert sid not in tracker._first_messages
+    assert not tracker.has_pending_first_messages(sid)
     await tracker.release_first_messages(sid)  # nothing left to send
     await tracker.close()
 

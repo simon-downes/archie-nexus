@@ -238,10 +238,11 @@ async def test_patch_edits_and_clears_approval(wired):
 
 
 async def test_patch_with_approve_is_save_and_approve(wired):
-    scheduler = wired[1]
+    service = wired[0]
+    woken = []
     async with _client() as http:
         task = (await http.post("/api/tasks", json=BODY)).json()["task"]
-        scheduler._wakeup.clear()
+        service.on_approved = lambda: woken.append(True)
         response = await http.patch(
             f"/api/tasks/{task['id']}", json={"title": "Renamed", "approve": True}
         )
@@ -252,7 +253,7 @@ async def test_patch_with_approve_is_save_and_approve(wired):
         "queued",
         TEST_ADMIN_ID,
     )
-    assert scheduler._wakeup.is_set()
+    assert woken == [True]
 
 
 @pytest.mark.parametrize(
@@ -317,10 +318,11 @@ async def test_delete_removes_a_started_task_and_leaves_its_session(wired):
 
 
 async def test_run_again_creates_an_approved_copy_and_wakes_the_scheduler(wired):
-    service, scheduler, _, _ = wired
+    service = wired[0]
+    woken = []
     async with _client() as http:
         task = (await http.post("/api/tasks", json={**BODY, "tier": "deep"})).json()["task"]
-        scheduler._wakeup.clear()
+        service.on_approved = lambda: woken.append(True)
         response = await http.post(f"/api/tasks/{task['id']}/run-again")
     assert response.status_code == 201
     copy = response.json()["task"]
@@ -332,7 +334,7 @@ async def test_run_again_creates_an_approved_copy_and_wakes_the_scheduler(wired)
         TEST_ADMIN_ID,
     )
     assert copy["created_from"] is None
-    assert scheduler._wakeup.is_set()
+    assert woken == [True]
     assert service.store.get(task["id"]).approved_at is None  # the original stays pending
 
 
@@ -347,3 +349,51 @@ async def test_counts(wired):
         counts = await http.get("/api/tasks/counts")
     assert empty.status_code == 200 and empty.json() == {"pending": 0, "queued": 0}
     assert counts.json() == {"pending": 1, "queued": 1}
+
+
+async def test_get_tasks_pages_with_limit_and_offset(wired):
+    async with _client() as http:
+        made = [(await http.post("/api/tasks", json=BODY)).json()["task"]["id"] for _ in range(3)]
+        first = await http.get("/api/tasks", params={"limit": 2})
+        rest = await http.get("/api/tasks", params={"limit": 2, "offset": 2})
+        default = await http.get("/api/tasks")
+    newest = list(reversed(made))
+    assert [t["id"] for t in first.json()["tasks"]] == newest[:2]
+    assert [t["id"] for t in rest.json()["tasks"]] == newest[2:]
+    assert [t["id"] for t in default.json()["tasks"]] == newest
+
+
+async def test_get_tasks_defaults_to_100(wired):
+    service = wired[0]
+    seen = []
+    real = service.store.list
+
+    def recorded(limit=None, offset=0):
+        seen.append((limit, offset))
+        return real(limit, offset)
+
+    service.store.list = recorded
+    async with _client() as http:
+        response = await http.get("/api/tasks")
+    assert response.status_code == 200 and seen == [(100, 0)]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {"limit": "0"},
+        {"limit": "201"},
+        {"limit": "-1"},
+        {"limit": "ten"},
+        {"limit": ""},
+        {"limit": "1.5"},
+        {"offset": "-1"},
+        {"offset": "x"},
+        {"offset": "9" * 5000},
+    ],
+)
+async def test_get_tasks_refuses_a_bad_limit_or_offset(wired, query):
+    async with _client() as http:
+        response = await http.get("/api/tasks", params=query)
+    assert response.status_code == 400
+    assert set(response.json()) == {"error"}

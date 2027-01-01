@@ -235,7 +235,7 @@ class OrchestratorClient(Protocol):
         ...
 
     async def tasks(self) -> list[TaskView]:
-        """Return every task, newest first (``GET /api/tasks``).
+        """Return the newest tasks, at most the route's default 100 (``GET /api/tasks``).
 
         Raises:
             OrchestratorError: The request failed; ``status_code`` 404 from an
@@ -439,7 +439,7 @@ class HttpOrchestrator:
         return _decode_record(response)
 
     async def tasks(self) -> list[TaskView]:
-        """Send ``GET /api/tasks`` and return the tasks."""
+        """Send ``GET /api/tasks`` and return the tasks (the newest 100)."""
         response = await self._task_request("GET", "/tasks")
         _check(response, "listing tasks", self.base_url)
         return _decode_task(response, _TaskList).tasks

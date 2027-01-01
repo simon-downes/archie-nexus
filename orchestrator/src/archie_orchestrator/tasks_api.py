@@ -1,6 +1,7 @@
 """Operator task routes, under ``/api``; paths are relative to it.
 
-  GET    /tasks                     — ``{"tasks": [task]}``, newest first
+  GET    /tasks                     — ``{"tasks": [task]}``, newest first; ``?limit=`` (1-200,
+                                      default 100) and ``?offset=`` (default 0) page it
   POST   /tasks                     — create a task (201, ``{"task": task}``); body
                                       ``{title, prompt, workspace, backend?, tier?, model?,
                                       approve?}``; ``approve: true`` approves it at once
@@ -17,9 +18,9 @@
 A task is a :class:`~archie_shared.tasks.TaskView`: the row plus its derived ``state``. Any
 logged-in user may call these routes: :class:`~archie_orchestrator.access.AccessMiddleware`
 refuses a caller who isn't logged in (401). The caller is recorded as ``created_by`` and
-``approved_by``. Errors are ``{"error": message}``: 400 for a bad body or id, 404 for an
-unknown task, 409 for editing or approving a task that has started, 413 for a prompt over 64 KiB, and
-500 when the store can't be used.
+``approved_by``. Errors are ``{"error": message}``: 400 for a bad body, id, limit or offset,
+404 for an unknown task, 409 for editing or approving a task that has started, 413 for a
+prompt over 64 KiB, and 500 when the store can't be used.
 """
 
 from __future__ import annotations
@@ -36,6 +37,10 @@ from archie_orchestrator import access
 from archie_orchestrator.tasks import TaskError, TaskService, parse_id
 
 log = logging.getLogger(__name__)
+
+LIST_DEFAULT = 100
+LIST_MAX = 200
+OFFSET_MAX = 1_000_000_000
 
 
 def task_service(request: Request) -> TaskService:
@@ -68,10 +73,36 @@ def _user_id(request: Request) -> str | None:
     return user.user_id if user is not None else None
 
 
+def _page(request: Request) -> tuple[int, int]:
+    """``limit`` (1 to :data:`LIST_MAX`, default :data:`LIST_DEFAULT`) and ``offset`` (0 to
+    :data:`OFFSET_MAX`, default 0) from the query string.
+
+    Raises:
+        TaskError: 400 for a value that isn't an integer in range.
+    """
+    values = []
+    for name, default, low, high in (
+        ("limit", LIST_DEFAULT, 1, LIST_MAX),
+        ("offset", 0, 0, OFFSET_MAX),
+    ):
+        raw = request.query_params.get(name)
+        if raw is None:
+            values.append(default)
+            continue
+        digits = raw.isascii() and raw.isdigit() and len(raw) <= len(str(high))
+        if not (digits and low <= int(raw) <= high):
+            raise TaskError(f"{name} must be an integer from {low} to {high}")
+        values.append(int(raw))
+    return values[0], values[1]
+
+
 async def tasks_get(request: Request) -> Response:
-    """Every task, newest first."""
+    """A page of tasks, newest first (``?limit=&offset=``)."""
     try:
-        found = await task_service(request).list()
+        limit, offset = _page(request)
+        found = await task_service(request).list(limit, offset)
+    except TaskError as exc:
+        return _error(str(exc), exc.status)
     except sqlite3.Error as exc:
         return _unavailable("Listing tasks", exc)
     return _json({"tasks": found})

@@ -863,10 +863,35 @@ class TaskStore:
             row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         return _task_from_row(row) if row is not None else None
 
-    def list(self) -> list[TaskRecord]:
-        """Every task, newest first (``created_at``, then ``id``, descending)."""
+    def list(self, limit: int | None = None, offset: int = 0) -> list[TaskRecord]:
+        """Tasks newest first (``created_at``, then ``id``, descending): ``limit`` of them
+        after skipping ``offset``, or every one from ``offset`` when ``limit`` is None."""
         with self._conn() as conn:
-            rows = conn.execute("SELECT * FROM tasks ORDER BY created_at DESC, id DESC").fetchall()
+            rows = conn.execute(
+                "SELECT * FROM tasks ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+                (-1 if limit is None else limit, offset),
+            ).fetchall()
+        return [_task_from_row(row) for row in rows]
+
+    def unended_and_recent(self, live_ids: Iterable[str], ended: int) -> list[TaskRecord]:
+        """Every task whose session hasn't ended, and the ``ended`` most recently started
+        of the rest, for the web list (D22); in no particular order.
+
+        Args:
+            live_ids: The sessions that haven't ended (the tracker's ``live_ids``). A task
+                with no session, or with one of these, counts as unended.
+            ended: How many of the other started tasks to return, latest started first.
+        """
+        live = json.dumps(sorted(set(live_ids)))
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT * FROM tasks WHERE session_id IS NULL "
+                "OR session_id IN (SELECT value FROM json_each(?)) "
+                "UNION ALL SELECT * FROM (SELECT * FROM tasks WHERE session_id IS NOT NULL "
+                "AND session_id NOT IN (SELECT value FROM json_each(?)) "
+                "ORDER BY started_at DESC, id DESC LIMIT ?)",
+                (live, live, ended),
+            ).fetchall()
         return [_task_from_row(row) for row in rows]
 
     def queued(self) -> list[TaskRecord]:

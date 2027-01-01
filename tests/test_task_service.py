@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from archie_orchestrator import tasks as tasks_module
 from archie_orchestrator.store import db_path, migrate
 from archie_orchestrator.tasks import TaskError, TaskService, derive_state, parse_id
 from archie_shared.config import ConfigError
@@ -32,9 +33,16 @@ class FakeTracker:
 
     def __init__(self, *records) -> None:
         self.records = {r.session_id: r for r in records}
+        self.pending: set[str] = set()  # sessions still holding their first messages
 
     async def get(self, session_id):
         return self.records.get(session_id)
+
+    def live_ids(self):
+        return {sid for sid, session in self.records.items() if not session.ended}
+
+    def has_pending_first_messages(self, session_id):
+        return session_id in self.pending
 
 
 @pytest.fixture
@@ -586,15 +594,38 @@ async def test_a_live_session_with_no_prompt_after_120_s_is_undelivered(started,
     assert f"T-{task_id}" in logged[0].getMessage()
 
 
-async def test_a_prompt_in_the_log_is_delivered(started):
+async def test_a_prompt_in_the_log_is_delivered(started, monkeypatch):
     service, _, clock, task_id, logs = started
+    reads = []
+    real = tasks_module._has_root_prompt
+
+    def counted(path):
+        reads.append(path)
+        return real(path)
+
+    monkeypatch.setattr(tasks_module, "_has_root_prompt", counted)
     logs.write(SID, [logs.user("Do it", scope="tu1", index=0)])  # a subagent's only
     clock[0] = _at(300)
     assert (await service.get(task_id)).undelivered is True
 
     logs.write(SID, [logs.user("p")])
     assert (await service.get(task_id)).undelivered is False
-    assert SID in service._delivered  # not read again
+    assert len(reads) == 2
+    assert (await service.get(task_id)).undelivered is False
+    assert len(reads) == 2  # a log that held the prompt isn't read again
+
+
+async def test_a_prompt_the_tracker_still_holds_is_not_undelivered(started, monkeypatch):
+    service, tracker, clock, task_id, _ = started
+    reads = []
+    monkeypatch.setattr(tasks_module, "_has_root_prompt", lambda path: reads.append(path))
+    tracker.pending.add(SID)  # released, but the agent hasn't been ready yet
+    clock[0] = _at(600)
+    assert (await service.get(task_id)).undelivered is False
+    assert reads == []  # not even the log is read
+
+    tracker.pending.discard(SID)  # sent, yet the log has no prompt
+    assert (await service.get(task_id)).undelivered is True
 
 
 @pytest.mark.parametrize("status", ["stopped", "exited", "failed"])

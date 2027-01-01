@@ -773,6 +773,10 @@ class SessionTracker:
         self._released.add(session_id)
         await self._deliver(session_id)
 
+    def has_pending_first_messages(self, session_id: str) -> bool:
+        """Whether the session still holds first messages not yet sent (or dropped)."""
+        return session_id in self._first_messages
+
     def drop_first_messages(self, session_id: str) -> None:
         """Forget the session's first messages without sending them."""
         self._first_messages.pop(session_id, None)

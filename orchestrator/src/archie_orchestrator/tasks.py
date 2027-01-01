@@ -2,9 +2,10 @@
 
 :class:`TaskService` validates requests, stores tasks and derives each task's state from
 approval, ``session_id`` and the session record; :mod:`.tasks_api` calls it for a logged-in
-operator and :mod:`.agent_api` for a session (create, list and get only, never approved). :class:`TaskScheduler` starts a session for each approved task that has
-none, oldest first, one a pass, within ``tasks.max_running`` and Docker's free memory, and
-sends the task's prompt as its first user message.
+operator and :mod:`.agent_api` for a session (create, list and get only, never approved,
+within the ``tasks`` plugin's tool policy). :class:`TaskScheduler` starts a session for
+each approved task that has none, oldest first, one a pass, within ``tasks.max_running``
+and Docker's free memory, and sends the task's prompt as its first user message.
 Store calls run in worker threads; tracker calls stay on the event loop, where the tracker's
 records change.
 """
@@ -28,6 +29,7 @@ from archie_shared.config import ConfigError
 from archie_shared.events import AssistantMessage, ToolCall, UserMessage
 from archie_shared.kiro import kiro_model_id
 from archie_shared.models import load_models
+from archie_shared.plugins.config import plugin_enabled, policy_snapshot
 from archie_shared.plugins.manifest import LoadedPlugin, load_manifests
 from archie_shared.schemas import NexusConfig, expand_workspace_root, session_model_for_tier
 from archie_shared.session import SessionDescriptor
@@ -67,6 +69,14 @@ AGENT_CREATE_FIELDS = frozenset({"title", "prompt", "workspace", "backend", "tie
 """What a session may set: no approval and no model (the operator's override)."""
 AGENT_LIST_DEFAULT = 20
 AGENT_LIST_MAX = 100
+TASKS_PLUGIN = "tasks"
+"""The plugin whose tool policy gates a session's task operations."""
+SESSION_GATES = {"create": "write", "list": "read", "get": "read"}
+"""The ``tasks`` policy block each session operation needs."""
+GATE_OFF = {
+    "write": "creating tasks is disabled by policy",
+    "read": "reading tasks is disabled by policy",
+}
 
 UNTRUSTED_TOOLS = frozenset({"web_fetch", "web_search"})
 """Core tools whose results are outside content (D9)."""
@@ -384,12 +394,45 @@ class TaskService:
             raise _not_found(task_id)
         return await self.view(record)
 
-    async def list(self, limit: int | None = None) -> list[TaskView]:
-        """Every task's view, newest first; at most ``limit`` when given."""
-        records = await asyncio.to_thread(self.store.list)
-        if limit is not None:
-            records = records[:limit]
+    async def list(self, limit: int | None = None, offset: int = 0) -> list[TaskView]:
+        """Tasks' views, newest first: ``limit`` of them (every one when None) after
+        skipping ``offset``, both applied in the query."""
+        records = await asyncio.to_thread(self.store.list, limit, offset)
         return [await self.view(record) for record in records]
+
+    async def unended_and_recent(self, ended: int) -> list[TaskView]:
+        """The views the web list buckets (D22): every task with no session or a live one,
+        and the ``ended`` most recently started of the rest."""
+        live = self.tracker.live_ids()
+        records = await asyncio.to_thread(self.store.unended_and_recent, live, ended)
+        return [await self.view(record) for record in records]
+
+    async def check_session_policy(self, operation: str) -> None:
+        """Refuse a session's ``create``, ``list`` or ``get`` that the ``tasks`` plugin's
+        state or tool policy turns off: ``create`` needs its write block, the others its
+        read block. The plugin enforces the same gates in the session; this holds for any
+        caller of the agent route. Another ``operation`` is left to the caller.
+
+        Raises:
+            TaskError: 403 when the plugin is disabled or missing, the block is off, or the
+                config or manifests can't be read (fail closed).
+        """
+        gate = SESSION_GATES.get(operation)
+        if gate is None:
+            return
+        try:
+            config = self.config()
+            manifests = dict(await asyncio.to_thread(self.manifests))
+        except Exception as exc:  # noqa: BLE001 — unknown policy: refuse
+            log.warning("Cannot read the tasks plugin's policy: %s", exc)
+            raise TaskError("cannot check the tasks plugin's policy", 403) from None
+        if TASKS_PLUGIN not in manifests:
+            raise TaskError("the tasks plugin isn't installed", 403)
+        if not plugin_enabled(TASKS_PLUGIN, config.plugins, manifests):
+            raise TaskError("the tasks plugin is disabled", 403)
+        block = policy_snapshot(config.plugins, manifests).get(TASKS_PLUGIN, {}).get(gate, {})
+        if not block.get("enabled"):
+            raise TaskError(GATE_OFF[gate], 403)
 
     async def agent_get(self, data: Mapping[str, Any]) -> TaskView:
         """A session's ``get``: ``{"id": 42}`` or ``{"id": "T-42"}``.
@@ -630,7 +673,8 @@ class TaskService:
 
     async def _undelivered(self, record: TaskRecord, session: SessionDescriptor | None) -> bool:
         """Whether a started task's prompt looks lost (D7a): its session is live, started
-        over :data:`UNDELIVERED_AFTER` seconds ago and its log has no root user message.
+        over :data:`UNDELIVERED_AFTER` seconds ago, the tracker no longer holds its first
+        messages and its log has no root user message.
 
         Logged with the task id the first time it is found. A log that holds the prompt is
         remembered, so it is read at most until then; an unreadable log counts as
@@ -639,6 +683,8 @@ class TaskService:
         session_id = record.session_id
         if session_id is None or session is None or session.ended or record.started_at is None:
             return False
+        if self.tracker.has_pending_first_messages(session_id):
+            return False  # not sent yet: the tracker still holds the prompt
         if session_id in self._delivered:
             return False
         try:

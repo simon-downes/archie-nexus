@@ -67,6 +67,9 @@ class FakeTracker:
     def live_ids(self):
         return {sid for sid, session in self.records.items() if not session.ended}
 
+    def has_pending_first_messages(self, session_id):
+        return False
+
     def end(self, session_id, status="stopped"):
         self.records[session_id] = record(session_id, status=status)
 

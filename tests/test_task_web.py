@@ -37,6 +37,12 @@ class FakeTracker:
     async def get(self, session_id):
         return self.records.get(session_id)
 
+    def live_ids(self):
+        return {sid for sid, session in self.records.items() if not session.ended}
+
+    def has_pending_first_messages(self, session_id):
+        return False
+
 
 @pytest.fixture(autouse=True)
 def _workspaces(monkeypatch, per_test_dirs):
@@ -157,6 +163,32 @@ async def test_list_shows_only_the_20_most_recently_started_ended_tasks(wired):
     assert "ended-21" in ended and "ended-2<" in ended
     assert "ended-1<" not in ended and "ended-0<" not in ended
     assert ended.count('<td class="task-id">') == 20
+
+
+async def test_list_keeps_every_live_task_however_old_beside_20_ended(wired):
+    service, tracker, logs = wired
+    _pending(service, "pending-old", at="2026-11-01T00:00:00+00:00")
+    _, old = _started(
+        service, tracker, "working-old", "working", started_at="2026-11-01T00:00:00+00:00"
+    )
+    logs.write(old, [logs.user("p")])
+    _started(service, tracker, "gone-old", None, started_at="2026-11-01T00:00:01+00:00")
+    for minute in range(25):
+        _started(
+            service,
+            tracker,
+            f"ended-{minute}",
+            "exited",
+            started_at=f"2026-12-01T10:{minute:02d}:00+00:00",
+        )
+    assert len(await service.unended_and_recent(20)) == 22  # read from the table: no more
+    html = (await _request("GET", "/tasks")).text
+    assert "pending-old" in _section(html, "pending")
+    assert "working-old" in _section(html, "running")
+    ended = _section(html, "ended")
+    assert ended.count('<td class="task-id">') == 20
+    assert "ended-24" in ended and "ended-5<" in ended and "ended-4<" not in ended
+    assert "gone-old" not in html
 
 
 async def test_list_rows_show_reply_error_notice_creator_and_link(wired):
@@ -336,6 +368,30 @@ async def test_save_unchanged_keeps_the_approval(wired):
     response = await _request("POST", f"/tasks/{task_id}", data=_card(task))
     assert response.status_code == 303
     assert service.store.get(task_id) == task
+
+
+@pytest.mark.parametrize("approve", [False, True])
+async def test_save_untouched_keeps_a_stored_crlf_prompt_exactly(wired, approve):
+    service = wired[0]
+    prompt = "one\r\ntwo\r\n"  # created through the API or by a session
+    task_id = _pending(service, prompt=prompt, approved_at=NOW, approved_by=TEST_ADMIN_ID)
+    task = service.store.get(task_id)
+    form = _card(task, prompt="one\r\ntwo\r\n")  # what the browser sends back
+    if approve:
+        form["approve"] = "1"
+    response = await _request("POST", f"/tasks/{task_id}", data=form)
+    assert response.status_code == 303
+    assert service.store.get(task_id) == task  # no change: approval and bytes kept
+
+
+async def test_save_an_edited_crlf_prompt_stores_lf(wired):
+    service = wired[0]
+    task_id = _pending(service, prompt="one\r\ntwo", approved_at=NOW, approved_by=TEST_ADMIN_ID)
+    task = service.store.get(task_id)
+    response = await _request("POST", f"/tasks/{task_id}", data=_card(task, prompt="one\r\nthree"))
+    assert response.status_code == 303
+    after = service.store.get(task_id)
+    assert after.prompt == "one\nthree" and after.approved_at is None
 
 
 async def test_save_and_approve_is_one_action(wired):

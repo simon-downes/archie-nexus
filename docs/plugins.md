@@ -347,7 +347,9 @@ with no context. Its tools:
   tier=None)`. The result says the task is pending; it is never approved.
 
 Both gates default to enabled, and each tool raises `TasksPolicyError` when its gate is
-off. The tools call `POST /tasks` on the local socket, which the agent forwards to the
+off. The orchestrator enforces the same gates, and the plugin's `enabled`, on
+`POST /api/agent/tasks` (403), so a caller that skips the plugin can't get round them.
+The tools call `POST /tasks` on the local socket, which the agent forwards to the
 orchestrator's `POST /api/agent/tasks` with its token. The orchestrator accepts only the
 ops `create`, `list` and `get`, refuses `approve`, `model` and any other field, and stores
 the task unapproved. No agent tool approves, edits, starts or deletes a task: only an

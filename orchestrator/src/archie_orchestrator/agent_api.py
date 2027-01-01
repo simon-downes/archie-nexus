@@ -185,10 +185,15 @@ async def tasks_post(request: Request) -> Response:
     other field (``approve``, ``approved_at``, ``model``) is refused. ``get`` takes ``id``;
     ``list`` takes ``limit`` (1-100, default 20) and leaves out each task's prompt.
 
+    The ``tasks`` plugin's state and tool policy are enforced here as well as in the
+    plugin, so a caller that skips the plugin is held to them too: ``create`` needs the
+    write block, ``list`` and ``get`` the read block.
+
     Returns:
         200 with ``{"task": ...}`` or ``{"tasks": [...]}``; otherwise ``{"error": message}``
-        with 400 for a bad body, op or field, 401 without a live session's token, 404 for
-        an unknown task, 413 for a prompt over 64 KiB and 500 when the store fails.
+        with 400 for a bad body, op or field, 401 without a live session's token, 403 when
+        the plugin is disabled or the operation's policy block is off, 404 for an unknown
+        task, 413 for a prompt over 64 KiB and 500 when the store fails.
     """
     session_id = await _authenticated_session(request)
     if session_id is None:
@@ -198,21 +203,20 @@ async def tasks_post(request: Request) -> Response:
     except (msgspec.DecodeError, msgspec.ValidationError):
         return _json({"error": "the body must be a JSON object"}, 400)
     operation = data.pop("op", None)
+    if operation not in TASK_OPS:
+        return _json({"error": f"unknown op {operation!r}: use one of {', '.join(TASK_OPS)}"}, 400)
     service = request.app.state.task_service
     try:
+        await service.check_session_policy(operation)
         if operation == "create":
             result: dict[str, Any] = {
                 "task": await service.create_for_session(data, session_id=session_id)
             }
         elif operation == "get":
             result = {"task": await service.agent_get(data)}
-        elif operation == "list":
+        else:
             found = msgspec.to_builtins(await service.agent_list(data))
             result = {"tasks": [{k: v for k, v in item.items() if k != "prompt"} for item in found]}
-        else:
-            return _json(
-                {"error": f"unknown op {operation!r}: use one of {', '.join(TASK_OPS)}"}, 400
-            )
     except TaskError as exc:
         return _json({"error": str(exc)}, exc.status)
     except sqlite3.Error as exc:

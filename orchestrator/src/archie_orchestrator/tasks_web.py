@@ -210,11 +210,13 @@ def buckets(views: Iterable[TaskView]) -> dict[str, list[TaskView]]:
 async def list_page(request: Request) -> Response:
     """GET /tasks — what needs the operator first, then the work under way.
 
-    The last reply is read only for the rows shown with a session (D22).
+    Only the tasks the buckets can show are read: every unended one and the
+    :data:`ENDED_SHOWN` most recently started of the rest. The last reply is read only for
+    the rows shown with a session (D22).
     """
     service = _service(request)
     try:
-        grouped = buckets(await service.list())
+        grouped = buckets(await service.unended_and_recent(ENDED_SHOWN))
     except sqlite3.Error as exc:
         return _store_failed(request, exc)
     for key in ("attention", "running", "ended"):
@@ -236,17 +238,26 @@ async def list_page(request: Request) -> Response:
 # ---------------------------------------------------------------------------
 
 
-def read_form(form: FormData) -> dict[str, Any]:
+def _lf(text: str) -> str:
+    return text.replace("\r\n", "\n")
+
+
+def read_form(form: FormData, stored_prompt: str | None = None) -> dict[str, Any]:
     """The task fields a New task or approval-card form submitted.
 
-    The prompt is kept verbatim except that the browser's CRLF line breaks become LF, so
-    an untouched prompt compares equal to the stored one. Empty backend, tier and model
-    are None (the defaults); ``approve`` is whether a submit button named it was used.
+    The prompt is kept verbatim except that the browser's CRLF line breaks become LF.
+    When that equals ``stored_prompt`` (the task's, on the approval card) with its own
+    CRLFs made LF, the stored prompt is used exactly, so an untouched prompt is no change
+    even when it was stored with CRLFs. Empty backend, tier and model are None (the
+    defaults); ``approve`` is whether a submit button named it was used.
     """
     data = forms.form_value(form, FORM_FIELDS)
     prompt = form.get("prompt")
     if isinstance(prompt, str):
-        data["prompt"] = prompt.replace("\r\n", "\n")
+        prompt = _lf(prompt)
+        if stored_prompt is not None and prompt == _lf(stored_prompt):
+            prompt = stored_prompt
+        data["prompt"] = prompt
     data["approve"] = "approve" in form
     return data
 
@@ -393,8 +404,15 @@ async def task_save(request: Request) -> Response:
     if task_id is None:
         return _not_found(request)
     service = _service(request)
-    data = read_form(await request.form())
+    form = await request.form()
     url = f"/tasks/{task_id}"
+    try:
+        stored = await asyncio.to_thread(service.store.get, task_id)
+    except sqlite3.Error as exc:
+        return _store_failed(request, exc)
+    if stored is None:
+        return _not_found(request)
+    data = read_form(form, stored.prompt)
     errors = _errors(field_errors(data))
     try:
         if errors:

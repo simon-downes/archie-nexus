@@ -181,3 +181,27 @@ def test_claim_is_a_compare_and_set(tasks):
     )
     assert tasks.get(approved.id).session_id == SID
     assert not tasks.claim(999, session_id=SID, started_at=T1, expected_updated_at=T0, now=T1)
+
+
+def test_list_pages_in_the_query(tasks):
+    made = [_insert(tasks, created_at=at) for at in (T0, T1, T2)]
+    newest = [t.id for t in reversed(made)]
+    assert [t.id for t in tasks.list(2)] == newest[:2]
+    assert [t.id for t in tasks.list(2, 2)] == newest[2:]
+    assert [t.id for t in tasks.list(offset=1)] == newest[1:]
+    assert tasks.list(5, 3) == []
+
+
+def test_unended_and_recent_is_every_unended_task_and_the_latest_started_others(tasks):
+    pending = _insert(tasks, created_at=T0)
+    started = []
+    for n, at in enumerate((T0, T1, T2)):
+        row = _insert(tasks, created_at=T0, approved_at=T0)
+        tasks.claim(row.id, session_id=f"{SID}{n}", started_at=at, expected_updated_at=T0, now=at)
+        started.append(row)
+    live = [f"{SID}0"]  # the oldest start is still live
+
+    found = {t.id for t in tasks.unended_and_recent(live, 1)}
+    assert found == {pending.id, started[0].id, started[2].id}  # T2 is the latest ended
+    assert {t.id for t in tasks.unended_and_recent([], 0)} == {pending.id}
+    assert len(tasks.unended_and_recent(live, 5)) == 4
