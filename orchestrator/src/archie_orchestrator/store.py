@@ -32,7 +32,7 @@ import fcntl
 import json
 import logging
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -770,6 +770,8 @@ TASK_COLUMNS = (
 """Every column of ``tasks``; a task's state is derived, never stored."""
 
 _TASK_INSERT_COLUMNS = TASK_COLUMNS[1:]
+_TASK_EDIT_COLUMNS = frozenset({"title", "prompt", "workspace", "backend", "tier", "model"})
+"""The columns an operator may change while a task has no session (D13)."""
 
 
 def _task_from_row(row: sqlite3.Row) -> TaskRecord:
@@ -903,6 +905,73 @@ class TaskStore:
             )
             row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
         return _task_from_row(row) if row is not None else None
+
+    def edit(
+        self,
+        task_id: int,
+        *,
+        fields: Mapping[str, object],
+        approved_by: str | None,
+        approve: bool,
+        now: str,
+    ) -> bool:
+        """Change an unstarted task's editable fields and its approval in one write.
+
+        ``approved_at`` becomes ``now`` with ``approved_by`` when ``approve``, else NULL
+        (an edit clears approval), and ``updated_at`` becomes ``now``.
+
+        Args:
+            task_id: The task.
+            fields: New values of some of ``title``, ``prompt``, ``workspace``,
+                ``backend``, ``tier`` and ``model``.
+            approved_by: Who approved it, when ``approve``.
+            approve: Approve it in the same write ("Save & approve").
+            now: ISO 8601 UTC.
+
+        Returns:
+            True when the row changed; False when there is no such task or it has a
+            session.
+
+        Raises:
+            ValueError: If a field isn't an editable column.
+        """
+        unknown = set(fields) - _TASK_EDIT_COLUMNS
+        if unknown:
+            raise ValueError(f"Not editable task fields: {', '.join(sorted(unknown))}")
+        values = {
+            **fields,
+            "approved_at": now if approve else None,
+            "approved_by": approved_by if approve else None,
+            "updated_at": now,
+        }
+        assignments = ", ".join(f"{column} = ?" for column in values)
+        with self._conn() as conn:
+            cursor = conn.execute(
+                f"UPDATE tasks SET {assignments} WHERE id = ? AND session_id IS NULL",
+                (*values.values(), task_id),
+            )
+        return cursor.rowcount == 1
+
+    def delete(self, task_id: int) -> bool:
+        """Delete a task in any state; its session, if any, is left alone.
+
+        Returns:
+            True when there was a row.
+        """
+        with self._conn() as conn:
+            cursor = conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        return cursor.rowcount == 1
+
+    def counts(self) -> dict[str, int]:
+        """How many tasks are ``pending`` (not approved, no session) and ``queued``
+        (approved, no session)."""
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(approved_at IS NULL), 0), "
+                "COALESCE(SUM(approved_at IS NOT NULL), 0) "
+                "FROM tasks WHERE session_id IS NULL"
+            ).fetchone()
+        return {"pending": row[0], "queued": row[1]}
 
     def clear_approval(self, task_id: int, *, last_error: str, now: str) -> bool:
         """Return a task that failed to start to pending, with the reason in ``last_error``.

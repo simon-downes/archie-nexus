@@ -4,14 +4,21 @@
   POST   /tasks                     — create a task (201, ``{"task": task}``); body
                                       ``{title, prompt, workspace, backend?, tier?, model?,
                                       approve?}``; ``approve: true`` approves it at once
+  GET    /tasks/counts              — ``{"pending": n, "queued": n}``, from the table alone
   GET    /tasks/{task_id}           — ``{"task": task}``; the id is ``42`` or ``T-42``
+  PATCH  /tasks/{task_id}           — edit a task that hasn't started (``{"task": task}``);
+                                      body: any of the create fields. A change clears the
+                                      approval unless ``approve`` is true ("Save & approve")
+  DELETE /tasks/{task_id}           — delete a task in any state (204); its session, if
+                                      any, keeps running
   POST   /tasks/{task_id}/approve   — approve a task that hasn't started (``{"task": task}``)
+  POST   /tasks/{task_id}/run-again — create an approved copy (201, ``{"task": task}``)
 
 A task is a :class:`~archie_shared.tasks.TaskView`: the row plus its derived ``state``. Any
 logged-in user may call these routes: :class:`~archie_orchestrator.access.AccessMiddleware`
 refuses a caller who isn't logged in (401). The caller is recorded as ``created_by`` and
 ``approved_by``. Errors are ``{"error": message}``: 400 for a bad body or id, 404 for an
-unknown task, 409 for approving a task that has started, 413 for a prompt over 64 KiB, and
+unknown task, 409 for editing or approving a task that has started, 413 for a prompt over 64 KiB, and
 500 when the store can't be used.
 """
 
@@ -49,6 +56,13 @@ def _unavailable(action: str, exc: Exception) -> Response:
     return _error("the task store can't be used", 500)
 
 
+async def _body(request: Request) -> dict:
+    try:
+        return msgspec.json.decode(await request.body(), type=dict)
+    except (msgspec.DecodeError, msgspec.ValidationError):
+        raise TaskError("Invalid JSON body: expected an object") from None
+
+
 def _user_id(request: Request) -> str | None:
     user = access.current_user(request)
     return user.user_id if user is not None else None
@@ -66,10 +80,7 @@ async def tasks_get(request: Request) -> Response:
 async def tasks_post(request: Request) -> Response:
     """Create an operator task, approved at once when the body says ``approve: true``."""
     try:
-        data = msgspec.json.decode(await request.body(), type=dict)
-    except (msgspec.DecodeError, msgspec.ValidationError):
-        return _error("Invalid JSON body: expected an object", 400)
-    try:
+        data = await _body(request)
         created = await task_service(request).create(data, user_id=_user_id(request))
     except TaskError as exc:
         return _error(str(exc), exc.status)
@@ -102,9 +113,59 @@ async def task_approve(request: Request) -> Response:
     return _json({"task": approved})
 
 
+async def tasks_counts(request: Request) -> Response:
+    """How many tasks are pending and queued."""
+    try:
+        counts = await task_service(request).counts()
+    except sqlite3.Error as exc:
+        return _unavailable("Counting tasks", exc)
+    return _json(counts)
+
+
+async def task_patch(request: Request) -> Response:
+    """Edit a task that hasn't started. 409 once it has."""
+    try:
+        task_id = parse_id(request.path_params["task_id"])
+        data = await _body(request)
+        edited = await task_service(request).update(task_id, data, user_id=_user_id(request))
+    except TaskError as exc:
+        return _error(str(exc), exc.status)
+    except sqlite3.Error as exc:
+        return _unavailable("Editing a task", exc)
+    return _json({"task": edited})
+
+
+async def task_delete(request: Request) -> Response:
+    """Delete a task; a session started for it keeps running."""
+    try:
+        task_id = parse_id(request.path_params["task_id"])
+        await task_service(request).delete(task_id)
+    except TaskError as exc:
+        return _error(str(exc), exc.status)
+    except sqlite3.Error as exc:
+        return _unavailable("Deleting a task", exc)
+    return Response(status_code=204)
+
+
+async def task_run_again(request: Request) -> Response:
+    """Create an approved copy of a task; the scheduler then starts it."""
+    try:
+        task_id = parse_id(request.path_params["task_id"])
+        created = await task_service(request).run_again(task_id, user_id=_user_id(request))
+    except TaskError as exc:
+        return _error(str(exc), exc.status)
+    except sqlite3.Error as exc:
+        return _unavailable("Running a task again", exc)
+    return _json({"task": created}, 201)
+
+
 routes = [
     Route("/tasks", tasks_get, methods=["GET"]),
     Route("/tasks", tasks_post, methods=["POST"]),
+    Route("/tasks/counts", tasks_counts, methods=["GET"]),  # before /tasks/{task_id}
     Route("/tasks/{task_id}", task_get, methods=["GET"]),
+    Route("/tasks/{task_id}", task_patch, methods=["PATCH"]),
+    Route("/tasks/{task_id}", task_delete, methods=["DELETE"]),
     Route("/tasks/{task_id}/approve", task_approve, methods=["POST"]),
+    Route("/tasks/{task_id}/run-again", task_run_again, methods=["POST"]),
 ]

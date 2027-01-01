@@ -5,7 +5,9 @@ import asyncio
 import inspect
 import logging
 import sqlite3
+import tempfile
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 from archie_orchestrator import tasks as tasks_module
@@ -17,6 +19,16 @@ from archie_shared.config import ConfigError
 from archie_shared.schemas import GlobalConfig, KiroConfig, NexusConfig, TasksConfig
 
 from tests.session_fakes import record
+
+
+@pytest.fixture(autouse=True)
+def _workspaces(monkeypatch, per_test_dirs):
+    """Workspaces ``proj`` and ``w`` under the default ``workspace_root`` (``~/dev``)."""
+    home = Path(tempfile.mkdtemp(prefix="user-", dir=per_test_dirs))
+    for name in ("proj", "w"):
+        (home / "dev" / name).mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    return home / "dev"
 
 
 class FakeTracker:

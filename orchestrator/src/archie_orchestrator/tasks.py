@@ -27,7 +27,7 @@ from archie_shared.config import ConfigError
 from archie_shared.events import UserMessage
 from archie_shared.kiro import kiro_model_id
 from archie_shared.models import load_models
-from archie_shared.schemas import NexusConfig, session_model_for_tier
+from archie_shared.schemas import NexusConfig, expand_workspace_root, session_model_for_tier
 from archie_shared.session import SessionDescriptor
 from archie_shared.session.log import SessionLog
 from archie_shared.tasks import (
@@ -41,6 +41,7 @@ from archie_shared.tasks import (
     parse_task_id,
 )
 
+from archie_orchestrator import workspaces
 from archie_orchestrator.store import TaskStore, now_iso
 
 if TYPE_CHECKING:
@@ -58,6 +59,8 @@ UNDELIVERED_AFTER = 120.0
 BACKENDS = ("native", "kiro")
 TIERS = ("light", "standard", "deep")
 CREATE_FIELDS = frozenset({"title", "prompt", "workspace", "backend", "tier", "model", "approve"})
+EDIT_FIELDS = CREATE_FIELDS
+"""What a PATCH may carry: every field is optional there."""
 
 
 class TaskError(Exception):
@@ -130,7 +133,7 @@ def _has_root_prompt(path: Path) -> bool:
 
 
 class TaskService:
-    """Validated task operations for operators.
+    """Validated task operations for operators: create, edit, approve, delete and Run again.
 
     Args:
         db: The canonical database (``archie.db``), already migrated; session logs are
@@ -168,12 +171,8 @@ class TaskService:
             TaskError: 400 for a missing, unknown or bad field; 413 for a prompt over
                 :data:`~archie_shared.tasks.PROMPT_MAX` bytes.
         """
-        unknown = sorted(set(data) - CREATE_FIELDS)
-        if unknown:
-            raise TaskError(f"unknown field{'s' if len(unknown) > 1 else ''}: {', '.join(unknown)}")
-        approve = data.get("approve", False)
-        if not isinstance(approve, bool):
-            raise TaskError("approve must be true or false")
+        _check_fields(data, CREATE_FIELDS)
+        approve = _approve(data)
         title = _title(data.get("title"))
         prompt = _prompt(data.get("prompt"))
         workspace = _workspace(data.get("workspace"))
@@ -182,6 +181,7 @@ class TaskService:
         model = _model(data.get("model"))
         if model is not None:
             self.check_model(model, backend)
+        await self.check_workspace(workspace)
         now = self.now()
         record = await asyncio.to_thread(
             self.store.insert,
@@ -246,6 +246,143 @@ class TaskService:
             )
         self._approved()
         return await self.view(record)
+
+    async def update(
+        self, task_id: int, data: Mapping[str, Any], *, user_id: str | None
+    ) -> TaskView:
+        """Edit a task that hasn't started (D13).
+
+        Only the fields given change; ``backend``, ``tier`` and ``model`` may be None to
+        clear them. A field given with its stored value is no change. Any change clears the
+        approval unless ``approve`` is true, which approves the task in the same write
+        ("Save & approve"); every write sets a new ``updated_at``. With no change,
+        ``approve: true`` approves the task as :meth:`approve` does and otherwise the task
+        is returned unchanged.
+
+        Raises:
+            TaskError: 400 for an unknown or bad field, a model the task's backend can't
+                use or a workspace that doesn't exist; 404 when there is no such task; 409
+                when it has started; 413 for a prompt over
+                :data:`~archie_shared.tasks.PROMPT_MAX` bytes.
+        """
+        _check_fields(data, EDIT_FIELDS)
+        approve = _approve(data)
+        parsers: dict[str, Callable[[object], object]] = {
+            "title": _title,
+            "prompt": _prompt,
+            "workspace": _workspace,
+            "backend": lambda value: _choice(value, "backend", BACKENDS),
+            "tier": lambda value: _choice(value, "tier", TIERS),
+            "model": _model,
+        }
+        given = {name: parse(data[name]) for name, parse in parsers.items() if name in data}
+        before = await asyncio.to_thread(self.store.get, task_id)
+        if before is None:
+            raise _not_found(task_id)
+        if before.session_id is not None:
+            raise _started(task_id)
+        changes = {name: value for name, value in given.items() if getattr(before, name) != value}
+        model = typing.cast(str | None, changes.get("model", before.model))
+        if model is not None and ("model" in changes or "backend" in changes):
+            self.check_model(model, typing.cast(str | None, changes.get("backend", before.backend)))
+        if "workspace" in changes:
+            await self.check_workspace(typing.cast(str, changes["workspace"]))
+        if not changes:
+            if approve:
+                return await self.approve(task_id, user_id=user_id)
+            return await self.view(before)
+        edited = await asyncio.to_thread(
+            self.store.edit,
+            task_id,
+            fields=changes,
+            approved_by=user_id,
+            approve=approve,
+            now=self.now(),
+        )
+        after = await asyncio.to_thread(self.store.get, task_id)
+        if after is None:
+            raise _not_found(task_id)  # deleted meanwhile
+        if not edited:
+            raise _started(task_id)  # started meanwhile
+        log.info(
+            "Task %s edited (%s)%s by %s",
+            format_task_id(task_id),
+            ", ".join(sorted(changes)),
+            " and approved" if approve else "",
+            user_id or "an unknown user",
+        )
+        if approve:
+            self._approved()
+        return await self.view(after)
+
+    async def delete(self, task_id: int) -> None:
+        """Delete a task in any state (D14). A live session started for it keeps running.
+
+        Raises:
+            TaskError: 404 when there is no such task.
+        """
+        if not await asyncio.to_thread(self.store.delete, task_id):
+            raise _not_found(task_id)
+        self._undelivered_logged.discard(task_id)
+        log.info("Task %s deleted", format_task_id(task_id))
+
+    async def run_again(self, task_id: int, *, user_id: str | None) -> TaskView:
+        """A new task copying another's title, prompt, settings and ``untrusted`` flag,
+        created and approved by ``user_id`` (D15). Its ``created_from`` is None.
+
+        The copy isn't checked again: a workspace or model that no longer works fails
+        its start, which returns it to pending with the reason in ``last_error``.
+
+        Raises:
+            TaskError: 404 when there is no such task.
+        """
+        source = await asyncio.to_thread(self.store.get, task_id)
+        if source is None:
+            raise _not_found(task_id)
+        now = self.now()
+        record = await asyncio.to_thread(
+            self.store.insert,
+            title=source.title,
+            prompt=source.prompt,
+            workspace=source.workspace,
+            backend=source.backend,
+            tier=source.tier,
+            model=source.model,
+            created_by=user_id,
+            untrusted=source.untrusted,
+            created_at=now,
+            approved_at=now,
+            approved_by=user_id,
+        )
+        log.info(
+            "Task %s created from %s and approved by %s",
+            format_task_id(record.id),
+            format_task_id(task_id),
+            user_id or "an unknown user",
+        )
+        self._approved()
+        return await self.view(record)
+
+    async def counts(self) -> dict[str, int]:
+        """How many tasks are ``pending`` and ``queued``, from the table alone."""
+        return await asyncio.to_thread(self.store.counts)
+
+    async def check_workspace(self, name: str) -> None:
+        """Check that ``name`` is a workspace under ``global.workspace_root`` (D17).
+
+        Raises:
+            TaskError: 400 when it isn't, or the config that tells can't be read.
+        """
+        try:
+            root = expand_workspace_root(self.config())
+        except ConfigError as exc:
+            raise TaskError(f"cannot check the workspace: the config is invalid: {exc}") from None
+        try:
+            if name.startswith("."):
+                raise ValueError(name)
+            await asyncio.to_thread(workspaces.read_workspace, root, name)
+        except (ValueError, OSError):  # OSError: a name too long for the filesystem
+            raise TaskError(f"no workspace named '{name}'") from None
 
     def check_model(self, model: str, backend: str | None) -> None:
         """Check an operator's model against the backend the task will run on (D8).
@@ -549,6 +686,19 @@ def parse_id(value: object) -> int:
         return parse_task_id(value)
     except ValueError:
         raise TaskError("id must be a task id such as 42 or T-42") from None
+
+
+def _check_fields(data: Mapping[str, Any], allowed: frozenset[str]) -> None:
+    unknown = sorted(set(data) - allowed)
+    if unknown:
+        raise TaskError(f"unknown field{'s' if len(unknown) > 1 else ''}: {', '.join(unknown)}")
+
+
+def _approve(data: Mapping[str, Any]) -> bool:
+    approve = data.get("approve", False)
+    if not isinstance(approve, bool):
+        raise TaskError("approve must be true or false")
+    return approve
 
 
 def _not_found(task_id: int) -> TaskError:

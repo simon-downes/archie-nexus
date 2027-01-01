@@ -2,6 +2,8 @@
 and task ids."""
 
 import logging
+import tempfile
+from pathlib import Path
 
 import pytest
 from archie_orchestrator.store import db_path, migrate
@@ -13,6 +15,16 @@ from archie_shared.tasks import TaskRecord, format_task_id, parse_task_id
 from tests.session_fakes import SID, record
 
 T0 = "2026-12-01T10:00:00+00:00"
+
+
+@pytest.fixture(autouse=True)
+def _workspaces(monkeypatch, per_test_dirs):
+    """Workspaces ``proj`` and ``w`` under the default ``workspace_root`` (``~/dev``)."""
+    home = Path(tempfile.mkdtemp(prefix="user-", dir=per_test_dirs))
+    for name in ("proj", "w"):
+        (home / "dev" / name).mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    return home / "dev"
 
 
 class FakeTracker:
@@ -205,6 +217,232 @@ async def test_get_unknown_is_404_and_list_is_newest_first(service):
 
 
 # ---------------------------------------------------------------------------
+# Workspace check (D17)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("workspace", ["missing", ".hidden", "../proj", "a/b", "x" * 300])
+async def test_create_rejects_a_workspace_that_does_not_exist(service, workspace):
+    with pytest.raises(TaskError, match="no workspace named") as caught:
+        await _create(service, workspace=workspace)
+    assert caught.value.status == 400
+    assert service.store.list() == []
+
+
+async def test_the_workspace_is_read_under_global_workspace_root(tmp_path):
+    root = tmp_path / "elsewhere"
+    (root / "other").mkdir(parents=True)
+    service = _service_with(tmp_path, NexusConfig(global_=GlobalConfig(workspace_root=str(root))))
+    assert (await _create(service, workspace="other")).workspace == "other"
+    with pytest.raises(TaskError, match="no workspace named 'proj'"):
+        await _create(service)  # proj is under ~/dev, not this root
+
+
+# ---------------------------------------------------------------------------
+# Edit (D13)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def clocked(tmp_path):
+    """A service whose clock moves on a second with every reading."""
+    db = db_path(tmp_path)
+    migrate(db)
+    ticks = iter(range(10_000))
+    return TaskService(db, FakeTracker(), now=lambda: _at(next(ticks)))
+
+
+async def test_edit_changes_the_fields_given_and_clears_approval(clocked):
+    created = await _create(clocked, approve=True, tier="deep")
+    woken = []
+    clocked.on_approved = lambda: woken.append(True)
+
+    edited = await clocked.update(
+        created.id,
+        {"title": " New title ", "prompt": "New prompt", "workspace": "w", "tier": None},
+        user_id="user-2",
+    )
+
+    assert (edited.title, edited.prompt, edited.workspace, edited.tier) == (
+        "New title",
+        "New prompt",
+        "w",
+        None,
+    )
+    assert (edited.state, edited.approved_at, edited.approved_by) == ("pending", None, None)
+    assert edited.updated_at > created.updated_at
+    assert (edited.created_by, edited.created_at) == (created.created_by, created.created_at)
+    assert woken == []
+
+
+async def test_save_and_approve_keeps_it_approved_by_the_editor_with_a_new_updated_at(clocked):
+    created = await _create(clocked, approve=True)
+    woken = []
+    clocked.on_approved = lambda: woken.append(True)
+
+    edited = await clocked.update(
+        created.id, {"prompt": "Changed", "approve": True}, user_id="user-2"
+    )
+
+    assert (edited.state, edited.prompt, edited.approved_by) == ("queued", "Changed", "user-2")
+    assert edited.approved_at == edited.updated_at
+    assert edited.updated_at > created.updated_at  # a claim read before it now fails
+    assert woken == [True]
+
+
+async def test_an_edit_with_no_change_writes_nothing(clocked):
+    created = await _create(clocked, approve=True)
+    same = await clocked.update(
+        created.id, {"title": "t", "prompt": "p", "workspace": "proj"}, user_id="u"
+    )
+    assert same == created  # still approved, same updated_at
+
+
+async def test_approve_with_no_change_approves_a_pending_task(clocked):
+    created = await _create(clocked)
+    approved = await clocked.update(created.id, {"approve": True}, user_id="user-2")
+    assert (approved.state, approved.approved_by) == ("queued", "user-2")
+    assert approved.updated_at > created.updated_at
+
+
+async def test_edit_checks_the_model_against_the_resulting_backend(clocked):
+    created = await _create(clocked, backend="kiro", model="kiro/gpt-5.6-sol")
+    with pytest.raises(TaskError, match="catalogue") as caught:
+        await clocked.update(created.id, {"backend": "native"}, user_id="u")
+    assert caught.value.status == 400
+    with pytest.raises(TaskError, match="isn't a Kiro model"):
+        await clocked.update(created.id, {"model": "bedrock-claude-opus-5-5"}, user_id="u")
+    both = await clocked.update(
+        created.id, {"backend": "native", "model": "bedrock-claude-opus-5-5"}, user_id="u"
+    )
+    assert (both.backend, both.model) == ("native", "bedrock-claude-opus-5-5")
+    cleared = await clocked.update(created.id, {"backend": None, "model": None}, user_id="u")
+    assert (cleared.backend, cleared.model) == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("change", "status", "message"),
+    [
+        ({"title": ""}, 400, "title"),
+        ({"title": "a\nb"}, 400, "control"),
+        ({"prompt": " "}, 400, "prompt"),
+        ({"prompt": "x" * (64 * 1024 + 1)}, 413, "64 KiB"),
+        ({"workspace": "missing"}, 400, "no workspace named"),
+        ({"tier": "huge"}, 400, "tier"),
+        ({"model": "no-such-model"}, 400, "catalogue"),
+        ({"approve": "yes"}, 400, "approve"),
+        ({"approved_at": T0}, 400, "unknown field"),
+        ({"session_id": SID}, 400, "unknown field"),
+    ],
+)
+async def test_edit_rejects_bad_fields_and_leaves_the_task(clocked, change, status, message):
+    created = await _create(clocked, approve=True)
+    with pytest.raises(TaskError, match=message) as caught:
+        await clocked.update(created.id, change, user_id="u")
+    assert caught.value.status == status
+    assert (await clocked.get(created.id)) == created
+
+
+async def test_edit_unknown_is_404_and_started_is_409(clocked):
+    with pytest.raises(TaskError) as missing:
+        await clocked.update(42, {"title": "x"}, user_id="u")
+    assert missing.value.status == 404
+
+    created = await _create(clocked, approve=True)
+    clocked.store.claim(
+        created.id, session_id=SID, started_at=T0, expected_updated_at=created.updated_at, now=T0
+    )
+    for change in ({"title": "x"}, {"approve": True}, {}):
+        with pytest.raises(TaskError) as started:
+            await clocked.update(created.id, change, user_id="u")
+        assert started.value.status == 409
+    assert clocked.store.get(created.id).title == "t"
+
+
+async def test_edit_of_a_task_started_meanwhile_is_409(clocked, monkeypatch):
+    created = await _create(clocked, approve=True)
+    real_edit = clocked.store.edit
+
+    def start_first(task_id, **kwargs):
+        clocked.store.claim(
+            task_id, session_id=SID, started_at=T0, expected_updated_at=created.updated_at, now=T0
+        )
+        return real_edit(task_id, **kwargs)
+
+    monkeypatch.setattr(clocked.store, "edit", start_first)
+    with pytest.raises(TaskError) as caught:
+        await clocked.update(created.id, {"title": "x"}, user_id="u")
+    assert caught.value.status == 409
+    assert clocked.store.get(created.id).title == "t"
+
+
+# ---------------------------------------------------------------------------
+# Delete, Run again and counts (D14, D15)
+# ---------------------------------------------------------------------------
+
+
+async def test_delete_removes_the_task_in_any_state(clocked):
+    pending = await _create(clocked)
+    started = await _create(clocked, approve=True)
+    clocked.store.claim(
+        started.id, session_id=SID, started_at=T0, expected_updated_at=started.updated_at, now=T0
+    )
+    await clocked.delete(pending.id)
+    await clocked.delete(started.id)
+    assert clocked.store.list() == []
+    with pytest.raises(TaskError) as missing:
+        await clocked.delete(started.id)
+    assert missing.value.status == 404
+
+
+async def test_run_again_creates_an_approved_copy_by_the_operator(clocked):
+    source_row = clocked.store.insert(
+        title="Fix it",
+        prompt="Fix the build",
+        workspace="proj",
+        backend="kiro",
+        tier="deep",
+        model="kiro/gpt-5.6-sol",
+        created_by="owner-1",
+        created_from=SID,
+        untrusted=True,
+        created_at=T0,
+    )
+    clocked.store.edit(source_row.id, fields={}, approved_by="a", approve=True, now=T0)
+    clocked.store.claim(
+        source_row.id, session_id=SID, started_at=T0, expected_updated_at=T0, now=T0
+    )
+    woken = []
+    clocked.on_approved = lambda: woken.append(True)
+
+    copy = await clocked.run_again(source_row.id, user_id="user-2")
+
+    assert copy.id != source_row.id
+    assert (copy.title, copy.prompt, copy.workspace) == ("Fix it", "Fix the build", "proj")
+    assert (copy.backend, copy.tier, copy.model) == ("kiro", "deep", "kiro/gpt-5.6-sol")
+    assert (copy.created_by, copy.created_from, copy.untrusted) == ("user-2", None, True)
+    assert (copy.state, copy.approved_by, copy.session_id) == ("queued", "user-2", None)
+    assert woken == [True]
+    assert clocked.store.get(source_row.id).session_id == SID  # the original is untouched
+
+    with pytest.raises(TaskError) as missing:
+        await clocked.run_again(999, user_id="u")
+    assert missing.value.status == 404
+
+
+async def test_counts_pending_and_queued_from_the_table(clocked):
+    assert await clocked.counts() == {"pending": 0, "queued": 0}
+    await _create(clocked)
+    await _create(clocked)
+    await _create(clocked, approve=True)
+    started = await _create(clocked, approve=True)
+    clocked.store.claim(
+        started.id, session_id=SID, started_at=T0, expected_updated_at=started.updated_at, now=T0
+    )
+    assert await clocked.counts() == {"pending": 2, "queued": 1}
+
+
+# ---------------------------------------------------------------------------
 # Ids
 # ---------------------------------------------------------------------------
 
@@ -296,7 +534,10 @@ async def test_a_model_cannot_be_checked_without_a_valid_config(tmp_path):
     with pytest.raises(TaskError, match="bad config") as caught:
         await _create(service, model="bedrock-claude-opus-5-5")
     assert caught.value.status == 400
-    assert (await _create(service)).model is None  # no model: no config needed
+    with pytest.raises(TaskError, match="cannot check the workspace") as caught:
+        await _create(service)  # the workspace check needs global.workspace_root
+    assert caught.value.status == 400
+    assert service.store.list() == []
 
 
 def test_check_model_is_usable_on_its_own(service):

@@ -1,6 +1,9 @@
-"""Operator task routes under /api/tasks: create, list, get and approve."""
+"""Operator task routes under /api/tasks: create, list, get, approve, edit, delete, Run again
+and counts."""
 
 import asyncio
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -16,6 +19,16 @@ from httpx import ASGITransport, AsyncClient
 
 from tests.credential_fakes import TEST_ADMIN_ID
 from tests.session_fakes import FakeAgent, FakeRuntime, handshake_frame, make_tracker, status_frame
+
+
+@pytest.fixture(autouse=True)
+def _workspaces(monkeypatch, per_test_dirs):
+    """Workspaces ``proj`` and ``w`` under the default ``workspace_root`` (``~/dev``)."""
+    home = Path(tempfile.mkdtemp(prefix="user-", dir=per_test_dirs))
+    for name in ("proj", "w"):
+        (home / "dev" / name).mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    return home / "dev"
 
 
 async def until(predicate, timeout: float = 3.0):
@@ -140,8 +153,12 @@ async def test_approve_a_started_task_is_409(wired):
     [
         ("GET", "/api/tasks/42", 404),
         ("POST", "/api/tasks/42/approve", 404),
+        ("DELETE", "/api/tasks/42", 404),
+        ("POST", "/api/tasks/42/run-again", 404),
         ("GET", "/api/tasks/abc", 400),
         ("POST", "/api/tasks/T-0/approve", 400),
+        ("DELETE", "/api/tasks/T-0", 400),
+        ("POST", "/api/tasks/x/run-again", 400),
     ],
 )
 async def test_unknown_and_bad_ids(wired, method, path, status):
@@ -183,6 +200,150 @@ async def test_routes_need_a_login(wired, monkeypatch):
             await http.post("/api/tasks", json=BODY),
             await http.get("/api/tasks/1"),
             await http.post("/api/tasks/1/approve"),
+            await http.patch("/api/tasks/1", json={"title": "x"}),
+            await http.delete("/api/tasks/1"),
+            await http.post("/api/tasks/1/run-again"),
+            await http.get("/api/tasks/counts"),
         ]
-    assert [r.status_code for r in responses] == [401, 401, 401, 401]
+    assert [r.status_code for r in responses] == [401] * 8
     assert wired[0].store.list() == []
+
+
+def _started(service, task):
+    """Give a task a session as the scheduler's claim would."""
+    assert service.store.claim(
+        task["id"],
+        session_id="proj-01kabc",
+        started_at=task["created_at"],
+        expected_updated_at=task["updated_at"],
+        now=task["updated_at"],
+    )
+
+
+async def test_patch_edits_and_clears_approval(wired):
+    async with _client() as http:
+        task = (await http.post("/api/tasks", json={**BODY, "approve": True})).json()["task"]
+        response = await http.patch(
+            f"/api/tasks/T-{task['id']}", json={"prompt": "Fix the tests.", "tier": "light"}
+        )
+    assert response.status_code == 200
+    edited = response.json()["task"]
+    assert (edited["prompt"], edited["tier"], edited["state"]) == (
+        "Fix the tests.",
+        "light",
+        "pending",
+    )
+    assert edited["approved_at"] is None and edited["approved_by"] is None
+    assert edited["updated_at"] >= task["updated_at"]
+
+
+async def test_patch_with_approve_is_save_and_approve(wired):
+    scheduler = wired[1]
+    async with _client() as http:
+        task = (await http.post("/api/tasks", json=BODY)).json()["task"]
+        scheduler._wakeup.clear()
+        response = await http.patch(
+            f"/api/tasks/{task['id']}", json={"title": "Renamed", "approve": True}
+        )
+    assert response.status_code == 200
+    edited = response.json()["task"]
+    assert (edited["title"], edited["state"], edited["approved_by"]) == (
+        "Renamed",
+        "queued",
+        TEST_ADMIN_ID,
+    )
+    assert scheduler._wakeup.is_set()
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        (b"not json", 400),
+        (b'{"workspace": "missing"}', 400),
+        (b'{"model": "no-such-model"}', 400),
+        (b'{"session_id": "x"}', 400),
+        (b'{"approved_at": "now"}', 400),
+        (('{"prompt": "' + "x" * 70000 + '"}').encode(), 413),
+    ],
+)
+async def test_patch_rejects_a_bad_body(wired, body, status):
+    async with _client() as http:
+        task = (await http.post("/api/tasks", json={**BODY, "approve": True})).json()["task"]
+        response = await http.patch(
+            f"/api/tasks/{task['id']}", content=body, headers={"content-type": "application/json"}
+        )
+        after = (await http.get(f"/api/tasks/{task['id']}")).json()["task"]
+    assert response.status_code == status
+    assert set(response.json()) == {"error"}
+    assert after == task
+
+
+async def test_patch_a_started_task_is_409(wired):
+    service = wired[0]
+    async with _client() as http:
+        task = (await http.post("/api/tasks", json={**BODY, "approve": True})).json()["task"]
+        _started(service, task)
+        response = await http.patch(f"/api/tasks/{task['id']}", json={"title": "x"})
+        unknown = await http.patch("/api/tasks/42", json={"title": "x"})
+    assert response.status_code == 409 and "already started" in response.json()["error"]
+    assert unknown.status_code == 404
+
+
+async def test_post_rejects_a_workspace_that_does_not_exist(wired):
+    async with _client() as http:
+        response = await http.post("/api/tasks", json={**BODY, "workspace": "missing"})
+    assert response.status_code == 400
+    assert response.json() == {"error": "no workspace named 'missing'"}
+
+
+async def test_delete_removes_a_started_task_and_leaves_its_session(wired):
+    service, _, tracker, _ = wired
+    async with _client() as http:
+        task = (await http.post("/api/tasks", json={**BODY, "approve": True})).json()["task"]
+        _started(service, task)
+        stopped = []
+
+        async def no_stop(*args, **kwargs):
+            stopped.append(args)
+
+        tracker.stop = no_stop
+        response = await http.delete(f"/api/tasks/T-{task['id']}")
+        listing = await http.get("/api/tasks")
+        again = await http.delete(f"/api/tasks/T-{task['id']}")
+    assert response.status_code == 204 and response.content == b""
+    assert listing.json() == {"tasks": []}
+    assert again.status_code == 404
+    assert stopped == []
+
+
+async def test_run_again_creates_an_approved_copy_and_wakes_the_scheduler(wired):
+    service, scheduler, _, _ = wired
+    async with _client() as http:
+        task = (await http.post("/api/tasks", json={**BODY, "tier": "deep"})).json()["task"]
+        scheduler._wakeup.clear()
+        response = await http.post(f"/api/tasks/{task['id']}/run-again")
+    assert response.status_code == 201
+    copy = response.json()["task"]
+    assert copy["id"] != task["id"]
+    assert (copy["title"], copy["prompt"], copy["tier"]) == ("Fix it", "Fix the build.", "deep")
+    assert (copy["state"], copy["approved_by"], copy["created_by"]) == (
+        "queued",
+        TEST_ADMIN_ID,
+        TEST_ADMIN_ID,
+    )
+    assert copy["created_from"] is None
+    assert scheduler._wakeup.is_set()
+    assert service.store.get(task["id"]).approved_at is None  # the original stays pending
+
+
+async def test_counts(wired):
+    service = wired[0]
+    async with _client() as http:
+        empty = await http.get("/api/tasks/counts")
+        await http.post("/api/tasks", json=BODY)
+        await http.post("/api/tasks", json={**BODY, "approve": True})
+        started = (await http.post("/api/tasks", json={**BODY, "approve": True})).json()["task"]
+        _started(service, started)
+        counts = await http.get("/api/tasks/counts")
+    assert empty.status_code == 200 and empty.json() == {"pending": 0, "queued": 0}
+    assert counts.json() == {"pending": 1, "queued": 1}

@@ -35,8 +35,12 @@ are relative to the mount:
   PUT    /config/plugins/{plugin_id}      — save it (admin)
   GET    /tasks                           — every task, newest first (:mod:`.tasks_api`)
   POST   /tasks                           — create a task, optionally approved (201)
+  GET    /tasks/counts                    — pending and queued task counts
   GET    /tasks/{task_id}                 — one task
+  PATCH  /tasks/{task_id}                 — edit a task that hasn't started
+  DELETE /tasks/{task_id}                 — delete a task; its session keeps running (204)
   POST   /tasks/{task_id}/approve         — approve a task that hasn't started
+  POST   /tasks/{task_id}/run-again       — create an approved copy of a task (201)
   POST   /device/code                     — start a device login (public; :mod:`.device`)
   POST   /device/token                    — poll a device login for its token (public)
   POST   /logout                          — log out: delete the caller's user session
