@@ -330,6 +330,31 @@ from archie_agent.exec.plugin import ToolError, context, require_read, require_w
 - Plugin code must not read config, credentials or environment directly
   (`load_nexus_config`, `get_credential`, `os.environ`, …); `tests/test_plugin_layout.py`
   enforces this.
+- A plugin that needs the orchestrator asks the agent's local socket
+  (`archie_agent.local_api.request`), which adds the session's agent token; plugin code
+  never holds the token. The `tasks` plugin works this way (below).
+
+### Example: the `tasks` plugin
+
+`plugins/tasks/` lets a session queue a first prompt for a new session. It has one
+namespace, `tasks`, declares no credential (so it is enabled without a stored `enabled`)
+and has a `task` skill that teaches how to write a first prompt for a session that starts
+with no context. Its tools:
+
+- Read gate (`policy.read`): `tasks.list(limit=20)` (newest first, without prompts) and
+  `tasks.get(id)` (with the prompt; `42` or `"T-42"`).
+- Write gate (`policy.write`): `tasks.create(title, prompt, workspace=None, backend=None,
+  tier=None)`. The result says the task is pending; it is never approved.
+
+Both gates default to enabled, and each tool raises `TasksPolicyError` when its gate is
+off. The tools call `POST /tasks` on the local socket, which the agent forwards to the
+orchestrator's `POST /api/agent/tasks` with its token. The orchestrator accepts only the
+ops `create`, `list` and `get`, refuses `approve`, `model` and any other field, and stores
+the task unapproved. No agent tool approves, edits, starts or deletes a task: only an
+operator does (approving on the web or in the TUI, editing and deleting on the web). A
+`create` that gets no answer says the outcome is
+unknown, so the model checks `tasks.list` instead of creating it twice. See
+[Tasks](architecture.md#tasks) and `plugins/tasks/README.md`.
 
 ## Startup hooks
 
