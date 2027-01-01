@@ -41,6 +41,7 @@ Every function that takes `session_id` accepts:
 | Check that a session exists, and get its workspace, start, turns, models and cost | `sessions.find` |
 | Find the sessions that discussed something | `sessions.search` |
 | Read what was asked, said and done, turn by turn | `sessions.read` |
+| Exact text, a tool's full input or result, reasoning, or anything `read` leaves out | `sessions.events` |
 
 ## `sessions.find(session_id="current")`
 
@@ -110,6 +111,31 @@ Returns whole turns, starting at `turn`, as many as fit in `budget_tokens`:
 Start with `sessions.read(id, turn=-3)` for how a session ended, or page from turn 1 for the
 whole story. Use `sessions.search` first when you don't know which session to read.
 
+## `sessions.events(session_id="current", type=None, turn=None, scope="any", tool_use_id=None, limit=50, offset=0, content_chars=500)`
+
+Returns a session's raw events in log order:
+
+```json
+{"session_id": "archie-01m8v0xqr9",
+ "events": [{"type": "tool_call", "turn": 3, "scope": null, "tool_use_id": "tooluse_1",
+             "name": "shell", "input": {"command": "make test"}, "...": "..."}],
+ "total": 42, "next_offset": 50}
+```
+
+- `type`: one event type or a list of them. The common ones are `user_message`,
+  `assistant_message`, `assistant_reasoning`, `tool_call`, `tool_result`, `llm_request`,
+  `turn_complete`, `turn_error` and `compaction_complete`. An unknown type raises
+  `SessionsInputError` listing every valid one.
+- `turn`: only events of that turn number (the numbers `sessions.read` shows).
+- `scope`: `"any"` (the default) for every event, `None` for the main conversation only, or a
+  subagent's scope. A subagent's scope is the `tool_use_id` of the `subagent` call that
+  started it.
+- `tool_use_id`: one tool call and its result.
+- `limit` is 1..500 and `offset` is 0 or more. `total` counts every match, and
+  `next_offset` is `null` on the last page.
+- `content_chars` (1 or more): every string longer than this is cut and marked with the
+  number of characters left out. Raise it to get a whole tool result or message.
+
 ## Errors
 
 Every function raises a typed error instead of returning one:
@@ -119,10 +145,24 @@ Every function raises a typed error instead of returning one:
 - `SessionsNotFoundError`: no session matches, or its log can't be read.
 - `SessionsPolicyError`: reads are disabled by policy.
 
-## Example
+## Examples
+
+Find the sessions about a topic:
 
 ```python
 async def main():
     found = await sessions.search('"rate limit" workspace:tillo after:2026-10-01', limit=5)
     return [(s["session_id"], s["first_prompt"][:80], s["snippets"]) for s in found["sessions"]]
+```
+
+Read how another session ended, then get one command's full output:
+
+```python
+async def main():
+    page = await sessions.read("01m8v0", turn=-2)
+    calls = await sessions.events("01m8v0", type="tool_call", turn=page["turns"][-1]["turn"])
+    shell = [e for e in calls["events"] if e["name"] == "shell"][-1]
+    result = await sessions.events("01m8v0", type="tool_result",
+                                   tool_use_id=shell["tool_use_id"], content_chars=20000)
+    return page["turns"][-1]["text"], result["events"][0]["content"]
 ```

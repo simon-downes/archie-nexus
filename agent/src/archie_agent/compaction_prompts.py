@@ -45,7 +45,8 @@ It is JSONL with one event per line, tagged by "type": user_message and assistan
 "content", tool_call carries "name" and "input", and tool_result carries "content"; every event
 has "turn", and a tool_result joins its tool_call by "tool_use_id". When the summary lacks a
 detail you need (exact text, a path, a command, an earlier result), grep this log before
-re-deriving the work or asking the user."""
+re-deriving the work or asking the user. The `sessions` skill's exec tools also read it:
+`sessions.read(turn=-3)` gives condensed recent turns and `sessions.events` the raw events."""
 
 CONTINUATION = """The conversation has been compacted. Continue from the summary and the current
 task. Proceed with clear next steps if they exist. If there are no clear next steps, end the turn."""

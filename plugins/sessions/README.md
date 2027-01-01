@@ -13,7 +13,7 @@ shows the same sessions to every logged-in user.
 
 One namespace, `sessions`. The model learns the functions from `skills/sessions/SKILL.md`.
 
-- Read (`policy.read`): `sessions.find`, `sessions.search`, `sessions.read`.
+- Read (`policy.read`): `sessions.find`, `sessions.search`, `sessions.read`, `sessions.events`.
 - Write: none. The plugin has no write tools and no write policy block.
 
 ## Credential
@@ -57,6 +57,11 @@ fail with `SessionsPolicyError`). `enabled: false` removes the namespace and ski
   markup stripped), one line per subagent with its last assistant message, plus compaction
   and error notices. Pages hold whole turns within `budget_tokens`, at 4 characters per
   token. Messages are capped at 4,000 characters, and a turn shows at most 40 tool lines.
+- `raw.py`: `events` filters the loaded events by type, turn, scope and `tool_use_id`, pages
+  with `limit` and `offset`, and returns `msgspec.to_builtins` dicts with every string over
+  `content_chars` cut and marked. Its parameters keep the names and order of the planned
+  analysis `events()`. `session_id` defaults to `"current"`, and `scope` defaults to `"any"`,
+  because `None` means root scope in the events.
 - `errors.py`: `SessionsError` (a `ToolError`) and its `SessionsInputError`,
   `SessionsNotFoundError` and `SessionsPolicyError` subclasses.
 

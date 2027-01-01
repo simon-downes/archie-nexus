@@ -28,7 +28,7 @@ def test_skill_documents_every_error_and_rule():
 
 def test_skill_hides_log_paths_and_format():
     text = SKILL.read_text(encoding="utf-8")
-    for leaked in (".nexus", "~/", 'tool_use_id"', "SessionLog"):
+    for leaked in (".nexus", "~/", ".jsonl", "SessionLog"):
         assert leaked not in text, leaked
 
 
